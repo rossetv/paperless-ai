@@ -233,3 +233,37 @@ class TestSynthesiserUserMessageInjectionSafety:
             "The final-mode directive is an instruction — it must sit in the "
             "control plane, above the untrusted data."
         )
+
+
+class TestPlannerIdentity:
+    """Planner user message carries the asker identity when set."""
+
+    def test_planner_message_includes_identity_when_asker_set(self) -> None:
+        msg = build_planner_user_message(
+            query="my passport", today="2026-06-09", asker="Alex Doe"
+        )
+        assert "Alex Doe" in msg
+        assert "first-person" in msg.lower() or "my" in msg.lower()
+
+    def test_planner_message_unchanged_when_no_asker(self) -> None:
+        with_none = build_planner_user_message(query="my passport", today="2026-06-09")
+        assert "asked by" not in with_none.lower()
+        assert "Alex" not in with_none
+
+
+class TestSynthesiserIdentity:
+    """Synthesiser user message carries the asker identity in the control plane."""
+
+    def test_synth_message_identity_is_control_plane_when_asker_set(self) -> None:
+        msg = build_synthesiser_user_message(
+            query="when does my passport expire?",
+            labelled_chunks=[(1, "passport doc")],
+            asker="Alex Doe",
+        )
+        # Identity is in the control plane: before the data fence, name present.
+        assert "Alex Doe" in msg
+        assert msg.index("Alex Doe") < msg.index("<<<DATA ")
+
+    def test_synth_message_unchanged_when_no_asker(self) -> None:
+        msg = build_synthesiser_user_message(query="q", labelled_chunks=[(1, "doc")])
+        assert "Alex" not in msg
