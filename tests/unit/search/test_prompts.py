@@ -265,7 +265,5 @@ class TestSynthesiserIdentity:
         assert msg.index("Alex Doe") < msg.index("<<<DATA ")
 
     def test_synth_message_unchanged_when_no_asker(self) -> None:
-        msg = build_synthesiser_user_message(
-            query="q", labelled_chunks=[(1, "doc")]
-        )
+        msg = build_synthesiser_user_message(query="q", labelled_chunks=[(1, "doc")])
         assert "Alex" not in msg
