@@ -50,9 +50,9 @@ from tests.integration.conftest import (
 _AXIS = _AXIS_SALARY
 
 # Document ids for the three seeded payslips.
-_DOC_APRIL = 101     # "Northwind Payslip ... 04/2025", created 2025-04-17
-_DOC_FEB = 102      # "Northwind Payslip 02/2025",   created 2025-02-12
-_DOC_JAN = 103      # "Northwind Payslip 01/2025",   created 2025-01-14
+_DOC_APRIL = 101  # "Northwind Payslip ... 04/2025", created 2025-04-17
+_DOC_FEB = 102  # "Northwind Payslip 02/2025",   created 2025-02-12
+_DOC_JAN = 103  # "Northwind Payslip 01/2025",   created 2025-01-14
 
 
 def _seed_payslip(
