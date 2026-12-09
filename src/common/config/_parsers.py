@@ -368,6 +368,26 @@ def _resolve_server_port(source: Mapping[str, str]) -> int:
     return port
 
 
+def _resolve_search_tls_files(
+    source: Mapping[str, str],
+) -> tuple[str | None, str | None]:
+    """Resolve ``SEARCH_TLS_CERT_FILE`` and ``SEARCH_TLS_KEY_FILE`` as a pair.
+
+    Blank means unset. Both or neither must be set: a certificate without its
+    key (or the reverse) is a half-done TLS setup that must fail at startup,
+    not silently serve plain HTTP. Readability is checked by the search
+    server, the only process that opens the files.
+    """
+    cert = source.get("SEARCH_TLS_CERT_FILE", "").strip() or None
+    key = source.get("SEARCH_TLS_KEY_FILE", "").strip() or None
+    if (cert is None) != (key is None):
+        raise ValueError(
+            "SEARCH_TLS_CERT_FILE and SEARCH_TLS_KEY_FILE must be set together "
+            "(or both left unset for plain HTTP)."
+        )
+    return cert, key
+
+
 def _resolve_pricing_refresh_url(source: Mapping[str, str]) -> str:
     """Resolve and validate ``PRICING_REFRESH_URL`` (defaults to ``""`` = disabled).
 
