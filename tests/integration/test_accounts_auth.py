@@ -7,8 +7,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from argon2 import PasswordHasher
 from store.reader import StoreReader
 
+from appdb.passwords import needs_rehash
 from search.auth import SESSION_COOKIE_NAME
 from tests.integration.accounts_helpers import (
     build_account_client,
@@ -40,6 +42,36 @@ def test_login_returns_the_user_and_sets_the_cookie(tmp_path: Path) -> None:
         assert response.json()["user"]["username"] == "alice"
         assert response.json()["user"]["role"] == "member"
         assert SESSION_COOKIE_NAME in response.cookies
+    finally:
+        store_reader.close()
+        app_db.close()
+
+
+def test_login_upgrades_an_outdated_password_hash(tmp_path: Path) -> None:
+    """The route's own app.db connection persists the upgraded hash."""
+    settings = make_settings(tmp_path)
+    seed_store(settings)
+    app_db = open_app_db(tmp_path)
+    store_reader = StoreReader(settings)
+    try:
+        user = seed_user(
+            app_db, username="alice", password="alice-password", role="member"
+        )
+        weak_hash = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1).hash(
+            "alice-password"
+        )
+        with app_db:
+            app_db.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ?", (weak_hash, user.id)
+            )
+        client = build_account_client(settings, app_db, store_reader)
+        response = login(client, username="alice", password="alice-password")
+        assert response.status_code == 200, response.text
+        stored = app_db.execute(
+            "SELECT password_hash FROM users WHERE id = ?", (user.id,)
+        ).fetchone()[0]
+        assert stored != weak_hash
+        assert needs_rehash(stored) is False
     finally:
         store_reader.close()
         app_db.close()

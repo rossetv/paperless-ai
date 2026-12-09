@@ -14,6 +14,7 @@ from appdb.users import (
     get_by_id,
     list_all,
     record_login,
+    replace_password_hash,
     update,
 )
 
@@ -140,3 +141,28 @@ def test_record_login_stamps_last_login_at(conn) -> None:
     refreshed = get_by_id(conn, user.id)
     assert refreshed is not None
     assert refreshed.last_login_at is not None
+
+
+def test_replace_password_hash_swaps_the_hash_without_a_password_change(conn) -> None:
+    """A rehash is not a password change: the timestamps stay put."""
+    user = create(conn, username="a", password_hash="old", role="member")
+    assert replace_password_hash(conn, user.id, old_hash="old", new_hash="new")
+    refreshed = get_by_id(conn, user.id)
+    assert refreshed is not None
+    assert refreshed.password_hash == "new"
+    assert refreshed.password_changed_at == user.password_changed_at
+    assert refreshed.updated_at == user.updated_at
+
+
+def test_replace_password_hash_does_nothing_when_the_hash_has_moved_on(conn) -> None:
+    """A password change between verify and rehash is never undone."""
+    user = create(conn, username="a", password_hash="old", role="member")
+    update(conn, user.id, password_hash="changed")
+    assert not replace_password_hash(conn, user.id, old_hash="old", new_hash="new")
+    refreshed = get_by_id(conn, user.id)
+    assert refreshed is not None
+    assert refreshed.password_hash == "changed"
+
+
+def test_replace_password_hash_returns_false_for_an_unknown_user(conn) -> None:
+    assert not replace_password_hash(conn, 999, old_hash="old", new_hash="new")
