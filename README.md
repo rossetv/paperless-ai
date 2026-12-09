@@ -106,7 +106,7 @@ The search server is an [MCP](https://modelcontextprotocol.io) server at `http:/
 
 ## Verifying the image
 
-Images built from `main` are signed by digest with [Sigstore cosign](https://docs.sigstore.dev/) keyless signing, tied to this repository's CI workflow. To check one before you run it:
+Images built from `main` are signed by digest with [Sigstore cosign](https://docs.sigstore.dev/) keyless signing, tied to this repository's CI workflow. Tags published before signing was added are unsigned, so the check below fails for them. To check an image, [install cosign](https://docs.sigstore.dev/cosign/system_config/installation/) v3 or later (older versions look for signatures in the legacy location and report none), then run:
 
 ```bash
 cosign verify rossetv/paperless-ai:latest \
