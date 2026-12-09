@@ -27,9 +27,19 @@ _KEY_B64 = base64.b64encode(bytes(range(32))).decode("ascii")
 @pytest.fixture()
 def admin_client(tmp_path, monkeypatch):
     """Yield ``(client, app_db)`` for a logged-in admin, with a key configured."""
+    monkeypatch.setenv("APP_SECRET_KEY", _KEY_B64)
+    yield from _admin_client(tmp_path)
+
+
+@pytest.fixture()
+def keyless_admin_client(tmp_path):
+    """Yield ``(client, app_db)`` for a logged-in admin, with no key configured."""
+    yield from _admin_client(tmp_path)
+
+
+def _admin_client(tmp_path):
     from store.reader import StoreReader
 
-    monkeypatch.setenv("APP_SECRET_KEY", _KEY_B64)
     settings = make_settings(tmp_path)
     seed_store(settings)
     app_db = open_app_db(tmp_path)
@@ -133,3 +143,29 @@ def test_test_connection_probes_with_the_decrypted_secret(admin_client) -> None:
     assert response.status_code == 200
     assert response.json()["ok"] is True
     assert seen == ["sk-real-secret"]
+
+
+def test_without_a_key_a_secret_that_looks_encrypted_is_rejected(
+    keyless_admin_client,
+) -> None:
+    """Stored in clear it would read back as ciphertext and break every load."""
+    client, app_db = keyless_admin_client
+    config_store.set_value(app_db, "PAPERLESS_TOKEN", "pl-token")
+    version = config_store.get_config_version(app_db)
+    response = client.put(
+        "/api/settings", json={"changes": {"PAPERLESS_TOKEN": "enc:mytoken"}}
+    )
+    assert response.status_code == 400
+    assert "PAPERLESS_TOKEN may not start with 'enc:'" in response.json()["detail"]
+    assert _raw(app_db, "PAPERLESS_TOKEN") == "pl-token"
+    assert config_store.get_config_version(app_db) == version
+    assert client.get("/api/settings").status_code == 200
+
+
+def test_with_a_key_a_secret_that_looks_encrypted_is_accepted(admin_client) -> None:
+    client, app_db = admin_client
+    response = client.put(
+        "/api/settings", json={"changes": {"PAPERLESS_TOKEN": "enc:mytoken"}}
+    )
+    assert response.status_code == 200
+    assert config_store.get(app_db, "PAPERLESS_TOKEN") == "enc:mytoken"
