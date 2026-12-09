@@ -22,7 +22,13 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from appdb import config as config_store
 from appdb.connection import transaction
-from common.config import REINDEX_KEYS, SECRET_KEYS, Settings, build_settings
+from common.config import (
+    REINDEX_KEYS,
+    SECRET_KEYS,
+    Settings,
+    build_settings,
+    check_url_transport,
+)
 from common.paperless import PaperlessClient
 from search.deps import get_app_db, require_admin
 from search.index_sentinel import request_index_rebuild
@@ -305,6 +311,12 @@ def _test_connection(
             return TestConnectionResponse(
                 ok=False, document_count=0, detail="Not configured"
             )
+        # build_settings skips this URL while no step uses Ollama, but the
+        # probe still connects to it.
+        try:
+            check_url_transport(merged, "OLLAMA_BASE_URL")
+        except ValueError as exc:
+            return TestConnectionResponse(ok=False, document_count=0, detail=str(exc))
 
     try:
         probe_settings = build_settings(merged)

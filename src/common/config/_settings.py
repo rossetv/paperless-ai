@@ -14,6 +14,7 @@ from ..content_checks import REFUSAL_MARK
 from ._catalogue import SECRET_KEYS
 from ._parsers import (
     _DEFAULT_OLLAMA_BASE_URL,
+    _check_http_transport,
     _get_bool_env,
     _get_csv_env,
     _get_float_env,
@@ -42,6 +43,10 @@ log = structlog.get_logger(__name__)
 
 # Warn about AI_MODELS once per process, not on every hot-load rebuild.
 _ai_models_deprecation_warned: bool = False
+
+# (setting, host) pairs already warned about under ALLOW_INSECURE_HTTP, so the
+# warning shows at startup and after a change, not on every hot-load rebuild.
+_insecure_http_warned: set[tuple[str, str]] = set()
 
 _DEFAULT_INDEX_DB_PATH = "/data/index.db"
 _DEFAULT_APP_DB_PATH = "/data/app.db"
@@ -90,6 +95,17 @@ class Settings:
     # internal address (e.g. http://paperless:8000) a browser cannot resolve.
     PAPERLESS_PUBLIC_URL: str
     PAPERLESS_TOKEN: str
+
+    ALLOW_INSECURE_HTTP: bool
+    """Accept plaintext ``http://`` for ``PAPERLESS_URL`` and ``OLLAMA_BASE_URL``
+    to a host that may be on the public internet.
+
+    Off by default: such a URL is refused, because the Paperless token and
+    document content would cross the network unencrypted. Loopback, private
+    and link-local addresses, single-label names and ``.local`` / ``.internal``
+    / ``.lan`` / ``.home.arpa`` / ``.localhost`` names are always accepted.
+    When on, a refused URL is accepted with a warning.
+    """
 
     LLM_PROVIDER: Literal["openai", "ollama"]
     OLLAMA_BASE_URL: str | None
@@ -450,6 +466,43 @@ def build_settings(source: Mapping[str, str]) -> Settings:
     return _build_settings(source)
 
 
+def check_url_transport(source: Mapping[str, str], var_name: str) -> None:
+    """Apply the plaintext-``http://`` rule to *var_name* in *source*.
+
+    For a caller about to use or store a URL that :func:`build_settings` may
+    not check: it validates ``OLLAMA_BASE_URL`` only while a step uses Ollama.
+    Blank passes; ``ALLOW_INSECURE_HTTP`` is read from *source*.
+
+    Raises:
+        ValueError: The URL is plaintext to a non-local host and the override
+            is off.
+    """
+    url = source.get(var_name, "").strip()
+    if not url:
+        return
+    allow_insecure = _get_bool_env(source, "ALLOW_INSECURE_HTTP", False)
+    _check_http_transport(var_name, url, allow_insecure=allow_insecure)
+
+
+def _enforce_http_transport(var_name: str, url: str, allow_insecure: bool) -> None:
+    """Refuse a plaintext URL to a non-local host, or warn once when the
+    ``ALLOW_INSECURE_HTTP`` override admits it."""
+    remote = _check_http_transport(var_name, url, allow_insecure=allow_insecure)
+    if remote is None or (var_name, remote) in _insecure_http_warned:
+        return
+    _insecure_http_warned.add((var_name, remote))
+    log.warning(
+        "common.config.insecure_http_allowed",
+        setting=var_name,
+        host=remote,
+        message=(
+            f"{var_name} sends credentials and document content over plaintext "
+            "http:// to a host that may be on the public internet; accepted "
+            "because ALLOW_INSECURE_HTTP is on. Prefer https://."
+        ),
+    )
+
+
 def _build_settings(source: Mapping[str, str]) -> Settings:
     """Build a validated :class:`Settings` from a string mapping.
 
@@ -536,12 +589,20 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
         source, "PAPERLESS_PUBLIC_URL", paperless_url
     ).rstrip("/")
 
+    # The public URL is only a browser link target and never carries the
+    # token, so it is exempt; the two URLs the daemons send secrets to are not.
+    allow_insecure_http = _get_bool_env(source, "ALLOW_INSECURE_HTTP", False)
+    _enforce_http_transport("PAPERLESS_URL", paperless_url, allow_insecure_http)
+    if ollama_base_url is not None:
+        _enforce_http_transport("OLLAMA_BASE_URL", ollama_base_url, allow_insecure_http)
+
     tiers = _resolve_relevance_tiers(source)
 
     return Settings(
         PAPERLESS_URL=paperless_url,
         PAPERLESS_PUBLIC_URL=paperless_public_url,
         PAPERLESS_TOKEN=_get_required_env(source, "PAPERLESS_TOKEN"),
+        ALLOW_INSECURE_HTTP=allow_insecure_http,
         LLM_PROVIDER=llm_provider,
         OLLAMA_BASE_URL=ollama_base_url,
         # Optional only when no step, chat or embedding, uses OpenAI.

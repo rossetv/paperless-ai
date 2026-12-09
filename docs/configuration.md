@@ -11,6 +11,20 @@ Environment variables seed the settings on first start, so a new install can be 
 | `PAPERLESS_URL` | `http://paperless:8000` | How the daemons reach the Paperless API. |
 | `PAPERLESS_PUBLIC_URL` | `PAPERLESS_URL` | The address your browser uses, for document links in the web UI. |
 | `PAPERLESS_TOKEN` | required | Paperless API token. |
+| `ALLOW_INSECURE_HTTP` | `false` | Accept plaintext `http://` to a public host for `PAPERLESS_URL` and `OLLAMA_BASE_URL`. See below. |
+
+### Plaintext HTTP
+
+`PAPERLESS_URL` carries the Paperless API token, and `OLLAMA_BASE_URL` receives document text, so both refuse plaintext `http://` to a host that may be on the public internet. `https://` is always accepted, and so is `http://` to:
+
+- a loopback address: `localhost`, `127.0.0.0/8`, `::1`;
+- a private or link-local address: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`;
+- a single-label name, such as the Docker service names `paperless` and `ollama`;
+- a name ending in `.local`, `.internal`, `.lan`, `.home.arpa` or `.localhost`.
+
+The decision is made from the URL alone, without a DNS lookup, so a public name that happens to resolve to a private address is still refused. Documentation, benchmarking and carrier-grade NAT ranges (`192.0.2.0/24`, `198.18.0.0/15`, `100.64.0.0/10` and the like) are not treated as private.
+
+A refused URL stops the daemons at startup and cannot be saved in **Settings**. To keep using one, put it behind HTTPS, or set `ALLOW_INSECURE_HTTP=true`; the URL is then accepted and a warning is logged. `PAPERLESS_PUBLIC_URL` is exempt: it is only a link for your browser, and the token is never sent to it.
 
 ## AI provider and models
 

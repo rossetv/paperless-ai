@@ -69,6 +69,12 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
             control: { kind: 'secret' },
             secret: true,
           },
+          {
+            key: 'ALLOW_INSECURE_HTTP',
+            label: 'Allow plaintext HTTP',
+            hint: 'Accept http:// to a public host for the Paperless and Ollama URLs, sending the token unencrypted. Local and private-network hosts never need this.',
+            control: { kind: 'toggle' },
+          },
         ],
       },
       {

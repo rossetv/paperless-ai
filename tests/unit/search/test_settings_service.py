@@ -129,6 +129,40 @@ def test_validate_accepts_ollama_when_base_url_is_configured() -> None:
     assert "OCR_PROVIDER" in changed
 
 
+def test_validate_rejects_a_plaintext_public_paperless_url() -> None:
+    with pytest.raises(ValueError, match="PAPERLESS_URL uses plaintext"):
+        validate_change_set(
+            changes={"PAPERLESS_URL": "http://paperless.example.com"},
+            config_table={},
+            environ={"PAPERLESS_TOKEN": "t", "OPENAI_API_KEY": "k"},
+        )
+
+
+def test_validate_rejects_a_plaintext_public_ollama_url_even_while_unused() -> None:
+    """build_settings ignores OLLAMA_BASE_URL while no step uses Ollama, so
+    the save is checked directly; otherwise selecting Ollama later would fail."""
+    with pytest.raises(ValueError, match="OLLAMA_BASE_URL uses plaintext"):
+        validate_change_set(
+            changes={"OLLAMA_BASE_URL": "http://gpu.example.com:11434/v1/"},
+            config_table={},
+            environ={"PAPERLESS_TOKEN": "t", "OPENAI_API_KEY": "k"},
+        )
+
+
+def test_validate_accepts_a_plaintext_public_url_with_the_override() -> None:
+    changed = validate_change_set(
+        changes={
+            "ALLOW_INSECURE_HTTP": "true",
+            "PAPERLESS_URL": "http://paperless.example.com",
+            "OLLAMA_BASE_URL": "http://gpu.example.com:11434/v1/",
+        },
+        config_table={},
+        environ={"PAPERLESS_TOKEN": "t", "OPENAI_API_KEY": "k"},
+    )
+    assert "PAPERLESS_URL" in changed
+    assert "OLLAMA_BASE_URL" in changed
+
+
 def test_validate_rejects_selecting_openai_without_an_api_key() -> None:
     """The mirror guard fires when a step is actively switched TO OpenAI with no
     key configured anywhere."""
