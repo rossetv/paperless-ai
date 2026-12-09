@@ -115,7 +115,7 @@ class TestTlsPolicy:
     def test_openai_embeddings_require_tls_1_3(self) -> None:
         with (
             patch("common.embeddings.openai.OpenAI") as mock_openai_cls,
-            patch("common.embeddings.openai.DefaultHttpxClient") as mock_http_cls,
+            patch("common.embeddings._EmbeddingHttpxClient") as mock_http_cls,
         ):
             EmbeddingClient(_make_settings(embedding_provider="openai"))
 
@@ -139,7 +139,7 @@ class TestTlsPolicy:
         settings.SELF_HOSTED_TLS_MIN_VERSION = setting
         with (
             patch("common.embeddings.openai.OpenAI"),
-            patch("common.embeddings.openai.DefaultHttpxClient") as mock_http_cls,
+            patch("common.embeddings._EmbeddingHttpxClient") as mock_http_cls,
         ):
             EmbeddingClient(settings)
 
@@ -154,7 +154,7 @@ class TestTlsPolicy:
         monkeypatch.setenv("SSL_CERT_FILE", str(ca_file))
         with (
             patch("common.embeddings.openai.OpenAI"),
-            patch("common.embeddings.openai.DefaultHttpxClient") as mock_http_cls,
+            patch("common.embeddings._EmbeddingHttpxClient") as mock_http_cls,
         ):
             EmbeddingClient(_make_settings(embedding_provider="ollama"))
 
@@ -175,6 +175,14 @@ class TestTlsPolicy:
             assert http_client.timeout == httpx.Timeout(180)
         finally:
             client.close()
+        assert http_client.is_closed
+
+    def test_http_client_closes_when_garbage_collected(self) -> None:
+        """As with the SDK's own client, a dropped pool is closed, not leaked."""
+        client = EmbeddingClient(_make_settings(embedding_provider="openai"))
+        http_client = client._client._client
+        assert not http_client.is_closed
+        http_client.__del__()
         assert http_client.is_closed
 
 

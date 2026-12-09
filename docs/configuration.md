@@ -153,7 +153,11 @@ Connections to OpenAI always require TLS 1.3. Connections to the services you ru
 |:---|:---|:---|
 | `SELF_HOSTED_TLS_MIN_VERSION` | `1.2` | `1.2` or `1.3`. Set `1.3` once every self-hosted HTTPS endpoint supports it. |
 
-Certificates are checked against the bundled Mozilla CA list. To trust a private CA for Paperless, Ollama embeddings or the price list, point `SSL_CERT_FILE` (or `SSL_CERT_DIR`) at it, as before; chat calls to Ollama and the Settings connection tests for OpenAI and Ollama ignore those variables. Each process logs its OpenSSL version at start-up, with a warning below 3.5, the first release that negotiates hybrid post-quantum key exchange (`X25519MLKEM768`) by default.
+In the web UI it is under **Automation & Daemons → Workers & polling → Advanced**. The price-list refresh reads it once at start-up, so a change reaches that refresh only after a restart.
+
+Certificates are checked against the bundled Mozilla CA list. The standard `SSL_CERT_FILE` and `SSL_CERT_DIR` environment variables replace that list rather than add to it, so a file holding only a private CA breaks every public host that reads it. To trust a private CA, point `SSL_CERT_FILE` at a bundle containing the public CAs and yours, for example certifi's `cacert.pem` with your CA appended. These clients read the variables: Paperless (including its Settings connection test), embeddings on OpenAI or Ollama, and the price list. OpenAI and Ollama chat calls and the Settings connection tests for OpenAI and Ollama ignore them and always use the bundled list.
+
+Each process logs its OpenSSL version at start-up, with a warning below 3.5, the first release that negotiates hybrid post-quantum key exchange (`X25519MLKEM768`) by default.
 
 ## Daemons
 
