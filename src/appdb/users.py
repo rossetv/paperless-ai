@@ -287,3 +287,22 @@ def record_login(conn: sqlite3.Connection, user_id: int) -> None:
             "UPDATE users SET last_login_at = ? WHERE id = ?",
             (utc_now_iso(), user_id),
         )
+
+
+def replace_password_hash(
+    conn: sqlite3.Connection, user_id: int, *, old_hash: str, new_hash: str
+) -> bool:
+    """Swap *old_hash* for *new_hash* without recording a password change.
+
+    For upgrading a hash's cost parameters at login: the password itself is
+    unchanged, so ``password_changed_at`` and ``updated_at`` are left alone.
+    The ``WHERE`` on *old_hash* makes it a compare-and-swap, so a password
+    change that lands between verification and this write is never undone.
+    Returns whether a row was updated.
+    """
+    with conn:
+        cursor = conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
+            (new_hash, user_id, old_hash),
+        )
+    return cursor.rowcount == 1
