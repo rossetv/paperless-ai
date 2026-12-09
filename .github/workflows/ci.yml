@@ -67,10 +67,10 @@ jobs:
         run: pip install ruff==0.17.6
 
       - name: ruff check
-        run: ruff check src tests
+        run: ruff check src tests scripts
 
       - name: ruff format
-        run: ruff format --check src tests
+        run: ruff format --check src tests scripts
 
   security-scan:
     name: Security scan (bandit)
@@ -200,7 +200,8 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # Pull requests: build this architecture natively to validate the
-      # Dockerfile. Nothing is pushed.
+      # Dockerfile. Nothing is pushed; the image is loaded into the runner's
+      # Docker under a local-only tag so the next step can run it.
       - name: Build (PR validation)
         if: github.event_name == 'pull_request'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
@@ -208,6 +209,8 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           push: false
+          load: true
+          tags: paperless-ai:pq-tls-check
           # The `tests` job already ran pytest.
           build-args: |
             RUN_TESTS=0
@@ -218,6 +221,16 @@ jobs:
           # Dependabot PRs, and the extra manifest entries break push-by-digest.
           provenance: false
           sbom: false
+
+      # The runtime image's OpenSSL must offer the hybrid post-quantum group
+      # X25519MLKEM768 in its default ClientHello; a base-image bump could
+      # silently drop it. --network none: the check only uses loopback.
+      - name: Check post-quantum TLS (PR)
+        if: github.event_name == 'pull_request'
+        run: |
+          docker run --rm --network none --entrypoint python \
+            -v "$PWD/scripts:/checks:ro" \
+            paperless-ai:pq-tls-check /checks/check_pq_tls.py
 
       # main: build this architecture natively and push it BY DIGEST (untagged).
       # docker-merge assembles the tagged manifest list from both digests.
@@ -236,6 +249,18 @@ jobs:
           # Attestations off, as in the PR build.
           provenance: false
           sbom: false
+
+      # Same check against the exact image just pushed. It runs before the
+      # digest is exported, so a failure stops docker-merge from tagging it.
+      # REGISTRY_IMAGE and DIGEST come from the environment, as in docker-merge.
+      - name: Check post-quantum TLS (main)
+        if: github.event_name == 'push'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          docker run --rm --network none --entrypoint python \
+            -v "$PWD/scripts:/checks:ro" \
+            "${REGISTRY_IMAGE}@${DIGEST}" /checks/check_pq_tls.py
 
       - name: Export digest
         if: github.event_name == 'push'
