@@ -101,7 +101,7 @@ Changing the embedding provider or model, or the chunk size or overlap, needs a 
 |:---|:---|:---|
 | `SEARCH_SERVER_HOST` | `0.0.0.0` | |
 | `SEARCH_SERVER_PORT` | `8080` | |
-| `SEARCH_FORWARDED_ALLOW_IPS` | `*` | Peers trusted to set `X-Forwarded-*`. Set this to your proxy's address if the port can be reached without going through the proxy. |
+| `SEARCH_FORWARDED_ALLOW_IPS` | `127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7` | Addresses and CIDR networks trusted to set `X-Forwarded-For` and `X-Forwarded-Proto`. The default covers a proxy on the same host or Docker network; if yours connects from anywhere else, list it here, or the session cookie loses its `Secure` flag and logins record the proxy's address. Blank trusts no proxy. `*` trusts every peer, so anyone who can reach the port directly can fake their address; it logs a warning at startup. |
 | `SEARCH_SESSION_TTL` | `604800` | Seconds a "keep me signed in" session lasts. Other sessions last 8 hours. |
 | `SEARCH_MAX_CONCURRENT` | `4` | Searches answered at once. |
 | `SEARCH_KEY_DAILY_TOKEN_QUOTA` | `0` | LLM tokens one API key may spend per UTC day; `0` for no limit. Signed-in users are never limited. |

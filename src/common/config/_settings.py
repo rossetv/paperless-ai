@@ -46,6 +46,12 @@ _ai_models_deprecation_warned: bool = False
 _DEFAULT_INDEX_DB_PATH = "/data/index.db"
 _DEFAULT_APP_DB_PATH = "/data/app.db"
 _DEFAULT_PAPERLESS_URL = "http://paperless:8000"
+# Loopback plus the private ranges (Docker bridge networks sit in 172.16/12), so
+# a proxy on the same host or network is trusted but a public client reaching
+# the port directly cannot spoof X-Forwarded-For/-Proto.
+DEFAULT_FORWARDED_ALLOW_IPS = (
+    "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -686,11 +692,13 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
         # restricts exposure at the reverse proxy / port map.
         SEARCH_SERVER_HOST=_get_str_env(source, "SEARCH_SERVER_HOST", "0.0.0.0"),  # nosec B104 - intentional default, auth-gated, exposure restricted by reverse proxy
         SEARCH_SERVER_PORT=_resolve_server_port(source),
-        # Peers whose X-Forwarded-For/-Proto uvicorn trusts. "*" is right only
-        # when the proxy is the sole route in; otherwise pin it to the proxy
-        # CIDR so a client cannot spoof its IP or the cookie Secure flag. Blank is
-        # kept as set: it means trust no proxy, never the permissive default.
-        SEARCH_FORWARDED_ALLOW_IPS=source.get("SEARCH_FORWARDED_ALLOW_IPS", "*"),
+        # Peers whose X-Forwarded-For/-Proto uvicorn trusts. The default trusts
+        # loopback and private ranges only; "*" (trust anyone) is an explicit
+        # opt-in that search.api warns about. Blank is kept as set: it means
+        # trust no proxy, never the default.
+        SEARCH_FORWARDED_ALLOW_IPS=source.get(
+            "SEARCH_FORWARDED_ALLOW_IPS", DEFAULT_FORWARDED_ALLOW_IPS
+        ),
         # Capped at 10 years so the session expiry arithmetic cannot overflow.
         SEARCH_SESSION_TTL=_require_at_least_one(
             "SEARCH_SESSION_TTL",
