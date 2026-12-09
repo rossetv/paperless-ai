@@ -42,23 +42,32 @@ ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 
 RUN pip install --no-cache-dir --upgrade pip
 
+# The lock alone first, so the dependency layer stays cached until it changes.
+COPY requirements.txt ./
+
+# Production wheelhouse, runtime deps only: exactly the versions pinned in the
+# lock, and pip refuses any file whose hash it does not list.
+RUN pip wheel --no-cache-dir --require-hashes --wheel-dir /wheels -r requirements.txt
+
 COPY pyproject.toml requirements-dev.txt ./
 
 # tests/ is copied later so test-only edits do not bust the wheelhouse cache.
 COPY src/ ./src/
 
-# Production wheelhouse: the project and its runtime deps, not the dev deps.
-RUN pip wheel --no-cache-dir --wheel-dir /wheels .
+# The project itself; --no-deps keeps the wheelhouse to the locked set.
+RUN pip wheel --no-cache-dir --no-deps --wheel-dir /wheels .
 
 COPY tests/ ./tests/
 
 # The dev toolchain exists only to run the suite, so the whole step is gated.
 # CI passes RUN_TESTS=0 because its `tests` job already runs pytest natively;
 # re-running it here, emulated per architecture, would be slow and redundant.
+# The wheelhouse goes in first so the suite runs against the locked versions;
+# the dev deps then reuse whatever already satisfies them.
 ARG RUN_TESTS=1
 RUN if [ "$RUN_TESTS" = "1" ]; then \
-        pip install --no-cache-dir -r requirements-dev.txt \
-        && pip install --no-cache-dir --no-index --find-links=/wheels paperless-ai \
+        pip install --no-cache-dir --no-index --find-links=/wheels paperless-ai \
+        && pip install --no-cache-dir -r requirements-dev.txt \
         && pytest -n auto; \
     fi
 
@@ -82,7 +91,8 @@ WORKDIR /app
 RUN python3 -m venv "$VIRTUAL_ENV" \
     && pip install --no-cache-dir --upgrade pip
 
-# --no-index: nothing comes from PyPI and no source build can run.
+# --no-index: nothing comes from PyPI and no source build can run; the
+# wheelhouse holds only the hash-checked locked set and the project.
 RUN --mount=type=bind,from=builder,source=/wheels,target=/wheels \
     pip install --no-cache-dir --no-index --find-links=/wheels paperless-ai
 
