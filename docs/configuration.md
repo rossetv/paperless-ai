@@ -22,9 +22,11 @@ Environment variables seed the settings on first start, so a new install can be 
 - a single-label name, such as the Docker service names `paperless` and `ollama`;
 - a name ending in `.local`, `.internal`, `.lan`, `.home.arpa` or `.localhost`.
 
+Equivalent spellings of those addresses count too: an IPv4-mapped IPv6 literal such as `[::ffff:10.0.0.1]`, an IPv6 zone id such as `[fe80::1%25eth0]`, and numeric IPv4 shorthands such as `127.1` or `2130706433`. So does the unspecified address (`0.0.0.0`, `::`), as connecting to it never leaves the host.
+
 The decision is made from the URL alone, without a DNS lookup, so a public name that happens to resolve to a private address is still refused. Documentation, benchmarking and carrier-grade NAT ranges (`192.0.2.0/24`, `198.18.0.0/15`, `100.64.0.0/10` and the like) are not treated as private.
 
-A refused URL stops the daemons at startup and cannot be saved in **Settings**. To keep using one, put it behind HTTPS, or set `ALLOW_INSECURE_HTTP=true`; the URL is then accepted and a warning is logged. `PAPERLESS_PUBLIC_URL` is exempt: it is only a link for your browser, and the token is never sent to it.
+A refused URL cannot be saved in **Settings**, and **Test** refuses to probe it. A refused `PAPERLESS_URL` also stops the daemons at startup, as does a refused `OLLAMA_BASE_URL` while some step uses Ollama; an `OLLAMA_BASE_URL` that no step uses is checked only when it is saved or tested. To keep using such a URL, put it behind HTTPS, or set `ALLOW_INSECURE_HTTP=true` (the **Allow plaintext HTTP** toggle in the Paperless-ngx connection card, which covers the Ollama URL too); the URL is then accepted and a warning is logged. `PAPERLESS_PUBLIC_URL` is exempt: it is only a link for your browser, and the token is never sent to it.
 
 ## AI provider and models
 

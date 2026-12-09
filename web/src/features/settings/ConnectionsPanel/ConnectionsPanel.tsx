@@ -98,6 +98,9 @@ export function ConnectionsPanel({
     const paperlessToken = typeof values['PAPERLESS_TOKEN'] === 'string' ? values['PAPERLESS_TOKEN'] : '';
     const openaiKey = typeof values['OPENAI_API_KEY'] === 'string' ? values['OPENAI_API_KEY'] : '';
     const ollamaUrl = typeof values['OLLAMA_BASE_URL'] === 'string' ? values['OLLAMA_BASE_URL'] : '';
+    // The unsaved plaintext-HTTP toggle, so Test judges the URL as Save would.
+    const allowInsecure = values['ALLOW_INSECURE_HTTP'];
+    const insecureField = typeof allowInsecure === 'boolean' ? { allow_insecure_http: allowInsecure } : {};
 
     switch (service) {
       case 'paperless':
@@ -107,6 +110,7 @@ export function ConnectionsPanel({
           paperless_url: paperlessUrl,
           // Masked token: send empty so the server uses its stored secret.
           paperless_token: isMasked(paperlessToken) ? '' : paperlessToken,
+          ...insecureField,
         };
       case 'openai':
         return {
@@ -121,6 +125,7 @@ export function ConnectionsPanel({
           paperless_url: '',
           paperless_token: '',
           ollama_base_url: ollamaUrl,
+          ...insecureField,
         };
     }
   };

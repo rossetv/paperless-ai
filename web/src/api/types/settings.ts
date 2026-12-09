@@ -52,6 +52,8 @@ export interface TestConnectionRequest {
   openai_api_key?: string;
   /** Sent only for `service === 'ollama'` when the URL is not masked. */
   ollama_base_url?: string;
+  /** The live ALLOW_INSECURE_HTTP toggle; omitted means "use the stored value". */
+  allow_insecure_http?: boolean;
 }
 
 /**

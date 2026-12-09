@@ -447,9 +447,11 @@ def _is_local_http_host(host: str) -> bool:
     host = host.lower()
     if not host:
         return False
+    # An IPv6 zone id (fe80::1%eth0) names an interface, not an address. Strip
+    # it from IPv6 literals only: "10.0.0.1%x.example.com" is a DNS name.
+    literal = host.split("%", 1)[0] if ":" in host else host
     try:
-        # An IPv6 zone id (fe80::1%eth0) names an interface, not an address.
-        return _is_local_address(ipaddress.ip_address(host.split("%", 1)[0]))
+        return _is_local_address(ipaddress.ip_address(literal))
     except ValueError:
         pass
     if _NUMERIC_HOST_RE.fullmatch(host):
@@ -522,5 +524,6 @@ def _check_http_transport(
         f"{var_name} uses plaintext http:// to {target}, which is not a "
         "loopback, private-network or local hostname, so the credentials and "
         "document content sent there would cross the network unencrypted. "
-        "Use https://, or set ALLOW_INSECURE_HTTP=true to accept the risk."
+        "Use https://, or set ALLOW_INSECURE_HTTP=true (the 'Allow plaintext "
+        "HTTP' toggle in Settings) to accept the risk."
     )
