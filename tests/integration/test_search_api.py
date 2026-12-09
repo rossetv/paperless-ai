@@ -6,7 +6,7 @@ Login and session cookies are covered by the account integration tests.
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -776,6 +776,36 @@ class TestPriceBookWiring:
             assert cached.source == url and cached.as_of == "2026-08-15"
         finally:
             store_reader.close()
+
+    def test_background_refresh_uses_the_self_hosted_tls_floor(
+        self, tmp_path: Path
+    ) -> None:
+        """The refresh thread passes SELF_HOSTED_TLS_MIN_VERSION to each fetch."""
+        from search import api
+
+        class _InlineThread:
+            def __init__(self, *, target, name, daemon):
+                self._target = target
+
+            def start(self) -> None:
+                self._target()
+
+        settings = MagicMock(
+            PRICING_REFRESH_URL="https://prices.example/openai.json",
+            PRICING_REFRESH_INTERVAL_HOURS=1,
+            SELF_HOSTED_TLS_MIN_VERSION="1.3",
+        )
+        app_db_path = str(tmp_path / "app.db")
+        with (
+            patch.object(api.threading, "Thread", _InlineThread),
+            patch.object(api, "is_shutdown_requested", return_value=True),
+            patch.object(api, "_refresh_once") as mock_refresh,
+        ):
+            api._start_price_refresh(settings, app_db_path)
+
+        mock_refresh.assert_called_once_with(
+            "https://prices.example/openai.json", app_db_path, tls_min_version="1.3"
+        )
 
     def test_refresh_failure_keeps_the_previous_book(self, tmp_path: Path) -> None:
         """A failed fetch logs and keeps the current book — it never crashes."""

@@ -209,6 +209,17 @@ def _resolve_log_format(source: Mapping[str, str]) -> Literal["json", "console"]
     return log_format  # type: ignore[return-value]
 
 
+def _resolve_self_hosted_tls_min_version(
+    source: Mapping[str, str],
+) -> Literal["1.2", "1.3"]:
+    """Resolve and validate ``SELF_HOSTED_TLS_MIN_VERSION`` (defaults to ``1.2``)."""
+    version = _get_str_env(source, "SELF_HOSTED_TLS_MIN_VERSION", "1.2")
+    if version not in ("1.2", "1.3"):
+        raise ValueError("SELF_HOSTED_TLS_MIN_VERSION must be '1.2' or '1.3'")
+    # Validated above; mypy cannot narrow `str` to the Literal.
+    return version  # type: ignore[return-value]
+
+
 def _resolve_ocr_image_detail(
     source: Mapping[str, str],
 ) -> Literal["low", "high", "auto"]:

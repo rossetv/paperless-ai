@@ -118,6 +118,30 @@ class TestBootstrapDaemon:
 
 
 class TestBootstrapProcess:
+    @patch(f"{MODULE}.log_openssl_version")
+    @patch(f"{MODULE}.llm_limiter")
+    @patch(f"{MODULE}.register_signal_handlers")
+    @patch(f"{MODULE}.setup_libraries")
+    @patch(f"{MODULE}.configure_logging")
+    @patch(f"{MODULE}.current_settings")
+    def test_logs_the_openssl_version_once_after_logging_is_configured(
+        self,
+        mock_current_settings,
+        mock_configure_logging,
+        mock_setup_libraries,
+        mock_register_signals,
+        mock_llm_limiter,
+        mock_log_openssl_version,
+    ):
+        calls: list[str] = []
+        mock_configure_logging.side_effect = lambda _s: calls.append("logging")
+        mock_log_openssl_version.side_effect = lambda: calls.append("openssl")
+        mock_current_settings.return_value = MagicMock(LLM_MAX_CONCURRENT=4)
+
+        bootstrap_process()
+
+        assert calls == ["logging", "openssl"]
+
     @patch(f"{MODULE}.llm_limiter")
     @patch(f"{MODULE}.register_signal_handlers")
     @patch(f"{MODULE}.setup_libraries")

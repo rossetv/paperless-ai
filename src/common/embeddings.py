@@ -16,6 +16,7 @@ import structlog
 
 from .concurrency import ConcurrencyGuard
 from .retry import retry
+from .tls import openai_ssl_context, self_hosted_ssl_context
 
 if TYPE_CHECKING:
     from .config import Settings
@@ -52,16 +53,29 @@ def _build_embedding_client(settings: Settings) -> openai.OpenAI:
     """Build the ``openai.OpenAI`` client for ``settings.EMBEDDING_PROVIDER``.
 
     The explicit timeout makes a hung provider fail fast into retry instead of
-    blocking on the SDK's ~600 s default.
+    blocking on the SDK's ~600 s default. ``DefaultHttpxClient`` keeps the SDK's
+    own pool limits, redirects and ``trust_env=True``, so only the TLS context
+    (built with ``trust_env=True`` to match) differs from the SDK's default.
     """
     if settings.EMBEDDING_PROVIDER == "ollama":
         return openai.OpenAI(
             api_key=_OLLAMA_PLACEHOLDER_API_KEY,
             base_url=settings.OLLAMA_BASE_URL,
             timeout=settings.REQUEST_TIMEOUT,
+            http_client=openai.DefaultHttpxClient(
+                timeout=settings.REQUEST_TIMEOUT,
+                verify=self_hosted_ssl_context(
+                    settings.SELF_HOSTED_TLS_MIN_VERSION, trust_env=True
+                ),
+            ),
         )
     return openai.OpenAI(
-        api_key=settings.OPENAI_API_KEY, timeout=settings.REQUEST_TIMEOUT
+        api_key=settings.OPENAI_API_KEY,
+        timeout=settings.REQUEST_TIMEOUT,
+        http_client=openai.DefaultHttpxClient(
+            timeout=settings.REQUEST_TIMEOUT,
+            verify=openai_ssl_context(trust_env=True),
+        ),
     )
 
 
