@@ -290,6 +290,8 @@ def _test_connection(
         merged["OPENAI_API_KEY"] = body.openai_api_key
     if body.ollama_base_url:
         merged["OLLAMA_BASE_URL"] = body.ollama_base_url
+    if body.allow_insecure_http is not None:
+        merged["ALLOW_INSECURE_HTTP"] = "true" if body.allow_insecure_http else "false"
     # build_settings requires every SECRET_KEY; fill the missing ones so
     # validation passes whichever service is probed.
     _SENTINEL = "__test_connection_placeholder__"

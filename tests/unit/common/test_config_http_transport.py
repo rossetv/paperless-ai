@@ -74,6 +74,10 @@ _REFUSED = [
     "http://10.0.0.1.evil.com/",
     "http://localhost.evil.com/",
     "http://evil.local.com/",
+    # A "%" is a zone-id separator only inside an IPv6 literal; after an IPv4
+    # literal it is part of a dotted name under a public domain.
+    "http://127.0.0.1%25.evil.com/",
+    "http://10.0.0.1%25evil.com/",
     # Userinfo tricks that put the real host last.
     "http://10.0.0.1@evil.com/",
     "http://10.0.0.1:80@evil.com/",

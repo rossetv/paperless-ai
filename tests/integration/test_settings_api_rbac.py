@@ -307,6 +307,75 @@ def test_test_connection_refuses_a_plaintext_public_ollama_url(tmp_path) -> None
         app_db.close()
 
 
+def test_test_connection_honours_the_unsaved_insecure_http_toggle(tmp_path) -> None:
+    """The probe judges a URL as saving the same form would: with the unsaved
+    override in the request, a public http:// URL is probed for both services."""
+    client, app_db, store_reader = _admin_client(tmp_path)
+    try:
+        with patch(
+            "search.settings_routes.PaperlessClient.count_documents",
+            return_value=3,
+        ) as mock_count:
+            response = client.post(
+                "/api/settings/test-connection",
+                json={
+                    "paperless_url": "http://paperless.example.com",
+                    "paperless_token": "tok",
+                    "allow_insecure_http": True,
+                },
+            )
+        assert response.status_code == 200
+        assert response.json()["ok"] is True
+        mock_count.assert_called_once()
+
+        with patch("search.settings_routes._probe_ollama") as mock_probe:
+            response = client.post(
+                "/api/settings/test-connection",
+                json={
+                    "service": "ollama",
+                    "ollama_base_url": "http://gpu.example.com:11434/v1/",
+                    "allow_insecure_http": True,
+                },
+            )
+        assert response.status_code == 200
+        assert response.json()["ok"] is True
+        mock_probe.assert_called_once()
+    finally:
+        store_reader.close()
+        app_db.close()
+
+
+def test_test_connection_unsaved_toggle_off_overrides_the_stored_one(
+    tmp_path,
+) -> None:
+    """Switching the toggle off in the form is honoured before it is saved."""
+    from appdb import config as config_store
+
+    client, app_db, store_reader = _admin_client(tmp_path)
+    try:
+        config_store.set_value(app_db, "ALLOW_INSECURE_HTTP", "true")
+        with patch(
+            "search.settings_routes.PaperlessClient.count_documents",
+            return_value=3,
+        ) as mock_count:
+            response = client.post(
+                "/api/settings/test-connection",
+                json={
+                    "paperless_url": "http://paperless.example.com",
+                    "paperless_token": "tok",
+                    "allow_insecure_http": False,
+                },
+            )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["ok"] is False
+        assert "PAPERLESS_URL uses plaintext" in body["detail"]
+        mock_count.assert_not_called()
+    finally:
+        store_reader.close()
+        app_db.close()
+
+
 def test_test_connection_ollama_unreachable(tmp_path) -> None:
     """service=ollama with an unreachable host returns ok=False, never 500."""
     client, app_db, store_reader = _admin_client(tmp_path)
