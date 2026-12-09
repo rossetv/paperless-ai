@@ -398,6 +398,7 @@ def make_search_settings(**overrides: Any) -> Any:
         "MAX_RETRIES": 3,
         "MAX_RETRY_BACKOFF_SECONDS": 30,
         "REQUEST_TIMEOUT": 180,
+        "SELF_HOSTED_TLS_MIN_VERSION": "1.2",
         # "openai" so the structured-output helpers build a schema.
         "LLM_PROVIDER": "openai",
         # All openai so the structured-output / reasoning gates fire and the

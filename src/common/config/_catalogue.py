@@ -43,6 +43,7 @@ CONFIG_KEYS: frozenset[str] = frozenset(
         "MAX_RETRIES",
         "MAX_RETRY_BACKOFF_SECONDS",
         "REQUEST_TIMEOUT",
+        "SELF_HOSTED_TLS_MIN_VERSION",
         "LLM_MAX_CONCURRENT",
         "STALE_LOCK_RECOVERY",
         "OCR_DPI",

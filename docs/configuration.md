@@ -145,6 +145,16 @@ The list's format, with illustrative prices:
 }
 ```
 
+## Outbound TLS
+
+Connections to OpenAI always require TLS 1.3. Connections to the services you run yourself (Paperless, Ollama and `PRICING_REFRESH_URL`) accept the version below or newer. Plain `http://` addresses are unaffected.
+
+| Variable | Default | |
+|:---|:---|:---|
+| `SELF_HOSTED_TLS_MIN_VERSION` | `1.2` | `1.2` or `1.3`. Set `1.3` once every self-hosted HTTPS endpoint supports it. |
+
+Certificates are checked against the bundled Mozilla CA list. To trust a private CA for Paperless, Ollama embeddings or the price list, point `SSL_CERT_FILE` (or `SSL_CERT_DIR`) at it, as before; chat calls to Ollama and the Settings connection tests for OpenAI and Ollama ignore those variables. Each process logs its OpenSSL version at start-up, with a warning below 3.5, the first release that negotiates hybrid post-quantum key exchange (`X25519MLKEM768`) by default.
+
 ## Daemons
 
 | Variable | Default | |

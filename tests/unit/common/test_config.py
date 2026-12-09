@@ -680,6 +680,37 @@ class TestOpenAiFlexTier:
         assert "OPENAI_FLEX_TIER" in CONFIG_KEYS
 
 
+class TestSelfHostedTlsMinVersion:
+    def test_defaults_to_1_2(self, mocker):
+        settings = _build(mocker, _MINIMAL_ENV)
+        assert settings.SELF_HOSTED_TLS_MIN_VERSION == "1.2"
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [("1.3", "1.3"), ("1.2", "1.2"), (" 1.3 ", "1.3"), ("", "1.2")],
+    )
+    def test_parses_supported_values(self, mocker, raw, expected):
+        settings = _build(mocker, {**_MINIMAL_ENV, "SELF_HOSTED_TLS_MIN_VERSION": raw})
+        assert settings.SELF_HOSTED_TLS_MIN_VERSION == expected
+
+    @pytest.mark.parametrize("raw", ["1.1", "1.0", "1", "TLSv1.3", "1.4", "tls1.3"])
+    def test_rejects_unsupported_values_naming_the_key(self, mocker, raw):
+        with pytest.raises(ValueError, match="SELF_HOSTED_TLS_MIN_VERSION must be"):
+            _build(mocker, {**_MINIMAL_ENV, "SELF_HOSTED_TLS_MIN_VERSION": raw})
+
+    def test_every_accepted_value_builds_a_context(self):
+        """The config layer and common.tls must agree on the accepted values."""
+        from common.tls import SELF_HOSTED_TLS_MIN_VERSIONS
+
+        assert set(SELF_HOSTED_TLS_MIN_VERSIONS) == {"1.2", "1.3"}
+
+    def test_is_a_config_table_key(self):
+        from common.config import CONFIG_KEYS, REINDEX_KEYS, SECRET_KEYS
+
+        assert "SELF_HOSTED_TLS_MIN_VERSION" in CONFIG_KEYS
+        assert "SELF_HOSTED_TLS_MIN_VERSION" not in SECRET_KEYS | REINDEX_KEYS
+
+
 class TestAppDbPath:
     def test_app_db_path_defaults_to_data_app_db(self, mocker):
         s = _build(mocker, _MINIMAL_ENV)
@@ -732,10 +763,10 @@ def test_identity_aware_is_config_only() -> None:
     assert "SEARCH_IDENTITY_AWARE" not in REINDEX_KEYS
 
 
-def test_config_keys_has_ninety_entries() -> None:
+def test_config_keys_has_ninety_one_entries() -> None:
     from common.config import CONFIG_KEYS
 
-    assert len(CONFIG_KEYS) == 90
+    assert len(CONFIG_KEYS) == 91
     assert "OPENAI_FLEX_TIER" in CONFIG_KEYS
     assert "PRICING_REFRESH_URL" in CONFIG_KEYS
     assert "PRICING_REFRESH_INTERVAL_HOURS" in CONFIG_KEYS
@@ -746,6 +777,7 @@ def test_config_keys_has_ninety_entries() -> None:
     assert "SEARCH_PER_SPEC_K" in CONFIG_KEYS
     assert "SEARCH_MAX_CHUNKS_PER_DOC" in CONFIG_KEYS
     assert "SEARCH_PLANNER_MAX_SPECS" in CONFIG_KEYS
+    assert "SELF_HOSTED_TLS_MIN_VERSION" in CONFIG_KEYS
     assert "SEARCH_PLANNER_TAXONOMY_LIMIT" in CONFIG_KEYS
     assert "SEARCH_IDENTITY_AWARE" in CONFIG_KEYS
     assert "SEARCH_API_KEY" not in CONFIG_KEYS

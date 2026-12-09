@@ -37,6 +37,7 @@ import httpx
 import structlog
 
 from appdb.model_pricing import CachedModelPrice, CachedPriceBook
+from common.tls import self_hosted_ssl_context
 from search.pricing import MODEL_PRICES, SEED_PRICES_AS_OF, ModelPrice
 
 log = structlog.get_logger(__name__)
@@ -133,16 +134,21 @@ def to_cached_table(book: PriceBook) -> dict[str, CachedModelPrice]:
 
 
 def refresh_price_book(
-    url: str, *, timeout: float = DEFAULT_REFRESH_TIMEOUT_SECONDS
+    url: str,
+    *,
+    timeout: float = DEFAULT_REFRESH_TIMEOUT_SECONDS,
+    tls_min_version: str = "1.2",
 ) -> PriceBook:
     """Fetch and strictly validate *url* into a new :class:`PriceBook`.
 
     *url* is assumed already validated as ``http``/``https`` by the config layer.
+    *tls_min_version* is ``SELF_HOSTED_TLS_MIN_VERSION``: the operator chose
+    this host, so it gets the self-hosted TLS floor.
 
     Raises:
         PricingRefreshError: On any failure; the caller keeps its previous book.
     """
-    payload = _fetch_payload(url, timeout)
+    payload = _fetch_payload(url, timeout, tls_min_version)
     table, as_of = _parse_payload(payload, url)
     book = PriceBook(
         table=table,
@@ -159,15 +165,17 @@ def refresh_price_book(
     return book
 
 
-def _fetch_payload(url: str, timeout: float) -> Any:
+def _fetch_payload(url: str, timeout: float, tls_min_version: str) -> Any:
     """GET *url* on a bounded timeout and return the decoded JSON body.
 
     The shared HTTP clients each own one upstream, so this operator-configured
-    host gets a one-shot request instead. The shape is checked by
+    host gets a one-shot request instead. ``httpx.get`` keeps ``trust_env=True``,
+    so the context is built to match. The shape is checked by
     :func:`_parse_payload`.
     """
+    verify = self_hosted_ssl_context(tls_min_version, trust_env=True)
     try:
-        response = httpx.get(url, timeout=timeout)
+        response = httpx.get(url, timeout=timeout, verify=verify)
         response.raise_for_status()
         return response.json()
     except httpx.HTTPStatusError as exc:
