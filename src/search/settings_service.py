@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
-from appdb.config import BLANK_IS_A_VALUE
+from appdb.config import BLANK_IS_A_VALUE, check_storable
 from common.config import (
     CONFIG_KEYS,
     REINDEX_KEYS,
@@ -169,6 +169,8 @@ def validate_change_set(
     unknown = set(changes) - set(CONFIG_KEYS)
     if unknown:
         raise ValueError(f"unknown configuration key(s): {', '.join(sorted(unknown))}")
+    for key, value in changes.items():
+        check_storable(key, value)
 
     merged = _merged_for_build(
         config_table=config_table, environ=environ, changes=changes

@@ -70,7 +70,42 @@ def test_without_a_key_secrets_are_stored_in_clear(conn) -> None:
     assert config_store.get(conn, "OPENAI_API_KEY") == "sk-real-secret"
 
 
+def test_without_a_key_a_secret_that_looks_encrypted_is_refused(conn) -> None:
+    """Stored in clear it would read back as ciphertext and fail every load."""
+    with pytest.raises(ValueError, match="PAPERLESS_TOKEN may not start with 'enc:'"):
+        config_store.set_many(
+            conn, {"PAPERLESS_TOKEN": "enc:mytoken", "OCR_DPI": "200"}
+        )
+    assert config_store.get_all(conn) == {}
+    assert config_store.get_config_version(conn) == 0
+
+
+def test_without_a_key_seeding_a_secret_that_looks_encrypted_fails(conn) -> None:
+    with pytest.raises(ValueError, match="OPENAI_API_KEY may not start with 'enc:'"):
+        config_store.seed_from_env(
+            conn,
+            environ={"OPENAI_API_KEY": "enc:sk-env", "CHUNK_SIZE": "2000"},
+            keys={"OPENAI_API_KEY", "CHUNK_SIZE"},
+        )
+    assert config_store.get_all(conn) == {}
+
+
+def test_check_storable_refuses_only_an_unencryptable_secret(monkeypatch) -> None:
+    with pytest.raises(ValueError, match="enc:"):
+        config_store.check_storable("OPENAI_API_KEY", "enc:sk-secret")
+    config_store.check_storable("OPENAI_API_KEY", "sk-secret")
+    config_store.check_storable("PAPERLESS_URL", "enc:not-a-secret")
+    monkeypatch.setenv("APP_SECRET_KEY", _KEY_B64)
+    config_store.check_storable("OPENAI_API_KEY", "enc:sk-secret")
+
+
 # -- with a key: encrypted on write, decrypted on read --------------------------
+
+
+def test_with_a_key_a_secret_that_looks_encrypted_round_trips(conn, with_key) -> None:
+    config_store.set_value(conn, "PAPERLESS_TOKEN", "enc:mytoken")
+    assert _raw(conn, "PAPERLESS_TOKEN").startswith("enc:v1:")
+    assert config_store.get(conn, "PAPERLESS_TOKEN") == "enc:mytoken"
 
 
 def test_a_secret_is_encrypted_on_write_and_decrypted_on_read(conn, with_key) -> None:

@@ -160,7 +160,7 @@ The list's format, with illustrative prices:
 
 ## Encrypting secrets at rest
 
-`PAPERLESS_TOKEN` and `OPENAI_API_KEY` are saved in `app.db`. Without a key they are stored in clear, and each process logs a warning at startup saying so. With a key they are encrypted with AES-256-GCM, each value bound to the name of its setting.
+`PAPERLESS_TOKEN` and `OPENAI_API_KEY` are saved in `app.db`. Without a key they are stored in clear, and each process logs a warning at startup saying so; a secret starting with `enc:` is then refused, since it would read back as an encrypted value. With a key they are encrypted with AES-256-GCM, each value bound to the name of its setting.
 
 | Variable | Default | |
 |:---|:---|:---|
@@ -203,11 +203,22 @@ secrets:
 
 **Turning it on** for an existing install: add the key to every container and restart them all together. The first to start encrypts the stored secrets; nothing needs re-entering. From then on a container started without the key, or with a different one, refuses to start with an error naming the setting, and the stored value is left untouched; give it the right key and start it again. Removing the key later does not decrypt anything.
 
-**If you lose the key**, the stored secrets cannot be recovered and must be entered again. Stop everything and delete them:
+**If you lose the key**, the stored secrets cannot be recovered and must be entered again. Stop everything, give every container a new key, then replace both secrets in `app.db`. This one-off command prompts for each (leave `OPENAI_API_KEY` blank if you use only Ollama) and stores them encrypted with the new key:
 
 ```bash
 docker compose stop
-docker compose run --rm --no-deps --entrypoint python search -c "import sqlite3; c = sqlite3.connect('/data/app.db'); c.execute(\"DELETE FROM config WHERE key IN ('OPENAI_API_KEY', 'PAPERLESS_TOKEN')\"); c.commit()"
+docker compose run --rm --no-deps --entrypoint python search -c "
+import getpass
+from appdb import config
+from appdb.connection import connect, transaction
+keys = ('PAPERLESS_TOKEN', 'OPENAI_API_KEY')
+values = {k: getpass.getpass(k + ' (blank if unused): ') for k in keys}
+conn = connect('/data/app.db')
+with transaction(conn):
+    conn.executemany('DELETE FROM config WHERE key = ?', [(k,) for k in keys])
+    config.set_many_in_transaction(conn, {k: v for k, v in values.items() if v})
+"
+docker compose up -d
 ```
 
-Then set `PAPERLESS_TOKEN` and `OPENAI_API_KEY` in the environment again, as on first install, and start everything with a new key. They can be changed under **Settings** as before.
+Putting the secrets back in the environment instead is not enough on its own: environment values are only a fallback, they are never written back to `app.db`, and the containers stop working again once they are removed. After this, the secrets can be changed under **Settings** as before.

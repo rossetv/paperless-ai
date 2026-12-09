@@ -172,6 +172,8 @@ def set_many_in_transaction(conn: sqlite3.Connection, values: dict[str, str]) ->
     Raises:
         secret_box.SecretKeyError: A secret is written and the configured key
             is malformed; nothing is written.
+        ValueError: A secret starting with ``enc:`` is written with no key
+            configured (see :func:`check_storable`); nothing is written.
     """
     if not values:
         return
@@ -189,13 +191,48 @@ def set_many_in_transaction(conn: sqlite3.Connection, values: dict[str, str]) ->
 
 
 def _encode(key: str, value: str, loader: _KeyLoader) -> str:
-    """Return the stored form of *value*: encrypted for a secret with a key set."""
+    """Return the stored form of *value*: encrypted for a secret with a key set.
+
+    Raises:
+        ValueError: See :func:`check_storable`; nothing is written.
+    """
     if key not in SECRET_KEYS:
         return value
     encryption_key = loader.get()
     if encryption_key is None:
+        if secret_box.is_encrypted(value):
+            raise ValueError(_looks_encrypted_message(key))
         return value
     return secret_box.encrypt(encryption_key, key, value)
+
+
+def check_storable(key: str, value: str) -> None:
+    """Raise if *value* cannot be stored for *key* with the current key setting.
+
+    With no key configured a secret is stored as given, so one starting with
+    ``enc:`` would read back as ciphertext and stop every process from loading
+    its settings. Lets a caller reject it before taking any other action.
+
+    Raises:
+        ValueError: *key* is a secret, *value* starts with ``enc:`` and no
+            encryption key is configured.
+        secret_box.SecretKeyError: Such a value is given and the configured
+            key is malformed.
+    """
+    if (
+        key in SECRET_KEYS
+        and secret_box.is_encrypted(value)
+        and secret_box.load_key() is None
+    ):
+        raise ValueError(_looks_encrypted_message(key))
+
+
+def _looks_encrypted_message(key: str) -> str:
+    return (
+        f"{key} may not start with 'enc:' unless {secret_box.KEY_ENV} or "
+        f"{secret_box.KEY_FILE_ENV} is set: stored in clear, it would be read "
+        "back as an encrypted value."
+    )
 
 
 def seed_from_env(
