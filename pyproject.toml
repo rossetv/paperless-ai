@@ -17,6 +17,7 @@ dependencies = [
     "uvicorn[standard]~=0.47",
     "mcp~=2.3",
     "argon2-cffi~=25.1",
+    "cryptography~=51.0",
 ]
 
 [project.scripts]

@@ -22,9 +22,13 @@ def load_settings(app_db_path: str) -> Settings:
     default. An empty table is first seeded from the environment, so an
     env-configured deployment keeps working and becomes editable in Settings.
 
+    Secrets stored in clear are encrypted first when an encryption key is
+    configured (see :func:`appdb.config.encrypt_plaintext_secrets`).
+
     Raises:
         ValueError: A required key is missing or a value fails validation; the
-            message names the key.
+            message names the key. Also a malformed encryption key, or a stored
+            secret that does not decrypt with it.
         appdb.migrations.AppDbError: ``app.db`` was written by newer code.
     """
     # Deferred so a plain `import common.config` does not import appdb.
@@ -36,6 +40,7 @@ def load_settings(app_db_path: str) -> Settings:
     try:
         ensure_schema(conn)
         config_store.seed_from_env(conn, environ=os.environ, keys=set(CONFIG_KEYS))
+        config_store.encrypt_plaintext_secrets(conn)
         stored = config_store.get_all(conn)
     finally:
         conn.close()
@@ -114,6 +119,18 @@ def _hot_load(resolved: str) -> tuple[int, Settings]:
             finally:
                 conn.close()
 
+        if cached is None:
+            # First load in this process: encrypt any secret stored in clear
+            # before a key was configured, or warn once that none is. Every
+            # process may do this at once; encrypt_plaintext_secrets is
+            # idempotent and leaves the plain values, and so config_version
+            # and this snapshot, unchanged.
+            conn = connect(resolved)
+            try:
+                config_store.encrypt_plaintext_secrets(conn)
+            finally:
+                conn.close()
+
         settings = _build_settings(_merge_environment(config_table, resolved))
         pair: tuple[int, Settings] = (version, settings)
         _SETTINGS_CACHE[resolved] = pair
@@ -130,8 +147,8 @@ def current_settings(app_db_path: str | None = None) -> Settings:
     ``APP_DB_PATH``; tests pass a temp file.
 
     Raises:
-        ValueError: A stored value fails validation (same as
-            :func:`load_settings`).
+        ValueError: A stored value fails validation, or a stored secret cannot
+            be decrypted (same as :func:`load_settings`).
         appdb.migrations.AppDbError: ``app.db`` was written by newer code.
     """
     _, settings = _hot_load(_resolve_app_db_path(app_db_path))

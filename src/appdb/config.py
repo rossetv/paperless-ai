@@ -3,6 +3,11 @@
 Keys are canonical env-var names; parsing and validation belong to
 :mod:`common.config`. Every write bumps ``meta.config_version`` in the same
 transaction, which is how processes detect a config change without a restart.
+
+This module is the only layer that sees secrets in their stored form: when an
+encryption key is configured (:mod:`appdb.secret_box`) the values of
+:data:`SECRET_KEYS` are encrypted on write and decrypted on read, so every
+caller works with plaintext.
 """
 
 from __future__ import annotations
@@ -12,6 +17,7 @@ from collections.abc import Mapping
 
 import structlog
 
+from appdb import secret_box
 from appdb.connection import transaction, utc_now_iso
 
 log = structlog.get_logger(__name__)
@@ -29,16 +35,69 @@ BLANK_IS_A_VALUE: frozenset[str] = frozenset(
 )
 
 
+# Keys encrypted at rest when a key is configured. Mirrors
+# common.config.SECRET_KEYS, which appdb cannot import (common depends on appdb,
+# not the reverse); a test keeps the two in step.
+SECRET_KEYS: frozenset[str] = frozenset({"OPENAI_API_KEY", "PAPERLESS_TOKEN"})
+
+
+class _KeyLoader:
+    """Load the encryption key at most once per read or write, and only if used.
+
+    A table with no encrypted secret never reads the key, so a deployment
+    without one keeps working exactly as before.
+    """
+
+    def __init__(self) -> None:
+        self._loaded = False
+        self._key: bytes | None = None
+
+    def get(self) -> bytes | None:
+        if not self._loaded:
+            self._key = secret_box.load_key()
+            self._loaded = True
+        return self._key
+
+
+def _decode(key: str, value: str, loader: _KeyLoader) -> str:
+    """Return the plaintext of a stored *value*; decrypts only secret keys.
+
+    Raises:
+        secret_box.SecretDecryptionError: An encrypted secret cannot be
+            decrypted with the configured key, or no key is configured.
+    """
+    if key in SECRET_KEYS and secret_box.is_encrypted(value):
+        return secret_box.decrypt(loader.get(), key, value)
+    return value
+
+
 def get_all(conn: sqlite3.Connection) -> dict[str, str]:
-    """Return every configuration key/value pair as a plain dict."""
+    """Return every configuration key/value pair as a plain dict.
+
+    Secrets are returned decrypted.
+
+    Raises:
+        secret_box.SecretDecryptionError: A stored secret cannot be decrypted.
+        secret_box.SecretKeyError: A secret is encrypted and the configured key
+            is malformed.
+    """
     rows = conn.execute("SELECT key, value FROM config").fetchall()
-    return {row["key"]: row["value"] for row in rows}
+    loader = _KeyLoader()
+    return {row["key"]: _decode(row["key"], row["value"], loader) for row in rows}
 
 
 def get(conn: sqlite3.Connection, key: str) -> str | None:
-    """Return the value for *key*, or ``None`` when the key is not set."""
+    """Return the value for *key*, or ``None`` when the key is not set.
+
+    A secret is returned decrypted.
+
+    Raises:
+        secret_box.SecretDecryptionError: The stored secret cannot be decrypted.
+        secret_box.SecretKeyError: The secret is encrypted and the configured
+            key is malformed.
+    """
     row = conn.execute("SELECT value FROM config WHERE key = ?", (key,)).fetchone()
-    return row["value"] if row is not None else None
+    return _decode(key, row["value"], _KeyLoader()) if row is not None else None
 
 
 def _bump_config_version(conn: sqlite3.Connection) -> None:
@@ -108,18 +167,35 @@ def set_many_in_transaction(conn: sqlite3.Connection, values: dict[str, str]) ->
     validates against the snapshot it writes): SQLite cannot nest
     ``BEGIN IMMEDIATE``, so :func:`set_many` cannot be called from inside a
     :func:`~appdb.connection.transaction`. Takes no lock and does not commit.
+    A secret is encrypted first when a key is configured.
+
+    Raises:
+        secret_box.SecretKeyError: A secret is written and the configured key
+            is malformed; nothing is written.
     """
     if not values:
         return
+    loader = _KeyLoader()
+    stored = {key: _encode(key, value, loader) for key, value in values.items()}
     now = utc_now_iso()
     conn.executemany(
         "INSERT INTO config (key, value, updated_at) VALUES (?, ?, ?) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
         "updated_at = excluded.updated_at",
-        [(key, value, now) for key, value in values.items()],
+        [(key, value, now) for key, value in stored.items()],
     )
     _bump_config_version(conn)
     log.info("appdb.config_set_many", key_count=len(values))
+
+
+def _encode(key: str, value: str, loader: _KeyLoader) -> str:
+    """Return the stored form of *value*: encrypted for a secret with a key set."""
+    if key not in SECRET_KEYS:
+        return value
+    encryption_key = loader.get()
+    if encryption_key is None:
+        return value
+    return secret_box.encrypt(encryption_key, key, value)
 
 
 def seed_from_env(
@@ -151,3 +227,73 @@ def seed_from_env(
     if to_seed:
         log.info("appdb.config_seeded_from_env", key_count=len(to_seed))
     return len(to_seed)
+
+
+def encrypt_plaintext_secrets(conn: sqlite3.Connection) -> int:
+    """Encrypt secrets stored in clear before a key was configured.
+
+    Run once per process at startup. With no key configured it changes nothing
+    and logs one warning if a secret is stored in clear. With a key, every
+    encrypted secret is first checked to decrypt with it, so a wrong key fails
+    here before anything is written; then each plaintext secret is replaced by
+    its ciphertext. Idempotent and safe when several processes start at once:
+    the rewrite re-reads the rows under ``BEGIN IMMEDIATE``, so a process that
+    loses the race finds them already encrypted and writes nothing. The plain
+    values are unchanged, so ``config_version`` is not bumped. Returns the
+    number of secrets encrypted.
+
+    Raises:
+        secret_box.SecretKeyError: The configured key is malformed.
+        secret_box.SecretDecryptionError: A stored secret does not decrypt with
+            the configured key, or none is configured; nothing is written.
+    """
+    encryption_key = secret_box.load_key()
+    # A read-only check first, so a process with nothing to do takes no lock.
+    plaintext = _plaintext_secrets(conn, encryption_key)
+    if not plaintext:
+        return 0
+    if encryption_key is None:
+        log.warning(
+            "appdb.secrets_stored_unencrypted",
+            keys=sorted(plaintext),
+            advice=(
+                f"Set {secret_box.KEY_ENV} or {secret_box.KEY_FILE_ENV} on "
+                "every container to encrypt them at rest."
+            ),
+        )
+        return 0
+
+    with transaction(conn):
+        # Re-read under the write lock: a racing process may have encrypted
+        # some or all of them since the check above.
+        plaintext = _plaintext_secrets(conn, encryption_key)
+        conn.executemany(
+            "UPDATE config SET value = ? WHERE key = ?",
+            [
+                (secret_box.encrypt(encryption_key, key, value), key)
+                for key, value in plaintext.items()
+            ],
+        )
+    if plaintext:
+        log.info("appdb.secrets_encrypted", keys=sorted(plaintext))
+    return len(plaintext)
+
+
+def _plaintext_secrets(
+    conn: sqlite3.Connection, encryption_key: bytes | None
+) -> dict[str, str]:
+    """Return the secrets stored in clear, keyed by config key.
+
+    Every encrypted secret is decrypted on the way, so a missing or wrong key
+    raises :class:`~appdb.secret_box.SecretDecryptionError`.
+    """
+    plaintext: dict[str, str] = {}
+    for row in conn.execute("SELECT key, value FROM config").fetchall():
+        key, value = row["key"], row["value"]
+        if key not in SECRET_KEYS:
+            continue
+        if secret_box.is_encrypted(value):
+            secret_box.decrypt(encryption_key, key, value)
+        else:
+            plaintext[key] = value
+    return plaintext
