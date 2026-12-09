@@ -8,7 +8,9 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Superseded PR runs are cancelled. Runs on main queue instead: cancelling
+  # one between pushing tags and signing them would leave an unsigned image.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Least-privilege default: jobs opt in to the permissions they need.
 permissions:
@@ -322,11 +324,22 @@ jobs:
           DIGEST: ${{ steps.manifest.outputs.digest }}
         run: cosign sign --yes "${REGISTRY_IMAGE}@${DIGEST}"
 
+      # syft comes straight from its release tarball, checked against a
+      # SHA-256 pinned here (from the release's signed checksums file), so the
+      # binary cannot change under us the way an install script fetched from a
+      # tag could. The runner is x86_64, hence the linux_amd64 build.
       - name: Install syft
-        id: syft
-        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
-        with:
-          syft-version: v1.57.2
+        env:
+          SYFT_VERSION: 1.57.2
+          SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+        run: |
+          tarball="${RUNNER_TEMP}/syft.tar.gz"
+          curl -fsSL --retry 3 -o "${tarball}" \
+            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "${SYFT_SHA256}  ${tarball}" | sha256sum --check --strict -
+          mkdir -p "${RUNNER_TEMP}/syft"
+          tar -xzf "${tarball}" -C "${RUNNER_TEMP}/syft" syft
+          echo "${RUNNER_TEMP}/syft" >> "${GITHUB_PATH}"
 
       # One SPDX SBOM per architecture, attested to that architecture's image
       # digest: syft resolves a manifest list to a single platform, so an SBOM
@@ -336,13 +349,11 @@ jobs:
       # sbom/provenance, which add entries to the image itself).
       - name: Generate and attest SBOMs
         working-directory: ${{ runner.temp }}/digests
-        env:
-          SYFT: ${{ steps.syft.outputs.cmd }}
         run: |
           for digest in *; do
             ref="${REGISTRY_IMAGE}@sha256:${digest}"
             sbom="${RUNNER_TEMP}/sbom-${digest}.spdx.json"
-            "${SYFT}" scan "registry:${ref}" -o "spdx-json=${sbom}"
+            syft scan "registry:${ref}" -o "spdx-json=${sbom}"
             cosign attest --yes --type spdxjson --predicate "${sbom}" "${ref}"
           done
 
