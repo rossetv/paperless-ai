@@ -2,7 +2,7 @@
 
 Every setting below can be changed in the web UI under **Settings**. A change takes effect within one poll cycle on every daemon, with no restart.
 
-Environment variables seed the settings on first start, so a new install can be configured entirely from `docker-compose.yml`. After that, the value saved in the UI wins. Only `APP_DB_PATH` and `INDEX_DB_PATH` stay environment-only, because they say where the settings database lives.
+Environment variables seed the settings on first start, so a new install can be configured entirely from `docker-compose.yml`. After that, the value saved in the UI wins. Only `APP_DB_PATH` and `INDEX_DB_PATH`, which say where the settings database lives, and the key that [encrypts secrets at rest](#encrypting-secrets-at-rest) stay environment-only.
 
 ## Paperless
 
@@ -157,3 +157,57 @@ The list's format, with illustrative prices:
 | `REQUEST_TIMEOUT` | `180` | Seconds before a model call times out. Search answers on OpenAI use at most 60 per attempt. |
 | `LOG_LEVEL` | `INFO` | |
 | `LOG_FORMAT` | `console` | `console` or `json`. |
+
+## Encrypting secrets at rest
+
+`PAPERLESS_TOKEN` and `OPENAI_API_KEY` are saved in `app.db`. Without a key they are stored in clear, and each process logs a warning at startup saying so. With a key they are encrypted with AES-256-GCM, each value bound to the name of its setting.
+
+| Variable | Default | |
+|:---|:---|:---|
+| `APP_SECRET_KEY` | unset | Environment only. The base64 of exactly 32 random bytes. |
+| `APP_SECRET_KEY_FILE` | unset | Environment only. A file holding the key instead, such as a Docker secret. Set one or the other, not both. |
+
+**What it protects.** A copy of `app.db` on its own (a leaked `/data` volume, a backup, a disk image) no longer gives away your tokens. That holds only while the key is kept somewhere else: in the environment or a Docker secret, never in `/data` and never in the same backup as `app.db`. It does not protect against anyone who can read the running containers' environment or open a shell in them, and an admin can still reveal the secrets under **Settings**. Tokens left in your `.env` or `docker-compose.yml` are in clear there too; once `app.db` holds them, the environment copies are only a fallback and can be removed.
+
+**Generate a key** and keep a copy somewhere safe, apart from your `app.db` backups:
+
+```bash
+openssl rand -base64 32
+```
+
+**Give the same key to every container**, since every daemon reads the settings. From `.env`, beside your other secrets:
+
+```yaml
+x-paperless-ai: &paperless-ai
+  image: rossetv/paperless-ai:latest
+  environment:
+    APP_SECRET_KEY: ${APP_SECRET_KEY}
+    # ...the rest as before
+```
+
+Or as a Docker secret (the file must be readable by the container's user):
+
+```yaml
+x-paperless-ai: &paperless-ai
+  image: rossetv/paperless-ai:latest
+  environment:
+    APP_SECRET_KEY_FILE: /run/secrets/paperless_ai_key
+    # ...the rest as before
+  secrets:
+    - paperless_ai_key
+
+secrets:
+  paperless_ai_key:
+    file: ./paperless-ai.key
+```
+
+**Turning it on** for an existing install: add the key to every container and restart them all together. The first to start encrypts the stored secrets; nothing needs re-entering. From then on a container started without the key, or with a different one, refuses to start with an error naming the setting, and the stored value is left untouched; give it the right key and start it again. Removing the key later does not decrypt anything.
+
+**If you lose the key**, the stored secrets cannot be recovered and must be entered again. Stop everything and delete them:
+
+```bash
+docker compose stop
+docker compose run --rm --no-deps --entrypoint python search -c "import sqlite3; c = sqlite3.connect('/data/app.db'); c.execute(\"DELETE FROM config WHERE key IN ('OPENAI_API_KEY', 'PAPERLESS_TOKEN')\"); c.commit()"
+```
+
+Then set `PAPERLESS_TOKEN` and `OPENAI_API_KEY` in the environment again, as on first install, and start everything with a new key. They can be changed under **Settings** as before.
