@@ -85,7 +85,7 @@ def log_openssl_version() -> None:
     is_openssl = version.startswith("OpenSSL ")
     if not is_openssl or ssl.OPENSSL_VERSION_INFO[:2] < _HYBRID_PQ_MIN_OPENSSL:
         log.warning(
-            "TLS library predates OpenSSL 3.5; outbound TLS cannot negotiate "
-            "hybrid post-quantum key exchange (X25519MLKEM768)",
+            "TLS library is not OpenSSL 3.5 or later; outbound TLS cannot "
+            "negotiate hybrid post-quantum key exchange (X25519MLKEM768)",
             openssl_version=version,
         )

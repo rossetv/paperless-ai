@@ -8,6 +8,7 @@ singleton; ``ollama`` points it at ``OLLAMA_BASE_URL``.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -49,6 +50,19 @@ EMBEDDING_FAILURE_EXCEPTIONS: tuple[type[Exception], ...] = (
 _OLLAMA_PLACEHOLDER_API_KEY = "dummy"
 
 
+class _EmbeddingHttpxClient(openai.DefaultHttpxClient):
+    """The SDK's default httpx client, closed when garbage-collected.
+
+    Mirrors the SDK's own (private) wrapper for the client it builds itself, so
+    a search core dropped on a config change still closes its pool cleanly.
+    """
+
+    def __del__(self) -> None:
+        if not self.is_closed:
+            with contextlib.suppress(Exception):
+                self.close()
+
+
 def _build_embedding_client(settings: Settings) -> openai.OpenAI:
     """Build the ``openai.OpenAI`` client for ``settings.EMBEDDING_PROVIDER``.
 
@@ -62,7 +76,7 @@ def _build_embedding_client(settings: Settings) -> openai.OpenAI:
             api_key=_OLLAMA_PLACEHOLDER_API_KEY,
             base_url=settings.OLLAMA_BASE_URL,
             timeout=settings.REQUEST_TIMEOUT,
-            http_client=openai.DefaultHttpxClient(
+            http_client=_EmbeddingHttpxClient(
                 timeout=settings.REQUEST_TIMEOUT,
                 verify=self_hosted_ssl_context(
                     settings.SELF_HOSTED_TLS_MIN_VERSION, trust_env=True
@@ -72,7 +86,7 @@ def _build_embedding_client(settings: Settings) -> openai.OpenAI:
     return openai.OpenAI(
         api_key=settings.OPENAI_API_KEY,
         timeout=settings.REQUEST_TIMEOUT,
-        http_client=openai.DefaultHttpxClient(
+        http_client=_EmbeddingHttpxClient(
             timeout=settings.REQUEST_TIMEOUT,
             verify=openai_ssl_context(trust_env=True),
         ),
