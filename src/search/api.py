@@ -535,10 +535,15 @@ def main() -> None:
     reverse proxy's forwarded values, so the session cookie gets ``Secure`` and
     ``sessions.ip`` records the real client. ``SEARCH_FORWARDED_ALLOW_IPS``
     defaults to loopback plus the private ranges, so a proxy on the same host
-    or Docker network is trusted but a public client reaching the port directly
-    cannot spoof the forwarded headers. ``"*"`` trusts every peer and is only
-    safe when the uvicorn port is reachable solely by the proxy, so it is
-    logged as a warning at startup.
+    or Docker network is trusted but a client whose public address reaches the
+    container cannot spoof the forwarded headers. Clients that arrive from a
+    private address (a LAN peer, or a published port forwarded by Docker
+    Desktop or a rootless runtime) are still trusted, so such deployments
+    should pin it to the proxy's own address. With an explicit list uvicorn
+    takes the right-most untrusted ``X-Forwarded-For`` hop as the client, so
+    every proxy hop must be listed. ``"*"`` trusts every peer and is only safe
+    when the uvicorn port is reachable solely by the proxy, so it is logged as
+    a warning at startup.
     """
     from common.bootstrap import bootstrap_process
 

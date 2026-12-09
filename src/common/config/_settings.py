@@ -47,8 +47,10 @@ _DEFAULT_INDEX_DB_PATH = "/data/index.db"
 _DEFAULT_APP_DB_PATH = "/data/app.db"
 _DEFAULT_PAPERLESS_URL = "http://paperless:8000"
 # Loopback plus the private ranges (Docker bridge networks sit in 172.16/12), so
-# a proxy on the same host or network is trusted but a public client reaching
-# the port directly cannot spoof X-Forwarded-For/-Proto.
+# a proxy on the same host or network is trusted but a client whose public
+# address reaches the container cannot spoof X-Forwarded-For/-Proto. A published
+# port forwarded from a private address (Docker Desktop, rootless runtimes) is
+# still trusted, so such deployments should pin this to the proxy's address.
 DEFAULT_FORWARDED_ALLOW_IPS = (
     "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
 )
