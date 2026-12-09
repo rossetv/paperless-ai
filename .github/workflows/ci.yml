@@ -259,6 +259,12 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
 
+    permissions:
+      contents: read
+      # Keyless signing: cosign swaps this job's GitHub OIDC token for a
+      # short-lived Sigstore certificate. No other job can mint one.
+      id-token: write
+
     env:
       REGISTRY_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/paperless-ai
 
@@ -291,6 +297,54 @@ jobs:
 
       - name: Inspect manifest
         run: docker buildx imagetools inspect "${REGISTRY_IMAGE}:latest"
+
+      # Sign and attest by digest, never by tag: a tag can be moved after
+      # signing, a digest cannot. The sha- tag is unique to this commit, so it
+      # resolves to the manifest list pushed above even if a later run has
+      # already moved :latest.
+      - name: Resolve manifest list digest
+        id: manifest
+        run: |
+          digest="$(docker buildx imagetools inspect "${REGISTRY_IMAGE}:sha-${GITHUB_SHA}" --format '{{json .Manifest}}' | jq -r '.digest')"
+          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Unexpected manifest list digest: '${digest}'" >&2
+            exit 1
+          fi
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+        with:
+          cosign-release: v3.1.5
+
+      - name: Sign manifest list (keyless)
+        env:
+          DIGEST: ${{ steps.manifest.outputs.digest }}
+        run: cosign sign --yes "${REGISTRY_IMAGE}@${DIGEST}"
+
+      - name: Install syft
+        id: syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
+        with:
+          syft-version: v1.57.2
+
+      # One SPDX SBOM per architecture, attested to that architecture's image
+      # digest: syft resolves a manifest list to a single platform, so an SBOM
+      # of the list would describe only one of them. cosign stores the
+      # attestations as separate registry artefacts, so the manifest list and
+      # the push-by-digest flow above are untouched (unlike BuildKit's
+      # sbom/provenance, which add entries to the image itself).
+      - name: Generate and attest SBOMs
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          SYFT: ${{ steps.syft.outputs.cmd }}
+        run: |
+          for digest in *; do
+            ref="${REGISTRY_IMAGE}@sha256:${digest}"
+            sbom="${RUNNER_TEMP}/sbom-${digest}.spdx.json"
+            "${SYFT}" scan "registry:${ref}" -o "spdx-json=${sbom}"
+            cosign attest --yes --type spdxjson --predicate "${sbom}" "${ref}"
+          done
 
   cloudflare-refresh:
     name: Cloudflare cache purge
