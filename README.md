@@ -104,6 +104,20 @@ Pull `gemma3:27b` and `gemma3:12b` into Ollama first; they are the default model
 
 The search server is an [MCP](https://modelcontextprotocol.io) server at `http://your-host:8080/mcp`. Create a key under **Settings → API Keys** with the `mcp` scope and send it as `Authorization: Bearer sk-pls-…`. Your assistant can then search, read and filter your documents for free, or call `deep_search` to have the server write the answer.
 
+## Verifying the image
+
+Images built from `main` are signed by digest with [Sigstore cosign](https://docs.sigstore.dev/) keyless signing, tied to this repository's CI workflow. To check one before you run it:
+
+```bash
+cosign verify rossetv/paperless-ai:latest \
+  --certificate-identity-regexp '^https://github\.com/rossetv/paperless-ai/\.github/workflows/ci\.yml@refs/heads/main$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Each architecture's image also carries a signed SPDX SBOM. Find its digest with `docker buildx imagetools inspect rossetv/paperless-ai:latest`, then run the same command with `cosign verify-attestation --type spdxjson` against `rossetv/paperless-ai@sha256:<digest>`.
+
+The signatures are ECDSA today, which is not quantum-safe. The aim is to have the signing pipeline in place, ready to move to ML-DSA once Sigstore supports it.
+
 ## If something goes wrong
 
 `GET /api/healthz` returns `ok` when search is ready, `index-not-ready` while the first index is still being built, and `index-corrupt` if the index file is damaged.
