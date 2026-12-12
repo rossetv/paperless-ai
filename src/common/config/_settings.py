@@ -14,6 +14,7 @@ from ..content_checks import REFUSAL_MARK
 from ._catalogue import SECRET_KEYS
 from ._parsers import (
     _DEFAULT_OLLAMA_BASE_URL,
+    _check_http_transport,
     _get_bool_env,
     _get_csv_env,
     _get_float_env,
@@ -34,6 +35,8 @@ from ._parsers import (
     _resolve_relevance_tiers,
     _resolve_search_max_refinements,
     _resolve_search_reasoning_effort,
+    _resolve_search_tls_files,
+    _resolve_self_hosted_tls_min_version,
     _resolve_server_port,
     _resolve_step_provider,
 )
@@ -43,9 +46,21 @@ log = structlog.get_logger(__name__)
 # Warn about AI_MODELS once per process, not on every hot-load rebuild.
 _ai_models_deprecation_warned: bool = False
 
+# (setting, host) pairs already warned about under ALLOW_INSECURE_HTTP, so the
+# warning shows at startup and after a change, not on every hot-load rebuild.
+_insecure_http_warned: set[tuple[str, str]] = set()
+
 _DEFAULT_INDEX_DB_PATH = "/data/index.db"
 _DEFAULT_APP_DB_PATH = "/data/app.db"
 _DEFAULT_PAPERLESS_URL = "http://paperless:8000"
+# Loopback plus the private ranges (Docker bridge networks sit in 172.16/12), so
+# a proxy on the same host or network is trusted but a client whose public
+# address reaches the container cannot spoof X-Forwarded-For/-Proto. A published
+# port forwarded from a private address (Docker Desktop, rootless runtimes) is
+# still trusted, so such deployments should pin this to the proxy's address.
+DEFAULT_FORWARDED_ALLOW_IPS = (
+    "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +106,17 @@ class Settings:
     PAPERLESS_PUBLIC_URL: str
     PAPERLESS_TOKEN: str
 
+    ALLOW_INSECURE_HTTP: bool
+    """Accept plaintext ``http://`` for ``PAPERLESS_URL`` and ``OLLAMA_BASE_URL``
+    to a host that may be on the public internet.
+
+    Off by default: such a URL is refused, because the Paperless token and
+    document content would cross the network unencrypted. Loopback, private
+    and link-local addresses, single-label names and ``.local`` / ``.internal``
+    / ``.lan`` / ``.home.arpa`` / ``.localhost`` names are always accepted.
+    When on, a refused URL is accepted with a warning.
+    """
+
     LLM_PROVIDER: Literal["openai", "ollama"]
     OLLAMA_BASE_URL: str | None
     # Required whenever any step uses OpenAI. A fully-local deployment carries
@@ -127,6 +153,14 @@ class Settings:
     MAX_RETRY_BACKOFF_SECONDS: int
     REQUEST_TIMEOUT: int
     LLM_MAX_CONCURRENT: int
+
+    SELF_HOSTED_TLS_MIN_VERSION: Literal["1.2", "1.3"]
+    """Lowest TLS version accepted from self-hosted HTTPS endpoints.
+
+    Applies to Paperless, Ollama and ``PRICING_REFRESH_URL``; OpenAI always
+    requires TLS 1.3 (see :mod:`common.tls`). ``1.2`` (the default) or ``1.3``.
+    Plain ``http://`` URLs are unaffected.
+    """
 
     OPENAI_FLEX_TIER: bool
     """Run OCR and classifier OpenAI calls on the Flex service tier.
@@ -204,6 +238,16 @@ class Settings:
     SEARCH_SERVER_HOST: str
     SEARCH_SERVER_PORT: int
     SEARCH_FORWARDED_ALLOW_IPS: str
+    SEARCH_TLS_CERT_FILE: str | None
+    """PEM certificate (chain) the search server serves HTTPS with, or ``None``.
+
+    Environment-only (a :data:`BOOTSTRAP_KEYS` member): uvicorn loads it once at
+    start, so a stored value could never take effect without a restart. Set
+    together with :attr:`SEARCH_TLS_KEY_FILE`; both unset (the default) serves
+    plain HTTP for a TLS-terminating reverse proxy in front.
+    """
+    SEARCH_TLS_KEY_FILE: str | None
+    """Unencrypted PEM private key for :attr:`SEARCH_TLS_CERT_FILE`, or ``None``."""
     SEARCH_SESSION_TTL: int
     SEARCH_MAX_CONCURRENT: int
 
@@ -450,6 +494,43 @@ def build_settings(source: Mapping[str, str]) -> Settings:
     return _build_settings(source)
 
 
+def check_url_transport(source: Mapping[str, str], var_name: str) -> None:
+    """Apply the plaintext-``http://`` rule to *var_name* in *source*.
+
+    For a caller about to use or store a URL that :func:`build_settings` may
+    not check: it validates ``OLLAMA_BASE_URL`` only while a step uses Ollama.
+    Blank passes; ``ALLOW_INSECURE_HTTP`` is read from *source*.
+
+    Raises:
+        ValueError: The URL is plaintext to a non-local host and the override
+            is off.
+    """
+    url = source.get(var_name, "").strip()
+    if not url:
+        return
+    allow_insecure = _get_bool_env(source, "ALLOW_INSECURE_HTTP", False)
+    _check_http_transport(var_name, url, allow_insecure=allow_insecure)
+
+
+def _enforce_http_transport(var_name: str, url: str, allow_insecure: bool) -> None:
+    """Refuse a plaintext URL to a non-local host, or warn once when the
+    ``ALLOW_INSECURE_HTTP`` override admits it."""
+    remote = _check_http_transport(var_name, url, allow_insecure=allow_insecure)
+    if remote is None or (var_name, remote) in _insecure_http_warned:
+        return
+    _insecure_http_warned.add((var_name, remote))
+    log.warning(
+        "common.config.insecure_http_allowed",
+        setting=var_name,
+        host=remote,
+        message=(
+            f"{var_name} sends credentials and document content over plaintext "
+            "http:// to a host that may be on the public internet; accepted "
+            "because ALLOW_INSECURE_HTTP is on. Prefer https://."
+        ),
+    )
+
+
 def _build_settings(source: Mapping[str, str]) -> Settings:
     """Build a validated :class:`Settings` from a string mapping.
 
@@ -467,6 +548,7 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
     search_top_k = _require_at_least_one(
         "SEARCH_TOP_K", _get_int_env(source, "SEARCH_TOP_K", 10)
     )
+    search_tls_cert_file, search_tls_key_file = _resolve_search_tls_files(source)
 
     ocr_provider = _resolve_step_provider(source, "OCR_PROVIDER", llm_provider)
     classify_provider = _resolve_step_provider(
@@ -536,12 +618,20 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
         source, "PAPERLESS_PUBLIC_URL", paperless_url
     ).rstrip("/")
 
+    # The public URL is only a browser link target and never carries the
+    # token, so it is exempt; the two URLs the daemons send secrets to are not.
+    allow_insecure_http = _get_bool_env(source, "ALLOW_INSECURE_HTTP", False)
+    _enforce_http_transport("PAPERLESS_URL", paperless_url, allow_insecure_http)
+    if ollama_base_url is not None:
+        _enforce_http_transport("OLLAMA_BASE_URL", ollama_base_url, allow_insecure_http)
+
     tiers = _resolve_relevance_tiers(source)
 
     return Settings(
         PAPERLESS_URL=paperless_url,
         PAPERLESS_PUBLIC_URL=paperless_public_url,
         PAPERLESS_TOKEN=_get_required_env(source, "PAPERLESS_TOKEN"),
+        ALLOW_INSECURE_HTTP=allow_insecure_http,
         LLM_PROVIDER=llm_provider,
         OLLAMA_BASE_URL=ollama_base_url,
         # Optional only when no step, chat or embedding, uses OpenAI.
@@ -619,6 +709,7 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
             "REQUEST_TIMEOUT", _get_int_env(source, "REQUEST_TIMEOUT", 180)
         ),
         LLM_MAX_CONCURRENT=max(0, _get_int_env(source, "LLM_MAX_CONCURRENT", 4)),
+        SELF_HOSTED_TLS_MIN_VERSION=_resolve_self_hosted_tls_min_version(source),
         OPENAI_FLEX_TIER=_get_bool_env(source, "OPENAI_FLEX_TIER", True),
         STALE_LOCK_RECOVERY=_get_bool_env(source, "STALE_LOCK_RECOVERY", True),
         OCR_DPI=_require_at_least_one("OCR_DPI", _get_int_env(source, "OCR_DPI", 300)),
@@ -686,11 +777,15 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
         # restricts exposure at the reverse proxy / port map.
         SEARCH_SERVER_HOST=_get_str_env(source, "SEARCH_SERVER_HOST", "0.0.0.0"),  # nosec B104 - intentional default, auth-gated, exposure restricted by reverse proxy
         SEARCH_SERVER_PORT=_resolve_server_port(source),
-        # Peers whose X-Forwarded-For/-Proto uvicorn trusts. "*" is right only
-        # when the proxy is the sole route in; otherwise pin it to the proxy
-        # CIDR so a client cannot spoof its IP or the cookie Secure flag. Blank is
-        # kept as set: it means trust no proxy, never the permissive default.
-        SEARCH_FORWARDED_ALLOW_IPS=source.get("SEARCH_FORWARDED_ALLOW_IPS", "*"),
+        # Peers whose X-Forwarded-For/-Proto uvicorn trusts. The default trusts
+        # loopback and private ranges only; "*" (trust anyone) is an explicit
+        # opt-in that search.api warns about. Blank is kept as set: it means
+        # trust no proxy, never the default.
+        SEARCH_FORWARDED_ALLOW_IPS=source.get(
+            "SEARCH_FORWARDED_ALLOW_IPS", DEFAULT_FORWARDED_ALLOW_IPS
+        ),
+        SEARCH_TLS_CERT_FILE=search_tls_cert_file,
+        SEARCH_TLS_KEY_FILE=search_tls_key_file,
         # Capped at 10 years so the session expiry arithmetic cannot overflow.
         SEARCH_SESSION_TTL=_require_at_least_one(
             "SEARCH_SESSION_TTL",

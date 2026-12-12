@@ -1124,6 +1124,7 @@ class TestDownloadStream:
         settings.PAPERLESS_URL = "https://paperless.example"
         settings.PAPERLESS_TOKEN = "tok"
         settings.REQUEST_TIMEOUT = 30
+        settings.SELF_HOSTED_TLS_MIN_VERSION = "1.2"
 
         def _handler(request: httpx.Request) -> httpx.Response:
             return httpx.Response(
@@ -1174,6 +1175,7 @@ class TestDownloadStream:
         settings.PAPERLESS_URL = "https://paperless.example"
         settings.PAPERLESS_TOKEN = "tok"
         settings.REQUEST_TIMEOUT = 30
+        settings.SELF_HOSTED_TLS_MIN_VERSION = "1.2"
         client = PaperlessClient(settings)
         client._client.close()
         client._client = httpx.Client(transport=httpx.MockTransport(_handler))
@@ -1209,6 +1211,7 @@ class TestDownloadStream:
         settings.PAPERLESS_URL = "https://paperless.example"
         settings.PAPERLESS_TOKEN = "tok"
         settings.REQUEST_TIMEOUT = 30
+        settings.SELF_HOSTED_TLS_MIN_VERSION = "1.2"
         client = PaperlessClient(settings)
         client._client.close()
         client._client = httpx.Client(transport=httpx.MockTransport(_handler))
@@ -1236,6 +1239,7 @@ class TestThumbStream:
         settings.PAPERLESS_URL = "https://paperless.example"
         settings.PAPERLESS_TOKEN = "tok"
         settings.REQUEST_TIMEOUT = 30
+        settings.SELF_HOSTED_TLS_MIN_VERSION = "1.2"
 
         def _handler(request: httpx.Request) -> httpx.Response:
             if requests is not None:

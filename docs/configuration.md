@@ -2,7 +2,7 @@
 
 Every setting below can be changed in the web UI under **Settings**. A change takes effect within one poll cycle on every daemon, with no restart.
 
-Environment variables seed the settings on first start, so a new install can be configured entirely from `docker-compose.yml`. After that, the value saved in the UI wins. Only `APP_DB_PATH` and `INDEX_DB_PATH`, which say where the settings database lives, and the key that [encrypts secrets at rest](#encrypting-secrets-at-rest) stay environment-only.
+Environment variables seed the settings on first start, so a new install can be configured entirely from `docker-compose.yml`. After that, the value saved in the UI wins. These stay environment-only: `APP_DB_PATH` and `INDEX_DB_PATH`, which say where the settings database lives; `SEARCH_TLS_CERT_FILE` and `SEARCH_TLS_KEY_FILE`, which are read once when the search server starts; and the key that [encrypts secrets at rest](#encrypting-secrets-at-rest).
 
 ## Paperless
 
@@ -11,6 +11,22 @@ Environment variables seed the settings on first start, so a new install can be 
 | `PAPERLESS_URL` | `http://paperless:8000` | How the daemons reach the Paperless API. |
 | `PAPERLESS_PUBLIC_URL` | `PAPERLESS_URL` | The address your browser uses, for document links in the web UI. |
 | `PAPERLESS_TOKEN` | required | Paperless API token. |
+| `ALLOW_INSECURE_HTTP` | `false` | Accept plaintext `http://` to a public host for `PAPERLESS_URL` and `OLLAMA_BASE_URL`. See below. |
+
+### Plaintext HTTP
+
+`PAPERLESS_URL` carries the Paperless API token, and `OLLAMA_BASE_URL` receives document text, so both refuse plaintext `http://` to a host that may be on the public internet. `https://` is always accepted, and so is `http://` to:
+
+- a loopback address: `localhost`, `127.0.0.0/8`, `::1`;
+- a private or link-local address: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`;
+- a single-label name, such as the Docker service names `paperless` and `ollama`;
+- a name ending in `.local`, `.internal`, `.lan`, `.home.arpa` or `.localhost`.
+
+Equivalent spellings of those addresses count too: an IPv4-mapped IPv6 literal such as `[::ffff:10.0.0.1]`, an IPv6 zone id such as `[fe80::1%25eth0]`, and numeric IPv4 shorthands such as `127.1` or `2130706433`. So does the unspecified address (`0.0.0.0`, `::`), as connecting to it never leaves the host.
+
+The decision is made from the URL alone, without a DNS lookup, so a public name that happens to resolve to a private address is still refused. Documentation, benchmarking and carrier-grade NAT ranges (`192.0.2.0/24`, `198.18.0.0/15`, `100.64.0.0/10` and the like) are not treated as private.
+
+A refused URL cannot be saved in **Settings**, and **Test** refuses to probe it. A refused `PAPERLESS_URL` also stops the daemons at startup, as does a refused `OLLAMA_BASE_URL` while some step uses Ollama; an `OLLAMA_BASE_URL` that no step uses is checked only when it is saved or tested. To keep using such a URL, put it behind HTTPS, or set `ALLOW_INSECURE_HTTP=true` (the **Allow plaintext HTTP** toggle in the Paperless-ngx connection card, which covers the Ollama URL too); the URL is then accepted and a warning is logged. `PAPERLESS_PUBLIC_URL` is exempt: it is only a link for your browser, and the token is never sent to it.
 
 ## AI provider and models
 
@@ -101,7 +117,9 @@ Changing the embedding provider or model, or the chunk size or overlap, needs a 
 |:---|:---|:---|
 | `SEARCH_SERVER_HOST` | `0.0.0.0` | |
 | `SEARCH_SERVER_PORT` | `8080` | |
-| `SEARCH_FORWARDED_ALLOW_IPS` | `*` | Peers trusted to set `X-Forwarded-*`. Set this to your proxy's address if the port can be reached without going through the proxy. |
+| `SEARCH_FORWARDED_ALLOW_IPS` | `127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7` | Addresses and CIDR networks trusted to set `X-Forwarded-For` and `X-Forwarded-Proto`. The default covers a proxy on the same host or Docker network; if yours connects from anywhere else, list it here, or the session cookie loses its `Secure` flag and logins record the proxy's address. List every proxy hop, including upstream ones such as a CDN's published ranges: the client IP is the right-most `X-Forwarded-For` entry that is not trusted, so an unlisted CDN in front of your proxy is recorded instead of the real client. The default only stops spoofing by clients whose real public address reaches the container. If the port is published (Docker Desktop, rootless Docker and Podman forward it from a private address) or other machines on a private network can reach it, set this to your proxy's own address. Blank trusts no proxy. `*` trusts every peer and takes the left-most `X-Forwarded-For` entry, so anyone who can reach the port directly can fake their address; it logs a warning at startup. |
+| `SEARCH_TLS_CERT_FILE` | unset | Environment only. A PEM certificate (with its chain) for the server to serve HTTPS itself, without a reverse proxy. Set it together with `SEARCH_TLS_KEY_FILE`. See [tls.md](tls.md). |
+| `SEARCH_TLS_KEY_FILE` | unset | Environment only. The unencrypted PEM private key for `SEARCH_TLS_CERT_FILE`. The server will not start if only one of the two is set, or if either file cannot be read. |
 | `SEARCH_SESSION_TTL` | `604800` | Seconds a "keep me signed in" session lasts. Other sessions last 8 hours. |
 | `SEARCH_MAX_CONCURRENT` | `4` | Searches answered at once. |
 | `SEARCH_KEY_DAILY_TOKEN_QUOTA` | `0` | LLM tokens one API key may spend per UTC day; `0` for no limit. Signed-in users are never limited. |
@@ -144,6 +162,20 @@ The list's format, with illustrative prices:
   }
 }
 ```
+
+## Outbound TLS
+
+Connections to OpenAI always require TLS 1.3. Connections to the services you run yourself (Paperless, Ollama and `PRICING_REFRESH_URL`) accept the version below or newer. Plain `http://` addresses are unaffected.
+
+| Variable | Default | |
+|:---|:---|:---|
+| `SELF_HOSTED_TLS_MIN_VERSION` | `1.2` | `1.2` or `1.3`. Set `1.3` once every self-hosted HTTPS endpoint supports it. |
+
+In the web UI it is under **Automation & Daemons → Workers & polling → Advanced**. The price-list refresh reads it once at start-up, so a change reaches that refresh only after a restart.
+
+Certificates are checked against the bundled Mozilla CA list. The standard `SSL_CERT_FILE` and `SSL_CERT_DIR` environment variables replace that list rather than add to it, so a file holding only a private CA breaks every public host that reads it. To trust a private CA, point `SSL_CERT_FILE` at a bundle containing the public CAs and yours, for example certifi's `cacert.pem` with your CA appended. These clients read the variables: Paperless (including its Settings connection test), embeddings on OpenAI or Ollama, and the price list. OpenAI and Ollama chat calls and the Settings connection tests for OpenAI and Ollama ignore them and always use the bundled list.
+
+Each process logs its OpenSSL version at start-up, with a warning below 3.5, the first release that negotiates hybrid post-quantum key exchange (`X25519MLKEM768`) by default.
 
 ## Daemons
 
