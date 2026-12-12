@@ -204,13 +204,14 @@ def open_page_source(
             ``size=(max_side, None)`` would only fix the width; images are only
             ever shrunk). ``None`` leaves images at their size.
         timeout: Seconds before ``pdftoppm`` is killed; ``None`` means no limit.
-        max_pages: Refuse a PDF whose page count is above this before any page
-            is rendered; ``None`` or ``0`` means no limit.
+        max_pages: Refuse a PDF or multi-frame image whose page or frame count
+            is above this before any page is rendered; ``None`` or ``0`` means
+            no limit.
 
     Raises:
-        ImageConversionError: The bytes cannot be decoded or rasterised, a PDF
-            is over *max_pages* or renders no page, or an image is above the pixel, decoded-size or
-            frame cap.
+        ImageConversionError: The bytes cannot be decoded or rasterised, a PDF or
+            multi-frame image is over *max_pages*, a PDF renders no page, or an
+            image is above the pixel, decoded-size or frame cap.
     """
     if "pdf" in content_type.lower():
         return _pdf_to_page_source(
@@ -227,6 +228,10 @@ def open_page_source(
                 raise ImageConversionError(
                     f"Unable to open image: {frames} frames is too many "
                     f"(limit {_MAX_FRAMES})"
+                )
+            if max_pages and frames > max_pages:
+                raise ImageConversionError(
+                    f"Image has {frames} frames, over the limit of {max_pages}"
                 )
             # Stream frames like PDF pages: decoding all of a 100-page 300-DPI
             # TIFF at once is ~2.6 GB.

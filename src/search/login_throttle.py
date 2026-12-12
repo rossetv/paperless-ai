@@ -9,6 +9,8 @@ any argon2 work) if any is locked:
   ``SEARCH_FORWARDED_ALLOW_IPS`` is ``"*"``) can rotate ``X-Forwarded-For`` and
   get a fresh per-address key on every request. Its threshold is higher so a
   user behind a shared NAT is not locked out as eagerly as a lone attacker.
+  An address that has signed in as that username is exempt from it, so others'
+  failures cannot lock the owner out.
 - per client address, across usernames. Only kept for an address that can be
   trusted: one inside ``SEARCH_FORWARDED_ALLOW_IPS`` is a proxy (or, with
   ``"*"``, may be forged), and locking it would lock everyone behind it. A
@@ -49,6 +51,8 @@ _FAILURE_WINDOW_SECONDS = 900
 _LOCKOUT_SECONDS = 900
 #: Memory-leak guard, not a tuning knob; oldest unlocked keys are evicted first.
 _MAX_TRACKED_KEYS = 4096
+#: How long (seconds) a sign-in exempts its address; addresses get reassigned.
+_SIGNED_IN_SECONDS = 30 * 24 * 3600
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,17 +250,40 @@ class LoginThrottle:
         self._username_pending: dict[str, int] = {}
         self._address_records: OrderedDict[str, _AttemptRecord] = OrderedDict()
         self._address_pending: dict[str, int] = {}
-        # (address, username) pairs that have signed in, oldest first.
-        self._signed_in: OrderedDict[tuple[str, str], None] = OrderedDict()
+        # (address, username) pairs that have signed in, with the monotonic
+        # time of their last sign-in, oldest first.
+        self._signed_in: OrderedDict[tuple[str, str], float] = OrderedDict()
+
+    def _known(self, key: AttemptKey) -> bool:
+        """Whether *key*'s address has signed in as its username lately.
+
+        Never for an address that may be forged or stand for many callers. An
+        expired entry is dropped here. Caller holds the lock.
+        """
+        if key.address is None:
+            return False
+        pair = (key.address, key.username)
+        signed_in_at = self._signed_in.get(pair)
+        if signed_in_at is None:
+            return False
+        if self._clock() - signed_in_at >= _SIGNED_IN_SECONDS:
+            del self._signed_in[pair]
+            return False
+        return True
 
     def _address_counted(self, key: AttemptKey) -> str | None:
         """*key*'s per-address counter key, or ``None`` when it is exempt.
 
         Caller holds the lock.
         """
-        if key.address is None or (key.address, key.username) in self._signed_in:
+        if self._known(key):
             return None
         return key.address
+
+    def has_signed_in(self, key: AttemptKey) -> bool:
+        """Whether *key*'s address has signed in as its username before."""
+        with self._lock:
+            return self._known(key)
 
     def begin_attempt(self, key: AttemptKey) -> bool:
         """Reserve a slot for a login attempt; ``False`` when *key* is locked.
@@ -290,11 +317,12 @@ class LoginThrottle:
         now = self._clock()
         with self._lock:
             address = self._address_counted(key)
+            known = self._known(key)
             remaining = [
                 record.locked_until - now
                 for record in (
                     self._records.get(key),
-                    self._username_records.get(key.username),
+                    None if known else self._username_records.get(key.username),
                     self._address_records.get(address) if address else None,
                 )
                 if record is not None and record.locked_until is not None
@@ -312,13 +340,15 @@ class LoginThrottle:
             threshold=_MAX_FAILURES_PER_ADDRESS,
         ):
             return True
-        return _would_lock(
+        if _would_lock(
             self._records,
             self._pending,
             key,
             now,
             threshold=_MAX_FAILURES_BEFORE_LOCKOUT,
-        ) or _would_lock(
+        ):
+            return True
+        return not self._known(key) and _would_lock(
             self._username_records,
             self._username_pending,
             key.username,
@@ -357,12 +387,13 @@ class LoginThrottle:
                 now,
                 threshold=_MAX_FAILURES_BEFORE_LOCKOUT,
             )
-            _register_failure(
-                self._username_records,
-                key.username,
-                now,
-                threshold=_MAX_FAILURES_PER_USERNAME,
-            )
+            if not self._known(key):
+                _register_failure(
+                    self._username_records,
+                    key.username,
+                    now,
+                    threshold=_MAX_FAILURES_PER_USERNAME,
+                )
 
     def record_success(self, key: AttemptKey) -> None:
         """Clear *key*'s per-pair and per-username history.
@@ -375,7 +406,7 @@ class LoginThrottle:
             self._username_records.pop(key.username, None)
             if key.address is not None:
                 pair = (key.address, key.username)
-                self._signed_in[pair] = None
+                self._signed_in[pair] = self._clock()
                 self._signed_in.move_to_end(pair)
                 while len(self._signed_in) > _MAX_TRACKED_KEYS:
                     self._signed_in.popitem(last=False)
