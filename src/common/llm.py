@@ -423,21 +423,37 @@ def unique_models(models: list[str]) -> list[str]:
     return list(dict.fromkeys(models))
 
 
+def _loads(text: str) -> object:
+    """``json.loads`` that reports every parse failure as ``JSONDecodeError``.
+
+    Model output can hold a number with thousands of digits (``ValueError``) or
+    nesting deeper than the interpreter allows (``RecursionError``); callers
+    catch only ``JSONDecodeError`` and degrade on it.
+    """
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        raise
+    except (ValueError, RecursionError) as error:
+        raise json.JSONDecodeError(str(error), text, 0) from error
+
+
 def extract_json_object(text: str) -> object:
     """Parse JSON from raw model output, tolerating code fences and preamble.
 
     Tries a strict parse, then the text from the first ``{`` to the last ``}``.
     The result may be any JSON value, so callers must check its type. Raises
-    :class:`json.JSONDecodeError` when neither parse succeeds.
+    :class:`json.JSONDecodeError` when neither parse succeeds, including when
+    the text holds an oversized number or is nested too deeply to parse.
     """
     try:
-        return json.loads(text)
+        return _loads(text)
     except json.JSONDecodeError:
         start = text.find("{")
         end = text.rfind("}")
         if start == -1 or end == -1 or end <= start:
             raise
-        return json.loads(text[start : end + 1])
+        return _loads(text[start : end + 1])
 
 
 class ThreadSafeStats:

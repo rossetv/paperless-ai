@@ -91,6 +91,44 @@ class TestExploratorySufficientContext:
         assert 42 in outcome.citations
 
 
+class TestOddModelOutput:
+    """Unusual but parseable model output degrades instead of raising."""
+
+    @pytest.mark.parametrize("mode", ["exploratory", "final"])
+    def test_oversized_number_in_response_degrades(self, mode) -> None:
+        raw = (
+            '{"outcome": "answered", "answer": "x", "citations": [' + "9" * 5000 + "]}"
+        )
+        synthesiser = build_synthesizer(make_search_settings(), raw)
+
+        outcome = synthesiser.synthesise("q", [_chunk(1, "text")], mode=mode)
+
+        assert isinstance(outcome, (Answered, NeedsMore))
+
+    def test_deeply_nested_response_degrades(self) -> None:
+        raw = '{"outcome": "answered", "answer": "x", "citations": ' + "[" * 100_000
+        synthesiser = build_synthesizer(make_search_settings(), raw)
+
+        outcome = synthesiser.synthesise("q", [_chunk(1, "text")], mode="final")
+
+        assert isinstance(outcome, Answered)
+
+    def test_odd_citation_strings_are_skipped_and_valid_ones_kept(self) -> None:
+        synthesiser = build_synthesizer(
+            make_search_settings(),
+            answered_response_json(
+                "Answer [3].",
+                citations=["\u00b2", "--5", "n/a", "9" * 5000, True, " 3 ", "-1", 7],
+            ),
+        )
+
+        outcome = synthesiser.synthesise("q", [_chunk(3, "text")], mode="final")
+
+        assert isinstance(outcome, Answered)
+        assert outcome.answer == "Answer [3]."
+        assert outcome.citations == (3, -1, 7)
+
+
 class TestExploratoryThinContext:
     """Exploratory call where the model signals insufficient context."""
 

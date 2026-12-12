@@ -355,6 +355,22 @@ class TestFallbackOnBadResponse:
         mock_log.warning.assert_called()
         _assert_is_fallback_plan(plan, "find boiler warranty")
 
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            '{"specs": [{"mode": "keyword", "keywords": [' + "9" * 5000 + "]}]}",
+            '{"specs": ' + "[" * 100_000,
+        ],
+    )
+    def test_oversized_number_or_deep_nesting_produces_fallback(self, raw) -> None:
+        planner = build_planner(make_search_settings(), raw)
+
+        with patch("search.planner.log") as mock_log:
+            plan = planner.plan("find boiler warranty")
+
+        mock_log.warning.assert_called()
+        _assert_is_fallback_plan(plan, "find boiler warranty")
+
     def test_json_missing_required_keys_produces_fallback(self) -> None:
         """A JSON object that lacks 'specs' is treated as malformed."""
         planner = build_planner(make_search_settings(), '{"something": "unexpected"}')

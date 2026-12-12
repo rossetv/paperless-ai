@@ -261,6 +261,32 @@ def test_judge_out_of_range_score_is_clamped(judge_with_response) -> None:
     assert scores == {1: 1.0, 2: 0.0}
 
 
+def test_judge_huge_integer_score_is_clamped(judge_with_response) -> None:
+    # A score too large for a float must clamp, not raise.
+    big = "9" * 400
+    judge = judge_with_response(
+        '{"verdicts": ['
+        f'{{"document_id": 1, "keep": true, "reason": "", "score": {big}}},'
+        f'{{"document_id": 2, "keep": true, "reason": "", "score": -{big}}}]}}'
+    )
+    v = judge.judge("q", [JudgeCandidate(1, "a"), JudgeCandidate(2, "b")])
+    scores = {dv.document_id: dv.score for dv in v.verdicts}
+    assert scores == {1: 1.0, 2: 0.0}
+    assert v.degraded is False
+
+
+def test_judge_oversized_or_deeply_nested_output_fails_open(
+    judge_with_response,
+) -> None:
+    for raw in (
+        '{"verdicts": [{"document_id": ' + "9" * 5000 + ', "keep": true}]}',
+        '{"verdicts": ' + "[" * 100_000,
+    ):
+        v = judge_with_response(raw).judge("q", _CANDIDATES)
+        assert v.degraded is True
+        assert v.relevant_document_ids == frozenset({1, 2})
+
+
 def test_judge_fail_open_scores_full_confidence(judge_with_response) -> None:
     # A degraded (unparseable) verdict keeps all at score 1.0 so the core's
     # keep-threshold can never drop a document a broken judge could not score.
