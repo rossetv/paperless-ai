@@ -431,3 +431,74 @@ def test_attempts_under_way_count_toward_the_address_limit() -> None:
     for index in range(_MAX_FAILURES_PER_ADDRESS):
         assert throttle.begin_attempt(_from("203.0.113.7", f"guess-{index}"))
     assert not _admits(throttle, _from("203.0.113.7", "fresh-name"))
+
+
+# Per-username counter: an address that has signed in as that username.
+
+
+def _sign_in(throttle: LoginThrottle, key: AttemptKey) -> None:
+    assert throttle.begin_attempt(key)
+    throttle.record_success(key)
+
+
+def _lock_username_from_others(throttle: LoginThrottle, username: str) -> None:
+    for index in range(_MAX_FAILURES_PER_USERNAME):
+        throttle.record_failure(_from(f"198.51.100.{index + 1}", username))
+
+
+def test_an_address_that_signed_in_as_a_name_is_not_locked_by_its_username_lock() -> (
+    None
+):
+    throttle = LoginThrottle(clock=_FakeClock())
+    owner = _from("203.0.113.7", "owner")
+    _sign_in(throttle, owner)
+    _lock_username_from_others(throttle, "owner")
+    assert not _admits(throttle, _from("203.0.113.8", "owner"))
+    assert _admits(throttle, owner)
+    assert throttle.retry_after_seconds(owner) == 1
+
+
+def test_a_known_address_failing_does_not_count_toward_the_username_lock() -> None:
+    throttle = LoginThrottle(clock=_FakeClock())
+    owner = _from("203.0.113.7", "owner")
+    _sign_in(throttle, owner)
+    for _ in range(_MAX_FAILURES_BEFORE_LOCKOUT - 1):
+        throttle.record_failure(owner)
+    for index in range(_MAX_FAILURES_PER_USERNAME - 1):
+        throttle.record_failure(_from(f"198.51.100.{index + 1}", "owner"))
+    assert _admits(throttle, _from("203.0.113.8", "owner"))
+
+
+def test_a_known_address_is_still_locked_by_its_own_failures() -> None:
+    throttle = LoginThrottle(clock=_FakeClock())
+    owner = _from("203.0.113.7", "owner")
+    _sign_in(throttle, owner)
+    for _ in range(_MAX_FAILURES_BEFORE_LOCKOUT):
+        throttle.record_failure(owner)
+    assert not _admits(throttle, owner)
+
+
+@pytest.mark.parametrize(
+    ("ip", "proxies"),
+    [
+        ("203.0.113.7", "*"),  # every peer may forward, so any address may be forged
+        ("10.1.2.3", _PROXIES),  # a forwarding proxy
+    ],
+)
+def test_an_address_that_may_stand_for_many_callers_never_passes_the_username_lock(
+    ip: str, proxies: str
+) -> None:
+    throttle = LoginThrottle(clock=_FakeClock())
+    owner = _from(ip, "owner", proxies)
+    _sign_in(throttle, owner)
+    _lock_username_from_others(throttle, "owner")
+    assert not _admits(throttle, owner)
+    assert not throttle.has_signed_in(owner)
+
+
+def test_has_signed_in_is_true_only_for_the_address_and_name_that_signed_in() -> None:
+    throttle = LoginThrottle(clock=_FakeClock())
+    _sign_in(throttle, _from("203.0.113.7", "Owner"))
+    assert throttle.has_signed_in(_from("203.0.113.7", "owner"))
+    assert not throttle.has_signed_in(_from("203.0.113.8", "owner"))
+    assert not throttle.has_signed_in(_from("203.0.113.7", "someone"))

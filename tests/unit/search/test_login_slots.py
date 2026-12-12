@@ -9,9 +9,11 @@ from pathlib import Path
 
 import anyio.to_thread
 import pytest
+from starlette.testclient import TestClient
 from store.reader import StoreReader
 
 from search import account_routes
+from search.login_throttle import build_attempt_key, get_login_throttle
 from tests.integration.accounts_helpers import (
     build_account_client,
     login,
@@ -21,10 +23,12 @@ from tests.integration.accounts_helpers import (
     seed_user,
 )
 
+_PROXIES = "127.0.0.1"
+
 
 @pytest.fixture()
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    settings = make_settings(tmp_path)
+    settings = make_settings(tmp_path, SEARCH_FORWARDED_ALLOW_IPS=_PROXIES)
     seed_store(settings)
     app_db = open_app_db(tmp_path)
     store_reader = StoreReader(settings)
@@ -96,3 +100,43 @@ def test_a_sign_in_waiting_for_a_slot_holds_no_worker_thread(
     assert other.status_code == 200
     assert elapsed < 1.0
     assert signed_in.status_code == 200, signed_in.text
+
+
+def _client_from(http: TestClient, ip: str) -> TestClient:
+    return TestClient(
+        http.app,
+        raise_server_exceptions=False,
+        base_url="https://testserver",
+        client=(ip, 50000),
+    )
+
+
+def _mark_signed_in(ip: str, username: str, forwarded_allow_ips: str) -> None:
+    key = build_attempt_key(
+        client_ip=ip, username=username, forwarded_allow_ips=forwarded_allow_ips
+    )
+    throttle = get_login_throttle()
+    assert throttle.begin_attempt(key)
+    throttle.record_success(key)
+
+
+def test_an_address_that_signed_in_as_the_user_gets_a_slot_when_all_are_taken(
+    client, monkeypatch
+) -> None:
+    http, _ = client
+    monkeypatch.setattr(account_routes, "_PASSWORD_CHECK_WAIT_SECONDS", 0.05)
+    _mark_signed_in("203.0.113.7", "alice", _PROXIES)
+    known = _client_from(http, "203.0.113.7")
+    response = login(known, username="alice", password="alice-password")
+    assert response.status_code == 200, response.text
+
+
+def test_an_address_that_never_signed_in_is_refused_when_all_slots_are_taken(
+    client, monkeypatch
+) -> None:
+    http, _ = client
+    monkeypatch.setattr(account_routes, "_PASSWORD_CHECK_WAIT_SECONDS", 0.05)
+    _mark_signed_in("203.0.113.7", "alice", _PROXIES)
+    other = _client_from(http, "203.0.113.8")
+    response = login(other, username="alice", password="alice-password")
+    assert response.status_code == 429
