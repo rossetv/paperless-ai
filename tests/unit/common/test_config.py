@@ -721,10 +721,12 @@ class TestAppDbPath:
         assert s.APP_DB_PATH == "/custom/accounts.db"
 
 
-def test_bootstrap_keys_are_the_two_database_paths() -> None:
+def test_bootstrap_keys_are_the_database_paths_and_tls_files() -> None:
     from common.config import BOOTSTRAP_KEYS
 
-    assert BOOTSTRAP_KEYS == frozenset({"APP_DB_PATH", "INDEX_DB_PATH"})
+    assert BOOTSTRAP_KEYS == frozenset(
+        {"APP_DB_PATH", "INDEX_DB_PATH", "SEARCH_TLS_CERT_FILE", "SEARCH_TLS_KEY_FILE"}
+    )
 
 
 def test_secret_keys_cover_the_two_secrets() -> None:
