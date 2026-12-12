@@ -53,10 +53,11 @@ export function UsersScreen(): React.ReactElement {
 
   const users = usersQuery.data?.users ?? [];
   const now = Date.now();
+  // `undefined` until the keys have loaded, so the drawer shows no count.
   const activeKeyCount =
-    drawerUser === undefined || drawerUser === null
-      ? 0
-      : (keysQuery.data?.keys ?? []).filter(
+    drawerUser === undefined || drawerUser === null || keysQuery.data === undefined
+      ? undefined
+      : keysQuery.data.keys.filter(
           (k) =>
             k.owner_id === drawerUser.id &&
             k.revoked_at === null &&
@@ -180,7 +181,7 @@ export function UsersScreen(): React.ReactElement {
         <UserEditDrawer
           user={drawerUser}
           isSelf={drawerUser !== null && drawerUser.id === me?.id}
-          activeKeyCount={activeKeyCount}
+          {...(activeKeyCount !== undefined && { activeKeyCount })}
           onClose={() => setDrawerUser(undefined)}
         />
       )}

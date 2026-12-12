@@ -298,6 +298,7 @@ def test_sign_ins_beyond_the_password_check_slots_get_429(
         return None
 
     monkeypatch.setattr(account_routes, "authenticate", held_authenticate)
+    monkeypatch.setattr(account_routes, "_PASSWORD_CHECK_WAIT_SECONDS", 0.05)
     slots = account_routes._MAX_CONCURRENT_PASSWORD_CHECKS
     try:
         seed_user(app_db, username="alice", password="alice-password")

@@ -87,6 +87,12 @@ class UpdateUserRequest(BaseModel):
     password: _OptionalPassword = None
     revoke_api_keys: bool = False
 
+    @field_validator("revoke_api_keys", mode="before")
+    @classmethod
+    def _null_means_false(cls, value: object) -> object:
+        """Read an explicit ``null`` as ``False``."""
+        return False if value is None else value
+
     @field_validator("status")
     @classmethod
     def _check_status(cls, value: str | None) -> str | None:

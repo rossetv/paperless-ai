@@ -262,6 +262,19 @@ def test_a_reset_revokes_the_users_api_keys_only_when_asked(conn) -> None:
     assert list_api_keys(conn, target.id)[0].revoked_at is not None
 
 
+def test_suspending_with_a_new_password_still_revokes_the_keys_when_asked(conn) -> None:
+    actor, target = _seed_member_with_key(conn)
+    apply_guarded_update(
+        conn,
+        target_id=target.id,
+        actor_id=actor.id,
+        status="suspended",
+        password_hash="n1",
+        revoke_api_keys=True,
+    )
+    assert list_api_keys(conn, target.id)[0].revoked_at is not None
+
+
 def test_revoking_keys_without_a_new_password_leaves_them_alone(conn) -> None:
     actor, target = _seed_member_with_key(conn)
     apply_guarded_update(

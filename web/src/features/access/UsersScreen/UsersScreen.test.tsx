@@ -217,6 +217,15 @@ describe('UsersScreen', () => {
     expect(screen.getByTestId('user-drawer')).toHaveAttribute('data-active-keys', '2');
   });
 
+  it('passes no key count to the edit drawer until the keys have loaded', async () => {
+    mockUseUsers.mockReturnValue(usersResult({ isSuccess: true, data: { users: USERS } }));
+    mockUseApiKeys.mockReturnValue({ data: undefined });
+    renderScreen();
+    const samRow = screen.getByText('Sam Patel').closest('tr') as HTMLElement;
+    await userEvent.click(within(samRow).getByRole('button', { name: /edit/i }));
+    expect(screen.getByTestId('user-drawer')).not.toHaveAttribute('data-active-keys');
+  });
+
   it('opens the edit drawer when a row Edit is clicked', async () => {
     mockUseUsers.mockReturnValue(usersResult({ isSuccess: true, data: { users: USERS } }));
     renderScreen();
