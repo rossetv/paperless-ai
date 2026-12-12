@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import ssl
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
+import httpx
 import openai
 import pytest
 
@@ -34,6 +36,8 @@ def _make_settings(
     settings.OPENAI_API_KEY = openai_api_key
     settings.EMBEDDING_PROVIDER = embedding_provider
     settings.OLLAMA_BASE_URL = ollama_base_url
+    settings.REQUEST_TIMEOUT = 180
+    settings.SELF_HOSTED_TLS_MIN_VERSION = "1.2"
     return settings
 
 
@@ -103,6 +107,109 @@ class TestClientUsesOllamaWhenProviderIsOllama:
         assert (
             mock_openai_cls.call_args.kwargs.get("base_url") == "http://gpu:11434/v1/"
         )
+
+
+class TestTlsPolicy:
+    """The embedding client's httpx client gets its provider's TLS context."""
+
+    def test_openai_embeddings_require_tls_1_3(self) -> None:
+        with (
+            patch("common.embeddings.openai.OpenAI") as mock_openai_cls,
+            patch("common.embeddings._EmbeddingHttpxClient") as mock_http_cls,
+        ):
+            EmbeddingClient(_make_settings(embedding_provider="openai"))
+
+        kwargs = mock_http_cls.call_args.kwargs
+        assert kwargs["verify"].minimum_version == ssl.TLSVersion.TLSv1_3
+        assert kwargs["timeout"] == 180
+        # The SDK's own default client trusts the environment; so does this one.
+        assert "trust_env" not in kwargs
+        assert mock_openai_cls.call_args.kwargs["http_client"] is (
+            mock_http_cls.return_value
+        )
+
+    @pytest.mark.parametrize(
+        ("setting", "expected"),
+        [("1.2", ssl.TLSVersion.TLSv1_2), ("1.3", ssl.TLSVersion.TLSv1_3)],
+    )
+    def test_ollama_embeddings_follow_the_self_hosted_floor(
+        self, setting: str, expected: ssl.TLSVersion
+    ) -> None:
+        settings = _make_settings(embedding_provider="ollama")
+        settings.SELF_HOSTED_TLS_MIN_VERSION = setting
+        with (
+            patch("common.embeddings.openai.OpenAI"),
+            patch("common.embeddings._EmbeddingHttpxClient") as mock_http_cls,
+        ):
+            EmbeddingClient(settings)
+
+        assert mock_http_cls.call_args.kwargs["verify"].minimum_version == expected
+
+    def test_ssl_cert_file_is_still_honoured(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The SDK's default client honoured SSL_CERT_FILE; the new one must too."""
+        ca_file = tmp_path / "ca.pem"
+        ca_file.write_bytes(_self_signed_ca_pem("embeddings private CA"))
+        monkeypatch.setenv("SSL_CERT_FILE", str(ca_file))
+        with (
+            patch("common.embeddings.openai.OpenAI"),
+            patch("common.embeddings._EmbeddingHttpxClient") as mock_http_cls,
+        ):
+            EmbeddingClient(_make_settings(embedding_provider="ollama"))
+
+        subjects = [
+            value
+            for cert in mock_http_cls.call_args.kwargs["verify"].get_ca_certs()
+            for rdn in cert["subject"]
+            for key, value in rdn
+            if key == "commonName"
+        ]
+        assert subjects == ["embeddings private CA"]
+
+    def test_real_client_keeps_sdk_defaults(self) -> None:
+        client = EmbeddingClient(_make_settings(embedding_provider="openai"))
+        try:
+            http_client = client._client._client
+            assert http_client.follow_redirects is True
+            assert http_client.timeout == httpx.Timeout(180)
+        finally:
+            client.close()
+        assert http_client.is_closed
+
+    def test_http_client_closes_when_garbage_collected(self) -> None:
+        """As with the SDK's own client, a dropped pool is closed, not leaked."""
+        client = EmbeddingClient(_make_settings(embedding_provider="openai"))
+        http_client = client._client._client
+        assert not http_client.is_closed
+        http_client.__del__()
+        assert http_client.is_closed
+
+
+def _self_signed_ca_pem(common_name: str) -> bytes:
+    """A minimal self-signed CA certificate, PEM-encoded."""
+    import datetime as dt
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    now = dt.datetime.now(dt.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + dt.timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    return cert.public_bytes(serialization.Encoding.PEM)
 
 
 class TestEmptyInput:
