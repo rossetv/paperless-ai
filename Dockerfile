@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1
-
 # Stage 1: frontend build, producing web/dist.
 # Runs on $BUILDPLATFORM: the output is architecture-neutral, so building under
 # QEMU for arm64 would only slow multi-arch builds down.
@@ -40,23 +38,28 @@ ENV VIRTUAL_ENV=/opt/venv
 RUN python3 -m venv $VIRTUAL_ENV
 ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 
-RUN pip install --no-cache-dir --upgrade pip
+# pip and the build backend, hash-locked like everything else.
+COPY requirements-build.txt ./
+RUN pip install --no-cache-dir --require-hashes -r requirements-build.txt
 
 # The lock alone first, so the dependency layer stays cached until it changes.
 COPY requirements.txt ./
 
 # Production wheelhouse, runtime deps only: exactly the versions pinned in the
-# lock, and pip refuses any file whose hash it does not list.
-RUN pip wheel --no-cache-dir --require-hashes --wheel-dir /wheels -r requirements.txt
+# lock, and pip refuses any file whose hash it does not list. Wheels only: a
+# source build would fetch build tools the lock does not cover.
+RUN pip wheel --no-cache-dir --require-hashes --only-binary=:all: --wheel-dir /wheels -r requirements.txt
 
 COPY pyproject.toml requirements-dev.txt ./
 
 # tests/ is copied later so test-only edits do not bust the wheelhouse cache.
 COPY src/ ./src/
 
-# The project itself; --no-deps keeps the wheelhouse to the locked set.
-RUN pip wheel --no-cache-dir --no-deps --wheel-dir /wheels .
+# The project itself; --no-deps keeps the wheelhouse to the locked set, and
+# the build uses the locked setuptools installed above instead of fetching one.
+RUN pip wheel --no-cache-dir --no-deps --no-build-isolation --check-build-dependencies --wheel-dir /wheels .
 
+COPY scripts/ ./scripts/
 COPY tests/ ./tests/
 
 # The dev toolchain exists only to run the suite, so the whole step is gated.
@@ -64,11 +67,13 @@ COPY tests/ ./tests/
 # re-running it here, emulated per architecture, would be slow and redundant.
 # The wheelhouse goes in first so the suite runs against the locked versions;
 # the dev deps then reuse whatever already satisfies them.
+# test_requirements_lock.py checks the Dockerfile and the CI workflows, which
+# are not in the image; the `tests` job runs it.
 ARG RUN_TESTS=1
 RUN if [ "$RUN_TESTS" = "1" ]; then \
         pip install --no-cache-dir --no-index --find-links=/wheels paperless-ai \
-        && pip install --no-cache-dir -r requirements-dev.txt \
-        && pytest -n auto; \
+        && pip install --no-cache-dir --require-hashes -r requirements-dev.txt \
+        && pytest -n auto --ignore=tests/unit/test_requirements_lock.py; \
     fi
 
 # Stage 3: runtime image with no build toolchain; dependencies are installed
@@ -78,7 +83,10 @@ FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f44
 RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser
 
 # No libgl1/libglib2.0-0: Pillow and pdf2image (poppler) do not link libGL.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# The upgrade takes Debian security fixes released since the base image digest
+# was pinned; CI builds main without cached layers so it is never skipped.
+RUN apt-get update && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends \
     poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
@@ -88,8 +96,10 @@ ENV VIRTUAL_ENV=/opt/venv
 ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 WORKDIR /app
 
-RUN python3 -m venv "$VIRTUAL_ENV" \
-    && pip install --no-cache-dir --upgrade pip
+# The venv's bundled pip and setuptools are replaced by the locked ones.
+RUN --mount=type=bind,source=requirements-build.txt,target=/tmp/requirements-build.txt \
+    python3 -m venv "$VIRTUAL_ENV" \
+    && pip install --no-cache-dir --require-hashes -r /tmp/requirements-build.txt
 
 # --no-index: nothing comes from PyPI and no source build can run; the
 # wheelhouse holds only the hash-checked locked set and the project.
