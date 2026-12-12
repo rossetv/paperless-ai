@@ -8,7 +8,9 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Superseded PR runs are cancelled. Runs on main queue instead: cancelling
+  # one between pushing tags and signing them would leave an unsigned image.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Least-privilege default: jobs opt in to the permissions they need.
 permissions:
@@ -298,6 +300,12 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
 
+    permissions:
+      contents: read
+      # Keyless signing: cosign swaps this job's GitHub OIDC token for a
+      # short-lived Sigstore certificate. No other job can mint one.
+      id-token: write
+
     env:
       REGISTRY_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/paperless-ai
 
@@ -330,6 +338,63 @@ jobs:
 
       - name: Inspect manifest
         run: docker buildx imagetools inspect "${REGISTRY_IMAGE}:latest"
+
+      # Sign and attest by digest, never by tag: a tag can be moved after
+      # signing, a digest cannot. The sha- tag is unique to this commit, so it
+      # resolves to the manifest list pushed above even if a later run has
+      # already moved :latest.
+      - name: Resolve manifest list digest
+        id: manifest
+        run: |
+          digest="$(docker buildx imagetools inspect "${REGISTRY_IMAGE}:sha-${GITHUB_SHA}" --format '{{json .Manifest}}' | jq -r '.digest')"
+          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Unexpected manifest list digest: '${digest}'" >&2
+            exit 1
+          fi
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+        with:
+          cosign-release: v3.1.5
+
+      - name: Sign manifest list (keyless)
+        env:
+          DIGEST: ${{ steps.manifest.outputs.digest }}
+        run: cosign sign --yes "${REGISTRY_IMAGE}@${DIGEST}"
+
+      # syft comes straight from its release tarball, checked against a
+      # SHA-256 pinned here (from the release's signed checksums file), so the
+      # binary cannot change under us the way an install script fetched from a
+      # tag could. The runner is x86_64, hence the linux_amd64 build.
+      - name: Install syft
+        env:
+          SYFT_VERSION: 1.57.2
+          SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+        run: |
+          tarball="${RUNNER_TEMP}/syft.tar.gz"
+          curl -fsSL --retry 3 -o "${tarball}" \
+            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "${SYFT_SHA256}  ${tarball}" | sha256sum --check --strict -
+          mkdir -p "${RUNNER_TEMP}/syft"
+          tar -xzf "${tarball}" -C "${RUNNER_TEMP}/syft" syft
+          echo "${RUNNER_TEMP}/syft" >> "${GITHUB_PATH}"
+
+      # One SPDX SBOM per architecture, attested to that architecture's image
+      # digest: syft resolves a manifest list to a single platform, so an SBOM
+      # of the list would describe only one of them. cosign stores the
+      # attestations as separate registry artefacts, so the manifest list and
+      # the push-by-digest flow above are untouched (unlike BuildKit's
+      # sbom/provenance, which add entries to the image itself).
+      - name: Generate and attest SBOMs
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          for digest in *; do
+            ref="${REGISTRY_IMAGE}@sha256:${digest}"
+            sbom="${RUNNER_TEMP}/sbom-${digest}.spdx.json"
+            syft scan "registry:${ref}" -o "spdx-json=${sbom}"
+            cosign attest --yes --type spdxjson --predicate "${sbom}" "${ref}"
+          done
 
   cloudflare-refresh:
     name: Cloudflare cache purge
