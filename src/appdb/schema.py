@@ -6,7 +6,7 @@ import sqlite3
 
 from appdb.migrations import run_migrations
 
-SCHEMA_VERSION: int = 8
+SCHEMA_VERSION: int = 9
 
 # v1: users and sessions. role and status are CHECK-constrained so a bad write
 # fails at the database. sessions.token_hash is the SHA-256 hex of the cookie
@@ -163,6 +163,19 @@ CREATE TABLE IF NOT EXISTS model_pricing (
     as_of           TEXT NOT NULL,
     source          TEXT NOT NULL,
     fetched_at      TEXT NOT NULL
+);
+"""
+
+
+# v9: document_attempts, how many times a document has been started and not
+# finished (one row per document). The count outlives a crashed process, which
+# is the point: a document that kills its worker is retried a bounded number
+# of times, not for ever. updated_at is the last attempt.
+SCHEMA_V9: str = """
+CREATE TABLE IF NOT EXISTS document_attempts (
+    doc_id     INTEGER PRIMARY KEY,
+    attempts   INTEGER NOT NULL,
+    updated_at TEXT NOT NULL
 );
 """
 

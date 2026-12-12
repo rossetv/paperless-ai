@@ -24,6 +24,7 @@ from .tls import self_hosted_ssl_context
 # re-exported here so callers can import everything from ``common.paperless``.
 __all__ = [
     "DocumentMetadataUpdate",
+    "DocumentTooLargeError",
     "PAPERLESS_CALL_EXCEPTIONS",
     "PaperlessClient",
     "PaperlessCustomField",
@@ -53,6 +54,19 @@ RETRYABLE_POST_EXCEPTIONS = (
 # What callers catch to treat a PaperlessClient failure as non-fatal: network
 # errors, HTTP errors and unexpected response shapes.
 PAPERLESS_CALL_EXCEPTIONS = (OSError, httpx.HTTPError, ValueError, KeyError)
+
+
+class DocumentTooLargeError(Exception):
+    """A document download went over ``MAX_DOCUMENT_MB``.
+
+    Deliberately not a ``ValueError``, ``OSError`` or ``httpx`` error: those are
+    in :data:`PAPERLESS_CALL_EXCEPTIONS`, which callers treat as a transient
+    failure and retry, so this one would be silently retried forever.
+    """
+
+    def __init__(self, limit_mb: int) -> None:
+        super().__init__(f"document download is larger than {limit_mb} MB")
+        self.limit_mb = limit_mb
 
 
 def is_permanent_paperless_error(exc: BaseException) -> bool:
@@ -137,6 +151,40 @@ class PaperlessClient:
         response = self._client.get(url, **kwargs)
         self._raise_for_status_if_server_error(response)
         return response
+
+    @retry(retryable_exceptions=RETRYABLE_HTTP_EXCEPTIONS)
+    def _get_capped(self, url: str) -> httpx.Response:
+        """GET *url*, reading the body in chunks and stopping at ``MAX_DOCUMENT_MB``.
+
+        Returns a fully read response, like :meth:`_get`. The cap is checked
+        against ``Content-Length`` first and then against the bytes received, so
+        a missing or false header cannot get past it. ``0`` means no cap.
+        """
+        limit_mb = self.settings.MAX_DOCUMENT_MB
+        limit = limit_mb * 1024 * 1024
+        with self._client.stream("GET", url) as response:
+            self._raise_for_status_if_server_error(response)
+            declared = response.headers.get("Content-Length", "")
+            if limit and declared.isdigit() and int(declared) > limit:
+                raise DocumentTooLargeError(limit_mb)
+            body = bytearray()
+            for chunk in response.iter_bytes():
+                body += chunk
+                if limit and len(body) > limit:
+                    raise DocumentTooLargeError(limit_mb)
+            # iter_bytes() already decoded the body, so the encoding and length
+            # headers no longer describe it and would make httpx decode it again.
+            headers = {
+                k: v
+                for k, v in response.headers.items()
+                if k.lower() not in ("content-encoding", "content-length")
+            }
+            return httpx.Response(
+                response.status_code,
+                headers=headers,
+                content=bytes(body),
+                request=response.request,
+            )
 
     @retry(retryable_exceptions=RETRYABLE_HTTP_EXCEPTIONS)
     def _patch(self, url: str, **kwargs: Any) -> httpx.Response:
@@ -271,9 +319,13 @@ class PaperlessClient:
         return decoded
 
     def download_content(self, doc_id: int) -> tuple[bytes, str]:
-        """Download raw file bytes and content type for a document."""
+        """Download raw file bytes and content type for a document.
+
+        Raises:
+            DocumentTooLargeError: The download is over ``MAX_DOCUMENT_MB``.
+        """
         url = f"{self.settings.PAPERLESS_URL}/api/documents/{doc_id}/download/"
-        response = self._get(url)
+        response = self._get_capped(url)
         response.raise_for_status()
 
         content_type = response.headers.get("Content-Type", "application/pdf")
@@ -284,9 +336,12 @@ class PaperlessClient:
 
         The born-digital check needs the original: Paperless's archived copy of a
         scan carries a Tesseract text layer, so it would look born-digital.
+
+        Raises:
+            DocumentTooLargeError: The download is over ``MAX_DOCUMENT_MB``.
         """
         url = f"{self.settings.PAPERLESS_URL}/api/documents/{doc_id}/download/?original=true"
-        response = self._get(url)
+        response = self._get_capped(url)
         response.raise_for_status()
         content_type = response.headers.get("Content-Type", "application/pdf")
         return response.content, content_type

@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+import httpx
 import structlog
 
+from appdb.connection import connect as connect_app_db
+from appdb.document_attempts import clear_attempts, forget_attempt, record_attempt
 from common.claims import claim_processing_tag
 from common.config import Settings
+from common.llm import RETRYABLE_OPENAI_EXCEPTIONS
 from common.paperless import (
     PAPERLESS_CALL_EXCEPTIONS,
+    DocumentTooLargeError,
     PaperlessClient,
     is_permanent_paperless_error,
 )
@@ -31,6 +38,23 @@ from .text_assembly import OCR_ERROR_MARKER, PageResult, assemble_full_text
 
 log = structlog.get_logger(__name__)
 
+# A document whose OCR has started this many times without a success is
+# error-tagged on the next start instead of being tried again.
+MAX_OCR_ATTEMPTS = 3
+
+
+def _is_outage(exc: BaseException) -> bool:
+    """True when *exc* says Paperless or the model API is unreachable or failing,
+    not that the document is at fault."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        return status >= 500 or status in (408, 429)
+    return isinstance(
+        exc,
+        (httpx.TransportError, ConnectionError, TimeoutError)
+        + RETRYABLE_OPENAI_EXCEPTIONS,
+    )
+
 
 class OcrProcessor:
     """OCRs one Paperless document and reports its write-back outcome."""
@@ -48,6 +72,11 @@ class OcrProcessor:
         self.settings = settings
         self.doc_id: int = doc["id"]
         self.title: str = doc.get("title") or "<untitled>"
+        self._attempts_db: sqlite3.Connection | None = None
+        # Set when this run error-tags the document, or fails through no fault
+        # of the document; either way its attempt count is settled at the end.
+        self._gave_up = False
+        self._not_the_documents_fault = False
 
     def process(self) -> WriteBackOutcome | None:
         """Run the OCR workflow for one document.
@@ -60,6 +89,8 @@ class OcrProcessor:
         start_time = dt.datetime.now()
         claimed = False
         success = False
+        self._gave_up = False
+        self._not_the_documents_fault = False
         try:
             document = self.paperless_client.get_document(self.doc_id)
             self.doc = document
@@ -84,6 +115,17 @@ class OcrProcessor:
                 purpose="ocr",
             )
             if not claimed:
+                return None
+
+            # Counted before the work, so a run that dies part-way still counts.
+            attempts = self._record_attempt()
+            if attempts > MAX_OCR_ATTEMPTS:
+                log.error(
+                    "Document failed OCR too many times; marking error",
+                    doc_id=self.doc_id,
+                    attempts=attempts - 1,
+                )
+                self._finalise_with_error()
                 return None
 
             stop, outcome = self._try_skip_born_digital(document)
@@ -130,17 +172,23 @@ class OcrProcessor:
                     doc_id=self.doc_id,
                     error=str(exc),
                 )
-                finalise_document_with_error(
-                    self.paperless_client,
-                    self.doc_id,
-                    get_latest_tags(
-                        self.paperless_client, self.doc_id, fallback_doc=self.doc
-                    ),
-                    self.settings,
-                    content=full_text,
-                )
+                self._finalise_with_error(content=full_text)
                 return WriteBackOutcome.QUARANTINED
+        except DocumentTooLargeError as exc:
+            log.error(
+                "Document is larger than the download limit; marking error",
+                doc_id=self.doc_id,
+                limit_mb=exc.limit_mb,
+            )
+            self._finalise_with_error()
+            return None
+        except BaseException as exc:
+            # A signal or SystemExit is not an Exception.
+            if _is_outage(exc) or not isinstance(exc, Exception):
+                self._not_the_documents_fault = True
+            raise
         finally:
+            self._settle_attempt(success)
             if claimed:
                 release_processing_tag(
                     self.paperless_client,
@@ -156,6 +204,66 @@ class OcrProcessor:
                 elapsed_time=f"{elapsed:.2f}s",
                 success=success,
             )
+
+    def _record_attempt(self) -> int:
+        """Count one more OCR attempt; ``0`` when the count cannot be stored.
+
+        Counting is best-effort: without ``app.db`` the document is processed
+        as if it had no earlier attempts.
+        """
+        path = self.settings.APP_DB_PATH
+        # connect() would create a missing file; the daemon creates it at start.
+        if not os.path.exists(path):
+            log.warning("OCR attempt count unavailable", doc_id=self.doc_id)
+            return 0
+        try:
+            self._attempts_db = connect_app_db(path)
+            return record_attempt(self._attempts_db, self.doc_id)
+        except sqlite3.Error:
+            log.warning(
+                "OCR attempt count unavailable", doc_id=self.doc_id, exc_info=True
+            )
+            return 0
+
+    def _settle_attempt(self, success: bool) -> None:
+        """Close out this run's attempt and the ``app.db`` connection.
+
+        A finished document, or one the worker error-tagged, starts afresh if
+        it is queued again. A run that failed through no fault of the document
+        (an outage, a signal, a shutdown that left it queued) takes its attempt
+        back. Any other failure leaves the attempt counted.
+        """
+        conn = self._attempts_db
+        if conn is None:
+            return
+        self._attempts_db = None
+        try:
+            if success or self._gave_up:
+                clear_attempts(conn, self.doc_id)
+            elif self._not_the_documents_fault or is_shutdown_requested():
+                forget_attempt(conn, self.doc_id)
+        except sqlite3.Error:
+            log.warning(
+                "Failed to update OCR attempt count", doc_id=self.doc_id, exc_info=True
+            )
+        finally:
+            conn.close()
+
+    def _finalise_with_error(
+        self, tags: set[int] | None = None, content: str | None = None
+    ) -> None:
+        """Error-tag the document, replacing its content only when *content* is given.
+
+        *tags* defaults to the document's latest tags.
+        """
+        if tags is None:
+            tags = get_latest_tags(
+                self.paperless_client, self.doc_id, fallback_doc=self.doc
+            )
+        finalise_document_with_error(
+            self.paperless_client, self.doc_id, tags, self.settings, content=content
+        )
+        self._gave_up = True
 
     def _try_skip_born_digital(
         self, document: dict
@@ -205,14 +313,7 @@ class OcrProcessor:
             if not is_permanent_paperless_error(exc):
                 raise
             log.exception("born_digital.skip_write_rejected", doc_id=self.doc_id)
-            finalise_document_with_error(
-                self.paperless_client,
-                self.doc_id,
-                get_latest_tags(
-                    self.paperless_client, self.doc_id, fallback_doc=self.doc
-                ),
-                self.settings,
-            )
+            self._finalise_with_error()
             return (True, WriteBackOutcome.QUARANTINED)
         log.info(
             "born_digital.skipped",
@@ -224,8 +325,9 @@ class OcrProcessor:
     def _download_and_convert(self, current_tags: set[int]) -> PageSource | None:
         """Download the document as a :class:`PageSource`.
 
-        Returns ``None`` when it cannot be decoded (error-tagging it) or has no
-        pages.
+        Returns ``None``, error-tagging the document and keeping its existing
+        content, when it cannot be decoded, is over ``OCR_MAX_PAGES``, or did
+        not render every page.
         """
         content, content_type = self.paperless_client.download_content(self.doc_id)
         try:
@@ -235,22 +337,36 @@ class OcrProcessor:
                 dpi=self.settings.OCR_DPI,
                 max_side=self.settings.OCR_MAX_SIDE,
                 timeout=self.settings.REQUEST_TIMEOUT,
+                max_pages=self.settings.OCR_MAX_PAGES,
             )
         except ImageConversionError:
             log.exception(
                 "Unable to convert document to images; marking error",
                 doc_id=self.doc_id,
             )
-            finalise_document_with_error(
-                self.paperless_client, self.doc_id, current_tags, self.settings
-            )
+            self._finalise_with_error(current_tags)
             return None
 
-        if len(pages) == 0:
-            log.warning("Document has no pages to process", doc_id=self.doc_id)
-            pages.close()
-            return None
-        return pages
+        max_pages = self.settings.OCR_MAX_PAGES
+        if max_pages and pages.expected_pages > max_pages:
+            log.warning(
+                "Document has more pages than the OCR limit; marking error",
+                doc_id=self.doc_id,
+                pages=pages.expected_pages,
+                max_pages=max_pages,
+            )
+        elif len(pages) == 0 or len(pages) < pages.expected_pages:
+            log.warning(
+                "Not every page of the document rendered; marking error",
+                doc_id=self.doc_id,
+                rendered=len(pages),
+                expected=pages.expected_pages,
+            )
+        else:
+            return pages
+        pages.close()
+        self._finalise_with_error(current_tags)
+        return None
 
     def _ocr_pages_in_parallel(
         self, pages: PageSource
@@ -333,15 +449,7 @@ class OcrProcessor:
                 doc_id=self.doc_id,
                 reason=reason,
             )
-            finalise_document_with_error(
-                self.paperless_client,
-                self.doc_id,
-                get_latest_tags(
-                    self.paperless_client, self.doc_id, fallback_doc=self.doc
-                ),
-                self.settings,
-                content=full_text,
-            )
+            self._finalise_with_error(content=full_text)
             return None
 
         current_tags = get_latest_tags(

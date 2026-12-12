@@ -1,18 +1,22 @@
 import os
+import resource
+import subprocess
+import sys
 from unittest.mock import patch
 
 import pytest
 import structlog.testing
 from ocr.born_digital import (
+    POPPLER_MEMORY_LIMIT,
     ProbeError,
     _ProbeSignals,
     _count_mangled_ligatures,
     _has_glyphless,
     _parse_char_counts,
     _parse_max_coverage,
-    _parse_pdfinfo,
-    _run_probe,
     classify_original,
+    parse_pdfinfo,
+    run_probe,
 )
 from tests.helpers.factories import make_settings
 
@@ -24,21 +28,21 @@ PDFINFO = "Title:  x\nPages:          2\nPage size:      595.32 x 841.92 pts (A4
 
 
 def test_parse_pdfinfo_pages_and_area():
-    pages, area = _parse_pdfinfo(PDFINFO)
+    pages, area = parse_pdfinfo(PDFINFO)
     assert pages == 2
     assert area == pytest.approx(_A4_AREA_SQ_IN, rel=1e-3)
 
 
 def test_parse_pdfinfo_missing_pages_raises():
     with pytest.raises(ProbeError):
-        _parse_pdfinfo("Page size: 595 x 841 pts\n")
+        parse_pdfinfo("Page size: 595 x 841 pts\n")
 
 
 def test_parse_pdfinfo_garbled_page_size_raises_probe_error():
     # "1.2.3" matches the [\d.]+ regex but float() rejects it -> must not
     # escape as an uncaught ValueError; fail CLOSED via ProbeError.
     with pytest.raises(ProbeError):
-        _parse_pdfinfo("Pages:          2\nPage size:      1.2.3 x 841.92 pts (A4)\n")
+        parse_pdfinfo("Pages:          2\nPage size:      1.2.3 x 841.92 pts (A4)\n")
 
 
 def test_char_counts_expect_n_plus_one_segments():
@@ -163,10 +167,10 @@ def test_count_mangled_ligatures_ignores_legitimate_semicolons():
     assert _count_mangled_ligatures("") == 0
 
 
-# The _run_probe tests run real coreutils subprocesses (POSIX only).
+# The run_probe tests run real coreutils subprocesses (POSIX only).
 def test_run_probe_nonzero_exit_raises():
     with pytest.raises(ProbeError):
-        _run_probe(["false"], timeout=5)
+        run_probe(["false"], timeout=5)
 
 
 def test_run_probe_missing_binary_raises_and_warns_once():
@@ -179,7 +183,7 @@ def test_run_probe_missing_binary_raises_and_warns_once():
     with structlog.testing.capture_logs() as logs:
         for _ in range(2):
             with pytest.raises(ProbeError):
-                _run_probe(["definitely-not-a-real-binary-xyz"], timeout=1)
+                run_probe(["definitely-not-a-real-binary-xyz"], timeout=1)
     warns = [e for e in logs if e.get("event") == "born_digital.poppler_missing"]
     assert len(warns) == 1
 
@@ -187,14 +191,50 @@ def test_run_probe_missing_binary_raises_and_warns_once():
 def test_run_probe_timeout_kills_a_spinner():
     # sleep emits no output; the deadline must fire in the read loop, not only at wait()
     with pytest.raises(ProbeError):
-        _run_probe(["sleep", "10"], timeout=0.3)
+        run_probe(["sleep", "10"], timeout=0.3)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="RLIMIT_AS is enforced on Linux")
+def test_run_probe_runs_the_child_under_the_memory_cap():
+    out = run_probe(["sh", "-c", "ulimit -v"], timeout=5)
+
+    assert int(out) * 1024 == POPPLER_MEMORY_LIMIT
+
+
+@pytest.mark.parametrize(
+    "hard", ["same", "unlimited"], ids=["hard-also-lower", "hard-unlimited"]
+)
+def test_the_memory_cap_never_raises_a_lower_existing_limit(monkeypatch, hard):
+    lower = POPPLER_MEMORY_LIMIT // 2
+    hard_limit = lower if hard == "same" else resource.RLIM_INFINITY
+    monkeypatch.setattr(resource, "getrlimit", lambda _: (lower, hard_limit))
+    launched: list[list[str]] = []
+    real_popen = subprocess.Popen
+
+    def spy(cmd, *args, **kwargs):
+        launched.append(list(cmd))
+        return real_popen(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", spy)
+
+    run_probe(["true"], timeout=5)
+
+    assert launched[0][3] == str(lower // 1024)
+
+
+def test_run_probe_passes_each_argument_through_the_wrapper_unchanged():
+    awkward = ["a b", "$(echo x)", "q'\"", "; exit 3"]
+
+    out = run_probe(["printf", "%s\\n", *awkward], timeout=5)
+
+    assert out.split("\n")[:-1] == awkward
 
 
 def test_run_probe_output_cap_trips_on_a_flood():
     # The large timeout means only PROBE_MAX_OUTPUT_BYTES can raise in time;
     # `yes` floods stdout, so the cap trips near-instantly.
     with pytest.raises(ProbeError, match="exceeded"):
-        _run_probe(["yes"], timeout=60)
+        run_probe(["yes"], timeout=60)
 
 
 def _decide(
@@ -331,7 +371,7 @@ def test_per_probe_failure_including_pdffonts(monkeypatch):
                 "pdfimages": "h1\nh2\n",
             }[cmd[0]]
 
-        monkeypatch.setattr("ocr.born_digital._run_probe", side_effect)
+        monkeypatch.setattr("ocr.born_digital.run_probe", side_effect)
         d = classify_original(b"%PDF", min_chars=5)
         assert d.skip is False
 
@@ -362,7 +402,7 @@ def test_run_probe_read_oserror_raises_probe_error(monkeypatch):
     monkeypatch.setattr(bd.os, "read", fake_read)
     # `yes` floods stdout so select() reports readable and the loop reaches read.
     with pytest.raises(ProbeError, match="read failed"):
-        _run_probe(["yes"], timeout=30)
+        run_probe(["yes"], timeout=30)
 
 
 def test_classify_original_temp_write_oserror_fails_safe(monkeypatch):
