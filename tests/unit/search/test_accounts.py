@@ -7,6 +7,8 @@ import threading
 
 import pytest
 
+from appdb.api_keys import create as create_api_key
+from appdb.api_keys import list_for_user as list_api_keys
 from appdb.connection import connect
 from appdb.schema import ensure_schema
 from appdb.sessions import create as create_session
@@ -225,6 +227,74 @@ def test_a_change_that_ends_sessions_is_not_saved_without_ending_them(
     _refuse_session_deletion(monkeypatch)
     with pytest.raises(sqlite3.OperationalError):
         apply_guarded_update(conn, target_id=target.id, actor_id=actor.id, **change)
+    assert get_by_id(conn, target.id) == target
+    assert get_by_token_hash(conn, session.token_hash) is not None
+
+
+def _seed_member_with_key(conn):
+    actor = create_user(conn, username="a", password_hash="h", role="admin")
+    target = create_user(conn, username="b", password_hash="old-hash", role="member")
+    create_api_key(
+        conn,
+        key_hash="k",
+        key_prefix="sk-pls-abcd",
+        name="ci",
+        owner_user_id=target.id,
+        scopes="api",
+    )
+    return actor, target
+
+
+def test_a_reset_revokes_the_users_api_keys_only_when_asked(conn) -> None:
+    actor, target = _seed_member_with_key(conn)
+    apply_guarded_update(
+        conn, target_id=target.id, actor_id=actor.id, password_hash="n1"
+    )
+    assert list_api_keys(conn, target.id)[0].revoked_at is None
+
+    apply_guarded_update(
+        conn,
+        target_id=target.id,
+        actor_id=actor.id,
+        password_hash="n2",
+        revoke_api_keys=True,
+    )
+    assert list_api_keys(conn, target.id)[0].revoked_at is not None
+
+
+def test_revoking_keys_without_a_new_password_leaves_them_alone(conn) -> None:
+    actor, target = _seed_member_with_key(conn)
+    apply_guarded_update(
+        conn,
+        target_id=target.id,
+        actor_id=actor.id,
+        role="readonly",
+        revoke_api_keys=True,
+    )
+    assert list_api_keys(conn, target.id)[0].revoked_at is None
+
+
+def test_a_reset_is_not_saved_without_revoking_the_keys(
+    conn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The password change and the key revocation commit together, or neither does."""
+    actor, target = _seed_member_with_key(conn)
+    session = create_session(
+        conn, token_hash="t", user_id=target.id, expires_at="2999-01-01T00:00:00+00:00"
+    )
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(accounts.api_key_store, "revoke_all_for_user", refuse)
+    with pytest.raises(sqlite3.OperationalError):
+        apply_guarded_update(
+            conn,
+            target_id=target.id,
+            actor_id=actor.id,
+            password_hash="new-hash",
+            revoke_api_keys=True,
+        )
     assert get_by_id(conn, target.id) == target
     assert get_by_token_hash(conn, session.token_hash) is not None
 

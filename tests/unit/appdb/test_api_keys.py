@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import pytest
 
-from appdb.api_keys import ApiKey, create, get_by_hash
-from appdb.connection import connect
+from appdb.api_keys import (
+    ApiKey,
+    create,
+    get_by_hash,
+    list_for_user,
+    revoke_all_for_user,
+)
+from appdb.connection import connect, transaction
 from appdb.schema import ensure_schema
 from appdb.users import create as create_user
 
@@ -132,3 +138,38 @@ def test_get_by_hash_returns_the_key(conn) -> None:
     fetched = get_by_hash(conn, "hash-6")
     assert fetched is not None
     assert fetched.id == created.id
+
+
+def _key(conn, owner: int, name: str):
+    return create(
+        conn,
+        key_hash=f"hash-{name}",
+        key_prefix="sk-pls-abcd",
+        name=name,
+        owner_user_id=owner,
+        scopes="api",
+    )
+
+
+def test_revoke_all_for_user_revokes_only_that_users_live_keys(conn) -> None:
+    other = create_user(conn, username="other", password_hash="h", role="member")
+    _key(conn, 1, "first")
+    old = _key(conn, 1, "old")
+    _key(conn, other.id, "theirs")
+    conn.execute("UPDATE api_keys SET revoked_at = 'earlier' WHERE id = ?", (old.id,))
+    conn.commit()
+
+    revoke_all_for_user(conn, 1, revoked_at="now")
+
+    by_name = {k.name: k.revoked_at for k in list_for_user(conn, 1)}
+    assert by_name == {"first": "now", "old": "earlier"}
+    assert list_for_user(conn, other.id)[0].revoked_at is None
+
+
+def test_revoke_all_for_user_waits_for_the_callers_transaction(conn) -> None:
+    _key(conn, 1, "first")
+    with pytest.raises(RuntimeError):
+        with transaction(conn):
+            revoke_all_for_user(conn, 1, revoked_at="now")
+            raise RuntimeError("abandon")
+    assert list_for_user(conn, 1)[0].revoked_at is None

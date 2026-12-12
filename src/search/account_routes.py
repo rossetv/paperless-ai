@@ -413,6 +413,7 @@ def _update_user(
             status=cast("UserStatus | None", body.status),
             password_hash=password_hash,
             actor_session_token=actor_session_token,
+            revoke_api_keys=body.revoke_api_keys,
         )
     except GuardError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
