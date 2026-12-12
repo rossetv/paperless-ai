@@ -77,6 +77,19 @@ async def test_keyword_search_returns_document_list_with_urls() -> None:
 
 
 @pytest.mark.anyio
+async def test_keyword_search_marks_documents_untrusted() -> None:
+    from tests.helpers.mcp_client import connect_client, untrusted_fields
+
+    app = _build_app(_make_core())
+
+    async with connect_client(app._server) as client:
+        result = await client.call_tool("keyword_search", {"query": "invoice"})
+
+    payload = json.loads(result.content[0].text)
+    assert untrusted_fields(payload) == ["documents"]
+
+
+@pytest.mark.anyio
 async def test_keyword_search_clamps_limit_and_passes_filters() -> None:
     from tests.helpers.mcp_client import connect_client
 
