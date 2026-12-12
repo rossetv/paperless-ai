@@ -36,13 +36,19 @@ _MAX_REASON_CHARS = 200
 def _parse_score(raw: object) -> float:
     """Coerce a raw model ``score`` into a clamped ``[0.0, 1.0]`` float.
 
-    A missing, non-numeric, or boolean value defaults to ``0.0``. ``bool`` is
+    A missing, non-numeric, or boolean value defaults to ``0.0``; an integer too
+    large for a float clamps to the nearer bound. ``bool`` is
     rejected explicitly: it is an ``int`` subclass, so ``True`` would otherwise
     read as ``1.0``.
     """
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return 0.0
-    return min(1.0, max(0.0, float(raw)))
+    try:
+        return min(1.0, max(0.0, float(raw)))
+    except OverflowError:
+        # An int too large for a float: it is above the range, so it clamps high
+        # (or low when negative).
+        return 1.0 if raw > 0 else 0.0
 
 
 class RelevanceJudge(OpenAIChatMixin):

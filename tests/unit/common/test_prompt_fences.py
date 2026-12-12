@@ -48,3 +48,10 @@ def test_a_document_embedding_a_static_delimiter_cannot_forge_the_fence() -> Non
     assert fence.close_marker not in forged
     # The forged marker appears only as data, before the real closing fence.
     assert wrapped.index(forged) < wrapped.index(fence.close_marker)
+
+
+def test_entry_marker_carries_the_nonce_and_differs_from_both_edges() -> None:
+    """Entries inside one region are told apart by a marker only this fence holds."""
+    fence = build_data_fence(label="DATA")
+    assert fence.nonce in fence.entry_marker
+    assert fence.entry_marker not in (fence.open_marker, fence.close_marker)
