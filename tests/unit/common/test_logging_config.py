@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import logging
+import logging.config
 from unittest.mock import MagicMock
 
+import openai
 import structlog
 import pytest
+import uvicorn.config
 
 from common.logging_config import configure_logging
 
@@ -25,10 +28,13 @@ def _clean_root_logger():
     original_handlers = root.handlers[:]
     original_level = root.level
     original_structlog_config = structlog.get_config()
+    access = logging.getLogger("uvicorn.access")
+    original_access = (access.handlers[:], access.filters[:], access.propagate)
     yield
     root.handlers = original_handlers
     root.level = original_level
     structlog.configure(**original_structlog_config)
+    access.handlers, access.filters, access.propagate = original_access
 
 
 class TestConsoleFormat:
@@ -73,7 +79,7 @@ class TestLogLevel:
 
 
 class TestThirdPartyLoggers:
-    @pytest.mark.parametrize("name", ["httpx", "httpx2"])
+    @pytest.mark.parametrize("name", ["httpx", "httpx2", "sse_starlette", "mcp"])
     def test_http_client_loggers_set_to_warning(self, name):
         settings = _make_settings()
         configure_logging(settings)
@@ -98,3 +104,52 @@ class TestThirdPartyLoggers:
         settings = _make_settings()
         configure_logging(settings)
         assert logging.getLogger("openai").propagate is True
+
+
+def _fail_with_provider_error() -> None:
+    planted_local = "SENTINEL-LOCAL"  # noqa: F841 - must never be rendered
+    raise openai.BadRequestError(
+        message="SENTINEL-MESSAGE",
+        response=MagicMock(status_code=400, headers={}),
+        body={"code": "invalid_value", "param": "temperature"},
+    )
+
+
+class TestExceptionRendering:
+    @pytest.mark.parametrize("log_format", ["console", "json"])
+    def test_traceback_keeps_frames_but_not_messages_or_locals(
+        self, log_format, capsys
+    ):
+        configure_logging(_make_settings(log_format=log_format))
+
+        try:
+            _fail_with_provider_error()
+        except openai.BadRequestError:
+            structlog.get_logger("test").exception("llm.call_failed")
+
+        out = capsys.readouterr().out
+        assert "llm.call_failed" in out
+        assert "_fail_with_provider_error" in out
+        assert "status=400" in out
+        assert "SENTINEL" not in out
+
+
+class TestAccessLogQueryFilter:
+    def test_query_string_is_dropped_from_uvicorn_access_lines(self, capsys):
+        configure_logging(_make_settings())
+        # uvicorn applies its own logging config after the app's at startup.
+        logging.config.dictConfig(uvicorn.config.LOGGING_CONFIG)
+
+        logging.getLogger("uvicorn.access").info(
+            '%s - "%s %s HTTP/%s" %d',
+            "10.0.0.1:5000",
+            "GET",
+            "/api/documents?query=SENTINEL",
+            "1.1",
+            200,
+        )
+
+        out = capsys.readouterr().out
+        assert "GET /api/documents HTTP/1.1" in out
+        assert "200" in out
+        assert "SENTINEL" not in out
