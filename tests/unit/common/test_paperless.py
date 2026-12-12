@@ -15,7 +15,12 @@ import respx
 
 import structlog.testing
 
-from common.paperless import PaperlessClient, is_permanent_paperless_error
+from common.paperless import (
+    PAPERLESS_CALL_EXCEPTIONS,
+    DocumentTooLargeError,
+    PaperlessClient,
+    is_permanent_paperless_error,
+)
 from tests.helpers.factories import make_settings_obj
 
 BASE = "http://paperless:8000"
@@ -28,6 +33,7 @@ def _make_settings(**overrides):
         REQUEST_TIMEOUT=30,
         MAX_RETRIES=3,
         MAX_RETRY_BACKOFF_SECONDS=0,  # no real sleeping in tests
+        MAX_DOCUMENT_MB=0,
     )
     defaults.update(overrides)
     return make_settings_obj(**defaults)
@@ -342,6 +348,98 @@ class TestDownloadContent:
 
         assert ct == "application/pdf"
         client.close()
+
+
+class TestDownloadSizeCap:
+    """MAX_DOCUMENT_MB stops a download part-way; 0 leaves it unlimited."""
+
+    ONE_MB = 1024 * 1024
+
+    def _download(self, body: bytes, *, cap_mb: int, headers=None, original=False):
+        url = f"{BASE}/api/documents/1/download/"
+        with respx.mock:
+            respx.get(url__startswith=url).mock(
+                return_value=httpx.Response(200, content=body, headers=headers)
+            )
+            client = _make_client(_make_settings(MAX_DOCUMENT_MB=cap_mb))
+            fetch = client.download_original if original else client.download_content
+            return fetch(1)
+
+    @pytest.mark.parametrize("original", [False, True])
+    def test_body_over_the_cap_raises(self, original):
+        with pytest.raises(DocumentTooLargeError):
+            self._download(b"x" * (self.ONE_MB + 1), cap_mb=1, original=original)
+
+    def test_body_exactly_at_the_cap_is_returned(self):
+        data, _ = self._download(b"x" * self.ONE_MB, cap_mb=1)
+        assert len(data) == self.ONE_MB
+
+    def test_zero_means_no_cap(self):
+        data, _ = self._download(b"x" * (2 * self.ONE_MB), cap_mb=0)
+        assert len(data) == 2 * self.ONE_MB
+
+    def test_declared_length_over_the_cap_is_refused_without_reading(self):
+        """A true Content-Length is enough to refuse; the body is not pulled in."""
+        url = f"{BASE}/api/documents/1/download/"
+        chunks_read = []
+
+        def _body():
+            chunks_read.append(1)
+            yield b"x"
+
+        with respx.mock:
+            respx.get(url).mock(
+                return_value=httpx.Response(
+                    200,
+                    content=_body(),
+                    headers={"Content-Length": str(2 * self.ONE_MB)},
+                )
+            )
+            client = _make_client(_make_settings(MAX_DOCUMENT_MB=1))
+            with pytest.raises(DocumentTooLargeError):
+                client.download_content(1)
+        assert chunks_read == []
+
+    def test_false_small_declared_length_does_not_get_past_the_cap(self):
+        with pytest.raises(DocumentTooLargeError):
+            self._download(
+                b"x" * (self.ONE_MB + 1),
+                cap_mb=1,
+                headers={"Content-Length": "10"},
+            )
+
+    def test_too_large_is_not_one_of_the_errors_callers_swallow(self):
+        assert not issubclass(DocumentTooLargeError, PAPERLESS_CALL_EXCEPTIONS)
+
+    def test_too_large_is_not_retried(self):
+        url = f"{BASE}/api/documents/1/download/"
+        with respx.mock:
+            route = respx.get(url).mock(
+                return_value=httpx.Response(200, content=b"x" * (self.ONE_MB + 1))
+            )
+            client = _make_client(_make_settings(MAX_DOCUMENT_MB=1))
+            with pytest.raises(DocumentTooLargeError):
+                client.download_content(1)
+        assert route.call_count == 1
+
+    def test_server_error_is_still_retried(self):
+        url = f"{BASE}/api/documents/1/download/"
+        with respx.mock:
+            route = respx.get(url).mock(
+                side_effect=[httpx.Response(503), httpx.Response(200, content=b"ok")]
+            )
+            client = _make_client(_make_settings(MAX_DOCUMENT_MB=1))
+            data, _ = client.download_content(1)
+        assert data == b"ok" and route.call_count == 2
+
+    def test_not_found_raises_once_without_retry(self):
+        url = f"{BASE}/api/documents/1/download/"
+        with respx.mock:
+            route = respx.get(url).mock(return_value=httpx.Response(404))
+            client = _make_client(_make_settings(MAX_DOCUMENT_MB=1))
+            with pytest.raises(httpx.HTTPStatusError):
+                client.download_content(1)
+        assert route.call_count == 1
 
 
 class TestDownloadOriginal:

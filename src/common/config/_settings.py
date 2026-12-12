@@ -187,6 +187,17 @@ class Settings:
 
     OCR_DPI: int
     OCR_MAX_SIDE: int
+    OCR_MAX_PAGES: int
+    """Most pages a document may have and still be sent to OCR; ``0`` (default) is no limit.
+
+    A longer document is flagged with the error tag and its existing text is kept.
+    Born-digital PDFs that skip OCR are not subject to it.
+    """
+    MAX_DOCUMENT_MB: int
+    """Largest document download, in megabytes, ``0`` (default) for no limit.
+
+    A larger download is stopped part-way and the document flagged with the error tag.
+    """
     OCR_IMAGE_DETAIL: Literal["low", "high", "auto"]
     OCR_REASONING_EFFORT: Literal["none", "low", "medium", "high", "xhigh"]
     PAGE_WORKERS: int
@@ -716,6 +727,10 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
         OCR_MAX_SIDE=_require_at_least_one(
             "OCR_MAX_SIDE", _get_int_env(source, "OCR_MAX_SIDE", 1600)
         ),
+        # 0 disables each limit; a negative typo clamps to 0 rather than
+        # enabling a surprise cap.
+        OCR_MAX_PAGES=max(0, _get_int_env(source, "OCR_MAX_PAGES", 0)),
+        MAX_DOCUMENT_MB=max(0, _get_int_env(source, "MAX_DOCUMENT_MB", 0)),
         OCR_IMAGE_DETAIL=_resolve_ocr_image_detail(source),
         OCR_REASONING_EFFORT=_resolve_ocr_reasoning_effort(source),
         PAGE_WORKERS=max(1, _get_int_env(source, "PAGE_WORKERS", 8)),

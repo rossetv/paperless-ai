@@ -496,6 +496,26 @@ class TestSearchKeyDailyTokenQuota:
         assert s.SEARCH_KEY_DAILY_TOKEN_QUOTA == 0
 
 
+class TestDocumentLimits:
+    @pytest.mark.parametrize("key", ["OCR_MAX_PAGES", "MAX_DOCUMENT_MB"])
+    def test_default_to_zero_off(self, mocker, key):
+        assert getattr(_build(mocker, dict(_MINIMAL_ENV)), key) == 0
+
+    @pytest.mark.parametrize("key", ["OCR_MAX_PAGES", "MAX_DOCUMENT_MB"])
+    def test_positive_value_is_kept(self, mocker, key):
+        assert getattr(_build(mocker, {**_MINIMAL_ENV, key: "500"}), key) == 500
+
+    @pytest.mark.parametrize("key", ["OCR_MAX_PAGES", "MAX_DOCUMENT_MB"])
+    def test_negative_value_clamps_to_zero(self, mocker, key):
+        assert getattr(_build(mocker, {**_MINIMAL_ENV, key: "-1"}), key) == 0
+
+    @pytest.mark.parametrize("key", ["OCR_MAX_PAGES", "MAX_DOCUMENT_MB"])
+    def test_keys_can_be_stored_in_the_config_table(self, key):
+        from common.config import CONFIG_KEYS
+
+        assert key in CONFIG_KEYS
+
+
 class TestModelListsValidation:
     def test_ocr_models_all_commas_raises(self, mocker):
         with pytest.raises(
@@ -766,10 +786,10 @@ def test_identity_aware_is_config_only() -> None:
     assert "SEARCH_IDENTITY_AWARE" not in REINDEX_KEYS
 
 
-def test_config_keys_has_ninety_two_entries() -> None:
+def test_config_keys_has_ninety_four_entries() -> None:
     from common.config import CONFIG_KEYS
 
-    assert len(CONFIG_KEYS) == 92
+    assert len(CONFIG_KEYS) == 94
     assert "ALLOW_INSECURE_HTTP" in CONFIG_KEYS
     assert "OPENAI_FLEX_TIER" in CONFIG_KEYS
     assert "PRICING_REFRESH_URL" in CONFIG_KEYS
