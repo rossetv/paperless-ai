@@ -357,6 +357,44 @@ async def test_tools_list_exposes_the_expected_tools() -> None:
     assert "search_documents" not in names
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("semantic_search", {"query": "invoice 2024"}),
+        ("deep_search", {"question": "What does the invoice cover?"}),
+    ],
+)
+async def test_search_tools_mark_document_fields_untrusted(
+    tool: str, arguments: dict[str, str]
+) -> None:
+    """Both search tools name answer, sources and plan as untrusted data."""
+    from tests.helpers.mcp_client import connect_client, untrusted_fields
+
+    mcp_app = build_mcp_app(_make_core(), _make_settings(), _app_db_path())
+
+    async with connect_client(mcp_app._server) as client:
+        result = await client.call_tool(tool, arguments)
+
+    payload = json.loads(result.content[0].text)
+    assert untrusted_fields(payload) == ["answer", "sources", "plan"]
+
+
+@pytest.mark.anyio
+async def test_instructions_and_tool_descriptions_warn_of_untrusted_data() -> None:
+    """The server instructions and each tool description say results are untrusted."""
+    from tests.helpers.mcp_client import connect_client
+
+    mcp_app = build_mcp_app(_make_core(), _make_settings(), _app_db_path())
+
+    async with connect_client(mcp_app._server) as client:
+        listed = await client.list_tools()
+
+    assert "untrusted" in (mcp_app._server.instructions or "").lower()
+    for tool in listed.tools:
+        assert "untrusted" in (tool.description or "").lower(), tool.name
+
+
 def test_unauthenticated_request_is_rejected_with_401() -> None:
     """An MCP POST with no Authorization header is rejected with HTTP 401."""
     core = _make_core()

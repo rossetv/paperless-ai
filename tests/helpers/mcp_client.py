@@ -35,6 +35,17 @@ class _ToolClient:
         return await self._client.list_tools()
 
 
+def untrusted_fields(payload: dict[str, Any]) -> list[str]:
+    """Return the fields a tool result marks as untrusted, checking the marker.
+
+    The notice must be present and every named field must exist in *payload*.
+    """
+    assert "untrusted" in payload["untrusted_content_notice"].lower()
+    fields = payload["untrusted_fields"]
+    assert all(field in payload for field in fields), fields
+    return list(fields)
+
+
 @asynccontextmanager
 async def connect_client(server: MCPServer) -> AsyncIterator[_ToolClient]:
     """Connect a client to *server* in process, with the initialize handshake."""

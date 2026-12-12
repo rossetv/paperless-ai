@@ -190,3 +190,17 @@ async def test_fetch_documents_refusal_tells_the_caller_why() -> None:
 
     assert result.isError is True
     assert "at most 5" in result.content[0].text
+
+
+@pytest.mark.anyio
+async def test_fetch_documents_marks_documents_untrusted() -> None:
+    from tests.helpers.mcp_client import connect_client, untrusted_fields
+
+    core, client = _make_core({1: {"content": "the whole document text"}})
+    app = _build_app(core, client)
+
+    async with connect_client(app._server) as session:
+        result = await session.call_tool("fetch_documents", {"document_ids": [1]})
+
+    payload = json.loads(result.content[0].text)
+    assert untrusted_fields(payload) == ["documents"]
