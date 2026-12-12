@@ -19,3 +19,15 @@ describe('born-digital OCR-skip settings', () => {
     expect(tag.control.kind).toBe('number');
   });
 });
+
+describe('outbound TLS setting', () => {
+  it('offers the self-hosted TLS floor as a 1.2/1.3 choice beside the network settings', () => {
+    const automation = SETTINGS_SECTIONS.find((s) => s.id === 'automation')!;
+    const workers = automation.groups.find((g) => g.id === 'workers')!;
+    const field = (workers.advanced ?? []).find((f) => f.key === 'SELF_HOSTED_TLS_MIN_VERSION')!;
+    expect(field.control.kind).toBe('segmented');
+    if (field.control.kind === 'segmented') {
+      expect(field.control.options.map((o) => o.value)).toEqual(['1.2', '1.3']);
+    }
+  });
+});

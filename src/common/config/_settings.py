@@ -35,6 +35,7 @@ from ._parsers import (
     _resolve_search_max_refinements,
     _resolve_search_reasoning_effort,
     _resolve_search_tls_files,
+    _resolve_self_hosted_tls_min_version,
     _resolve_server_port,
     _resolve_step_provider,
 )
@@ -136,6 +137,14 @@ class Settings:
     MAX_RETRY_BACKOFF_SECONDS: int
     REQUEST_TIMEOUT: int
     LLM_MAX_CONCURRENT: int
+
+    SELF_HOSTED_TLS_MIN_VERSION: Literal["1.2", "1.3"]
+    """Lowest TLS version accepted from self-hosted HTTPS endpoints.
+
+    Applies to Paperless, Ollama and ``PRICING_REFRESH_URL``; OpenAI always
+    requires TLS 1.3 (see :mod:`common.tls`). ``1.2`` (the default) or ``1.3``.
+    Plain ``http://`` URLs are unaffected.
+    """
 
     OPENAI_FLEX_TIER: bool
     """Run OCR and classifier OpenAI calls on the Flex service tier.
@@ -639,6 +648,7 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
             "REQUEST_TIMEOUT", _get_int_env(source, "REQUEST_TIMEOUT", 180)
         ),
         LLM_MAX_CONCURRENT=max(0, _get_int_env(source, "LLM_MAX_CONCURRENT", 4)),
+        SELF_HOSTED_TLS_MIN_VERSION=_resolve_self_hosted_tls_min_version(source),
         OPENAI_FLEX_TIER=_get_bool_env(source, "OPENAI_FLEX_TIER", True),
         STALE_LOCK_RECOVERY=_get_bool_env(source, "STALE_LOCK_RECOVERY", True),
         OCR_DPI=_require_at_least_one("OCR_DPI", _get_int_env(source, "OCR_DPI", 300)),

@@ -18,6 +18,7 @@ from .paperless_types import (
     PaperlessItem,
 )
 from .retry import retry
+from .tls import self_hosted_ssl_context
 
 # The wire-shape TypedDicts live in ``common.paperless_types`` and are
 # re-exported here so callers can import everything from ``common.paperless``.
@@ -91,6 +92,11 @@ class PaperlessClient:
             headers={"Authorization": f"Token {self.settings.PAPERLESS_TOKEN}"},
             timeout=self.settings.REQUEST_TIMEOUT,
             follow_redirects=True,
+            # trust_env stays at httpx's default (True), so the context honours
+            # SSL_CERT_FILE / SSL_CERT_DIR for a privately signed Paperless.
+            verify=self_hosted_ssl_context(
+                self.settings.SELF_HOSTED_TLS_MIN_VERSION, trust_env=True
+            ),
         )
 
     def _raise_for_status_if_server_error(self, response: httpx.Response) -> None:

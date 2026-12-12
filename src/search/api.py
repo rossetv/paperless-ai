@@ -165,9 +165,10 @@ def _start_price_refresh(settings: Settings, app_db_path: str) -> None:
         return
 
     interval_seconds = settings.PRICING_REFRESH_INTERVAL_HOURS * 3600
+    tls_min_version = settings.SELF_HOSTED_TLS_MIN_VERSION
 
     def _run() -> None:
-        _refresh_once(url, app_db_path)
+        _refresh_once(url, app_db_path, tls_min_version=tls_min_version)
         # Short ticks so shutdown is honoured promptly, not after a multi-hour
         # sleep.
         next_refresh = time.monotonic() + interval_seconds
@@ -176,7 +177,7 @@ def _start_price_refresh(settings: Settings, app_db_path: str) -> None:
             if is_shutdown_requested():
                 return
             if time.monotonic() >= next_refresh:
-                _refresh_once(url, app_db_path)
+                _refresh_once(url, app_db_path, tls_min_version=tls_min_version)
                 next_refresh = time.monotonic() + interval_seconds
 
     thread = threading.Thread(target=_run, name="search-price-refresh", daemon=True)
@@ -188,14 +189,14 @@ def _start_price_refresh(settings: Settings, app_db_path: str) -> None:
     )
 
 
-def _refresh_once(url: str, app_db_path: str) -> None:
+def _refresh_once(url: str, app_db_path: str, *, tls_min_version: str = "1.2") -> None:
     """Fetch the price book from *url* once; persist and publish on success.
 
     A fetch or parse failure keeps the current book. A failure persisting the
     cache is logged, and the fetched book is still published.
     """
     try:
-        book = refresh_price_book(url)
+        book = refresh_price_book(url, tls_min_version=tls_min_version)
     except PricingRefreshError as exc:
         log.warning("api.price_refresh_failed", source=url, error=str(exc))
         return

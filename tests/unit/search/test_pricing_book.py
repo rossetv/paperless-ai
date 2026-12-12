@@ -6,6 +6,9 @@ and touch no network.
 
 from __future__ import annotations
 
+import ssl
+from unittest.mock import patch
+
 import httpx
 import pytest
 import respx
@@ -151,6 +154,38 @@ def test_refresh_passes_a_bounded_timeout() -> None:
     assert set(timeout.values()) == {3.5}
     # And the default is itself finite.
     assert DEFAULT_REFRESH_TIMEOUT_SECONDS > 0
+
+
+@pytest.mark.parametrize(
+    ("tls_min_version", "expected"),
+    [("1.2", ssl.TLSVersion.TLSv1_2), ("1.3", ssl.TLSVersion.TLSv1_3)],
+)
+def test_refresh_uses_the_self_hosted_tls_floor(
+    tls_min_version: str, expected: ssl.TLSVersion
+) -> None:
+    """The operator-chosen price host gets SELF_HOSTED_TLS_MIN_VERSION."""
+    response = httpx.Response(
+        200, json=_valid_payload(), request=httpx.Request("GET", _URL)
+    )
+    with patch("search.pricing_book.httpx.get", return_value=response) as mock_get:
+        refresh_price_book(_URL, tls_min_version=tls_min_version)
+
+    assert mock_get.call_args.kwargs["verify"].minimum_version == expected
+
+
+def test_refresh_context_trusts_the_environment_like_httpx_get() -> None:
+    """``httpx.get`` honours SSL_CERT_FILE (trust_env=True); its context must too."""
+    response = httpx.Response(
+        200, json=_valid_payload(), request=httpx.Request("GET", _URL)
+    )
+    with (
+        patch("search.pricing_book.httpx.get", return_value=response),
+        patch("common.tls.httpx.create_ssl_context") as mock_create,
+    ):
+        mock_create.return_value = ssl.create_default_context()
+        refresh_price_book(_URL)
+
+    mock_create.assert_called_once_with(trust_env=True)
 
 
 # Refresh failure modes: each raises PricingRefreshError.
