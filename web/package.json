@@ -28,7 +28,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@storybook/addon-docs": "^10.6.8",
-    "@storybook/react-vite": "^10.6.8",
+    "@storybook/react-vite": "^11.0.3",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.0.1",
     "@testing-library/user-event": "^14.6.14",
