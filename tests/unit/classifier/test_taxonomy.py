@@ -339,6 +339,14 @@ class TestPaperlessNameLimit:
         assert ids == [1]
         cache._client.create_tag.assert_not_called()
 
+    def test_existing_over_long_name_is_still_matched(self):
+        name = "w" * 129
+        cache = _make_cache(tags=[_tag(5, name)])
+        cache.refresh()
+
+        assert cache.get_or_create_tag_ids([name]) == [5]
+        cache._client.create_tag.assert_not_called()
+
     def test_name_of_128_characters_is_created(self):
         cache = _make_cache()
         cache.refresh()

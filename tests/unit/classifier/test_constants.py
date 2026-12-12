@@ -39,7 +39,7 @@ class TestPageHeaderRe:
     def test_unclosed_model_annotation_scans_in_linear_time(self):
         # "(" with no ")" used to let the annotation run on across lines, once
         # per header line.
-        text = "--- Page 1 (x\n" * 20_000
+        text = "--- Page 1 (x\n" * 60_000
         start = time.perf_counter()
         assert PAGE_HEADER_RE.search(text) is None
         assert time.perf_counter() - start < 1.0
