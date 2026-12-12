@@ -237,10 +237,11 @@ jobs:
         with:
           # BuildKit runs the build, so it is pinned by digest like the base
           # images (the action's default is the moving buildx-stable-1 tag).
+          # Dependabot cannot update this pin; bump it by hand.
           driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Login to Docker Hub
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -285,7 +286,7 @@ jobs:
       # The cache is still written, for pull requests to reuse.
       - name: Build and push by digest (main)
         id: build
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
@@ -303,7 +304,7 @@ jobs:
       # digest is exported, so a failure stops docker-merge from tagging it.
       # REGISTRY_IMAGE and DIGEST come from the environment, as in docker-merge.
       - name: Check post-quantum TLS (main)
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
@@ -312,14 +313,14 @@ jobs:
             "${REGISTRY_IMAGE}@${DIGEST}" /checks/check_pq_tls.py
 
       - name: Export digest
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           mkdir -p "${{ runner.temp }}/digests"
           digest="${{ steps.build.outputs.digest }}"
           touch "${{ runner.temp }}/digests/${digest#sha256:}"
 
       - name: Upload digest
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: digests-${{ matrix.pair }}
@@ -330,7 +331,7 @@ jobs:
   docker-merge:
     name: Docker manifest
     needs: docker
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
     permissions:
@@ -355,6 +356,7 @@ jobs:
         with:
           # BuildKit runs the build, so it is pinned by digest like the base
           # images (the action's default is the moving buildx-stable-1 tag).
+          # Dependabot cannot update this pin; bump it by hand.
           driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Login to Docker Hub

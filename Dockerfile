@@ -85,7 +85,8 @@ RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser
 # No libgl1/libglib2.0-0: Pillow and pdf2image (poppler) do not link libGL.
 # The upgrade takes Debian security fixes released since the base image digest
 # was pinned; CI builds main without cached layers so it is never skipped.
-RUN apt-get update && apt-get upgrade -y \
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o Dpkg::Options::=--force-confold \
     && apt-get install -y --no-install-recommends \
     poppler-utils \
     && rm -rf /var/lib/apt/lists/*
