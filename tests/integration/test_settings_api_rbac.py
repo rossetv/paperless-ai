@@ -190,7 +190,7 @@ def test_probe_openai_uses_a_bounded_timeout() -> None:
 
     The SDK's 600s default lets a hung endpoint pin a threadpool worker for ten
     minutes, so a few concurrent probes starve every synchronous handler. Both
-    the SDK and its inner httpx client must be bounded.
+    the SDK and its inner httpx2 client must be bounded.
     """
     from unittest.mock import MagicMock as _MagicMock
     from unittest.mock import patch
@@ -210,9 +210,9 @@ def test_probe_openai_uses_a_bounded_timeout() -> None:
 
     captured: dict[str, object] = {}
 
-    def fake_httpx_client(*_args, **kwargs):
-        captured["httpx_timeout"] = kwargs.get("timeout")
-        return _MagicMock(name="httpx_client")
+    def fake_httpx2_client(*_args, **kwargs):
+        captured["httpx2_timeout"] = kwargs.get("timeout")
+        return _MagicMock(name="httpx2_client")
 
     def fake_openai(*_args, **kwargs):
         captured["openai_timeout"] = kwargs.get("timeout")
@@ -221,15 +221,15 @@ def test_probe_openai_uses_a_bounded_timeout() -> None:
         return client
 
     with (
-        patch("search.settings_routes.httpx.Client", side_effect=fake_httpx_client),
+        patch("search.settings_routes.httpx2.Client", side_effect=fake_httpx2_client),
         patch("search.settings_routes.openai.OpenAI", side_effect=fake_openai),
     ):
         _probe_openai(probe_settings)
 
-    # Both the SDK and the inner httpx client are bounded by REQUEST_TIMEOUT, so
+    # Both the SDK and the inner httpx2 client are bounded by REQUEST_TIMEOUT, so
     # neither layer can hang for the SDK's 600s default.
     assert captured["openai_timeout"] == 47
-    assert captured["httpx_timeout"] == 47
+    assert captured["httpx2_timeout"] == 47
 
 
 def test_probe_openai_requires_tls_1_3_and_ignores_the_environment() -> None:
@@ -243,7 +243,7 @@ def test_probe_openai_requires_tls_1_3_and_ignores_the_environment() -> None:
     probe_settings = build_settings({"PAPERLESS_TOKEN": "t", "OPENAI_API_KEY": "sk"})
 
     with (
-        patch("search.settings_routes.httpx.Client") as mock_client_cls,
+        patch("search.settings_routes.httpx2.Client") as mock_client_cls,
         patch("search.settings_routes.openai.OpenAI", return_value=_MagicMock()),
     ):
         _probe_openai(probe_settings)
