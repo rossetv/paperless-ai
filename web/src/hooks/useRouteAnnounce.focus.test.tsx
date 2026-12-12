@@ -57,7 +57,7 @@ describe('useRouteAnnounce late headings', () => {
     renderAt();
     act(() => setHeading('Index'));
     act(() => go('/index'));
-    expect(screen.getByRole('heading', { name: 'Index' })).toHaveStyle({ outline: 'none' });
+    expect(screen.getByRole('heading', { name: 'Index' })).toHaveStyle({ outlineStyle: 'none' });
   });
 
   it('restores the heading outline once it blurs', () => {
@@ -65,7 +65,7 @@ describe('useRouteAnnounce late headings', () => {
     act(() => setHeading('Index'));
     act(() => go('/index'));
     const h1 = screen.getByRole('heading', { name: 'Index' });
-    expect(h1.style.outline).toBe('none');
+    expect(h1.style.outlineStyle).toBe('none');
     act(() => screen.getByRole('button', { name: 'other' }).focus());
     expect(h1.style.outline).toBe('');
   });
