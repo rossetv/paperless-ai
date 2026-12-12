@@ -82,7 +82,7 @@ FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f44
 
 RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser
 
-# No libgl1/libglib2.0-0: Pillow and pdf2image (poppler) do not link libGL.
+# No libgl1/libglib2.0-0: Pillow and poppler do not link libGL.
 # The upgrade takes Debian security fixes released since the base image digest
 # was pinned; CI builds main without cached layers so it is never skipped.
 RUN apt-get update \
