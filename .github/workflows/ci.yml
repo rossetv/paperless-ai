@@ -32,13 +32,17 @@ jobs:
           cache: "pip"
           cache-dependency-path: |
             pyproject.toml
+            requirements.txt
             requirements-dev.txt
 
       - name: Install dependencies
+        # The locked runtime set first, so the suite runs against the versions
+        # the image ships; the dev deps then reuse whatever already satisfies them.
         run: |
           python -m pip install --upgrade pip
+          pip install --require-hashes -r requirements.txt
           pip install -r requirements-dev.txt
-          pip install .
+          pip install --no-deps .
 
       - name: Run tests with coverage
         # pytest-cov merges the xdist workers' data, so the gate covers the whole suite.
@@ -106,22 +110,32 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python
+        # 3.11 to match the image: pip-compile resolves for the running
+        # interpreter and records its version in the lock's header.
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Install project + pip-audit
-        # No lockfile, so audit the installed environment. pip and setuptools
-        # are upgraded first: the runner's bundled copies are scanned too and
-        # often carry CVEs that newer releases fix.
+      - name: Install pip-tools + pip-audit
+        # pip is pinned too: pip-tools drives pip's resolver, so a new pip
+        # release could otherwise change the regenerated lock.
         run: |
-          python -m pip install --upgrade pip setuptools
-          pip install .
-          pip install pip-audit==2.10.1
+          python -m pip install pip==26.3
+          pip install pip-tools==7.7.0 pip-audit==2.10.1
+
+      - name: Lock in sync with pyproject.toml
+        # pip-compile keeps the existing pins and hashes, so the lock only
+        # changes, and this fails, when pyproject.toml's dependencies no longer
+        # match it. Regenerate with the command in the lock's header.
+        run: |
+          pip-compile --quiet --generate-hashes --allow-unsafe --strip-extras --output-file=requirements.txt pyproject.toml
+          git diff --exit-code requirements.txt
 
       - name: pip-audit
-        run: pip-audit
+        # Audits exactly the locked set the image installs; --disable-pip skips
+        # resolving it again, since every requirement is pinned and hashed.
+        run: pip-audit -r requirements.txt --require-hashes --disable-pip
 
   frontend:
     name: Frontend

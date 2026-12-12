@@ -121,3 +121,12 @@ cd web && npm ci
 npm run dev        # the web UI, with hot reload
 npm test
 ```
+
+The image installs its Python dependencies from `requirements.txt`, a lock with every version pinned and every file's hash, generated from `pyproject.toml`. After changing the dependencies in `pyproject.toml`, regenerate it under Python 3.11, the image's version, and commit both files; CI fails while they disagree:
+
+```bash
+pip install pip==26.3 pip-tools==7.7.0
+pip-compile --generate-hashes --allow-unsafe --strip-extras --output-file=requirements.txt pyproject.toml
+```
+
+Existing pins are kept; add `--upgrade-package <name>` to move one, or `--upgrade` to move them all.
