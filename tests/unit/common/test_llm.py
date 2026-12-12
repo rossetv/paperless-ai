@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import openai
 import pytest
+import structlog
 
 from common.llm import (
     OpenAIChatMixin,
@@ -628,3 +629,52 @@ class TestWaitForFlexCapacity:
         sleep = mocker.patch("common.llm.time.sleep")
         assert _wait_for_flex_capacity(3.0) is False
         sleep.assert_not_called()
+
+
+class TestProviderErrorLogging:
+    """Provider error messages can quote the prompt, so logs carry only their kind."""
+
+    @pytest.fixture(autouse=True)
+    def _reset_cache(self):
+        model_compat_cache.reset()
+        yield
+        model_compat_cache.reset()
+
+    @pytest.mark.parametrize(
+        ("error", "service_tier", "event"),
+        [
+            (_bad_request("SENTINEL"), "default", "llm.request_rejected"),
+            (_rate_limit_error("SENTINEL"), "default", "llm.model_failed"),
+            (_rate_limit_error("SENTINEL"), "flex", "llm.flex_capacity_wait"),
+            (
+                openai.RateLimitError(
+                    message="SENTINEL",
+                    response=MagicMock(status_code=429, headers={}),
+                    body={"code": "insufficient_quota"},
+                ),
+                "flex",
+                "llm.quota_exhausted",
+            ),
+            (
+                openai.APIConnectionError(message="SENTINEL", request=MagicMock()),
+                "default",
+                "llm.model_failed",
+            ),
+        ],
+    )
+    def test_failure_log_names_the_error_without_its_message(
+        self, error, service_tier, event, mocker
+    ):
+        mocker.patch("common.llm._wait_for_flex_capacity", return_value=False)
+        client = _CompatClient()
+        client._create_completion = MagicMock(side_effect=error)
+
+        with structlog.testing.capture_logs() as captured:
+            client._create_with_compat(
+                {"model": "m", "messages": [], "service_tier": service_tier}, "m"
+            )
+
+        logged = [e for e in captured if e["event"] == event]
+        assert logged
+        assert type(error).__name__ in logged[0]["error"]
+        assert "SENTINEL" not in repr(captured)

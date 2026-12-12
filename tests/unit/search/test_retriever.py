@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 
 import openai
 import pytest
+import structlog
 
 from common.embeddings import EmbeddingError
 from search.models import RetrievalSignal, RetrievalSpec
@@ -194,6 +195,17 @@ class TestRetrieveEmbeddingFailure:
         chunks, _ = retriever.retrieve((_semantic("a query"),))
 
         assert chunks == []
+
+    def test_embedding_failure_log_omits_the_error_message(self) -> None:
+        retriever, _store_reader, embedding_client = _retriever(top_k=10)
+        embedding_client.embed.side_effect = EmbeddingError("SENTINEL")
+
+        with structlog.testing.capture_logs() as captured:
+            retriever.retrieve((_semantic("a query"),))
+
+        failed = [e for e in captured if e["event"] == "retriever.embedding_failed"]
+        assert failed[0]["error_type"] == "EmbeddingError"
+        assert "SENTINEL" not in repr(captured)
 
     def test_embedding_failure_still_allows_keyword_results(self) -> None:
         """When vector embedding fails, keyword search still contributes hits."""

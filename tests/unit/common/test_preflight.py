@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import openai
 import pytest
+import structlog
 
 from common.preflight import PreflightError, run_preflight_checks
 from tests.helpers.factories import make_settings_obj
@@ -155,3 +157,23 @@ class TestRunPreflightChecks:
 
         with patch(f"{MODULE}.is_openai_client_ready", return_value=False):
             run_preflight_checks(settings, client)
+
+
+def test_llm_unreachable_log_names_the_error_without_its_message():
+    settings = make_settings_obj(PRE_TAG_ID=None, POST_TAG_ID=None)
+    client = MagicMock()
+    client.list_tags.return_value = []
+    openai_client = MagicMock()
+    openai_client.models.list.side_effect = openai.APIConnectionError(
+        message="SENTINEL", request=MagicMock()
+    )
+
+    with (
+        _patch_openai_client(openai_client),
+        structlog.testing.capture_logs() as captured,
+    ):
+        run_preflight_checks(settings, client)
+
+    unreachable = [e for e in captured if "not reachable" in e["event"]]
+    assert unreachable[0]["error"] == "APIConnectionError"
+    assert "SENTINEL" not in repr(captured)
