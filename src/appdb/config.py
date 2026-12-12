@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Mapping
+from pathlib import Path
 
 import structlog
 
@@ -288,8 +289,8 @@ def encrypt_plaintext_secrets(conn: sqlite3.Connection) -> int:
     # A read-only check first, so a process with nothing to do takes no lock.
     plaintext = _plaintext_secrets(conn, encryption_key)
     if not plaintext:
-        if encryption_key is not None:
-            # Retries a checkpoint an earlier start could not finish.
+        marker = _checkpoint_marker(conn)
+        if marker is not None and marker.exists():
             _truncate_wal(conn)
         return 0
     if encryption_key is None:
@@ -330,12 +331,25 @@ def encrypt_plaintext_secrets(conn: sqlite3.Connection) -> int:
 def _truncate_wal(conn: sqlite3.Connection) -> None:
     """Checkpoint and truncate the WAL so old page images do not linger in it.
 
-    A concurrent reader can hold the checkpoint back; that is logged, and the
-    next start tries again.
+    A concurrent reader can hold the checkpoint back; that is logged and
+    marked by a file beside the database, so the next start tries again.
     """
     busy, _, _ = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+    marker = _checkpoint_marker(conn)
     if busy:
         log.warning("appdb.wal_checkpoint_busy")
+        if marker is not None:
+            marker.touch()
+    elif marker is not None:
+        marker.unlink(missing_ok=True)
+
+
+def _checkpoint_marker(conn: sqlite3.Connection) -> Path | None:
+    """The file marking a WAL truncation still owed; ``None`` in memory."""
+    for row in conn.execute("PRAGMA database_list").fetchall():
+        if row[1] == "main":
+            return Path(f"{row[2]}-checkpoint-pending") if row[2] else None
+    return None
 
 
 def _plaintext_secrets(

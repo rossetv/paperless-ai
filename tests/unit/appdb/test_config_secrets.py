@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import sqlite3
 import threading
 
@@ -329,7 +330,7 @@ def test_a_failed_vacuum_is_logged_and_does_not_stop_startup(conn, monkeypatch) 
     assert _raw(conn, "OPENAI_API_KEY").startswith("enc:v1:")
 
 
-def test_a_busy_checkpoint_is_logged_and_retried_on_the_next_start(
+def test_a_busy_checkpoint_is_logged_and_retried_on_the_next_start_only(
     conn, db_path, monkeypatch
 ) -> None:
     _store_plaintext(conn)
@@ -350,6 +351,23 @@ def test_a_busy_checkpoint_is_logged_and_retried_on_the_next_start(
         assert config_store.encrypt_plaintext_secrets(conn) == 0
     assert not any(e["event"] == "appdb.wal_checkpoint_busy" for e in logs)
     assert b"sk-real-secret" not in _database_bytes(db_path)
+
+    config_store.set_value(conn, "CHUNK_SIZE", "2000")
+    wal_size = os.path.getsize(db_path + "-wal")
+    config_store.encrypt_plaintext_secrets(conn)
+    assert os.path.getsize(db_path + "-wal") == wal_size
+
+
+def test_an_ordinary_start_leaves_the_wal_alone(conn, db_path, monkeypatch) -> None:
+    monkeypatch.setenv("APP_SECRET_KEY", _KEY_B64)
+    config_store.set_value(conn, "OPENAI_API_KEY", "sk-real-secret")
+    config_store.set_value(conn, "CHUNK_SIZE", "2000")
+    wal_size = os.path.getsize(db_path + "-wal")
+    assert wal_size > 0
+
+    assert config_store.encrypt_plaintext_secrets(conn) == 0
+
+    assert os.path.getsize(db_path + "-wal") == wal_size
 
 
 def test_encrypting_plaintext_secrets_is_idempotent(conn, monkeypatch) -> None:
