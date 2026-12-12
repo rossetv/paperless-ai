@@ -57,7 +57,7 @@ function makeWrapper() {
   };
 }
 
-function renderPanel(draft: Record<string, string> = DRAFT_OPENAI) {
+function renderPanel(draft: Record<string, string | boolean> = DRAFT_OPENAI) {
   render(
     <ConnectionsPanel
       section={CONNECTIONS_SECTION}
@@ -207,6 +207,36 @@ describe('ConnectionsPanel', () => {
       },
       { timeout: 1000 },
     );
+  });
+
+  it('paperless and ollama probes send the unsaved ALLOW_INSECURE_HTTP toggle', async () => {
+    mockMutateAsync.mockClear();
+    mockMutateAsync.mockResolvedValue({ ok: true, document_count: 0, detail: 'ok' });
+
+    renderPanel({ ...DRAFT_OLLAMA, ALLOW_INSECURE_HTTP: true });
+
+    await waitFor(() => {
+      const calls = (mockMutateAsync.mock.calls as unknown[][]).map(
+        (args) => args[0] as { service: string; allow_insecure_http?: boolean },
+      );
+      const paperless = calls.find((c) => c.service === 'paperless');
+      const ollama = calls.find((c) => c.service === 'ollama');
+      expect(paperless?.allow_insecure_http).toBe(true);
+      expect(ollama?.allow_insecure_http).toBe(true);
+    });
+  });
+
+  it('omits allow_insecure_http when the toggle is not in the draft', async () => {
+    mockMutateAsync.mockClear();
+    mockMutateAsync.mockResolvedValue({ ok: true, document_count: 0, detail: 'ok' });
+
+    renderPanel(DRAFT_OPENAI);
+
+    await waitFor(() => expect(mockMutateAsync).toHaveBeenCalled());
+    const paperlessCall = (mockMutateAsync.mock.calls as unknown[][]).find(
+      (args) => (args[0] as { service: string }).service === 'paperless',
+    );
+    expect(paperlessCall![0]).not.toHaveProperty('allow_insecure_http');
   });
 
   it('auto-probes a configured Ollama on mount (no provider gating)', async () => {

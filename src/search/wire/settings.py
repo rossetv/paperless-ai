@@ -86,6 +86,9 @@ class TestConnectionRequest(BaseModel):
     paperless_token: str = Field(default="", max_length=MAX_SETTINGS_VALUE_LENGTH)
     openai_api_key: str = Field(default="", max_length=MAX_SETTINGS_VALUE_LENGTH)
     ollama_base_url: str = Field(default="", max_length=MAX_PAPERLESS_URL_LENGTH)
+    # The unsaved ALLOW_INSECURE_HTTP toggle, so the probe judges a URL the way
+    # saving the same form would; None keeps the stored value.
+    allow_insecure_http: bool | None = None
 
     @field_validator("paperless_url")
     @classmethod

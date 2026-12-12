@@ -15,7 +15,7 @@ from ._loader import (
     current_settings_with_version,
     load_settings,
 )
-from ._settings import Settings, build_settings
+from ._settings import Settings, build_settings, check_url_transport
 
 # Re-exported for tests that reset the hot-load cache between cases; private, so
 # absent from __all__. The redundant alias marks the re-export as intentional.
@@ -29,6 +29,7 @@ __all__ = [
     "Settings",
     "app_db_path_from_env",
     "build_settings",
+    "check_url_transport",
     "current_settings",
     "current_settings_with_version",
     "load_settings",

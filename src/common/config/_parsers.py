@@ -6,11 +6,15 @@ input, so a misconfiguration fails at config-build time.
 
 from __future__ import annotations
 
+import ipaddress
+import re
+import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
+import httpx
 import structlog
 
 log = structlog.get_logger(__name__)
@@ -418,3 +422,139 @@ def _resolve_pricing_refresh_url(source: Mapping[str, str]) -> str:
             f"(or empty to disable), got {raw!r}."
         )
     return url
+
+
+# Address ranges plaintext http:// may reach: loopback, RFC 1918, link-local and
+# IPv6 unique-local, none of which is routed on the public internet. Narrower
+# than ``ipaddress``'s ``is_private`` on purpose: that also covers the
+# documentation, benchmarking and reserved ranges (192.0.2.0/24, 198.18.0.0/15,
+# 240.0.0.0/4, 2001:db8::/32, ...), which are no deployment's own network, so a
+# match there is a typo or a trick rather than a reason to send a token in clear.
+# 100.64.0.0/10 (carrier-grade NAT) is left out too: it crosses the ISP's network.
+_LOCAL_HTTP_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
+    ipaddress.IPv4Network("127.0.0.0/8"),
+    ipaddress.IPv4Network("10.0.0.0/8"),
+    ipaddress.IPv4Network("172.16.0.0/12"),
+    ipaddress.IPv4Network("192.168.0.0/16"),
+    ipaddress.IPv4Network("169.254.0.0/16"),
+    ipaddress.IPv6Network("::1/128"),
+    ipaddress.IPv6Network("fc00::/7"),
+    ipaddress.IPv6Network("fe80::/10"),
+)
+
+# Suffixes reserved for, or conventionally used by, names that only resolve
+# inside a private network (RFC 6761, RFC 6762, RFC 8375 and ICANN's .internal).
+_LOCAL_HTTP_SUFFIXES: tuple[str, ...] = (
+    ".local",
+    ".internal",
+    ".lan",
+    ".home.arpa",
+    ".localhost",
+)
+
+# A host made only of these may be an IPv4 shorthand (2130706433, 0x7f.1,
+# 127.1) that the resolver turns into an address without any DNS query.
+_NUMERIC_HOST_RE = re.compile(r"[0-9a-fx.]+")
+
+
+def _is_local_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Whether *address* is in :data:`_LOCAL_HTTP_NETWORKS` (or unspecified)."""
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    # Connecting to 0.0.0.0 or :: reaches this host; nothing leaves it.
+    if address.is_unspecified:
+        return True
+    return any(address in network for network in _LOCAL_HTTP_NETWORKS)
+
+
+def _is_local_http_host(host: str) -> bool:
+    """Whether plaintext http:// to *host* stays off the public internet.
+
+    True for a loopback, private or link-local IP literal, a single-label name
+    (a Docker service such as ``paperless``) and a name under one of
+    :data:`_LOCAL_HTTP_SUFFIXES`. Decided from the text alone, never by a DNS
+    lookup, so the answer cannot change with the resolver.
+    """
+    host = host.lower()
+    if not host:
+        return False
+    # An IPv6 zone id (fe80::1%eth0) names an interface, not an address. Strip
+    # it from IPv6 literals only: "10.0.0.1%x.example.com" is a DNS name.
+    literal = host.split("%", 1)[0] if ":" in host else host
+    try:
+        return _is_local_address(ipaddress.ip_address(literal))
+    except ValueError:
+        pass
+    if _NUMERIC_HOST_RE.fullmatch(host):
+        try:
+            packed = socket.inet_aton(host)
+        except OSError:
+            pass
+        else:
+            return _is_local_address(ipaddress.IPv4Address(packed))
+    # One trailing dot marks a fully-qualified name; it is not another label.
+    name = host[:-1] if host.endswith(".") else host
+    if not name:
+        return False
+    if "." not in name:
+        return True
+    return name.endswith(_LOCAL_HTTP_SUFFIXES)
+
+
+def _plaintext_http_hosts(url: str) -> list[str] | None:
+    """Return the hosts urllib and httpx each read from *url*, or ``None``
+    when neither reads it as ``http://``.
+
+    Both parsers are consulted so a URL they disagree on (userinfo or
+    backslash tricks) is judged by every host it could reach. A parser that
+    rejects the URL contributes an empty host, which is never local.
+    """
+    views: list[tuple[str, str]] = []
+    try:
+        parts = urlsplit(url)
+        views.append((parts.scheme.lower(), parts.hostname or ""))
+    except ValueError:
+        views.append((url.partition(":")[0].strip().lower(), ""))
+    try:
+        parsed = httpx.URL(url)
+        views.append(
+            (parsed.scheme.lower(), parsed.raw_host.decode("ascii", "replace"))
+        )
+    except (httpx.InvalidURL, ValueError):
+        views.append((url.partition(":")[0].strip().lower(), ""))
+    if all(scheme != "http" for scheme, _ in views):
+        return None
+    return [host for _, host in views]
+
+
+def _check_http_transport(
+    var_name: str, url: str, *, allow_insecure: bool
+) -> str | None:
+    """Refuse a plaintext ``http://`` *url* to a host that may be public.
+
+    ``https://`` always passes, as does ``http://`` to a host
+    :func:`_is_local_http_host` accepts. Anything else raises ``ValueError``
+    naming *var_name* and the ``ALLOW_INSECURE_HTTP`` override, unless
+    *allow_insecure* is set.
+
+    Returns:
+        The non-local host when *allow_insecure* admitted the URL, so the
+        caller can warn; otherwise ``None``.
+    """
+    hosts = _plaintext_http_hosts(url)
+    if hosts is None:
+        return None
+    remote = next((host for host in hosts if not _is_local_http_host(host)), None)
+    if remote is None:
+        return None
+    if allow_insecure:
+        return remote
+    # Name the host, never the URL: it may carry userinfo credentials.
+    target = repr(remote) if remote else "a host that cannot be read"
+    raise ValueError(
+        f"{var_name} uses plaintext http:// to {target}, which is not a "
+        "loopback, private-network or local hostname, so the credentials and "
+        "document content sent there would cross the network unencrypted. "
+        "Use https://, or set ALLOW_INSECURE_HTTP=true (the 'Allow plaintext "
+        "HTTP' toggle in Settings) to accept the risk."
+    )
