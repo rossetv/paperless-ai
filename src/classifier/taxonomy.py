@@ -302,7 +302,7 @@ class TaxonomyCache:
             log.exception(
                 "Failed to create item; refreshing cache",
                 item_label=label,
-                name=name,
+                length=len(name.strip()),
             )
             try:
                 self.refresh()

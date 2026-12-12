@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 
 import pytest
+import structlog
 
 from classifier.taxonomy import TaxonomyCache
 from tests.helpers.mocks import make_mock_paperless
@@ -579,3 +580,18 @@ class TestCreationFailureReraise:
 
         with pytest.raises(OSError, match="create failed"):
             cache.get_or_create_tag_ids(["BrandNewTag"])
+
+
+class TestCreateFailureLog:
+    def test_failed_create_logs_the_name_length_not_the_name(self):
+        secret = "SECRET-CORRESPONDENT-55d1"
+        cache = _make_cache()
+        cache._client.create_correspondent.side_effect = ValueError("boom")
+
+        with structlog.testing.capture_logs() as logs, pytest.raises(ValueError):
+            cache.get_or_create_correspondent_id(secret)
+
+        assert secret not in repr(logs)
+        event = next(e for e in logs if e["event"].startswith("Failed to create"))
+        assert event["item_label"] == "correspondent"
+        assert event["length"] == len(secret)

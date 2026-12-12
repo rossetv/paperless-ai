@@ -7,6 +7,7 @@ from dataclasses import FrozenInstanceError
 from datetime import timedelta
 
 import pytest
+import structlog
 
 from indexer.reconciler import OVERLAP_MARGIN, SyncReport
 from indexer.worker import IndexOutcome
@@ -159,3 +160,25 @@ class TestSyncReportShape:
         re-processing is trivial."""
         assert isinstance(OVERLAP_MARGIN, timedelta)
         assert timedelta(0) < OVERLAP_MARGIN <= timedelta(minutes=1)
+
+
+class TestTaxonomyEntrySkippedLog:
+    def test_skipped_entry_logs_kind_and_id_not_its_name(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        secret = "SECRET-TAG-0b7e"
+        paperless = make_reconciler_paperless(documents=[])
+        paperless.list_tags.return_value = [{"name": secret}]
+        monkeypatch.setattr(
+            "indexer.worker.DocumentIndexer.index_document", always_indexed
+        )
+
+        with structlog.testing.capture_logs() as logs:
+            run_incremental_sync(paperless, make_reconciler_store_writer())
+
+        assert secret not in repr(logs)
+        event = next(
+            e for e in logs if e["event"] == "reconcile.taxonomy_entry_skipped"
+        )
+        assert event["kind"] == "tag"
+        assert event["id"] is None

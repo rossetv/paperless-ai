@@ -28,7 +28,6 @@ from search.prompts import (
     build_planner_user_message,
     build_replan_user_message,
 )
-from search.text import QUERY_LOG_PREFIX_CHARS
 
 if TYPE_CHECKING:
     from common.config import Settings
@@ -190,8 +189,8 @@ class QueryPlanner(OpenAIChatMixin):
             if clarify_outcome is not None:
                 log.info(
                     "planner.clarify_needed",
-                    query_prefix=query[:QUERY_LOG_PREFIX_CHARS],
-                    reason=clarify_outcome.reason,
+                    query_length=len(query),
+                    reason_length=len(clarify_outcome.reason),
                 )
                 return clarify_outcome
 
@@ -206,7 +205,8 @@ class QueryPlanner(OpenAIChatMixin):
             )
         except (KeyError, TypeError, ValueError) as exc:
             return self._fallback_plan(
-                query, reason=f"LLM response had unexpected structure: {exc}"
+                query,
+                reason=f"LLM response had unexpected structure: {type(exc).__name__}",
             )
 
     def _fallback_plan(self, query: str, reason: str) -> RetrievalPlan:
@@ -214,7 +214,7 @@ class QueryPlanner(OpenAIChatMixin):
         log.warning(
             "planner.degraded_to_fallback",
             reason=reason,
-            query_prefix=query[:QUERY_LOG_PREFIX_CHARS],
+            query_length=len(query),
         )
         return build_broad_semantic_plan(
             query, rationale="fallback: broad semantic search"
