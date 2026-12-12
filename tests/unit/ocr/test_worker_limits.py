@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import httpx
+import openai
 import pytest
 
 from appdb.connection import connect
@@ -15,6 +17,7 @@ from common.paperless import DocumentTooLargeError
 from common.per_document import WriteBackOutcome
 from ocr.born_digital import BornDigitalDecision
 from ocr.image_converter import PageSource
+from ocr.text_assembly import OCR_ERROR_MARKER, PageResult
 from ocr.worker import MAX_OCR_ATTEMPTS, OcrProcessor
 from tests.helpers.factories import make_document, make_settings_obj
 from tests.helpers.mocks import make_mock_ocr_provider, make_stateful_paperless
@@ -69,17 +72,105 @@ def _pages(count: int, expected: int | None = None) -> PageSource:
 class TestAttemptCount:
     def test_document_is_error_tagged_after_repeated_failed_attempts(self, app_db_path):
         proc, state = _processor(app_db_path)
-        proc.paperless_client.download_content.side_effect = OSError("unreachable")
 
-        for _ in range(MAX_OCR_ATTEMPTS):
-            with pytest.raises(OSError):
-                proc.process()
-        assert ERROR_TAG not in state["tags"]
+        with patch("ocr.worker.open_page_source", side_effect=MemoryError) as opened:
+            for _ in range(MAX_OCR_ATTEMPTS):
+                with pytest.raises(MemoryError):
+                    proc.process()
+            assert ERROR_TAG not in state["tags"]
 
-        assert proc.process() is None
+            assert proc.process() is None
 
         assert ERROR_TAG in state["tags"]
-        assert proc.paperless_client.download_content.call_count == MAX_OCR_ATTEMPTS
+        assert opened.call_count == MAX_OCR_ATTEMPTS
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            httpx.ConnectError("refused"),
+            httpx.ReadTimeout("slow"),
+            httpx.HTTPStatusError(
+                "unavailable",
+                request=httpx.Request("GET", "http://paperless/"),
+                response=httpx.Response(503),
+            ),
+            ConnectionResetError("reset"),
+            openai.APIConnectionError(request=httpx.Request("POST", "http://llm/")),
+        ],
+        ids=["connect", "timeout", "5xx", "socket", "llm"],
+    )
+    def test_an_outage_does_not_use_up_an_attempt(self, app_db_path, error):
+        proc, state = _processor(app_db_path)
+        proc.paperless_client.download_content.side_effect = error
+
+        for _ in range(MAX_OCR_ATTEMPTS + 1):
+            with pytest.raises(type(error)):
+                proc.process()
+
+        assert _attempts(app_db_path) == 0
+        assert ERROR_TAG not in state["tags"]
+
+    def test_a_document_left_queued_by_a_shutdown_does_not_use_up_an_attempt(
+        self, app_db_path
+    ):
+        proc, state = _processor(app_db_path)
+        proc.ocr_provider.transcribe_image.return_value = PageResult(
+            OCR_ERROR_MARKER, ""
+        )
+
+        with (
+            patch("ocr.worker.open_page_source", side_effect=lambda *a, **k: _pages(1)),
+            patch("ocr.worker.is_shutdown_requested", return_value=True),
+        ):
+            for _ in range(MAX_OCR_ATTEMPTS + 1):
+                assert proc.process() is None
+
+        assert _attempts(app_db_path) == 0
+        assert ERROR_TAG not in state["tags"]
+
+    def test_a_worker_interrupted_by_a_signal_does_not_use_up_an_attempt(
+        self, app_db_path
+    ):
+        proc, _ = _processor(app_db_path)
+
+        with patch("ocr.worker.open_page_source", side_effect=KeyboardInterrupt):
+            with pytest.raises(KeyboardInterrupt):
+                proc.process()
+
+        assert _attempts(app_db_path) == 0
+
+    @pytest.mark.parametrize("how", ["error-tagged", "quarantined"])
+    def test_a_document_the_worker_gives_up_on_starts_afresh_when_retried(
+        self, app_db_path, how
+    ):
+        conn = connect(app_db_path)
+        record_attempt(conn, DOC_ID)
+        conn.close()
+        proc, state = _processor(app_db_path, OCR_MAX_PAGES=2)
+        if how == "error-tagged":
+            pages = _pages(3)
+        else:
+            pages = _pages(1)
+            save = proc.paperless_client.update_document.side_effect
+            rejected = httpx.HTTPStatusError(
+                "rejected",
+                request=httpx.Request("PATCH", "http://paperless/"),
+                response=httpx.Response(400),
+            )
+
+            def reject_the_transcription(doc_id, content, tags):
+                # The error-tagging write that follows goes through.
+                if POST_TAG in tags:
+                    raise rejected
+                save(doc_id, content, tags)
+
+            proc.paperless_client.update_document.side_effect = reject_the_transcription
+
+        with patch("ocr.worker.open_page_source", return_value=pages):
+            proc.process()
+
+        assert ERROR_TAG in state["tags"]
+        assert _attempts(app_db_path) == 0
 
     def test_saved_document_clears_its_attempt_count(self, app_db_path):
         conn = connect(app_db_path)

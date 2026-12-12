@@ -53,9 +53,10 @@ def poppler_command(cmd: list[str]) -> list[str]:
     not be run.
     """
     limit = POPPLER_MEMORY_LIMIT
-    _, hard = resource.getrlimit(resource.RLIMIT_AS)
-    if hard != resource.RLIM_INFINITY:
-        limit = min(limit, hard)
+    # ``ulimit -v`` sets the soft and the hard limit, so both bound it.
+    for existing in resource.getrlimit(resource.RLIMIT_AS):
+        if existing != resource.RLIM_INFINITY:
+            limit = min(limit, existing)
     return [
         "sh",
         "-c",
@@ -79,8 +80,6 @@ def run_probe(cmd: list[str], timeout: float) -> str:
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
-    except FileNotFoundError as exc:
-        raise ProbeError(f"could not start {cmd[0]}: {exc}") from exc
     except (OSError, ValueError) as exc:
         raise ProbeError(f"could not start {cmd[0]}: {exc}") from exc
     assert proc.stdout is not None

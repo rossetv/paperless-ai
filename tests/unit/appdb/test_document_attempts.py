@@ -8,7 +8,12 @@ import threading
 import pytest
 
 from appdb.connection import connect
-from appdb.document_attempts import clear_attempts, get_attempts, record_attempt
+from appdb.document_attempts import (
+    clear_attempts,
+    forget_attempt,
+    get_attempts,
+    record_attempt,
+)
 from appdb.migrations import run_migrations
 from appdb.schema import SCHEMA_VERSION, ensure_schema
 
@@ -94,6 +99,23 @@ def test_clearing_resets_one_document_only(conn) -> None:
 def test_clearing_a_document_with_no_attempts_is_harmless(conn) -> None:
     clear_attempts(conn, 99)
     assert get_attempts(conn, 99) == 0
+
+
+def test_forgetting_takes_back_one_attempt_of_one_document(conn) -> None:
+    record_attempt(conn, 5)
+    record_attempt(conn, 5)
+    record_attempt(conn, 6)
+    forget_attempt(conn, 5)
+    assert (get_attempts(conn, 5), get_attempts(conn, 6)) == (1, 1)
+
+
+def test_forgetting_never_takes_the_count_below_zero(conn) -> None:
+    record_attempt(conn, 5)
+    forget_attempt(conn, 5)
+    forget_attempt(conn, 5)
+    forget_attempt(conn, 99)
+    assert (get_attempts(conn, 5), get_attempts(conn, 99)) == (0, 0)
+    assert record_attempt(conn, 5) == 1
 
 
 def test_the_count_survives_a_new_connection(db_path) -> None:

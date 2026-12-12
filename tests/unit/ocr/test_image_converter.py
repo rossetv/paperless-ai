@@ -24,6 +24,7 @@ from ocr.image_converter import (
     _apply_exif_orientation,
     open_page_source,
 )
+from ocr.provider import is_blank
 
 
 def _make_png_bytes(width: int = 10, height: int = 10) -> bytes:
@@ -145,6 +146,20 @@ class TestContentTypeMatching:
 
         with open_page_source(tiff_bytes, "image/tiff") as source:
             assert len(source) >= 2
+
+    @pytest.mark.parametrize(
+        "content_type",
+        ["Application/PDF", "application/pdf; charset=binary"],
+        ids=["upper-case", "with-charset"],
+    )
+    def test_a_pdf_content_type_in_any_case_or_with_parameters_is_rendered_as_pdf(
+        self, fake_poppler, content_type
+    ):
+        fake_poppler(pages=2, rendered=2)
+
+        with open_page_source(b"%PDF", content_type) as source:
+            assert source.expected_pages == 2
+        assert fake_poppler.args()  # pdftoppm ran
 
 
 class TestPageSourceLifecycle:
@@ -785,6 +800,10 @@ def fake_poppler_bin(tmp_path_factory):
         path.write_text(script)
         path.chmod(0o755)
     Image.new("RGB", (4, 4), "red").save(root / "page.png")
+    # A letter page at -scale-to 1600, and the 1x1 white page pdftoppm writes
+    # for a page it ran out of memory on.
+    Image.new("RGB", (1237, 1600), "red").save(root / "letter.png")
+    Image.new("RGB", (1, 1), "white").save(root / "dot.png")
     return bin_dir
 
 
@@ -793,9 +812,11 @@ def fake_poppler(fake_poppler_bin, tmp_path, monkeypatch):
     """Put the stand-in poppler first on PATH; returns a configure function."""
     monkeypatch.setenv("PATH", f"{fake_poppler_bin}:/usr/bin:/bin")
     monkeypatch.setenv("FAKE_OUT", str(tmp_path))
-    monkeypatch.setenv("FAKE_PAGE", str(fake_poppler_bin.parent / "page.png"))
 
-    def configure(*, pages: int, rendered: int, killed: bool = False) -> None:
+    def configure(
+        *, pages: int, rendered: int, killed: bool = False, page: str = "page"
+    ) -> None:
+        monkeypatch.setenv("FAKE_PAGE", str(fake_poppler_bin.parent / f"{page}.png"))
         monkeypatch.setenv("FAKE_PAGES", str(pages))
         monkeypatch.setenv("FAKE_RENDERED", str(rendered))
         if killed:
@@ -831,7 +852,7 @@ class TestPdfRendering:
             assert source.load_page(2).size == (4, 4)
 
     def test_pdftoppm_runs_quietly_at_the_requested_size(self, fake_poppler):
-        fake_poppler(pages=2, rendered=2)
+        fake_poppler(pages=2, rendered=2, page="letter")
 
         with open_page_source(b"%PDF", "application/pdf", dpi=150, max_side=1600):
             pass
@@ -916,6 +937,37 @@ class TestPdfRendering:
             open_page_source(b"%PDF", "application/pdf")
 
         assert created_temp_dirs and not os.path.exists(created_temp_dirs[0])
+
+    @pytest.mark.parametrize(
+        ("dpi", "max_side"), [(300, 1600), (300, None)], ids=["scaled", "unscaled"]
+    )
+    def test_a_page_rendered_far_smaller_than_its_size_implies_is_an_error(
+        self, fake_poppler, created_temp_dirs, dpi, max_side
+    ):
+        # pdftoppm exits 0 and writes a 1x1 white page when the memory cap stops
+        # it on that page; taken as a page it would read as blank.
+        fake_poppler(pages=1, rendered=1, page="dot")
+
+        with pytest.raises(ImageConversionError, match="1x1"):
+            open_page_source(b"%PDF", "application/pdf", dpi=dpi, max_side=max_side)
+
+        assert created_temp_dirs and not os.path.exists(created_temp_dirs[0])
+
+    @pytest.mark.skipif(
+        shutil.which("pdftoppm") is None or shutil.which("pdfinfo") is None,
+        reason="poppler-utils not installed",
+    )
+    @pytest.mark.parametrize("size_pt", [(612, 792), (1, 1), (3000, 30)])
+    def test_a_real_blank_page_of_any_size_renders_as_a_blank_page(self, size_pt):
+        buf = BytesIO()
+        Image.new("RGB", size_pt, "white").save(buf, format="PDF", resolution=72)
+
+        with open_page_source(
+            buf.getvalue(), "application/pdf", dpi=300, max_side=1600
+        ) as source:
+            with source.load_page(0) as page:
+                assert max(page.size) == 1600
+                assert is_blank(page)
 
     def test_a_pdf_that_reports_no_pages_is_an_error(self, fake_poppler):
         fake_poppler(pages=0, rendered=0)
