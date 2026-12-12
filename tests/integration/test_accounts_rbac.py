@@ -188,6 +188,13 @@ def test_a_reset_can_revoke_the_users_api_keys(tmp_path: Path) -> None:
     assert (before, after) == (200, 401)
 
 
+def test_a_null_revoke_flag_is_accepted_and_means_false(tmp_path: Path) -> None:
+    before, after = _reset_with_a_key(
+        tmp_path, {"password": "a-brand-new-password", "revoke_api_keys": None}
+    )
+    assert (before, after) == (200, 200)
+
+
 def test_a_plain_reset_leaves_the_users_api_keys_working(tmp_path: Path) -> None:
     before, after = _reset_with_a_key(tmp_path, {"password": "a-brand-new-password"})
     assert (before, after) == (200, 200)

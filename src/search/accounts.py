@@ -160,8 +160,6 @@ def apply_guarded_update(
                 target_id,
                 keep_token_hash=hash_token(keep) if keep is not None else None,
             )
-            if revoke_api_keys:
-                api_key_store.revoke_all_for_user(
-                    conn, target_id, revoked_at=utc_now_iso()
-                )
+        if revoke_api_keys and password_hash is not None:
+            api_key_store.revoke_all_for_user(conn, target_id, revoked_at=utc_now_iso())
     return updated
