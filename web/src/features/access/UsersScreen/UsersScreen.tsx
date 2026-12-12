@@ -8,7 +8,7 @@ import { RoleBadge } from '../../../components/primitives/RoleBadge/RoleBadge';
 import { StatusBadge } from '../../../components/primitives/StatusBadge/StatusBadge';
 import { Spinner } from '../../../components/primitives/Spinner/Spinner';
 import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
-import { useUsers } from '../../../api/hooks';
+import { useApiKeys, useUsers } from '../../../api/hooks';
 import { useAuth } from '../../../hooks/useAuth';
 import type { User } from '../../../api/types';
 import { StatTile } from '../../../components/primitives/StatTile/StatTile';
@@ -43,6 +43,7 @@ function avatarColour(id: number): string {
  */
 export function UsersScreen(): React.ReactElement {
   const usersQuery = useUsers();
+  const keysQuery = useApiKeys();
   const { user: me } = useAuth();
   const [query, setQuery] = React.useState('');
   // `undefined` = drawer closed; `null` = create mode; a User = edit mode.
@@ -51,6 +52,16 @@ export function UsersScreen(): React.ReactElement {
   );
 
   const users = usersQuery.data?.users ?? [];
+  const now = Date.now();
+  const activeKeyCount =
+    drawerUser === undefined || drawerUser === null
+      ? 0
+      : (keysQuery.data?.keys ?? []).filter(
+          (k) =>
+            k.owner_id === drawerUser.id &&
+            k.revoked_at === null &&
+            (k.expires_at === null || new Date(k.expires_at).getTime() >= now),
+        ).length;
 
   const total = users.length;
   const active = users.filter((u) => u.status === 'active').length;
@@ -169,6 +180,7 @@ export function UsersScreen(): React.ReactElement {
         <UserEditDrawer
           user={drawerUser}
           isSelf={drawerUser !== null && drawerUser.id === me?.id}
+          activeKeyCount={activeKeyCount}
           onClose={() => setDrawerUser(undefined)}
         />
       )}

@@ -75,7 +75,9 @@ class UpdateUserRequest(BaseModel):
     """Body for ``PATCH /api/users/{id}`` — a partial account update.
 
     Every field is optional; only those present are applied. ``status``
-    accepts ``active`` or ``suspended``; ``password`` triggers a reset.
+    accepts ``active`` or ``suspended``; ``password`` triggers a reset, and
+    ``revoke_api_keys`` makes that reset also revoke the user's API keys (it
+    has no effect without a ``password``).
     """
 
     display_name: _DisplayName = None
@@ -83,6 +85,7 @@ class UpdateUserRequest(BaseModel):
     role: _OptionalRole = None
     status: str | None = None
     password: _OptionalPassword = None
+    revoke_api_keys: bool = False
 
     @field_validator("status")
     @classmethod

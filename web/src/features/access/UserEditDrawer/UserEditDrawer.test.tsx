@@ -169,6 +169,66 @@ describe('UserEditDrawer — edit mode', () => {
     expect(mutateAsync.mock.calls[0]?.[0].body).not.toHaveProperty('password');
   });
 
+  describe('revoking API keys on a password reset', () => {
+    const KEY_LABEL = /also revoke this user's api keys \(3 active\)/i;
+
+    async function enterNewPassword(): Promise<void> {
+      await userEvent.type(screen.getByLabelText(/new password/i), 'a-brand-new-password');
+      await userEvent.type(screen.getByLabelText(/confirm password/i), 'a-brand-new-password');
+    }
+
+    it('offers the tick-box, with the active key count, only once a new password is typed', async () => {
+      render(
+        <UserEditDrawer user={SAMPLE_USER} isSelf={false} activeKeyCount={3} onClose={vi.fn()} />,
+      );
+      expect(screen.queryByLabelText(KEY_LABEL)).not.toBeInTheDocument();
+      await enterNewPassword();
+      expect(screen.getByLabelText(KEY_LABEL)).toBeInTheDocument();
+    });
+
+    it("is ticked by default for someone else's account and sends the revoke flag", async () => {
+      const mutateAsync = vi.fn().mockResolvedValue(okUser);
+      mockUpdate.mockReturnValue(stubMutation(mutateAsync));
+      render(
+        <UserEditDrawer user={SAMPLE_USER} isSelf={false} activeKeyCount={3} onClose={vi.fn()} />,
+      );
+      await enterNewPassword();
+      expect(screen.getByLabelText(KEY_LABEL)).toBeChecked();
+      await userEvent.click(screen.getByRole('button', { name: /^save/i }));
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+      expect(mutateAsync.mock.calls[0]?.[0].body).toEqual({
+        password: 'a-brand-new-password',
+        revoke_api_keys: true,
+      });
+    });
+
+    it('is unticked when editing yourself and leaves the flag out', async () => {
+      const mutateAsync = vi.fn().mockResolvedValue(okUser);
+      mockUpdate.mockReturnValue(stubMutation(mutateAsync));
+      render(<UserEditDrawer user={SAMPLE_USER} isSelf activeKeyCount={3} onClose={vi.fn()} />);
+      await enterNewPassword();
+      expect(screen.getByLabelText(KEY_LABEL)).not.toBeChecked();
+      await userEvent.click(screen.getByRole('button', { name: /^save/i }));
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+      expect(mutateAsync.mock.calls[0]?.[0].body).toEqual({
+        password: 'a-brand-new-password',
+      });
+    });
+
+    it('leaves the flag out when the box is unticked', async () => {
+      const mutateAsync = vi.fn().mockResolvedValue(okUser);
+      mockUpdate.mockReturnValue(stubMutation(mutateAsync));
+      render(
+        <UserEditDrawer user={SAMPLE_USER} isSelf={false} activeKeyCount={3} onClose={vi.fn()} />,
+      );
+      await enterNewPassword();
+      await userEvent.click(screen.getByLabelText(KEY_LABEL));
+      await userEvent.click(screen.getByRole('button', { name: /^save/i }));
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+      expect(mutateAsync.mock.calls[0]?.[0].body).not.toHaveProperty('revoke_api_keys');
+    });
+  });
+
   it('calls deleteUser when delete is confirmed', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const mutateAsync = vi.fn().mockResolvedValue(undefined);

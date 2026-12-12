@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import sqlite3
 
+from appdb import api_keys as api_key_store
 from appdb import sessions as session_store
 from appdb import users as user_store
-from appdb.connection import transaction
+from appdb.connection import transaction, utc_now_iso
 from appdb.users import Role, User, UserStatus
 from search.errors import RowVanishedError
 from search.sessions import hash_token
@@ -114,6 +115,7 @@ def apply_guarded_update(
     status: UserStatus | None = None,
     password_hash: str | None = None,
     actor_session_token: str | None = None,
+    revoke_api_keys: bool = False,
 ) -> User:
     """Apply a partial update to *target_id* with the guard in the same transaction.
 
@@ -122,6 +124,8 @@ def apply_guarded_update(
     with *actor_session_token* (the acting request's cookie) when actors change
     their own password, so they stay signed in where they made the change. The
     deletion commits with the change, so no session can be added between them.
+    With *revoke_api_keys*, a new password also revokes all the target's API
+    keys in that same transaction.
     The caller must have confirmed *target_id* exists.
 
     Raises:
@@ -156,4 +160,8 @@ def apply_guarded_update(
                 target_id,
                 keep_token_hash=hash_token(keep) if keep is not None else None,
             )
+            if revoke_api_keys:
+                api_key_store.revoke_all_for_user(
+                    conn, target_id, revoked_at=utc_now_iso()
+                )
     return updated

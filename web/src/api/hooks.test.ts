@@ -387,6 +387,22 @@ describe('useUpdateUser', () => {
   });
 });
 
+describe('useUpdateUser with revoke_api_keys', () => {
+  it('sends the flag and refreshes the API key list', async () => {
+    mockFetch(200, { user: SAMPLE_USER });
+    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+    const { result } = renderHook(() => useUpdateUser(), { wrapper });
+    result.current.mutate({ id: 7, body: { password: 'a-brand-new-password', revoke_api_keys: true } });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const init = (fetch as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as RequestInit;
+    expect(JSON.parse(String(init.body))).toMatchObject({ revoke_api_keys: true });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['api-keys'] });
+  });
+});
+
 describe('useDeleteUser', () => {
   it('resolves on a 204 response', async () => {
     mockFetch(204, null);

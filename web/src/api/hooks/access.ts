@@ -62,6 +62,8 @@ export function useUpdateUser(): UseMutationResult<
     mutationFn: ({ id, body }) => updateUser(id, body),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.users() });
+      // A reset can revoke the user's API keys.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.apiKeys() });
     },
   });
 }

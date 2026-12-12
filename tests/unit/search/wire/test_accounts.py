@@ -116,6 +116,12 @@ def test_update_user_request_accepts_an_empty_body() -> None:
     assert body.role is None
 
 
+def test_update_user_request_does_not_revoke_api_keys_unless_asked() -> None:
+    assert UpdateUserRequest(password="a-long-enough-password").revoke_api_keys is False
+    body = UpdateUserRequest(password="a-long-enough-password", revoke_api_keys=True)
+    assert body.revoke_api_keys is True
+
+
 def test_update_user_request_accepts_a_partial_body() -> None:
     body = UpdateUserRequest(role="admin")
     assert body.role == "admin"
