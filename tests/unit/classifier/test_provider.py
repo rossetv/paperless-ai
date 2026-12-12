@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
+import structlog.testing
 
 from classifier.prompts import (
     CLASSIFICATION_PROMPT,
@@ -80,6 +81,20 @@ class TestClassifyTextInvalidJsonFallback:
         stats = provider.get_stats()
         assert stats["invalid_json"] == 1
         assert stats["fallback_successes"] == 1
+
+    def test_invalid_response_log_omits_the_parse_error_text(self):
+        provider = make_provider(CLASSIFY_MODELS=["model-a"])
+        provider._create_completion = MagicMock(
+            return_value=make_completion_response('{"SENTINEL-secret": ')
+        )
+
+        with structlog.testing.capture_logs() as logs:
+            provider.classify_text("text", _EMPTY_TAXONOMY)
+
+        entry = next(e for e in logs if e["event"] == "classification.response_invalid")
+        assert entry["log_level"] == "warning"
+        assert entry["error"] in {"JSONDecodeError", "ValueError"}
+        assert "SENTINEL" not in str(logs)
 
     def test_content_none_treated_as_invalid_json(self):
         provider = make_provider(CLASSIFY_MODELS=["model-a", "model-b"])
