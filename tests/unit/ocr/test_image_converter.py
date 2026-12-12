@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import os
+import shutil
 import struct
+import subprocess
+import sys
 import tempfile
 import warnings
 import zlib
@@ -11,14 +14,10 @@ from io import BytesIO
 from unittest.mock import patch
 
 import pytest
-from pdf2image.exceptions import (
-    PDFPageCountError,
-    PDFPopplerTimeoutError,
-    PDFSyntaxError,
-    PopplerNotInstalledError,
-)
 from PIL import Image, ImageOps
 
+import ocr.image_converter as image_converter
+from ocr.born_digital import limit_poppler_memory
 from ocr.image_converter import (
     ImageConversionError,
     PageSource,
@@ -103,75 +102,6 @@ class TestBytesToImagesTiff:
             assert len(source) == 1
 
 
-class TestBytesToImagesPdf:
-    @patch("ocr.image_converter.convert_from_bytes")
-    def test_pdf_streams_via_output_folder(self, mock_convert):
-        # paths_only=True makes poppler return file paths, not images.
-        mock_convert.return_value = ["/tmp/page-1.png", "/tmp/page-2.png"]
-        pdf_bytes = b"%PDF-1.4 fake content"
-
-        source = open_page_source(pdf_bytes, "application/pdf")
-
-        # The page count is known up front without loading any page.
-        assert len(source) == 2
-        # Streamed to a temp folder as paths; without max_side, size is omitted.
-        mock_convert.assert_called_once()
-        args, kwargs = mock_convert.call_args
-        assert args == (pdf_bytes,)
-        assert kwargs["dpi"] == 300
-        assert kwargs["paths_only"] is True
-        assert kwargs["fmt"] == "png"
-        assert "output_folder" in kwargs
-        assert "size" not in kwargs  # no max_side requested
-
-    @patch("ocr.image_converter.convert_from_bytes")
-    def test_pdf_custom_dpi(self, mock_convert):
-        mock_convert.return_value = ["/tmp/page-1.png"]
-        pdf_bytes = b"%PDF-1.4 fake"
-
-        open_page_source(pdf_bytes, "application/pdf", dpi=150)
-
-        assert mock_convert.call_args.kwargs["dpi"] == 150
-
-    @patch("ocr.image_converter.convert_from_bytes")
-    def test_pdf_max_side_scales_long_side(self, mock_convert):
-        mock_convert.return_value = ["/tmp/page-1.png"]
-
-        open_page_source(b"%PDF fake", "application/pdf", max_side=1600)
-
-        # An int size maps to pdftoppm -scale-to, which caps the LONG side;
-        # a (1600, None) tuple would only cap the width, so an int is required.
-        assert mock_convert.call_args.kwargs["size"] == 1600
-
-    @patch("ocr.image_converter.convert_from_bytes")
-    def test_pdf_content_type_case_insensitive(self, mock_convert):
-        mock_convert.return_value = []
-
-        open_page_source(b"fake", "Application/PDF")
-
-        mock_convert.assert_called_once()
-
-    @patch("ocr.image_converter.convert_from_bytes")
-    def test_pdf_content_type_with_charset(self, mock_convert):
-        mock_convert.return_value = []
-
-        open_page_source(b"fake", "application/pdf; charset=utf-8")
-
-        # Still detected as PDF despite the parameters.
-        mock_convert.assert_called_once()
-
-    @patch("ocr.image_converter.shutil.rmtree")
-    @patch("ocr.image_converter.convert_from_bytes")
-    def test_pdf_failure_cleans_temp_dir(self, mock_convert, mock_rmtree):
-        # poppler blowing up must not strand the temp directory it was handed.
-        mock_convert.side_effect = RuntimeError("poppler exploded")
-
-        with pytest.raises(RuntimeError, match="poppler exploded"):
-            open_page_source(b"%PDF fake", "application/pdf")
-
-        mock_rmtree.assert_called_once()
-
-
 class TestBytesToImagesInvalid:
     def test_invalid_bytes_raises_conversion_error(self):
         garbage = b"\x00\x01\x02\x03not-an-image"
@@ -204,14 +134,6 @@ class TestBytesToImagesUnknownType:
 
 
 class TestContentTypeMatching:
-    @patch("ocr.image_converter.convert_from_bytes")
-    def test_application_pdf_routes_to_pdf2image(self, mock_convert):
-        mock_convert.return_value = []
-
-        open_page_source(b"pdf-data", "application/pdf")
-
-        mock_convert.assert_called_once()
-
     def test_image_png_routes_to_pillow(self):
         png_bytes = _make_png_bytes()
 
@@ -314,92 +236,6 @@ class TestPageSourceLifecycle:
         source.close()
 
         assert not sub.exists()
-
-
-class TestPdfRasterisationErrors:
-    """pdf2image failures are translated to ImageConversionError.
-
-    No pdf2image or Poppler exception inherits from it, so they are wrapped at
-    the rasterisation boundary; the worker's ``except ImageConversionError``
-    branch then error-tags the document and removes it from the queue.
-    """
-
-    @pytest.mark.parametrize(
-        "exc_class",
-        [PDFSyntaxError, PDFPageCountError, PopplerNotInstalledError],
-    )
-    @patch("ocr.image_converter.convert_from_bytes")
-    def test_pdf2image_errors_become_image_conversion_error(
-        self, mock_convert, exc_class
-    ):
-        mock_convert.side_effect = exc_class("simulated failure")
-
-        with pytest.raises(ImageConversionError, match="PDF rasterisation failed"):
-            open_page_source(b"%PDF fake", "application/pdf")
-
-    @patch("ocr.image_converter.convert_from_bytes")
-    def test_poppler_timeout_becomes_image_conversion_error(self, mock_convert):
-        mock_convert.side_effect = PDFPopplerTimeoutError("timed out")
-
-        with pytest.raises(ImageConversionError, match="PDF rasterisation failed"):
-            open_page_source(b"%PDF fake", "application/pdf")
-
-    @patch("ocr.image_converter.convert_from_bytes")
-    def test_pdf2image_error_preserves_original_cause(self, mock_convert):
-        original = PDFSyntaxError("corrupt stream")
-        mock_convert.side_effect = original
-
-        with pytest.raises(ImageConversionError) as exc_info:
-            open_page_source(b"%PDF fake", "application/pdf")
-
-        # The chain must be preserved so operators can diagnose the root cause.
-        assert exc_info.value.__cause__ is original
-
-    @patch("ocr.image_converter.shutil.rmtree")
-    @patch("ocr.image_converter.convert_from_bytes")
-    def test_pdf2image_error_cleans_temp_dir(self, mock_convert, mock_rmtree):
-        mock_convert.side_effect = PDFSyntaxError("corrupt")
-
-        with pytest.raises(ImageConversionError):
-            open_page_source(b"%PDF fake", "application/pdf")
-
-        mock_rmtree.assert_called_once()
-
-    @patch("ocr.image_converter.convert_from_bytes")
-    def test_unexpected_exception_propagates_unchanged(self, mock_convert):
-        # Errors that are not pdf2image domain exceptions (e.g. OOM) must
-        # propagate unaltered — wrapping them would lose type information.
-        mock_convert.side_effect = MemoryError("OOM")
-
-        with pytest.raises(MemoryError):
-            open_page_source(b"%PDF fake", "application/pdf")
-
-
-class TestPdfTimeout:
-    """convert_from_bytes receives the timeout kwarg when one is requested."""
-
-    @patch("ocr.image_converter.convert_from_bytes")
-    def test_timeout_forwarded_to_convert_from_bytes(self, mock_convert):
-        mock_convert.return_value = []
-
-        open_page_source(b"%PDF fake", "application/pdf", timeout=60)
-
-        assert mock_convert.call_args.kwargs["timeout"] == 60
-
-    @patch("ocr.image_converter.convert_from_bytes")
-    def test_no_timeout_omits_kwarg(self, mock_convert):
-        mock_convert.return_value = []
-
-        open_page_source(b"%PDF fake", "application/pdf")
-
-        assert "timeout" not in mock_convert.call_args.kwargs
-
-    @patch("ocr.image_converter.convert_from_bytes")
-    def test_timeout_triggers_image_conversion_error(self, mock_convert):
-        mock_convert.side_effect = PDFPopplerTimeoutError("pdftoppm timed out")
-
-        with pytest.raises(ImageConversionError, match="PDF rasterisation failed"):
-            open_page_source(b"%PDF fake", "application/pdf", timeout=1)
 
 
 class TestTiffStreaming:
@@ -915,3 +751,308 @@ class TestDamagedGif:
                         source.load_page(page).close()
             except ImageConversionError:
                 pass
+
+
+_FAKE_PDFINFO = """#!/bin/sh
+[ -n "$FAKE_PDFINFO_FAIL" ] && exit 1
+echo "Pages:          $FAKE_PAGES"
+"""
+
+# Copies a small PNG to <prefix>-<n>.png for n = 1..FAKE_RENDERED, the prefix
+# being its last argument, then exits or is killed as configured.
+_FAKE_PDFTOPPM = """#!/bin/sh
+printf '%s\\n' "$@" > "$FAKE_OUT/pdftoppm-args"
+echo "error output" >&2
+for last; do :; done
+i=1
+while [ "$i" -le "$FAKE_RENDERED" ]; do
+  cp "$FAKE_PAGE" "$last-$i.png"
+  i=$((i + 1))
+done
+[ -n "$FAKE_KILLED" ] && kill -KILL $$
+exit 0
+"""
+
+
+@pytest.fixture(scope="module")
+def fake_poppler_bin(tmp_path_factory):
+    """Stand-in pdfinfo/pdftoppm, written once: a new executable's first run is slow on macOS."""
+    root = tmp_path_factory.mktemp("fake-poppler")
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    for name, script in (("pdfinfo", _FAKE_PDFINFO), ("pdftoppm", _FAKE_PDFTOPPM)):
+        path = bin_dir / name
+        path.write_text(script)
+        path.chmod(0o755)
+    Image.new("RGB", (4, 4), "red").save(root / "page.png")
+    return bin_dir
+
+
+@pytest.fixture
+def fake_poppler(fake_poppler_bin, tmp_path, monkeypatch):
+    """Put the stand-in poppler first on PATH; returns a configure function."""
+    monkeypatch.setenv("PATH", f"{fake_poppler_bin}:/usr/bin:/bin")
+    monkeypatch.setenv("FAKE_OUT", str(tmp_path))
+    monkeypatch.setenv("FAKE_PAGE", str(fake_poppler_bin.parent / "page.png"))
+
+    def configure(*, pages: int, rendered: int, killed: bool = False) -> None:
+        monkeypatch.setenv("FAKE_PAGES", str(pages))
+        monkeypatch.setenv("FAKE_RENDERED", str(rendered))
+        if killed:
+            monkeypatch.setenv("FAKE_KILLED", "1")
+
+    def pdftoppm_args() -> list[str]:
+        return (tmp_path / "pdftoppm-args").read_text().split("\n")
+
+    configure.args = pdftoppm_args  # type: ignore[attr-defined]
+    return configure
+
+
+@pytest.fixture
+def created_temp_dirs(monkeypatch):
+    """Record every directory tempfile.mkdtemp makes during the test."""
+    created: list[str] = []
+    real_mkdtemp = tempfile.mkdtemp
+    monkeypatch.setattr(
+        tempfile,
+        "mkdtemp",
+        lambda **kw: created.append(real_mkdtemp(**kw)) or created[-1],
+    )
+    return created
+
+
+class TestPdfRendering:
+    def test_every_page_pdfinfo_reports_is_rendered(self, fake_poppler):
+        fake_poppler(pages=3, rendered=3)
+
+        with open_page_source(b"%PDF", "application/pdf") as source:
+            assert len(source) == 3
+            assert source.expected_pages == 3
+            assert source.load_page(2).size == (4, 4)
+
+    def test_pdftoppm_runs_quietly_at_the_requested_size(self, fake_poppler):
+        fake_poppler(pages=2, rendered=2)
+
+        with open_page_source(b"%PDF", "application/pdf", dpi=150, max_side=1600):
+            pass
+
+        args = fake_poppler.args()
+        assert "-q" in args
+        assert args[args.index("-r") + 1] == "150"
+        # -scale-to caps the long side; -scale-to-x would fix the width only.
+        assert args[args.index("-scale-to") + 1] == "1600"
+        assert args[args.index("-l") + 1] == "2"
+
+    def test_poppler_error_output_is_not_passed_on(self, fake_poppler, capfd):
+        fake_poppler(pages=1, rendered=1)
+
+        with open_page_source(b"%PDF", "application/pdf"):
+            pass
+
+        assert capfd.readouterr().err == ""
+
+    def test_poppler_children_run_under_the_memory_cap(self, fake_poppler, monkeypatch):
+        fake_poppler(pages=1, rendered=1)
+        launched: list[dict] = []
+        real_popen = subprocess.Popen
+
+        def spy(*args, **kwargs):
+            launched.append(kwargs)
+            return real_popen(*args, **kwargs)
+
+        monkeypatch.setattr(subprocess, "Popen", spy)
+
+        with open_page_source(b"%PDF", "application/pdf"):
+            pass
+
+        assert len(launched) == 2  # pdfinfo, then pdftoppm
+        assert all(kw.get("preexec_fn") is limit_poppler_memory for kw in launched)
+
+    def test_a_render_stopped_part_way_reports_the_pages_it_is_missing(
+        self, fake_poppler
+    ):
+        fake_poppler(pages=5, rendered=2, killed=True)
+
+        with open_page_source(b"%PDF", "application/pdf") as source:
+            assert len(source) == 2
+            assert source.expected_pages == 5
+
+    def test_a_render_with_no_page_is_an_error_and_cleans_up(
+        self, fake_poppler, created_temp_dirs
+    ):
+        fake_poppler(pages=4, rendered=0, killed=True)
+
+        with pytest.raises(ImageConversionError, match="no page rendered"):
+            open_page_source(b"%PDF", "application/pdf")
+
+        assert created_temp_dirs and not os.path.exists(created_temp_dirs[0])
+
+    def test_a_pdf_that_reports_no_pages_is_an_error(self, fake_poppler):
+        fake_poppler(pages=0, rendered=0)
+
+        with pytest.raises(ImageConversionError, match="no pages"):
+            open_page_source(b"%PDF", "application/pdf")
+
+        with pytest.raises(FileNotFoundError):
+            fake_poppler.args()  # pdftoppm was never started
+
+    def test_a_pdf_pdfinfo_cannot_read_is_an_error(self, fake_poppler, monkeypatch):
+        fake_poppler(pages=1, rendered=1)
+        monkeypatch.setenv("FAKE_PDFINFO_FAIL", "1")
+
+        with pytest.raises(ImageConversionError, match="pdfinfo"):
+            open_page_source(b"%PDF", "application/pdf")
+
+    def test_missing_pdftoppm_is_an_error(
+        self, fake_poppler, fake_poppler_bin, tmp_path, monkeypatch, created_temp_dirs
+    ):
+        fake_poppler(pages=1, rendered=1)
+        only_pdfinfo = tmp_path / "only-pdfinfo"
+        only_pdfinfo.mkdir()
+        (only_pdfinfo / "pdfinfo").symlink_to(fake_poppler_bin / "pdfinfo")
+        monkeypatch.setenv("PATH", f"{only_pdfinfo}:/usr/bin:/bin")
+
+        with pytest.raises(ImageConversionError, match="pdftoppm"):
+            open_page_source(b"%PDF", "application/pdf")
+
+        assert created_temp_dirs and not os.path.exists(created_temp_dirs[0])
+
+    def test_a_pdftoppm_timeout_is_an_error_and_cleans_up(
+        self, fake_poppler, monkeypatch, created_temp_dirs
+    ):
+        fake_poppler(pages=1, rendered=1)
+
+        def time_out(cmd, **kwargs):
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+        monkeypatch.setattr(subprocess, "run", time_out)
+
+        with pytest.raises(ImageConversionError, match="timed out"):
+            open_page_source(b"%PDF", "application/pdf", timeout=7)
+
+        assert created_temp_dirs and not os.path.exists(created_temp_dirs[0])
+
+    @pytest.mark.skipif(
+        shutil.which("pdftoppm") is None or shutil.which("pdfinfo") is None,
+        reason="poppler-utils not installed",
+    )
+    def test_a_real_pdf_renders_every_page_in_page_order(self):
+        # Eleven pages so that page 10 must sort after page 2.
+        widths = [10 * (n + 1) for n in range(11)]
+        pages = [Image.new("RGB", (w, 30), "white") for w in widths]
+        buf = BytesIO()
+        pages[0].save(buf, format="PDF", save_all=True, append_images=pages[1:])
+
+        with open_page_source(buf.getvalue(), "application/pdf", dpi=72) as source:
+            assert source.expected_pages == 11
+            rendered = []
+            for n in range(len(source)):
+                with source.load_page(n) as page:
+                    rendered.append(page.width)
+
+        assert rendered == widths
+
+
+class TestDecodedSizeCap:
+    """An image whose decoded pixels would outgrow memory is refused from its header."""
+
+    @pytest.mark.parametrize(
+        ("mode", "refused"), [("RGB", True), ("RGBA", True), ("L", False)]
+    )
+    def test_the_cap_counts_the_bytes_each_mode_decodes_to(
+        self, monkeypatch, mode, refused
+    ):
+        # 10x10 is 400 bytes in RGB/RGBA (held as 4 per pixel), 100 in L.
+        monkeypatch.setattr(image_converter, "_MAX_DECODED_BYTES", 200)
+        content = _encode([Image.new(mode, (10, 10))], "PNG")
+
+        if refused:
+            with pytest.raises(ImageConversionError, match="too large"):
+                open_page_source(content, "image/png")
+        else:
+            with open_page_source(content, "image/png") as source:
+                assert len(source) == 1
+
+    def test_a_jpeg_counts_at_the_reduced_size_it_decodes_at(self, monkeypatch):
+        # 64x64 RGB is 16 KiB at full size; drafted to 16x16 it is 1 KiB.
+        monkeypatch.setattr(image_converter, "_MAX_DECODED_BYTES", 4096)
+        content = _encode([Image.new("RGB", (64, 64), "blue")], "JPEG")
+
+        with open_page_source(content, "image/jpeg", max_side=16) as source:
+            assert len(source) == 1
+        with pytest.raises(ImageConversionError, match="too large"):
+            open_page_source(content, "image/jpeg")
+
+    def test_an_oversized_later_frame_is_refused_and_cleans_up(
+        self, monkeypatch, created_temp_dirs
+    ):
+        monkeypatch.setattr(image_converter, "_MAX_DECODED_BYTES", 1000)
+        content = _encode(
+            [Image.new("RGB", (10, 10)), Image.new("RGB", (20, 20))], "TIFF"
+        )
+
+        with pytest.raises(ImageConversionError, match="too large"):
+            open_page_source(content, "image/tiff")
+
+        assert created_temp_dirs and not os.path.exists(created_temp_dirs[0])
+
+
+class TestFrameCap:
+    def test_an_image_with_more_frames_than_the_cap_is_refused(self, monkeypatch):
+        monkeypatch.setattr(image_converter, "_MAX_FRAMES", 2)
+
+        with pytest.raises(ImageConversionError, match="frames"):
+            open_page_source(_make_tiff_bytes(num_frames=3), "image/tiff")
+
+    def test_an_image_at_the_frame_cap_is_accepted(self, monkeypatch):
+        monkeypatch.setattr(image_converter, "_MAX_FRAMES", 3)
+
+        with open_page_source(_make_tiff_bytes(num_frames=3), "image/tiff") as source:
+            assert len(source) == 3
+            assert source.expected_pages == 3
+
+
+class TestUnexpectedDecoderErrors:
+    """Any error a decoder raises on damaged bytes takes the normal error path."""
+
+    @pytest.mark.parametrize(
+        ("content", "plugin", "error"),
+        [
+            (_make_png_bytes(), "PngImagePlugin.PngImageFile", KeyError),
+            (
+                _make_tiff_bytes(num_frames=2),
+                "TiffImagePlugin.TiffImageFile",
+                UnboundLocalError,
+            ),
+        ],
+        ids=["single-image", "multi-frame"],
+    )
+    def test_a_decoder_error_of_any_kind_is_an_image_conversion_error(
+        self, monkeypatch, created_temp_dirs, content, plugin, error
+    ):
+        module_name, class_name = plugin.split(".")
+
+        def fail(self):
+            raise error("damaged")
+
+        monkeypatch.setattr(
+            getattr(sys.modules[f"PIL.{module_name}"], class_name), "load", fail
+        )
+
+        with pytest.raises(ImageConversionError, match="Unable to open image"):
+            open_page_source(content, "image/png")
+
+        assert all(not os.path.exists(d) for d in created_temp_dirs)
+
+    def test_running_out_of_memory_is_not_mistaken_for_a_damaged_image(
+        self, monkeypatch
+    ):
+        content = _make_png_bytes()
+
+        def out_of_memory(self):
+            raise MemoryError
+
+        monkeypatch.setattr(Image.Image, "load", out_of_memory)
+
+        with pytest.raises(MemoryError):
+            open_page_source(content, "image/png")

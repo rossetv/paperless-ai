@@ -1,6 +1,6 @@
 """Born-digital vs scan detection on a document's *original* PDF.
 
-Shells out to poppler-utils, the same trust boundary pdf2image already uses.
+Shells out to poppler-utils, the same trust boundary the OCR page renderer uses.
 Any probe or parse failure becomes a fail-safe "OCR" decision; parsers fail
 closed, so a garbled layout never reads as "no signal".
 """
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import resource
 import select
 import subprocess
 import tempfile
@@ -22,6 +23,10 @@ log = structlog.get_logger(__name__)
 COVERAGE_THRESHOLD: float = 0.85
 PROBE_TIMEOUT: int = 30
 PROBE_MAX_OUTPUT_BYTES: int = 32 * 1024 * 1024
+# Address-space cap on every poppler child. Normal documents stay far below it
+# at the OCR render size; a file that makes poppler allocate without end is
+# stopped at it instead of taking the daemon's memory.
+POPPLER_MEMORY_LIMIT: int = 1024 * 1024 * 1024
 _GLYPHLESS_NAME: str = "glyphlessfont"
 _SUBSET_PREFIX_RE = re.compile(r"^[A-Z]{6}\+")
 # A semicolon between two letters never occurs in prose; it fingerprints a text
@@ -37,15 +42,38 @@ class ProbeError(Exception):
     """A poppler probe failed or its output could not be parsed."""
 
 
-def _run_probe(cmd: list[str], timeout: float) -> str:
-    """Run a poppler command with a real deadline and a hard stdout cap.
+def limit_poppler_memory() -> None:
+    """Cap this process's address space at :data:`POPPLER_MEMORY_LIMIT`.
+
+    Passed as ``preexec_fn``, so it runs in the forked child before exec. It
+    only calls getrlimit/setrlimit, which take no lock another thread could
+    hold at fork. A platform that refuses RLIMIT_AS (macOS) runs uncapped.
+    """
+    limit = POPPLER_MEMORY_LIMIT
+    _, hard = resource.getrlimit(resource.RLIMIT_AS)
+    if hard != resource.RLIM_INFINITY:
+        limit = min(limit, hard)
+    try:
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+    except (ValueError, OSError):
+        pass
+
+
+def run_probe(cmd: list[str], timeout: float) -> str:
+    """Run a poppler command with a real deadline, a hard stdout cap and a memory cap.
 
     The deadline covers the whole read via select(): a binary that spins without
     output (a malformed xref loop) would hang a plain read(). stderr goes to
     DEVNULL so it cannot fill a pipe and deadlock. POSIX only.
     """
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            preexec_fn=limit_poppler_memory,
+        )
     except FileNotFoundError as exc:
         if cmd[0] not in _warned_missing:
             _warned_missing.add(cmd[0])
@@ -100,7 +128,7 @@ def _run_probe(cmd: list[str], timeout: float) -> str:
                 pass
 
 
-def _parse_pdfinfo(text: str) -> tuple[int, float | None]:
+def parse_pdfinfo(text: str) -> tuple[int, float | None]:
     m = re.search(r"^Pages:\s+(\d+)", text, re.MULTILINE)
     if not m:
         raise ProbeError("pdfinfo: no Pages field")
@@ -198,16 +226,16 @@ class _ProbeSignals:
 
 def _probe_signals(path: str, timeout: float) -> _ProbeSignals:
     """Run the four poppler probes; any failure raises ProbeError."""
-    pages, area = _parse_pdfinfo(_run_probe(["pdfinfo", path], timeout))
+    pages, area = parse_pdfinfo(run_probe(["pdfinfo", path], timeout))
     if pages <= 0:
         raise ProbeError("pdfinfo: non-positive page count")
-    text = _run_probe(["pdftotext", "-q", path, "-"], timeout)
+    text = run_probe(["pdftotext", "-q", path, "-"], timeout)
     char_counts = _parse_char_counts(text, pages)
     mangled_hits = _count_mangled_ligatures(text)
     coverage = _parse_max_coverage(
-        _run_probe(["pdfimages", "-list", path], timeout), area
+        run_probe(["pdfimages", "-list", path], timeout), area
     )
-    glyphless = _has_glyphless(_run_probe(["pdffonts", path], timeout))
+    glyphless = _has_glyphless(run_probe(["pdffonts", path], timeout))
     return _ProbeSignals(char_counts, coverage, glyphless, mangled_hits)
 
 
