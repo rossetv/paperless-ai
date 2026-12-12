@@ -86,6 +86,10 @@ docker compose logs search | grep "SETUP TOKEN"
 
 Everything is set in the web UI under **Settings**, and takes effect within seconds, without a restart. The values in `docker-compose.yml` only fill in the first start. Every setting is listed in [docs/configuration.md](docs/configuration.md).
 
+## Reach it over HTTPS
+
+The search server speaks plain HTTP on port 8080, which is fine on `localhost`. From any other machine, passwords, API keys and answers would cross the network unencrypted, so put it behind a reverse proxy that adds HTTPS, or give it a certificate to serve HTTPS itself. [docs/tls.md](docs/tls.md) has recipes for nginx, Caddy and Traefik, with post-quantum key exchange.
+
 ## Run it locally with Ollama
 
 Point everything at Ollama, embeddings included, and no OpenAI key is needed:
@@ -102,7 +106,21 @@ Pull `gemma3:27b` and `gemma3:12b` into Ollama first; they are the default model
 
 ## Connect an AI assistant
 
-The search server is an [MCP](https://modelcontextprotocol.io) server at `http://your-host:8080/mcp`. Create a key under **Settings → API Keys** with the `mcp` scope and send it as `Authorization: Bearer sk-pls-…`. Your assistant can then search, read and filter your documents for free, or call `deep_search` to have the server write the answer.
+The search server is an [MCP](https://modelcontextprotocol.io) server at `https://search.example.com/mcp`, once it is [behind HTTPS](docs/tls.md). Create a key under **Settings → API Keys** with the `mcp` scope and send it as `Authorization: Bearer sk-pls-…`. Your assistant can then search, read and filter your documents for free, or call `deep_search` to have the server write the answer. Never send the key to a plain `http://` address on another machine: anyone on the network could read it.
+
+## Verifying the image
+
+Images built from `main` are signed by digest with [Sigstore cosign](https://docs.sigstore.dev/) keyless signing, tied to this repository's CI workflow. Tags published before signing was added are unsigned, so the check below fails for them. To check an image, [install cosign](https://docs.sigstore.dev/cosign/system_config/installation/) v3 or later (older versions look for signatures in the legacy location and report none), then run:
+
+```bash
+cosign verify rossetv/paperless-ai:latest \
+  --certificate-identity-regexp '^https://github\.com/rossetv/paperless-ai/\.github/workflows/ci\.yml@refs/heads/main$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Each architecture's image also carries a signed SPDX SBOM. Find its digest with `docker buildx imagetools inspect rossetv/paperless-ai:latest`, then run the same command with `cosign verify-attestation --type spdxjson` against `rossetv/paperless-ai@sha256:<digest>`.
+
+The signatures are ECDSA today, which is not quantum-safe. The aim is to have the signing pipeline in place, ready to move to ML-DSA once Sigstore supports it.
 
 ## If something goes wrong
 
@@ -115,9 +133,19 @@ The index can always be rebuilt from Paperless. Stop the indexer, delete `index.
 ```bash
 pip install -e . -r requirements-dev.txt
 pytest -n auto
-ruff check src tests && mypy src
+ruff check src tests scripts && mypy src
+python scripts/check_pq_tls.py   # does this Python's TLS offer post-quantum key exchange?
 
 cd web && npm ci
 npm run dev        # the web UI, with hot reload
 npm test
 ```
+
+The image installs its Python dependencies from `requirements.txt`, a lock with every version pinned and every file's hash, generated from `pyproject.toml`. After changing the dependencies in `pyproject.toml`, regenerate it under Python 3.11, the image's version, and commit both files; CI fails while they disagree:
+
+```bash
+pip install pip==26.3 pip-tools==7.7.0
+pip-compile --generate-hashes --allow-unsafe --strip-extras --output-file=requirements.txt pyproject.toml
+```
+
+Existing pins are kept; add `--upgrade-package <name>` to move one, or `--upgrade` to move them all.

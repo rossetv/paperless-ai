@@ -34,6 +34,7 @@ from ._parsers import (
     _resolve_relevance_tiers,
     _resolve_search_max_refinements,
     _resolve_search_reasoning_effort,
+    _resolve_search_tls_files,
     _resolve_self_hosted_tls_min_version,
     _resolve_server_port,
     _resolve_step_provider,
@@ -47,6 +48,14 @@ _ai_models_deprecation_warned: bool = False
 _DEFAULT_INDEX_DB_PATH = "/data/index.db"
 _DEFAULT_APP_DB_PATH = "/data/app.db"
 _DEFAULT_PAPERLESS_URL = "http://paperless:8000"
+# Loopback plus the private ranges (Docker bridge networks sit in 172.16/12), so
+# a proxy on the same host or network is trusted but a client whose public
+# address reaches the container cannot spoof X-Forwarded-For/-Proto. A published
+# port forwarded from a private address (Docker Desktop, rootless runtimes) is
+# still trusted, so such deployments should pin this to the proxy's address.
+DEFAULT_FORWARDED_ALLOW_IPS = (
+    "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,6 +222,16 @@ class Settings:
     SEARCH_SERVER_HOST: str
     SEARCH_SERVER_PORT: int
     SEARCH_FORWARDED_ALLOW_IPS: str
+    SEARCH_TLS_CERT_FILE: str | None
+    """PEM certificate (chain) the search server serves HTTPS with, or ``None``.
+
+    Environment-only (a :data:`BOOTSTRAP_KEYS` member): uvicorn loads it once at
+    start, so a stored value could never take effect without a restart. Set
+    together with :attr:`SEARCH_TLS_KEY_FILE`; both unset (the default) serves
+    plain HTTP for a TLS-terminating reverse proxy in front.
+    """
+    SEARCH_TLS_KEY_FILE: str | None
+    """Unencrypted PEM private key for :attr:`SEARCH_TLS_CERT_FILE`, or ``None``."""
     SEARCH_SESSION_TTL: int
     SEARCH_MAX_CONCURRENT: int
 
@@ -476,6 +495,7 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
     search_top_k = _require_at_least_one(
         "SEARCH_TOP_K", _get_int_env(source, "SEARCH_TOP_K", 10)
     )
+    search_tls_cert_file, search_tls_key_file = _resolve_search_tls_files(source)
 
     ocr_provider = _resolve_step_provider(source, "OCR_PROVIDER", llm_provider)
     classify_provider = _resolve_step_provider(
@@ -696,11 +716,15 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
         # restricts exposure at the reverse proxy / port map.
         SEARCH_SERVER_HOST=_get_str_env(source, "SEARCH_SERVER_HOST", "0.0.0.0"),  # nosec B104 - intentional default, auth-gated, exposure restricted by reverse proxy
         SEARCH_SERVER_PORT=_resolve_server_port(source),
-        # Peers whose X-Forwarded-For/-Proto uvicorn trusts. "*" is right only
-        # when the proxy is the sole route in; otherwise pin it to the proxy
-        # CIDR so a client cannot spoof its IP or the cookie Secure flag. Blank is
-        # kept as set: it means trust no proxy, never the permissive default.
-        SEARCH_FORWARDED_ALLOW_IPS=source.get("SEARCH_FORWARDED_ALLOW_IPS", "*"),
+        # Peers whose X-Forwarded-For/-Proto uvicorn trusts. The default trusts
+        # loopback and private ranges only; "*" (trust anyone) is an explicit
+        # opt-in that search.api warns about. Blank is kept as set: it means
+        # trust no proxy, never the default.
+        SEARCH_FORWARDED_ALLOW_IPS=source.get(
+            "SEARCH_FORWARDED_ALLOW_IPS", DEFAULT_FORWARDED_ALLOW_IPS
+        ),
+        SEARCH_TLS_CERT_FILE=search_tls_cert_file,
+        SEARCH_TLS_KEY_FILE=search_tls_key_file,
         # Capped at 10 years so the session expiry arithmetic cannot overflow.
         SEARCH_SESSION_TTL=_require_at_least_one(
             "SEARCH_SESSION_TTL",
