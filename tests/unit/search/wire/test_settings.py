@@ -102,6 +102,14 @@ def test_test_connection_request_carries_the_probe_credentials() -> None:
     assert body.paperless_token == "tok"
 
 
+def test_test_connection_request_insecure_http_override_defaults_to_none() -> None:
+    """None means "use the stored ALLOW_INSECURE_HTTP"; the screen sends its
+    unsaved toggle so the probe judges a URL as saving would."""
+    assert TestConnectionRequest().allow_insecure_http is None
+    body = TestConnectionRequest(allow_insecure_http=True)
+    assert body.allow_insecure_http is True
+
+
 def test_test_connection_request_accepts_an_empty_token() -> None:
     """An empty token means 'probe with the stored secret' — the masked-token
     path the Settings screen uses when the user has not replaced the token."""

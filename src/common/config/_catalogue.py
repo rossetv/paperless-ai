@@ -20,6 +20,7 @@ CONFIG_KEYS: frozenset[str] = frozenset(
         "PAPERLESS_URL",
         "PAPERLESS_PUBLIC_URL",
         "PAPERLESS_TOKEN",
+        "ALLOW_INSECURE_HTTP",
         "LLM_PROVIDER",
         "OCR_PROVIDER",
         "CLASSIFY_PROVIDER",

@@ -348,4 +348,12 @@ describe('settings field model', () => {
     const field = fieldByKey('OPENAI_FLEX_TIER');
     expect(field?.control.kind).toBe('toggle');
   });
+
+  test('ALLOW_INSECURE_HTTP renders as a toggle in the Paperless connections group', () => {
+    const field = fieldByKey('ALLOW_INSECURE_HTTP');
+    expect(field?.control.kind).toBe('toggle');
+    const connections = SETTINGS_SECTIONS.find((s) => s.id === 'connections');
+    const paperless = connections?.groups.find((g) => g.id === 'paperless');
+    expect(paperless?.fields.map((f) => f.key)).toContain('ALLOW_INSECURE_HTTP');
+  });
 });

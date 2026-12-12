@@ -35,6 +35,7 @@ def _build(mocker, env: dict[str, str]) -> Settings:
 
 _SIMPLE_DEFAULTS = [
     ("PAPERLESS_URL", "http://paperless:8000"),
+    ("ALLOW_INSECURE_HTTP", False),
     ("LLM_PROVIDER", "openai"),
     ("OCR_INCLUDE_PAGE_MODELS", False),
     ("PRE_TAG_ID", 443),
@@ -582,16 +583,16 @@ class TestBoolEnvParsing:
 
 class TestPaperlessUrlTrailingSlash:
     def test_trailing_slash_stripped(self, mocker):
-        s = _build(mocker, {**_MINIMAL_ENV, "PAPERLESS_URL": "http://example.com/"})
-        assert s.PAPERLESS_URL == "http://example.com"
+        s = _build(mocker, {**_MINIMAL_ENV, "PAPERLESS_URL": "https://example.com/"})
+        assert s.PAPERLESS_URL == "https://example.com"
 
     def test_multiple_trailing_slashes_stripped(self, mocker):
-        s = _build(mocker, {**_MINIMAL_ENV, "PAPERLESS_URL": "http://example.com///"})
-        assert s.PAPERLESS_URL == "http://example.com"
+        s = _build(mocker, {**_MINIMAL_ENV, "PAPERLESS_URL": "https://example.com///"})
+        assert s.PAPERLESS_URL == "https://example.com"
 
     def test_no_trailing_slash_unchanged(self, mocker):
-        s = _build(mocker, {**_MINIMAL_ENV, "PAPERLESS_URL": "http://example.com"})
-        assert s.PAPERLESS_URL == "http://example.com"
+        s = _build(mocker, {**_MINIMAL_ENV, "PAPERLESS_URL": "https://example.com"})
+        assert s.PAPERLESS_URL == "https://example.com"
 
 
 class TestPaperlessPublicUrl:
@@ -765,10 +766,11 @@ def test_identity_aware_is_config_only() -> None:
     assert "SEARCH_IDENTITY_AWARE" not in REINDEX_KEYS
 
 
-def test_config_keys_has_ninety_one_entries() -> None:
+def test_config_keys_has_ninety_two_entries() -> None:
     from common.config import CONFIG_KEYS
 
-    assert len(CONFIG_KEYS) == 91
+    assert len(CONFIG_KEYS) == 92
+    assert "ALLOW_INSECURE_HTTP" in CONFIG_KEYS
     assert "OPENAI_FLEX_TIER" in CONFIG_KEYS
     assert "PRICING_REFRESH_URL" in CONFIG_KEYS
     assert "PRICING_REFRESH_INTERVAL_HOURS" in CONFIG_KEYS
