@@ -8,7 +8,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
-import httpx
+import httpx2
 import openai
 import pytest
 
@@ -172,7 +172,7 @@ class TestTlsPolicy:
         try:
             http_client = client._client._client
             assert http_client.follow_redirects is True
-            assert http_client.timeout == httpx.Timeout(180)
+            assert http_client.timeout == httpx2.Timeout(180)
         finally:
             client.close()
         assert http_client.is_closed

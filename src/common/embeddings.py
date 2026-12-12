@@ -51,7 +51,7 @@ _OLLAMA_PLACEHOLDER_API_KEY = "dummy"
 
 
 class _EmbeddingHttpxClient(openai.DefaultHttpxClient):
-    """The SDK's default httpx client, closed when garbage-collected.
+    """The SDK's default httpx2 client, closed when garbage-collected.
 
     Mirrors the SDK's own (private) wrapper for the client it builds itself, so
     a search core dropped on a config change still closes its pool cleanly.
@@ -103,7 +103,7 @@ class EmbeddingClient:
         self._concurrency = ConcurrencyGuard(settings.EMBEDDING_MAX_CONCURRENT)
 
     def close(self) -> None:
-        """Close the underlying httpx connection pool; the client is unusable after."""
+        """Close the underlying httpx2 connection pool; the client is unusable after."""
         self._client.close()
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:

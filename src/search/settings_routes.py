@@ -17,6 +17,7 @@ import os
 import sqlite3
 
 import httpx
+import httpx2
 import openai
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
@@ -244,12 +245,12 @@ def _probe_openai(probe_settings: Settings) -> None:
     """Check the OpenAI key by calling ``models.list()``, the cheapest call.
 
     Raises an :exc:`openai.APIError` subclass on failure. Both the SDK and its
-    ``httpx`` client are bounded by ``REQUEST_TIMEOUT``: the SDK's default
+    ``httpx2`` client are bounded by ``REQUEST_TIMEOUT``: the SDK's default
     600s read timeout would let a hung endpoint pin a threadpool worker.
     """
     client = openai.OpenAI(
         api_key=probe_settings.OPENAI_API_KEY,
-        http_client=httpx.Client(
+        http_client=httpx2.Client(
             trust_env=False,
             timeout=probe_settings.REQUEST_TIMEOUT,
             verify=openai_ssl_context(trust_env=False),
