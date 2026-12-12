@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from appdb.passwords import hash_password, verify_password
+from argon2 import PasswordHasher
+
+from appdb.passwords import hash_password, needs_rehash, verify_password
 
 
 def test_a_password_verifies_against_its_own_hash() -> None:
@@ -46,3 +48,17 @@ def test_an_empty_password_can_be_hashed_and_verified() -> None:
     encoded = hash_password("")
     assert verify_password("", encoded) is True
     assert verify_password("x", encoded) is False
+
+
+def test_a_current_hash_does_not_need_rehashing() -> None:
+    assert needs_rehash(hash_password("a-password")) is False
+
+
+def test_a_hash_with_weaker_parameters_needs_rehashing() -> None:
+    weak = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1).hash("pw")
+    assert needs_rehash(weak) is True
+
+
+def test_needs_rehash_returns_false_for_a_garbage_hash() -> None:
+    """A malformed hash fails closed: False, never an exception."""
+    assert needs_rehash("not-an-argon2-hash") is False

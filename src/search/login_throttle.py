@@ -5,8 +5,8 @@ campaign, so two failure counters are kept and a login is denied (429, before
 any argon2 work) if either is locked:
 
 - per (client IP, username): the single-source case;
-- per username, ignoring the IP: ``SEARCH_FORWARDED_ALLOW_IPS`` defaults to
-  ``"*"``, so a reachable port lets an attacker rotate ``X-Forwarded-For`` and
+- per username, ignoring the IP: a trusted peer (any peer, if
+  ``SEARCH_FORWARDED_ALLOW_IPS`` is ``"*"``) can rotate ``X-Forwarded-For`` and
   get a fresh per-IP key on every request. Its threshold is higher so a user
   behind a shared NAT is not locked out as eagerly as a lone attacker.
 
