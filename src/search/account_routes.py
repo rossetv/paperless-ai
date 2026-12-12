@@ -70,6 +70,9 @@ _MAX_ROW_ID = 2**63 - 1
 # sign-ins is refused rather than queued without bound.
 _MAX_CONCURRENT_PASSWORD_CHECKS = 8
 _password_checks = threading.BoundedSemaphore(_MAX_CONCURRENT_PASSWORD_CHECKS)
+# How long a sign-in waits for a free slot before it is refused, so a short
+# burst does not turn the owner away.
+_PASSWORD_CHECK_WAIT_SECONDS = 2.0
 
 
 def _remember_ttl(app_db_path: str, startup: Settings) -> int:
@@ -259,7 +262,7 @@ def _login(
     """Throttle, authenticate, open a session, and set the cookie.
 
     The throttle (see :mod:`search.login_throttle`) denies with 429 before any
-    argon2 work, as does a full set of password-check slots. The session is
+    argon2 work, as does a full set of password-check slots that stays full for a short wait. The session is
     opened in one transaction with a re-read of the user, so a password change
     or suspension that lands after the check (and deletes the user's sessions)
     is never followed by a session from the old password.
@@ -280,7 +283,7 @@ def _login(
             headers={"Retry-After": str(throttle.retry_after_seconds(attempt_key))},
         )
 
-    if not _password_checks.acquire(blocking=False):
+    if not _password_checks.acquire(timeout=_PASSWORD_CHECK_WAIT_SECONDS):
         throttle.abandon_attempt(attempt_key)
         log.warning("search.login_busy")
         raise HTTPException(
