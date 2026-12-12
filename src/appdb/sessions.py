@@ -8,6 +8,7 @@ caller does the hashing.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 
 import structlog
@@ -121,9 +122,14 @@ def delete_for_user(
 ) -> None:
     """Delete every session owned by *user_id*, revoking their access.
 
-    The session with *keep_token_hash*, when given, is left in place.
+    The session with *keep_token_hash*, when given, is left in place. Inside
+    the caller's :func:`~appdb.connection.transaction` it does not commit, so a
+    password or status change and this deletion land together.
     """
-    with conn:
+    scope: AbstractContextManager[object] = (
+        nullcontext() if conn.in_transaction else conn
+    )
+    with scope:
         if keep_token_hash is None:
             conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
         else:

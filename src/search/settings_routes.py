@@ -20,7 +20,9 @@ import httpx
 import httpx2
 import openai
 import structlog
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 
 from appdb import config as config_store
 from appdb.connection import transaction
@@ -56,6 +58,23 @@ log = structlog.get_logger(__name__)
 _SECRET_MASK = "********"
 
 
+async def _settings_body(
+    request: Request, _admin: CurrentUser = Depends(require_admin)
+) -> UpdateSettingsRequest:
+    """Parse the settings update, only once the caller is known to be an admin.
+
+    A body parameter would be read before any dependency runs, so anyone could
+    make the server hold a body as large as this route allows.
+    """
+    try:
+        return UpdateSettingsRequest.model_validate_json(await request.body())
+    except ValidationError as exc:
+        errors = exc.errors(include_url=False)
+        raise RequestValidationError(
+            [{**error, "loc": ("body", *error["loc"])} for error in errors]
+        ) from exc
+
+
 class _ReindexScheduleError(Exception):
     """Scheduling the index rebuild failed mid-save.
 
@@ -87,7 +106,7 @@ def build_settings_router(settings: Settings) -> APIRouter:
 
     @router.put("/api/settings", dependencies=[Depends(require_admin)])
     def put_settings(
-        body: UpdateSettingsRequest,
+        body: UpdateSettingsRequest = Depends(_settings_body),
         app_db: sqlite3.Connection = Depends(get_app_db),
     ) -> SettingsResponse:
         """Validate and apply configuration changes.

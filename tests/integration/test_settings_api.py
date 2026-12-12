@@ -431,3 +431,25 @@ def test_put_settings_rejects_a_session_lifetime_above_ten_years(admin_client) -
     )
     assert response.status_code == 400
     assert config_store.get(app_db, "SEARCH_SESSION_TTL") is None
+
+
+def test_put_settings_checks_the_caller_before_reading_the_body(admin_client) -> None:
+    client, _ = admin_client
+    client.cookies.clear()
+    response = client.put(
+        "/api/settings",
+        content=b"not json",
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 401
+
+
+def test_put_settings_answers_a_malformed_body_with_422(admin_client) -> None:
+    client, _ = admin_client
+    response = client.put(
+        "/api/settings",
+        content=b"not json",
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"][0] == "body"

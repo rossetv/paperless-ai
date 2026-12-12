@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import sqlite3
 import threading
 
 import pytest
 
 from appdb.connection import connect
 from appdb.schema import ensure_schema
+from appdb.sessions import create as create_session
+from appdb.sessions import get_by_token_hash
 from appdb.users import count_admins
 from appdb.users import create as create_user
 from appdb.users import get_by_id
 from appdb.users import update as update_user
+from search import accounts
 from search.accounts import (
     GuardError,
     apply_guarded_delete,
@@ -195,6 +199,34 @@ def test_apply_guarded_delete_rejects_deleting_the_last_admin(conn) -> None:
         apply_guarded_delete(conn, target_id=only_admin.id, actor_id=member.id)
     assert get_by_id(conn, only_admin.id) is not None
     assert count_admins(conn) == 1
+
+
+def _refuse_session_deletion(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(accounts.session_store, "delete_for_user", refuse)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"password_hash": "new-hash"}, {"status": "suspended"}],
+    ids=["password", "suspension"],
+)
+def test_a_change_that_ends_sessions_is_not_saved_without_ending_them(
+    conn, monkeypatch: pytest.MonkeyPatch, change: dict[str, str]
+) -> None:
+    """The change and the session deletion commit together, or neither does."""
+    actor = create_user(conn, username="a", password_hash="h", role="admin")
+    target = create_user(conn, username="b", password_hash="old-hash", role="member")
+    session = create_session(
+        conn, token_hash="t", user_id=target.id, expires_at="2999-01-01T00:00:00+00:00"
+    )
+    _refuse_session_deletion(monkeypatch)
+    with pytest.raises(sqlite3.OperationalError):
+        apply_guarded_update(conn, target_id=target.id, actor_id=actor.id, **change)
+    assert get_by_id(conn, target.id) == target
+    assert get_by_token_hash(conn, session.token_hash) is not None
 
 
 def test_concurrent_guarded_demotes_cannot_reach_zero_admins(tmp_path) -> None:

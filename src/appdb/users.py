@@ -7,6 +7,7 @@ a user for an HTTP response must omit it.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from typing import Literal
 
@@ -218,7 +219,9 @@ def update(
     ``None`` means "leave unchanged", so this cannot clear ``display_name`` or
     ``email`` back to NULL. ``updated_at`` always advances, and
     ``password_changed_at`` advances with a new *password_hash*. Returns
-    ``None`` when *user_id* does not exist.
+    ``None`` when *user_id* does not exist. Inside the caller's
+    :func:`~appdb.connection.transaction` it does not commit, so the caller can
+    pair it with other writes.
     """
     now = utc_now_iso()
     assignments: list[str] = ["updated_at = ?"]
@@ -242,7 +245,10 @@ def update(
         values.append(now)
 
     values.append(user_id)
-    with conn:
+    scope: AbstractContextManager[object] = (
+        nullcontext() if conn.in_transaction else conn
+    )
+    with scope:
         cursor = conn.execute(
             f"UPDATE users SET {', '.join(assignments)} WHERE id = ?",  # nosec B608 - assignments are literal "col = ?" fragments built above; values bound via ?
             values,

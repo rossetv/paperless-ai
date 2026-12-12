@@ -8,7 +8,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from search.body_limit import MAX_BODY_BYTES, BodyLimitMiddleware
+from search.body_limit import MAX_API_BODY_BYTES, MAX_BODY_BYTES, BodyLimitMiddleware
 from search.wire import CreateApiKeyRequest, DocumentPatchRequest, UpdateApiKeyRequest
 from search.wire.settings import MAX_SETTINGS_KEYS, MAX_SETTINGS_VALUE_LENGTH
 from tests.helpers.factories import make_search_settings
@@ -29,6 +29,12 @@ def test_body_within_the_limit_still_reaches_auth() -> None:
     assert response.status_code == 401
 
 
+def test_an_api_body_over_the_api_limit_gets_413_before_auth() -> None:
+    client = build_test_client(make_search_settings())
+    response = client.post("/api/search", content=b"x" * (MAX_API_BODY_BYTES + 1))
+    assert response.status_code == 413
+
+
 def test_oversized_mcp_body_gets_413() -> None:
     client = build_test_client(make_search_settings())
     response = client.post("/mcp", content=b"x" * (MAX_BODY_BYTES + 1))
@@ -40,6 +46,7 @@ async def _drive(
     *,
     headers: list[tuple[bytes, bytes]] | None = None,
     max_bytes: int = 10,
+    path: str = "/",
 ) -> tuple[list[dict], list[bytes]]:
     """Run the middleware over an echo app; return (sent messages, bodies the app read)."""
     seen: list[bytes] = []
@@ -67,7 +74,7 @@ async def _drive(
     async def send(message: dict) -> None:
         sent.append(message)
 
-    scope = {"type": "http", "headers": headers or []}
+    scope = {"type": "http", "path": path, "headers": headers or []}
     await BodyLimitMiddleware(app, max_bytes=max_bytes)(scope, receive, send)
     return sent, seen
 
@@ -131,6 +138,27 @@ def test_a_max_size_settings_body_with_non_ascii_text_is_not_refused() -> None:
         )
     )
     assert sent[0]["status"] == 200
+
+
+@pytest.mark.parametrize(
+    ("path", "status"),
+    [
+        ("/api/auth/login", 413),
+        ("/api/settings/test-connection", 413),
+        ("/api/settings", 200),
+        ("/mcp", 200),
+    ],
+)
+@pytest.mark.parametrize("declared", [True, False])
+def test_only_api_routes_that_parse_before_auth_get_the_small_limit(
+    path: str, status: int, declared: bool
+) -> None:
+    body = b"x" * (MAX_API_BODY_BYTES + 1)
+    headers = [(b"content-length", str(len(body)).encode())] if declared else None
+    sent, _ = asyncio.run(
+        _drive([body], headers=headers, max_bytes=MAX_BODY_BYTES, path=path)
+    )
+    assert sent[0]["status"] == status
 
 
 def test_document_patch_tags_are_bounded() -> None:
