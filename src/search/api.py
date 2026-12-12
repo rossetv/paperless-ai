@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import ssl
 import sys
 import threading
 import time
@@ -528,6 +529,55 @@ def _warn_if_trusting_every_proxy(forwarded_allow_ips: str) -> None:
         )
 
 
+def _refuse_key_password() -> bytes:
+    """Password callback that rejects an encrypted TLS key instead of prompting.
+
+    Without it OpenSSL would block on a terminal prompt no container has.
+    """
+    raise ValueError(
+        "SEARCH_TLS_KEY_FILE is encrypted; the search server needs an "
+        "unencrypted PEM private key."
+    )
+
+
+def _check_tls_files(settings: Settings) -> None:
+    """Fail fast unless the native-TLS certificate and key load, if set.
+
+    Unset (plain HTTP, for a TLS-terminating reverse proxy) is a no-op.
+    Settings has already enforced that both files are set or neither is; this
+    loads the pair once so an unreadable file, a mismatched key or an
+    encrypted key stops startup with a clear message rather than a uvicorn
+    traceback (or a hang on a password prompt).
+
+    Raises:
+        ValueError: A file cannot be read, or the pair does not load.
+    """
+    cert_file = settings.SEARCH_TLS_CERT_FILE
+    key_file = settings.SEARCH_TLS_KEY_FILE
+    if cert_file is None or key_file is None:
+        return
+    for name, path in (
+        ("SEARCH_TLS_CERT_FILE", cert_file),
+        ("SEARCH_TLS_KEY_FILE", key_file),
+    ):
+        try:
+            with open(path, "rb"):
+                pass
+        except OSError as exc:
+            raise ValueError(
+                f"{name} {path!r} cannot be read: {exc.strerror or exc}."
+            ) from exc
+    try:
+        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(
+            cert_file, key_file, password=_refuse_key_password
+        )
+    except ssl.SSLError as exc:
+        raise ValueError(
+            "SEARCH_TLS_CERT_FILE and SEARCH_TLS_KEY_FILE must be a PEM "
+            f"certificate and its matching private key: {exc}."
+        ) from exc
+
+
 def main() -> None:
     """Start the search server (entry point: ``paperless-search-server``).
 
@@ -544,10 +594,19 @@ def main() -> None:
     every proxy hop must be listed. ``"*"`` trusts every peer and is only safe
     when the uvicorn port is reachable solely by the proxy, so it is logged as
     a warning at startup.
+
+    With ``SEARCH_TLS_CERT_FILE`` and ``SEARCH_TLS_KEY_FILE`` set, uvicorn serves
+    HTTPS itself, so the scheme is ``https`` without any proxy header.
     """
     from common.bootstrap import bootstrap_process
 
     settings = bootstrap_process()
+
+    try:
+        _check_tls_files(settings)
+    except ValueError as exc:
+        log.error("search.tls_config_invalid", error=str(exc))
+        sys.exit(1)
 
     try:
         app = create_app(settings)
@@ -561,6 +620,7 @@ def main() -> None:
         "search_server.starting",
         host=settings.SEARCH_SERVER_HOST,
         port=settings.SEARCH_SERVER_PORT,
+        tls=settings.SEARCH_TLS_CERT_FILE is not None,
     )
     _warn_if_trusting_every_proxy(settings.SEARCH_FORWARDED_ALLOW_IPS)
     uvicorn.run(
@@ -569,4 +629,7 @@ def main() -> None:
         port=settings.SEARCH_SERVER_PORT,
         proxy_headers=True,
         forwarded_allow_ips=settings.SEARCH_FORWARDED_ALLOW_IPS,
+        # None (the default) serves plain HTTP.
+        ssl_certfile=settings.SEARCH_TLS_CERT_FILE,
+        ssl_keyfile=settings.SEARCH_TLS_KEY_FILE,
     )

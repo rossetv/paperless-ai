@@ -57,6 +57,25 @@ def test_load_does_not_seed_bootstrap_keys(app_db_path) -> None:
     assert "APP_DB_PATH" not in stored
 
 
+def test_tls_files_come_from_the_environment_and_are_not_seeded(app_db_path) -> None:
+    env = {
+        **_MINIMAL_ENV,
+        "SEARCH_TLS_CERT_FILE": "/certs/fullchain.pem",
+        "SEARCH_TLS_KEY_FILE": "/certs/privkey.pem",
+    }
+    with patch.dict(os.environ, env, clear=True):
+        settings = load_settings(app_db_path)
+    conn = connect(app_db_path)
+    try:
+        stored = config_store.get_all(conn)
+    finally:
+        conn.close()
+    assert settings.SEARCH_TLS_CERT_FILE == "/certs/fullchain.pem"
+    assert settings.SEARCH_TLS_KEY_FILE == "/certs/privkey.pem"
+    assert "SEARCH_TLS_CERT_FILE" not in stored
+    assert "SEARCH_TLS_KEY_FILE" not in stored
+
+
 def test_config_table_value_beats_the_environment(app_db_path) -> None:
     conn = connect(app_db_path)
     try:

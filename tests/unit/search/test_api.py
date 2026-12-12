@@ -302,6 +302,8 @@ def test_main_runs_the_shared_process_bootstrap() -> None:
     from search.api import main
 
     valid_settings = MagicMock()
+    valid_settings.SEARCH_TLS_CERT_FILE = None
+    valid_settings.SEARCH_TLS_KEY_FILE = None
 
     with (
         patch(

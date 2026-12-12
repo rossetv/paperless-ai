@@ -34,6 +34,7 @@ from ._parsers import (
     _resolve_relevance_tiers,
     _resolve_search_max_refinements,
     _resolve_search_reasoning_effort,
+    _resolve_search_tls_files,
     _resolve_server_port,
     _resolve_step_provider,
 )
@@ -212,6 +213,16 @@ class Settings:
     SEARCH_SERVER_HOST: str
     SEARCH_SERVER_PORT: int
     SEARCH_FORWARDED_ALLOW_IPS: str
+    SEARCH_TLS_CERT_FILE: str | None
+    """PEM certificate (chain) the search server serves HTTPS with, or ``None``.
+
+    Environment-only (a :data:`BOOTSTRAP_KEYS` member): uvicorn loads it once at
+    start, so a stored value could never take effect without a restart. Set
+    together with :attr:`SEARCH_TLS_KEY_FILE`; both unset (the default) serves
+    plain HTTP for a TLS-terminating reverse proxy in front.
+    """
+    SEARCH_TLS_KEY_FILE: str | None
+    """Unencrypted PEM private key for :attr:`SEARCH_TLS_CERT_FILE`, or ``None``."""
     SEARCH_SESSION_TTL: int
     SEARCH_MAX_CONCURRENT: int
 
@@ -475,6 +486,7 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
     search_top_k = _require_at_least_one(
         "SEARCH_TOP_K", _get_int_env(source, "SEARCH_TOP_K", 10)
     )
+    search_tls_cert_file, search_tls_key_file = _resolve_search_tls_files(source)
 
     ocr_provider = _resolve_step_provider(source, "OCR_PROVIDER", llm_provider)
     classify_provider = _resolve_step_provider(
@@ -701,6 +713,8 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
         SEARCH_FORWARDED_ALLOW_IPS=source.get(
             "SEARCH_FORWARDED_ALLOW_IPS", DEFAULT_FORWARDED_ALLOW_IPS
         ),
+        SEARCH_TLS_CERT_FILE=search_tls_cert_file,
+        SEARCH_TLS_KEY_FILE=search_tls_key_file,
         # Capped at 10 years so the session expiry arithmetic cannot overflow.
         SEARCH_SESSION_TTL=_require_at_least_one(
             "SEARCH_SESSION_TTL",
