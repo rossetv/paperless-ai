@@ -19,12 +19,14 @@ event loop.
 from __future__ import annotations
 
 import sqlite3
+import threading
 from typing import TYPE_CHECKING, Annotated, cast
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 
 from appdb import users as user_store
+from appdb.connection import transaction
 from appdb.passwords import hash_password
 from common.config import current_settings
 from appdb.users import Role, UsernameTakenError, UserStatus
@@ -63,6 +65,11 @@ log = structlog.get_logger(__name__)
 # The app database stores ids as SQLite INTEGER; one outside this range can name no row.
 _MIN_ROW_ID = -(2**63)
 _MAX_ROW_ID = 2**63 - 1
+
+# Each password check holds about 64 MiB (appdb.passwords), so a burst of
+# sign-ins is refused rather than queued without bound.
+_MAX_CONCURRENT_PASSWORD_CHECKS = 8
+_password_checks = threading.BoundedSemaphore(_MAX_CONCURRENT_PASSWORD_CHECKS)
 
 
 def _remember_ttl(app_db_path: str, startup: Settings) -> int:
@@ -114,14 +121,16 @@ def build_account_router(settings: Settings, store_reader: StoreReader) -> APIRo
         """Verify credentials and set the session cookie.
 
         401 on bad credentials; 403 when the account is suspended; 429 when
-        either the (client IP, username) pair or the username alone has too many
-        recent failures.
+        the (client address, username) pair, the username alone or the client
+        address has too many recent failures, or too many sign-ins are being
+        checked at once.
         """
         return _login(
             body,
             request,
             response,
             app_db,
+            forwarded_allow_ips=settings.SEARCH_FORWARDED_ALLOW_IPS,
             # Only read when "remember" is set, so a plain login loads no settings.
             remember_ttl_seconds=(
                 _remember_ttl(state.app_db_path, settings) if body.remember else 0
@@ -244,17 +253,23 @@ def _login(
     response: Response,
     app_db: sqlite3.Connection,
     *,
+    forwarded_allow_ips: str,
     remember_ttl_seconds: int,
 ) -> UserEnvelope:
     """Throttle, authenticate, open a session, and set the cookie.
 
-    The throttle denies with 429 before any argon2 work. It keeps two counters:
-    per-(client IP, username), and per-username so an attack that rotates
-    X-Forwarded-For (attacker-controlled while SEARCH_FORWARDED_ALLOW_IPS is
-    "*") is still bounded. A success clears both.
+    The throttle (see :mod:`search.login_throttle`) denies with 429 before any
+    argon2 work, as does a full set of password-check slots. The session is
+    opened in one transaction with a re-read of the user, so a password change
+    or suspension that lands after the check (and deletes the user's sessions)
+    is never followed by a session from the old password.
     """
     client_ip = request.client.host if request.client else None
-    attempt_key = build_attempt_key(client_ip=client_ip, username=body.username)
+    attempt_key = build_attempt_key(
+        client_ip=client_ip,
+        username=body.username,
+        forwarded_allow_ips=forwarded_allow_ips,
+    )
     throttle = get_login_throttle()
     if not throttle.begin_attempt(attempt_key):
         # Generic message, no account hints.
@@ -265,11 +280,21 @@ def _login(
             headers={"Retry-After": str(throttle.retry_after_seconds(attempt_key))},
         )
 
+    if not _password_checks.acquire(blocking=False):
+        throttle.abandon_attempt(attempt_key)
+        log.warning("search.login_busy")
+        raise HTTPException(
+            status_code=429,
+            detail="Too many sign-ins at once. Try again.",
+            headers={"Retry-After": "1"},
+        )
     try:
         user = authenticate(app_db, body.username, body.password)
     except BaseException:
         throttle.abandon_attempt(attempt_key)
         raise
+    finally:
+        _password_checks.release()
     if user is None:
         # Wrong username or password — one message for both, so the response
         # does not reveal whether the username exists. Count the failure toward
@@ -281,22 +306,27 @@ def _login(
     # so a legitimate user is never throttled by their own past typos — even on
     # the suspended path below, where the credential itself was valid.
     throttle.record_success(attempt_key)
-    if user.status != "active":
-        log.warning("search.login_suspended", username=body.username)
-        raise HTTPException(status_code=403, detail="This account is suspended.")
 
     ttl = cookie_ttl_seconds(
         remember=body.remember, remember_ttl_seconds=remember_ttl_seconds
     )
-    issued = begin_session(
-        app_db,
-        user_id=user.id,
-        ttl_seconds=ttl,
-        user_agent=request.headers.get("user-agent"),
-        # uvicorn runs with proxy_headers=True, so this is the client IP from
-        # the trusted X-Forwarded-For header, not the reverse proxy's.
-        ip=request.client.host if request.client else None,
-    )
+    with transaction(app_db):
+        current = user_store.get_by_id(app_db, user.id)
+        if current is None or current.password_changed_at != user.password_changed_at:
+            log.warning("search.login_rejected", username=body.username)
+            raise HTTPException(status_code=401, detail="Invalid username or password.")
+        if current.status != "active":
+            log.warning("search.login_suspended", username=body.username)
+            raise HTTPException(status_code=403, detail="This account is suspended.")
+        issued = begin_session(
+            app_db,
+            user_id=user.id,
+            ttl_seconds=ttl,
+            user_agent=request.headers.get("user-agent"),
+            # uvicorn runs with proxy_headers=True, so this is the client IP from
+            # the trusted X-Forwarded-For header, not the reverse proxy's.
+            ip=request.client.host if request.client else None,
+        )
     set_session_cookie(
         response,
         token=issued.token,

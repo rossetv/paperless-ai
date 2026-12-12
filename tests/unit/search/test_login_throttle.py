@@ -5,10 +5,13 @@ The clock is injected so timing assertions are deterministic.
 
 from __future__ import annotations
 
+import pytest
+
 from search.login_throttle import (
     _FAILURE_WINDOW_SECONDS,
     _LOCKOUT_SECONDS,
     _MAX_FAILURES_BEFORE_LOCKOUT,
+    _MAX_FAILURES_PER_ADDRESS,
     _MAX_FAILURES_PER_USERNAME,
     _MAX_TRACKED_KEYS,
     AttemptKey,
@@ -165,7 +168,7 @@ def test_the_map_stays_bounded_when_every_record_is_locked() -> None:
 
 def test_build_attempt_key_lowercases_username_and_defaults_ip() -> None:
     """The key folds username case and tolerates a missing client IP."""
-    key = build_attempt_key(client_ip=None, username="Alice")
+    key = build_attempt_key(client_ip=None, username="Alice", forwarded_allow_ips="")
     assert key == AttemptKey(client_ip="", username="alice")
 
 
@@ -332,3 +335,99 @@ def test_retry_after_counts_down_the_remaining_lockout_rounded_up() -> None:
 def test_retry_after_is_at_least_one_second_when_nothing_is_locked() -> None:
     throttle = LoginThrottle(clock=_FakeClock())
     assert throttle.retry_after_seconds(_key()) == 1
+
+
+# Per-address counter: one address guessing across many usernames.
+
+_PROXIES = "127.0.0.1,10.0.0.0/8,fc00::/7"
+
+
+def _from(ip: str, username: str, proxies: str = _PROXIES) -> AttemptKey:
+    return build_attempt_key(
+        client_ip=ip, username=username, forwarded_allow_ips=proxies
+    )
+
+
+def _fail_from_many_names(throttle: LoginThrottle, ip: str, count: int) -> None:
+    for index in range(count):
+        throttle.record_failure(_from(ip, f"guess-{index}"))
+
+
+def test_one_address_failing_across_usernames_is_locked() -> None:
+    clock = _FakeClock()
+    throttle = LoginThrottle(clock=clock)
+    _fail_from_many_names(throttle, "203.0.113.7", _MAX_FAILURES_PER_ADDRESS - 1)
+    assert _admits(throttle, _from("203.0.113.7", "fresh-name"))
+    throttle.record_failure(_from("203.0.113.7", "last-guess"))
+    assert not _admits(throttle, _from("203.0.113.7", "fresh-name"))
+    assert throttle.retry_after_seconds(_from("203.0.113.7", "fresh-name")) == (
+        _LOCKOUT_SECONDS
+    )
+    assert _admits(throttle, _from("203.0.113.8", "fresh-name"))
+    clock.advance(_LOCKOUT_SECONDS)
+    assert _admits(throttle, _from("203.0.113.7", "fresh-name"))
+
+
+def test_ipv6_addresses_in_one_64_share_every_address_counter() -> None:
+    throttle = LoginThrottle(clock=_FakeClock())
+    for index in range(_MAX_FAILURES_PER_ADDRESS):
+        throttle.record_failure(_from(f"2001:db8:1:2::{index + 1:x}", f"n{index}"))
+    assert not _admits(throttle, _from("2001:db8:1:2:ffff::1", "fresh-name"))
+    assert _admits(throttle, _from("2001:db8:1:3::1", "fresh-name"))
+    # The per-(address, username) counter is grouped the same way.
+    other = LoginThrottle(clock=_FakeClock())
+    for index in range(_MAX_FAILURES_BEFORE_LOCKOUT):
+        other.record_failure(_from(f"2001:db8:1:2::{index + 1:x}", "alice"))
+    assert not _admits(other, _from("2001:db8:1:2::abcd", "alice"))
+
+
+def test_an_ipv4_mapped_address_counts_as_its_ipv4_address() -> None:
+    throttle = LoginThrottle(clock=_FakeClock())
+    _fail_from_many_names(throttle, "::ffff:203.0.113.7", _MAX_FAILURES_PER_ADDRESS)
+    assert not _admits(throttle, _from("203.0.113.7", "fresh-name"))
+
+
+@pytest.mark.parametrize(
+    ("ip", "proxies"),
+    [
+        ("10.1.2.3", _PROXIES),  # a forwarding proxy
+        ("::ffff:10.1.2.3", _PROXIES),
+        ("203.0.113.7", "*"),  # every peer may forward, so any address may be forged
+        ("testclient", _PROXIES),  # not an address
+    ],
+)
+def test_an_address_that_may_stand_for_many_callers_is_never_locked(
+    ip: str, proxies: str
+) -> None:
+    throttle = LoginThrottle(clock=_FakeClock())
+    for index in range(_MAX_FAILURES_PER_ADDRESS):
+        throttle.record_failure(_from(ip, f"guess-{index}", proxies))
+    assert _admits(throttle, _from(ip, "fresh-name", proxies))
+
+
+def test_a_success_does_not_clear_the_address_counter() -> None:
+    throttle = LoginThrottle(clock=_FakeClock())
+    _fail_from_many_names(throttle, "203.0.113.7", _MAX_FAILURES_PER_ADDRESS - 1)
+    owner = _from("203.0.113.7", "owner")
+    assert throttle.begin_attempt(owner)
+    throttle.record_success(owner)
+    throttle.record_failure(_from("203.0.113.7", "another-guess"))
+    assert not _admits(throttle, _from("203.0.113.7", "fresh-name"))
+
+
+def test_a_name_that_signed_in_from_an_address_is_not_locked_by_it() -> None:
+    throttle = LoginThrottle(clock=_FakeClock())
+    owner = _from("203.0.113.7", "Owner")
+    assert throttle.begin_attempt(owner)
+    throttle.record_success(owner)
+    _fail_from_many_names(throttle, "203.0.113.7", _MAX_FAILURES_PER_ADDRESS)
+    assert not _admits(throttle, _from("203.0.113.7", "fresh-name"))
+    assert _admits(throttle, _from("203.0.113.7", "owner"))
+    assert throttle.retry_after_seconds(_from("203.0.113.7", "owner")) == 1
+
+
+def test_attempts_under_way_count_toward_the_address_limit() -> None:
+    throttle = LoginThrottle(clock=_FakeClock())
+    for index in range(_MAX_FAILURES_PER_ADDRESS):
+        assert throttle.begin_attempt(_from("203.0.113.7", f"guess-{index}"))
+    assert not _admits(throttle, _from("203.0.113.7", "fresh-name"))

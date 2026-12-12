@@ -242,6 +242,130 @@ def test_login_for_a_suspended_account_returns_403(tmp_path: Path) -> None:
         app_db.close()
 
 
+@pytest.mark.parametrize(
+    ("change", "status"),
+    [({"password_hash": "replaced"}, 401), ({"status": "suspended"}, 403)],
+    ids=["password", "suspension"],
+)
+def test_a_login_opens_no_session_once_the_checked_account_has_changed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: dict[str, str],
+    status: int,
+) -> None:
+    """The session is only issued for the password and status that were checked."""
+    from appdb.users import update as update_user
+    from search import account_routes
+
+    settings = make_settings(tmp_path)
+    seed_store(settings)
+    app_db = open_app_db(tmp_path)
+    store_reader = StoreReader(settings)
+    try:
+        checked = seed_user(app_db, username="alice", password="alice-password")
+        update_user(app_db, checked.id, **change)
+        monkeypatch.setattr(account_routes, "authenticate", lambda *_a: checked)
+        client = build_account_client(settings, app_db, store_reader)
+        response = login(client, username="alice", password="alice-password")
+        assert response.status_code == status
+        assert SESSION_COOKIE_NAME not in response.cookies
+        count = app_db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+        assert count == 0
+    finally:
+        store_reader.close()
+        app_db.close()
+
+
+def test_sign_ins_beyond_the_password_check_slots_get_429(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With every slot busy a sign-in is refused at once, and not counted as a failure."""
+    from search import account_routes
+
+    settings = make_settings(tmp_path)
+    seed_store(settings)
+    app_db = open_app_db(tmp_path)
+    store_reader = StoreReader(settings)
+    gate = threading.Event()
+    entered = threading.Semaphore(0)
+    real_authenticate = account_routes.authenticate
+
+    def held_authenticate(*args: object) -> object:
+        if args[1] == "alice":
+            return real_authenticate(*args)  # type: ignore[arg-type]
+        entered.release()
+        gate.wait(timeout=10)
+        return None
+
+    monkeypatch.setattr(account_routes, "authenticate", held_authenticate)
+    slots = account_routes._MAX_CONCURRENT_PASSWORD_CHECKS
+    try:
+        seed_user(app_db, username="alice", password="alice-password")
+        client = build_account_client(settings, app_db, store_reader)
+        with ThreadPoolExecutor(max_workers=slots) as pool:
+            futures = [
+                pool.submit(login, client, username=f"user-{i}", password="wrong")
+                for i in range(slots)
+            ]
+            for _ in range(slots):
+                assert entered.acquire(timeout=10)
+            refused = login(client, username="alice", password="alice-password")
+            gate.set()
+            codes = [f.result().status_code for f in futures]
+        assert refused.status_code == 429
+        assert refused.headers["retry-after"] == "1"
+        assert codes == [401] * slots
+        ok = login(client, username="alice", password="alice-password")
+        assert ok.status_code == 200, ok.text
+    finally:
+        gate.set()
+        store_reader.close()
+        app_db.close()
+
+
+@pytest.mark.parametrize(
+    ("forwarded_allow_ips", "last_status"),
+    [("127.0.0.1", 429), ("203.0.113.0/24", 401)],
+    ids=["visitor", "proxy"],
+)
+def test_one_visitor_address_is_limited_across_usernames(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    forwarded_allow_ips: str,
+    last_status: int,
+) -> None:
+    """The address limit follows SEARCH_FORWARDED_ALLOW_IPS: a proxy is never locked."""
+    from fastapi.testclient import TestClient
+
+    from search import account_routes
+    from search.api import create_app
+    from search.login_throttle import _MAX_FAILURES_PER_ADDRESS
+    from tests.integration.accounts_helpers import make_mock_core
+
+    settings = make_settings(tmp_path, SEARCH_FORWARDED_ALLOW_IPS=forwarded_allow_ips)
+    seed_store(settings)
+    app_db = open_app_db(tmp_path)
+    store_reader = StoreReader(settings)
+    monkeypatch.setattr(account_routes, "authenticate", lambda *_a: None)
+    try:
+        client = TestClient(
+            create_app(settings, core=make_mock_core(), store_reader=store_reader),
+            raise_server_exceptions=False,
+            base_url="https://testserver",
+            client=("203.0.113.7", 50000),
+        )
+        for index in range(_MAX_FAILURES_PER_ADDRESS):
+            response = login(client, username=f"user-{index}", password="wrong")
+            assert response.status_code == 401
+        last = login(client, username="someone-else", password="wrong")
+        assert last.status_code == last_status
+        if last_status == 429:
+            assert int(last.headers["retry-after"]) > 1
+    finally:
+        store_reader.close()
+        app_db.close()
+
+
 def test_repeated_failures_lock_the_login_with_429(tmp_path: Path) -> None:
     """A burst of wrong passwords locks the (IP, username) with 429."""
     from search.login_throttle import _MAX_FAILURES_BEFORE_LOCKOUT
