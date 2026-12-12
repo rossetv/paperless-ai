@@ -86,6 +86,10 @@ docker compose logs search | grep "SETUP TOKEN"
 
 Everything is set in the web UI under **Settings**, and takes effect within seconds, without a restart. The values in `docker-compose.yml` only fill in the first start. Every setting is listed in [docs/configuration.md](docs/configuration.md).
 
+## Reach it over HTTPS
+
+The search server speaks plain HTTP on port 8080, which is fine on `localhost`. From any other machine, passwords, API keys and answers would cross the network unencrypted, so put it behind a reverse proxy that adds HTTPS, or give it a certificate to serve HTTPS itself. [docs/tls.md](docs/tls.md) has recipes for nginx, Caddy and Traefik, with post-quantum key exchange.
+
 ## Run it locally with Ollama
 
 Point everything at Ollama, embeddings included, and no OpenAI key is needed:
@@ -102,7 +106,7 @@ Pull `gemma3:27b` and `gemma3:12b` into Ollama first; they are the default model
 
 ## Connect an AI assistant
 
-The search server is an [MCP](https://modelcontextprotocol.io) server at `http://your-host:8080/mcp`. Create a key under **Settings → API Keys** with the `mcp` scope and send it as `Authorization: Bearer sk-pls-…`. Your assistant can then search, read and filter your documents for free, or call `deep_search` to have the server write the answer.
+The search server is an [MCP](https://modelcontextprotocol.io) server at `https://search.example.com/mcp`, once it is [behind HTTPS](docs/tls.md). Create a key under **Settings → API Keys** with the `mcp` scope and send it as `Authorization: Bearer sk-pls-…`. Your assistant can then search, read and filter your documents for free, or call `deep_search` to have the server write the answer. Never send the key to a plain `http://` address on another machine: anyone on the network could read it.
 
 ## Verifying the image
 
