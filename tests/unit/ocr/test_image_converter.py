@@ -774,10 +774,14 @@ echo "Pages:          $FAKE_PAGES"
 """
 
 # Copies a small PNG to <prefix>-<n>.png for n = 1..FAKE_RENDERED, the prefix
-# being its last argument, then exits or is killed as configured.
+# being its last argument, then exits or is killed as configured. FAKE_FLOOD
+# bytes of noise go to stderr ahead of FAKE_STDERR.
 _FAKE_PDFTOPPM = """#!/bin/sh
 printf '%s\\n' "$@" > "$FAKE_OUT/pdftoppm-args"
+[ -n "$FAKE_HANG" ] && exec sleep 30
 echo "error output" >&2
+[ -n "$FAKE_FLOOD" ] && head -c "$FAKE_FLOOD" /dev/zero | tr '\\0' 'x' >&2
+[ -n "$FAKE_STDERR" ] && printf '%s\\n' "$FAKE_STDERR" >&2
 for last; do :; done
 i=1
 while [ "$i" -le "$FAKE_RENDERED" ]; do
@@ -1003,16 +1007,52 @@ class TestPdfRendering:
         self, fake_poppler, monkeypatch, created_temp_dirs
     ):
         fake_poppler(pages=1, rendered=1)
-
-        def time_out(cmd, **kwargs):
-            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
-
-        monkeypatch.setattr(subprocess, "run", time_out)
+        monkeypatch.setenv("FAKE_HANG", "1")
 
         with pytest.raises(ImageConversionError, match="timed out"):
-            open_page_source(b"%PDF", "application/pdf", timeout=7)
+            open_page_source(b"%PDF", "application/pdf", timeout=0.3)  # type: ignore[arg-type]
 
         assert created_temp_dirs and not os.path.exists(created_temp_dirs[0])
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "Out of memory",
+            "Syntax Error: OUT OF MEMORY in image",
+            "terminate called after throwing an instance of 'std::bad_alloc'",
+        ],
+    )
+    def test_a_full_size_page_from_a_render_that_ran_out_of_memory_is_an_error(
+        self, fake_poppler, monkeypatch, created_temp_dirs, message
+    ):
+        # Under the memory cap pdftoppm can exit 0 with a full-size page that
+        # is missing content; only its stderr says so.
+        fake_poppler(pages=1, rendered=1, page="letter")
+        monkeypatch.setenv("FAKE_STDERR", f"{message} near quoted-document-text")
+
+        with pytest.raises(ImageConversionError, match="out of memory") as caught:
+            open_page_source(b"%PDF", "application/pdf", dpi=300, max_side=1600)
+
+        assert "quoted-document-text" not in str(caught.value)
+        assert created_temp_dirs and not os.path.exists(created_temp_dirs[0])
+
+    def test_endless_error_output_neither_stalls_the_render_nor_hides_running_out_of_memory(
+        self, fake_poppler, monkeypatch
+    ):
+        # Far more than a pipe holds: left undrained, pdftoppm would block
+        # until the timeout.
+        fake_poppler(pages=1, rendered=1, page="letter")
+        # Sized so the marker straddles two reads.
+        monkeypatch.setenv("FAKE_FLOOD", str(4 * 1024 * 1024 - 20))
+
+        with open_page_source(
+            b"%PDF", "application/pdf", max_side=1600, timeout=20
+        ) as source:
+            assert len(source) == 1
+
+        monkeypatch.setenv("FAKE_STDERR", "Out of memory")
+        with pytest.raises(ImageConversionError, match="out of memory"):
+            open_page_source(b"%PDF", "application/pdf", max_side=1600, timeout=20)
 
     @pytest.mark.skipif(
         shutil.which("pdftoppm") is None or shutil.which("pdfinfo") is None,
