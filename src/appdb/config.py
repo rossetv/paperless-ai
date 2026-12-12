@@ -288,6 +288,9 @@ def encrypt_plaintext_secrets(conn: sqlite3.Connection) -> int:
     # A read-only check first, so a process with nothing to do takes no lock.
     plaintext = _plaintext_secrets(conn, encryption_key)
     if not plaintext:
+        if encryption_key is not None:
+            # Retries a checkpoint an earlier start could not finish.
+            _truncate_wal(conn)
         return 0
     if encryption_key is None:
         log.warning(
@@ -312,12 +315,27 @@ def encrypt_plaintext_secrets(conn: sqlite3.Connection) -> int:
             ],
         )
     if plaintext:
-        # The old plaintext pages sit in the WAL until a checkpoint copies
-        # over them and the log is truncated. Best effort: a concurrent
-        # reader can hold the checkpoint back, which is not an error.
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        # secure_delete only zeroes pages freed from now on: VACUUM rewrites
+        # the file so plaintext in pages an older database already freed goes
+        # too. Best effort: a busy database is not a reason to fail start-up.
+        try:
+            conn.execute("VACUUM")
+        except sqlite3.OperationalError as exc:
+            log.warning("appdb.vacuum_failed", error=str(exc))
+        _truncate_wal(conn)
         log.info("appdb.secrets_encrypted", keys=sorted(plaintext))
     return len(plaintext)
+
+
+def _truncate_wal(conn: sqlite3.Connection) -> None:
+    """Checkpoint and truncate the WAL so old page images do not linger in it.
+
+    A concurrent reader can hold the checkpoint back; that is logged, and the
+    next start tries again.
+    """
+    busy, _, _ = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+    if busy:
+        log.warning("appdb.wal_checkpoint_busy")
 
 
 def _plaintext_secrets(
