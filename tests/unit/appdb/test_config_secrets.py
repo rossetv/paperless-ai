@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import os
+import sqlite3
 import threading
 
 import pytest
@@ -250,6 +252,122 @@ def test_plaintext_secrets_are_encrypted_once_a_key_is_set(conn, monkeypatch) ->
     }
     # The plain values did not change, so no process needs to reload.
     assert config_store.get_config_version(conn) == version_before
+
+
+def test_no_plaintext_secret_remains_in_the_database_files_after_encrypting(
+    conn, db_path, monkeypatch
+) -> None:
+    _store_plaintext(conn)
+    monkeypatch.setenv("APP_SECRET_KEY", _KEY_B64)
+
+    config_store.encrypt_plaintext_secrets(conn)
+
+    for suffix in ("", "-wal"):
+        try:
+            with open(db_path + suffix, "rb") as f:
+                content = f.read()
+        except FileNotFoundError:
+            continue
+        assert b"sk-real-secret" not in content
+        assert b"pl-token" not in content
+
+
+def _database_bytes(db_path: str) -> bytes:
+    content = b""
+    for suffix in ("", "-wal"):
+        try:
+            with open(db_path + suffix, "rb") as f:
+                content += f.read()
+        except FileNotFoundError:
+            pass
+    return content
+
+
+def test_plaintext_in_pages_freed_before_encrypting_is_wiped(
+    conn, db_path, monkeypatch
+) -> None:
+    # A database from before secure_delete: a freed page still holds a value.
+    conn.execute("PRAGMA secure_delete=OFF")
+    conn.execute("CREATE TABLE junk (b TEXT)")
+    conn.execute("INSERT INTO junk VALUES (?)", ("freed-marker-value " * 500,))
+    conn.commit()
+    conn.execute("DROP TABLE junk")
+    conn.commit()
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    assert b"freed-marker-value" in _database_bytes(db_path)
+    conn.execute("PRAGMA secure_delete=ON")
+    _store_plaintext(conn)
+    monkeypatch.setenv("APP_SECRET_KEY", _KEY_B64)
+
+    config_store.encrypt_plaintext_secrets(conn)
+
+    assert b"freed-marker-value" not in _database_bytes(db_path)
+
+
+class _FailingVacuum:
+    """A connection whose VACUUM fails as on a busy database."""
+
+    def __init__(self, conn) -> None:
+        self._conn = conn
+
+    def execute(self, sql, *args):
+        if sql == "VACUUM":
+            raise sqlite3.OperationalError("database is locked")
+        return self._conn.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+
+def test_a_failed_vacuum_is_logged_and_does_not_stop_startup(conn, monkeypatch) -> None:
+    _store_plaintext(conn)
+    monkeypatch.setenv("APP_SECRET_KEY", _KEY_B64)
+
+    with capture_logs() as logs:
+        assert config_store.encrypt_plaintext_secrets(_FailingVacuum(conn)) == 2
+
+    assert any(e["event"] == "appdb.vacuum_failed" for e in logs)
+    assert _raw(conn, "OPENAI_API_KEY").startswith("enc:v1:")
+
+
+def test_a_busy_checkpoint_is_logged_and_retried_on_the_next_start_only(
+    conn, db_path, monkeypatch
+) -> None:
+    _store_plaintext(conn)
+    monkeypatch.setenv("APP_SECRET_KEY", _KEY_B64)
+    conn.execute("PRAGMA busy_timeout=0")
+    reader = connect(db_path)
+    reader.execute("BEGIN")
+    reader.execute("SELECT count(*) FROM config").fetchone()
+    try:
+        with capture_logs() as logs:
+            config_store.encrypt_plaintext_secrets(conn)
+        assert any(e["event"] == "appdb.wal_checkpoint_busy" for e in logs)
+    finally:
+        reader.rollback()
+        reader.close()
+
+    with capture_logs() as logs:
+        assert config_store.encrypt_plaintext_secrets(conn) == 0
+    assert not any(e["event"] == "appdb.wal_checkpoint_busy" for e in logs)
+    assert b"sk-real-secret" not in _database_bytes(db_path)
+
+    config_store.set_value(conn, "CHUNK_SIZE", "2000")
+    wal_size = os.path.getsize(db_path + "-wal")
+    config_store.encrypt_plaintext_secrets(conn)
+    assert os.path.getsize(db_path + "-wal") == wal_size
+
+
+def test_an_ordinary_start_leaves_the_wal_alone(conn, db_path, monkeypatch) -> None:
+    monkeypatch.setenv("APP_SECRET_KEY", _KEY_B64)
+    config_store.set_value(conn, "OPENAI_API_KEY", "sk-real-secret")
+    config_store.set_value(conn, "CHUNK_SIZE", "2000")
+    wal_size = os.path.getsize(db_path + "-wal")
+    assert wal_size > 0
+
+    assert config_store.encrypt_plaintext_secrets(conn) == 0
+
+    assert os.path.getsize(db_path + "-wal") == wal_size
 
 
 def test_encrypting_plaintext_secrets_is_idempotent(conn, monkeypatch) -> None:

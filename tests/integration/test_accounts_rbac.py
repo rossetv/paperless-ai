@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from appdb.api_keys import create as create_api_key
+from search.api_keys import hash_key
 from store.reader import StoreReader
 
 from search.auth import SESSION_COOKIE_NAME
@@ -140,6 +142,62 @@ def test_resetting_a_password_kills_the_users_live_sessions(tmp_path: Path) -> N
     finally:
         store_reader.close()
         app_db.close()
+
+
+def _reset_with_a_key(tmp_path: Path, body: dict[str, object]) -> tuple[int, int]:
+    """Reset a member's password with *body*; return the status of the member's
+    bearer key before and after."""
+    settings = make_settings(tmp_path)
+    seed_store(settings)
+    app_db = open_app_db(tmp_path)
+    store_reader = StoreReader(settings)
+    try:
+        seed_admin(app_db, username="boss", password="boss-password")
+        member = seed_user(
+            app_db, username="alice", password="alice-password", role="member"
+        )
+        raw_key = "sk-pls-" + "a" * 40
+        create_api_key(
+            app_db,
+            key_hash=hash_key(raw_key),
+            key_prefix=raw_key[:12],
+            name="ci",
+            owner_user_id=member.id,
+            scopes="api",
+        )
+        client = build_account_client(settings, app_db, store_reader)
+        assert (
+            login(client, username="boss", password="boss-password")
+        ).status_code == 200
+        bearer = {"Authorization": f"Bearer {raw_key}"}
+        # A fresh client: the admin's cookie must not stand in for the key.
+        keyed = build_account_client(settings, app_db, store_reader)
+        before = keyed.get("/api/stats", headers=bearer).status_code
+        patched = client.patch(f"/api/users/{member.id}", json=body)
+        assert patched.status_code == 200, patched.text
+        return before, keyed.get("/api/stats", headers=bearer).status_code
+    finally:
+        store_reader.close()
+        app_db.close()
+
+
+def test_a_reset_can_revoke_the_users_api_keys(tmp_path: Path) -> None:
+    before, after = _reset_with_a_key(
+        tmp_path, {"password": "a-brand-new-password", "revoke_api_keys": True}
+    )
+    assert (before, after) == (200, 401)
+
+
+def test_a_null_revoke_flag_is_accepted_and_means_false(tmp_path: Path) -> None:
+    before, after = _reset_with_a_key(
+        tmp_path, {"password": "a-brand-new-password", "revoke_api_keys": None}
+    )
+    assert (before, after) == (200, 200)
+
+
+def test_a_plain_reset_leaves_the_users_api_keys_working(tmp_path: Path) -> None:
+    before, after = _reset_with_a_key(tmp_path, {"password": "a-brand-new-password"})
+    assert (before, after) == (200, 200)
 
 
 def test_resetting_your_own_password_keeps_only_the_current_session(

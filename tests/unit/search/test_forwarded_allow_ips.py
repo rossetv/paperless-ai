@@ -186,6 +186,7 @@ def test_main_warns_when_every_proxy_is_trusted() -> None:
     assert len(warnings) == 1
     assert warnings[0]["log_level"] == "warning"
     assert "spoof" in str(warnings[0]["message"])
+    assert "sign-in limit" in str(warnings[0]["message"])
 
 
 @pytest.mark.parametrize("value", [None, DEFAULT_FORWARDED_ALLOW_IPS, "10.0.0.5", ""])

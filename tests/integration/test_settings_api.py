@@ -431,3 +431,71 @@ def test_put_settings_rejects_a_session_lifetime_above_ten_years(admin_client) -
     )
     assert response.status_code == 400
     assert config_store.get(app_db, "SEARCH_SESSION_TTL") is None
+
+
+def test_put_settings_checks_the_caller_before_reading_the_body(admin_client) -> None:
+    client, _ = admin_client
+    client.cookies.clear()
+    response = client.put(
+        "/api/settings",
+        content=b"not json",
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 401
+
+
+def test_put_settings_answers_a_malformed_body_with_422(admin_client) -> None:
+    client, _ = admin_client
+    response = client.put(
+        "/api/settings",
+        content=b"not json",
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"][0] == "body"
+
+
+def test_put_settings_answers_a_non_utf8_body_with_422(admin_client) -> None:
+    client, _ = admin_client
+    response = client.put(
+        "/api/settings",
+        content=b'{"changes": {"A": "\xff\xfe"}}',
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 422
+
+
+def test_put_settings_422_does_not_echo_submitted_values(admin_client) -> None:
+    client, _ = admin_client
+    response = client.put(
+        "/api/settings",
+        json={"changes": {"OPENAI_API_KEY": "sk-hunter2-secret", "X": 5}},
+    )
+    assert response.status_code == 422
+    assert "hunter2" not in response.text
+    malformed = client.put(
+        "/api/settings",
+        content=b'{"changes": {"OPENAI_API_KEY": "sk-hunter2-secret"',
+        headers={"content-type": "application/json"},
+    )
+    assert malformed.status_code == 422
+    assert "hunter2" not in malformed.text
+
+
+def test_put_settings_refuses_a_non_json_content_type_with_422(admin_client) -> None:
+    client, app_db = admin_client
+    response = client.put(
+        "/api/settings",
+        content=b'{"changes": {"SEARCH_SESSION_TTL": "60"}}',
+        headers={"content-type": "text/plain"},
+    )
+    assert response.status_code == 422
+    assert config_store.get(app_db, "SEARCH_SESSION_TTL") is None
+
+
+def test_put_settings_answers_an_empty_body_with_422(admin_client) -> None:
+    client, _ = admin_client
+    response = client.put(
+        "/api/settings", content=b"", headers={"content-type": "application/json"}
+    )
+    assert response.status_code == 422
