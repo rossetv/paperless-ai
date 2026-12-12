@@ -97,7 +97,7 @@ class ClassificationProvider(OpenAIChatMixin):
                 log.warning(
                     "classification.response_invalid",
                     model=model,
-                    error=str(error),
+                    error=type(error).__name__,
                 )
                 self._stats.inc("invalid_json")
                 continue

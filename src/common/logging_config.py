@@ -42,6 +42,13 @@ def configure_logging(settings: Settings) -> None:
 
     Call once at daemon startup, before any log output.
     """
+    # Records from plain stdlib loggers (uvicorn, libraries) skip structlog's chain.
+    foreign_pre_chain: list[Processor] = [
+        structlog.stdlib.add_logger_name,
+        structlog.stdlib.add_log_level,
+        structlog.processors.TimeStamper(fmt="iso"),
+    ]
+
     shared_processors: list[Processor] = [
         structlog.contextvars.merge_contextvars,
         structlog.stdlib.add_logger_name,
@@ -61,6 +68,7 @@ def configure_logging(settings: Settings) -> None:
 
     if settings.LOG_FORMAT == "json":
         formatter = structlog.stdlib.ProcessorFormatter(
+            foreign_pre_chain=foreign_pre_chain,
             processors=[
                 structlog.stdlib.ProcessorFormatter.remove_processors_meta,
                 structlog.processors.ExceptionRenderer(format_exception),
@@ -69,6 +77,7 @@ def configure_logging(settings: Settings) -> None:
         )
     else:  # console
         formatter = structlog.stdlib.ProcessorFormatter(
+            foreign_pre_chain=foreign_pre_chain,
             processor=structlog.dev.ConsoleRenderer(
                 colors=True, exception_formatter=_console_exception_formatter
             ),

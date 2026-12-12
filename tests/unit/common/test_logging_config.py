@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import logging.config
 from unittest.mock import MagicMock
@@ -64,6 +65,26 @@ class TestJsonFormat:
         formatter = handler.formatter
         assert isinstance(formatter, structlog.stdlib.ProcessorFormatter)
         assert isinstance(formatter.processors[-1], structlog.processors.JSONRenderer)
+
+
+class TestForeignRecords:
+    """Records from plain stdlib loggers carry level, logger name and timestamp."""
+
+    def _emit(self, log_format, capsys):
+        configure_logging(_make_settings(log_format=log_format))
+        logging.getLogger("uvicorn.error").error("boom")
+        return capsys.readouterr().out
+
+    def test_json_record_has_level_logger_and_timestamp(self, capsys):
+        payload = json.loads(self._emit("json", capsys))
+        assert payload["level"] == "error"
+        assert payload["logger"] == "uvicorn.error"
+        assert "timestamp" in payload
+
+    def test_console_record_shows_level_and_logger(self, capsys):
+        out = self._emit("console", capsys)
+        assert "error" in out
+        assert "uvicorn.error" in out
 
 
 class TestLogLevel:
