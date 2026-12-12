@@ -162,33 +162,46 @@ class TestToolLocks:
             )
 
 
+_PIP_INSTALL = re.compile(r"\bpip3?\s+(install|wheel)\b")
+
+
+def _pip_installs(text: str) -> list[str]:
+    """Every pip install or wheel invocation in shell text, one per command."""
+    return [
+        part
+        for line in _commands(text)
+        for part in re.split(r"&&|;|\|\|", line)
+        if _PIP_INSTALL.search(part)
+    ]
+
+
 def _is_locked_install(command: str) -> bool:
     if "--require-hashes" in command or "--no-index" in command:
         return True
     # The project itself: nothing fetched, built with the locked setuptools.
-    return "--no-deps" in command and "--no-build-isolation" in command
+    # Any other target is a package pulled from the index outside every lock.
+    args = re.sub(r"--wheel-dir\s+\S+", "", _PIP_INSTALL.split(command, maxsplit=1)[-1])
+    targets = [word for word in args.split() if not word.startswith("-")]
+    return (
+        "--no-deps" in command
+        and "--no-build-isolation" in command
+        and targets == ["."]
+    )
 
 
 class TestEveryPipInstallIsLocked:
     def test_dockerfile(self) -> None:
-        commands = [
-            c
-            for c in _commands(DOCKERFILE.read_text(encoding="utf-8"))
-            if re.search(r"\bpip (install|wheel)\b", c)
-        ]
+        commands = _pip_installs(DOCKERFILE.read_text(encoding="utf-8"))
         assert commands
         for command in commands:
-            for part in re.split(r"&&|;", command):
-                if re.search(r"\bpip (install|wheel)\b", part):
-                    assert _is_locked_install(part), part.strip()
+            assert _is_locked_install(command), command.strip()
 
     def test_workflows(self) -> None:
-        runs = [step["run"] for step in _workflow_steps() if "run" in step]
         commands = [
-            c
-            for run in runs
-            for c in _commands(run)
-            if re.search(r"\bpip install\b", c)
+            command
+            for step in _workflow_steps()
+            if "run" in step
+            for command in _pip_installs(step["run"])
         ]
         assert commands
         for command in commands:
@@ -258,8 +271,9 @@ class TestWorkflows:
         # YAML 1.1 reads the bare key `on` as True.
         triggers = workflow.get("on", workflow.get(True))
         assert triggers["schedule"]
-        # Publishing is gated on "not a pull request", so a scheduled run
-        # reaches the push and signing steps.
+        # Publishing is gated on "not a pull request" and on main, so a
+        # scheduled run reaches the push and signing steps and no other branch
+        # can push :latest.
         assert workflow["jobs"]["docker-merge"]["if"] == (
-            "github.event_name != 'pull_request'"
+            "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
         )

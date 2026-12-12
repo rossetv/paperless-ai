@@ -144,6 +144,8 @@ npm run dev        # the web UI, with hot reload
 npm test
 ```
 
+The BuildKit pin in `.github/workflows/ci.yml` and the cosign and syft versions there are bumped by hand; Dependabot does not see them. GitHub pauses the weekly scheduled rebuild after 60 days without repository activity.
+
 Every Python package, in the image and in CI, comes from a lock with every version pinned and every file's hash. Each lock is generated from a source:
 
 | Lock | Source | Holds |
