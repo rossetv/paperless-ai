@@ -508,15 +508,42 @@ def _seed_core_cache(app_db_path: str, core: SearchCore) -> None:
     _CORE_CACHE[app_db_path] = (version, core)
 
 
+def _warn_if_trusting_every_proxy(forwarded_allow_ips: str) -> None:
+    """Log a warning when ``SEARCH_FORWARDED_ALLOW_IPS`` trusts every peer.
+
+    uvicorn treats exactly ``"*"`` as trust-all; with it, any client that can
+    reach the port directly can forge ``X-Forwarded-For`` (dodging the per-IP
+    login throttle and falsifying ``sessions.ip``) and ``X-Forwarded-Proto``
+    (wrongly setting the session cookie's ``Secure`` flag).
+    """
+    if forwarded_allow_ips == "*":
+        log.warning(
+            "search_server.forwarded_allow_ips_trusts_everyone",
+            message=(
+                "SEARCH_FORWARDED_ALLOW_IPS is '*', so any client that can reach "
+                "the search port directly can spoof its IP address and scheme. "
+                "Only use '*' if the reverse proxy is the sole route to this "
+                "port; otherwise set it to the proxy's address or network."
+            ),
+        )
+
+
 def main() -> None:
     """Start the search server (entry point: ``paperless-search-server``).
 
     ``proxy_headers=True`` makes the request scheme and client IP reflect the
     reverse proxy's forwarded values, so the session cookie gets ``Secure`` and
     ``sessions.ip`` records the real client. ``SEARCH_FORWARDED_ALLOW_IPS``
-    defaults to ``"*"``, which is only safe when the uvicorn port is reachable
-    solely by the proxy; otherwise pin it to the proxy's address so the
-    forwarded headers cannot be spoofed.
+    defaults to loopback plus the private ranges, so a proxy on the same host
+    or Docker network is trusted but a client whose public address reaches the
+    container cannot spoof the forwarded headers. Clients that arrive from a
+    private address (a LAN peer, or a published port forwarded by Docker
+    Desktop or a rootless runtime) are still trusted, so such deployments
+    should pin it to the proxy's own address. With an explicit list uvicorn
+    takes the right-most untrusted ``X-Forwarded-For`` hop as the client, so
+    every proxy hop must be listed. ``"*"`` trusts every peer and is only safe
+    when the uvicorn port is reachable solely by the proxy, so it is logged as
+    a warning at startup.
     """
     from common.bootstrap import bootstrap_process
 
@@ -535,6 +562,7 @@ def main() -> None:
         host=settings.SEARCH_SERVER_HOST,
         port=settings.SEARCH_SERVER_PORT,
     )
+    _warn_if_trusting_every_proxy(settings.SEARCH_FORWARDED_ALLOW_IPS)
     uvicorn.run(
         app,
         host=settings.SEARCH_SERVER_HOST,
