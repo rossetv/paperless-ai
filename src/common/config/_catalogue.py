@@ -9,8 +9,9 @@ BOOTSTRAP_KEYS: frozenset[str] = frozenset(
     {"APP_DB_PATH", "INDEX_DB_PATH", "SEARCH_TLS_CERT_FILE", "SEARCH_TLS_KEY_FILE"}
 )
 
-# Masked by GET /api/settings unless explicitly revealed. Stored in clear: app.db
-# sits on the protected /data volume, so masking is an API concern, not storage.
+# Masked by GET /api/settings unless explicitly revealed, and encrypted at rest
+# by appdb.config when APP_SECRET_KEY (or APP_SECRET_KEY_FILE) is set; otherwise
+# stored in clear. appdb.config.SECRET_KEYS mirrors this set.
 SECRET_KEYS: frozenset[str] = frozenset({"OPENAI_API_KEY", "PAPERLESS_TOKEN"})
 
 # Every key the config table may hold; PUT /api/settings rejects any other. The

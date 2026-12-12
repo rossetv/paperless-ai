@@ -84,7 +84,7 @@ docker compose logs search | grep "SETUP TOKEN"
 
 ## Settings
 
-Everything is set in the web UI under **Settings**, and takes effect within seconds, without a restart. The values in `docker-compose.yml` only fill in the first start. Every setting is listed in [docs/configuration.md](docs/configuration.md).
+Everything is set in the web UI under **Settings**, and takes effect within seconds, without a restart. The values in `docker-compose.yml` only fill in the first start. Every setting is listed in [docs/configuration.md](docs/configuration.md). To keep the stored Paperless and OpenAI tokens encrypted in `app.db`, see [encrypting secrets at rest](docs/configuration.md#encrypting-secrets-at-rest).
 
 ## Reach it over HTTPS
 
