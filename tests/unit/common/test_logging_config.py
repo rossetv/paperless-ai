@@ -73,10 +73,11 @@ class TestLogLevel:
 
 
 class TestThirdPartyLoggers:
-    def test_httpx_logger_set_to_warning(self):
+    @pytest.mark.parametrize("name", ["httpx", "httpx2"])
+    def test_http_client_loggers_set_to_warning(self, name):
         settings = _make_settings()
         configure_logging(settings)
-        assert logging.getLogger("httpx").level == logging.WARNING
+        assert logging.getLogger(name).level == logging.WARNING
 
     def test_openai_logger_set_to_warning(self):
         settings = _make_settings()
