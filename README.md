@@ -110,7 +110,7 @@ The search server is an [MCP](https://modelcontextprotocol.io) server at `https:
 
 ## Verifying the image
 
-Images built from `main` are signed by digest with [Sigstore cosign](https://docs.sigstore.dev/) keyless signing, tied to this repository's CI workflow. Tags published before signing was added are unsigned, so the check below fails for them. To check an image, [install cosign](https://docs.sigstore.dev/cosign/system_config/installation/) v3 or later (older versions look for signatures in the legacy location and report none), then run:
+Images are built from `main` on every push, and rebuilt from its latest commit every Monday to pick up Debian security fixes, so `:latest` and that commit's `sha-` tag can move to a new digest with the same code. They are signed by digest with [Sigstore cosign](https://docs.sigstore.dev/) keyless signing, tied to this repository's CI workflow. Tags published before signing was added are unsigned, so the check below fails for them. To check an image, [install cosign](https://docs.sigstore.dev/cosign/system_config/installation/) v3 or later (older versions look for signatures in the legacy location and report none), then run:
 
 ```bash
 cosign verify rossetv/paperless-ai:latest \
@@ -131,7 +131,10 @@ The index can always be rebuilt from Paperless. Stop the indexer, delete `index.
 ## Development
 
 ```bash
-pip install -e . -r requirements-dev.txt
+pip install --require-hashes -r requirements-build.txt
+pip install --require-hashes -r requirements.txt
+pip install --require-hashes -r requirements-dev.txt
+pip install --no-deps --no-build-isolation -e .
 pytest -n auto
 ruff check src tests scripts && mypy src
 python scripts/check_pq_tls.py   # does this Python's TLS offer post-quantum key exchange?
@@ -141,11 +144,22 @@ npm run dev        # the web UI, with hot reload
 npm test
 ```
 
-The image installs its Python dependencies from `requirements.txt`, a lock with every version pinned and every file's hash, generated from `pyproject.toml`. After changing the dependencies in `pyproject.toml`, regenerate it under Python 3.11, the image's version, and commit both files; CI fails while they disagree:
+The BuildKit pin in `.github/workflows/ci.yml` and the cosign and syft versions there are bumped by hand; Dependabot does not see them. GitHub pauses the weekly scheduled rebuild after 60 days without repository activity.
+
+Every Python package, in the image and in CI, comes from a lock with every version pinned and every file's hash. Each lock is generated from a source:
+
+| Lock | Source | Holds |
+|---|---|---|
+| `requirements.txt` | `pyproject.toml` | what the app runs on |
+| `requirements-build.txt` | `requirements-build.in` | pip and setuptools |
+| `requirements-dev.txt` | `requirements-dev.in` | test, lint and lock tools |
+
+After changing a source, regenerate the locks in this order under Python 3.11, the image's version, and commit them with it; CI fails while they disagree:
 
 ```bash
-pip install pip==26.3 pip-tools==7.7.0
+pip-compile --generate-hashes --allow-unsafe --strip-extras --output-file=requirements-build.txt requirements-build.in
 pip-compile --generate-hashes --allow-unsafe --strip-extras --output-file=requirements.txt pyproject.toml
+pip-compile --generate-hashes --allow-unsafe --strip-extras --output-file=requirements-dev.txt requirements-dev.in
 ```
 
 Existing pins are kept; add `--upgrade-package <name>` to move one, or `--upgrade` to move them all.
