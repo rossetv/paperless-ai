@@ -25,7 +25,7 @@ The hybrid protects the key exchange, which is what keeps recorded traffic confi
 Behind a proxy, only the proxy should reach port 8080:
 
 - Remove the `ports:` entry from the `search` service, and put the proxy on the same Docker network so it can reach `search:8080`. If the proxy runs on the host instead, publish the port on loopback only: `"127.0.0.1:8080:8080"`.
-- `SEARCH_FORWARDED_ALLOW_IPS` lists the peers trusted to set `X-Forwarded-For` and `X-Forwarded-Proto`. The server needs these from the proxy: `X-Forwarded-Proto: https` is what marks the session cookie `Secure`, and `X-Forwarded-For` is the client address recorded against sessions and used to throttle sign-in attempts. The default, `*`, trusts any peer, which is safe only while the proxy is the sole way in. If port 8080 can be reached any other way, set it to the proxy's address.
+- `SEARCH_FORWARDED_ALLOW_IPS` lists the peers trusted to set `X-Forwarded-For` and `X-Forwarded-Proto`. The server needs these from the proxy: `X-Forwarded-Proto: https` is what marks the session cookie `Secure`, and `X-Forwarded-For` is the client address recorded against sessions and used to throttle sign-in attempts. The default trusts loopback and the private address ranges, which covers a proxy on the same host or Docker network. If machines on your own network can also reach port 8080, set it to the proxy's address.
 
 Like most settings, `SEARCH_FORWARDED_ALLOW_IPS` in `docker-compose.yml` only seeds the first start, and it is not on the web UI's **Settings** page. Set it before the first start, or later as an admin with `PUT /api/settings`. It is read when the search server starts, so restart the server after changing it.
 
