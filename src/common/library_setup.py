@@ -8,6 +8,7 @@ closed and one ``atexit`` hook is rewired, so nothing accumulates.
 from __future__ import annotations
 
 import atexit
+import ssl
 import threading
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,7 @@ import openai
 from PIL import Image
 
 from .llm import set_chat_client
+from .tls import openai_ssl_context, self_hosted_ssl_context
 
 if TYPE_CHECKING:
     from .config import Settings
@@ -49,15 +51,16 @@ def _close_active_http_clients() -> None:
 
 
 def _build_provider_client(
-    *, api_key: str, base_url: str | None, timeout: int
+    *, api_key: str, base_url: str | None, timeout: int, verify: ssl.SSLContext
 ) -> tuple[openai.OpenAI, httpx.Client]:
     """Build one provider's chat client and its dedicated httpx client.
 
     ``trust_env=False`` ignores proxy env vars, often set unintentionally in
-    containers. The timeout makes a hung provider fail fast into the fallback
-    path instead of blocking on the SDK's ~600 s default.
+    containers; *verify* must therefore be built with ``trust_env=False`` too.
+    The timeout makes a hung provider fail fast into the fallback path instead
+    of blocking on the SDK's ~600 s default.
     """
-    http_client = httpx.Client(trust_env=False)
+    http_client = httpx.Client(trust_env=False, verify=verify)
     client = openai.OpenAI(
         api_key=api_key,
         base_url=base_url,
@@ -93,6 +96,7 @@ def setup_libraries(settings: Settings) -> None:
                 api_key=settings.OPENAI_API_KEY,
                 base_url=None,
                 timeout=settings.REQUEST_TIMEOUT,
+                verify=openai_ssl_context(trust_env=False),
             )
             set_chat_client("openai", client)
             new_http_clients.append(http_client)
@@ -104,6 +108,9 @@ def setup_libraries(settings: Settings) -> None:
                 api_key=_OLLAMA_PLACEHOLDER_API_KEY,
                 base_url=settings.OLLAMA_BASE_URL,
                 timeout=settings.REQUEST_TIMEOUT,
+                verify=self_hosted_ssl_context(
+                    settings.SELF_HOSTED_TLS_MIN_VERSION, trust_env=False
+                ),
             )
             set_chat_client("ollama", client)
             new_http_clients.append(http_client)

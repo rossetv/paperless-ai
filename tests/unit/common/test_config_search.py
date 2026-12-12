@@ -33,7 +33,10 @@ _SEARCH_DEFAULTS_OPENAI = [
     ("SEARCH_ANSWER_MODEL", "gpt-6.1-terra"),
     ("SEARCH_SERVER_HOST", "0.0.0.0"),
     ("SEARCH_SERVER_PORT", 8080),
-    ("SEARCH_FORWARDED_ALLOW_IPS", "*"),
+    (
+        "SEARCH_FORWARDED_ALLOW_IPS",
+        "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7",
+    ),
     ("SEARCH_SESSION_TTL", 604800),
     ("SEARCH_MAX_CONCURRENT", 4),
 ]
@@ -386,3 +389,54 @@ class TestIdentityAwareSetting:
     def test_overridable_off(self, mocker) -> None:
         settings = _build(mocker, {**_MINIMAL_ENV, "SEARCH_IDENTITY_AWARE": "false"})
         assert settings.SEARCH_IDENTITY_AWARE is False
+
+
+class TestSearchTlsFiles:
+    def test_unset_by_default_so_the_server_speaks_plain_http(self, mocker) -> None:
+        settings = _build(mocker, _MINIMAL_ENV)
+        assert settings.SEARCH_TLS_CERT_FILE is None
+        assert settings.SEARCH_TLS_KEY_FILE is None
+
+    def test_both_set_are_kept_stripped(self, mocker) -> None:
+        settings = _build(
+            mocker,
+            {
+                **_MINIMAL_ENV,
+                "SEARCH_TLS_CERT_FILE": " /certs/fullchain.pem ",
+                "SEARCH_TLS_KEY_FILE": "/certs/privkey.pem",
+            },
+        )
+        assert settings.SEARCH_TLS_CERT_FILE == "/certs/fullchain.pem"
+        assert settings.SEARCH_TLS_KEY_FILE == "/certs/privkey.pem"
+
+    def test_blank_means_unset(self, mocker) -> None:
+        settings = _build(
+            mocker,
+            {**_MINIMAL_ENV, "SEARCH_TLS_CERT_FILE": " ", "SEARCH_TLS_KEY_FILE": ""},
+        )
+        assert settings.SEARCH_TLS_CERT_FILE is None
+        assert settings.SEARCH_TLS_KEY_FILE is None
+
+    @pytest.mark.parametrize(
+        "only",
+        [
+            {"SEARCH_TLS_CERT_FILE": "/certs/fullchain.pem"},
+            {"SEARCH_TLS_KEY_FILE": "/certs/privkey.pem"},
+            {
+                "SEARCH_TLS_CERT_FILE": "/certs/fullchain.pem",
+                "SEARCH_TLS_KEY_FILE": " ",
+            },
+        ],
+        ids=["cert-only", "key-only", "blank-key"],
+    )
+    def test_one_without_the_other_raises(self, mocker, only) -> None:
+        """A half-configured pair must not silently fall back to plain HTTP."""
+        with pytest.raises(ValueError, match="must be set together"):
+            _build(mocker, {**_MINIMAL_ENV, **only})
+
+    def test_tls_files_are_environment_only(self) -> None:
+        from common.config import BOOTSTRAP_KEYS, CONFIG_KEYS
+
+        tls_keys = {"SEARCH_TLS_CERT_FILE", "SEARCH_TLS_KEY_FILE"}
+        assert tls_keys <= BOOTSTRAP_KEYS
+        assert not tls_keys & CONFIG_KEYS

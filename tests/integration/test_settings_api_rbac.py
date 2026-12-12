@@ -232,6 +232,52 @@ def test_probe_openai_uses_a_bounded_timeout() -> None:
     assert captured["httpx_timeout"] == 47
 
 
+def test_probe_openai_requires_tls_1_3_and_ignores_the_environment() -> None:
+    """The OpenAI probe gets the OpenAI TLS policy, with trust_env unchanged."""
+    import ssl
+    from unittest.mock import MagicMock as _MagicMock
+
+    from common.config import build_settings
+    from search.settings_routes import _probe_openai
+
+    probe_settings = build_settings({"PAPERLESS_TOKEN": "t", "OPENAI_API_KEY": "sk"})
+
+    with (
+        patch("search.settings_routes.httpx.Client") as mock_client_cls,
+        patch("search.settings_routes.openai.OpenAI", return_value=_MagicMock()),
+    ):
+        _probe_openai(probe_settings)
+
+    kwargs = mock_client_cls.call_args.kwargs
+    assert kwargs["trust_env"] is False
+    assert kwargs["verify"].minimum_version == ssl.TLSVersion.TLSv1_3
+
+
+def test_probe_ollama_follows_the_self_hosted_tls_floor() -> None:
+    """The Ollama probe uses SELF_HOSTED_TLS_MIN_VERSION, with trust_env unchanged."""
+    import ssl
+
+    from common.config import build_settings
+    from search.settings_routes import _probe_ollama
+
+    probe_settings = build_settings(
+        {
+            "OLLAMA_BASE_URL": "https://ollama-host:11434/v1/",
+            "PAPERLESS_TOKEN": "tok",
+            "OPENAI_API_KEY": "key",
+            "LLM_PROVIDER": "ollama",
+            "SELF_HOSTED_TLS_MIN_VERSION": "1.3",
+        }
+    )
+
+    with patch("search.settings_routes.httpx.Client") as mock_client_cls:
+        _probe_ollama(probe_settings)
+
+    kwargs = mock_client_cls.call_args.kwargs
+    assert kwargs["trust_env"] is False
+    assert kwargs["verify"].minimum_version == ssl.TLSVersion.TLSv1_3
+
+
 def test_test_connection_ollama_success(tmp_path) -> None:
     """service=ollama with a reachable base URL returns ok=True."""
     client, app_db, store_reader = _admin_client(tmp_path)

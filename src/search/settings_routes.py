@@ -30,6 +30,7 @@ from common.config import (
     check_url_transport,
 )
 from common.paperless import PaperlessClient
+from common.tls import openai_ssl_context, self_hosted_ssl_context
 from search.deps import get_app_db, require_admin
 from search.index_sentinel import request_index_rebuild
 from search.sessions import CurrentUser
@@ -248,7 +249,9 @@ def _probe_openai(probe_settings: Settings) -> None:
     client = openai.OpenAI(
         api_key=probe_settings.OPENAI_API_KEY,
         http_client=httpx.Client(
-            trust_env=False, timeout=probe_settings.REQUEST_TIMEOUT
+            trust_env=False,
+            timeout=probe_settings.REQUEST_TIMEOUT,
+            verify=openai_ssl_context(trust_env=False),
         ),
         timeout=probe_settings.REQUEST_TIMEOUT,
     )
@@ -266,7 +269,10 @@ def _probe_ollama(probe_settings: Settings) -> None:
     """
     base_url = (probe_settings.OLLAMA_BASE_URL or "").rstrip("/")
     models_url = f"{base_url}/models"
-    with httpx.Client(trust_env=False) as client:
+    verify = self_hosted_ssl_context(
+        probe_settings.SELF_HOSTED_TLS_MIN_VERSION, trust_env=False
+    )
+    with httpx.Client(trust_env=False, verify=verify) as client:
         client.get(models_url, timeout=10).raise_for_status()
 
 

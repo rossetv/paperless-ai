@@ -620,6 +620,18 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
             hint: 'Upper bound on the exponential-backoff delay between retries.',
             control: { kind: 'number', min: 1, suffix: 's' },
           },
+          {
+            key: 'SELF_HOSTED_TLS_MIN_VERSION',
+            label: 'Self-hosted TLS minimum',
+            hint: 'Lowest TLS version accepted from Paperless, Ollama and the price list over HTTPS. OpenAI always requires 1.3.',
+            control: {
+              kind: 'segmented',
+              options: [
+                { value: '1.2', label: 'TLS 1.2' },
+                { value: '1.3', label: 'TLS 1.3' },
+              ],
+            },
+          },
         ],
       },
     ],

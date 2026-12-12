@@ -6,14 +6,23 @@ distinct 403.
 
 from __future__ import annotations
 
-import pytest
+import sqlite3
 
+import pytest
+import structlog.testing
+from argon2 import PasswordHasher
+
+from appdb import users as user_store
 from appdb.connection import connect
-from appdb.passwords import hash_password
+from appdb.passwords import hash_password, needs_rehash
 from appdb.schema import ensure_schema
 from appdb.users import create as create_user
+from appdb.users import get_by_username
 from appdb.users import update as update_user
 from search.passwords_login import authenticate
+
+# Far below the library defaults, standing in for a hash made before they rose.
+_WEAK_HASHER = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
 
 
 @pytest.fixture()
@@ -53,3 +62,66 @@ def test_authenticate_returns_a_suspended_user(conn) -> None:
     result = authenticate(conn, "alice", "correct-password")
     assert result is not None
     assert result.status == "suspended"
+
+
+@pytest.fixture()
+def weak_alice(conn):
+    """Give 'alice' a hash made with outdated parameters; return that hash."""
+    weak_hash = _WEAK_HASHER.hash("correct-password")
+    with conn:
+        conn.execute(
+            "UPDATE users SET password_hash = ? WHERE username = 'alice'",
+            (weak_hash,),
+        )
+    assert needs_rehash(weak_hash)
+    return weak_hash
+
+
+def _stored_hash(conn) -> str:
+    user = get_by_username(conn, "alice")
+    assert user is not None
+    return user.password_hash
+
+
+def test_a_successful_login_upgrades_an_outdated_hash(conn, weak_alice) -> None:
+    with structlog.testing.capture_logs() as captured:
+        assert authenticate(conn, "alice", "correct-password") is not None
+    upgraded = _stored_hash(conn)
+    assert upgraded != weak_alice
+    assert needs_rehash(upgraded) is False
+    # The upgraded hash still verifies the same password.
+    assert authenticate(conn, "alice", "correct-password") is not None
+    assert [e["event"] for e in captured] == ["search.password_rehashed"]
+
+
+def test_a_successful_login_leaves_a_current_hash_alone(conn) -> None:
+    before = _stored_hash(conn)
+    assert authenticate(conn, "alice", "correct-password") is not None
+    assert _stored_hash(conn) == before
+
+
+def test_a_failed_login_does_not_upgrade_an_outdated_hash(conn, weak_alice) -> None:
+    assert authenticate(conn, "alice", "wrong-password") is None
+    assert _stored_hash(conn) == weak_alice
+
+
+def test_a_failed_upgrade_still_logs_in_and_warns_without_secrets(
+    conn, weak_alice, monkeypatch
+) -> None:
+    def failing_replace(*_args: object, **_kwargs: object) -> bool:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(user_store, "replace_password_hash", failing_replace)
+    with structlog.testing.capture_logs() as captured:
+        user = authenticate(conn, "alice", "correct-password")
+    assert user is not None
+    assert user.username == "alice"
+    assert _stored_hash(conn) == weak_alice
+    warnings = [e for e in captured if e["log_level"] == "warning"]
+    assert len(warnings) == 1
+    assert warnings[0]["event"] == "search.password_rehash_failed"
+    assert warnings[0]["error_type"] == "OperationalError"
+    logged = repr(captured)
+    assert "correct-password" not in logged
+    assert weak_alice not in logged
+    assert "$argon2" not in logged
