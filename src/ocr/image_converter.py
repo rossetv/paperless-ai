@@ -14,8 +14,10 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import threading
 from io import BytesIO
 from types import TracebackType
+from typing import IO
 
 from PIL import Image, ImageSequence
 
@@ -32,6 +34,12 @@ from .born_digital import (
 # default PPM but far smaller on disk while a large scan's pages wait.
 _PDF_PAGE_PREFIX = "page"
 _PDF_PAGE_SUFFIX = ".png"
+
+# What poppler (and the C++ runtime under it) prints when an allocation fails,
+# lower-cased; stderr is read this many bytes at a time and never kept whole.
+_OUT_OF_MEMORY_MARKERS = (b"out of memory", b"bad_alloc")
+_MARKER_OVERLAP = max(len(m) for m in _OUT_OF_MEMORY_MARKERS) - 1
+_STDERR_CHUNK_BYTES = 4096
 
 # Decoded size an image (or one frame) may take, judged from its header before
 # any pixel is decoded; the decode plus the copies made to turn and convert it
@@ -406,17 +414,18 @@ def _pdf_to_page_source(
 ) -> PageSource:
     """Rasterise a PDF to per-page temp files and wrap them in a PageSource.
 
-    pdfinfo counts the pages first; pdftoppm then renders them quietly (``-q``,
-    its error output dropped: a damaged file can make it print without end) under
-    the poppler memory cap. Its exit status is not trusted: a killed or failing
+    pdfinfo counts the pages first; pdftoppm then renders them quietly (``-q``)
+    under the poppler memory cap, its error output scanned for an out-of-memory
+    report and otherwise discarded. Its exit status is not trusted: a killed or failing
     pdftoppm still leaves the pages it finished, so the source reports them
     against ``expected_pages``. The returned :class:`PageSource` owns the temp
     directory; on failure it is removed before the error propagates.
 
     Raises:
         ImageConversionError: pdfinfo or pdftoppm cannot run or times out, the
-            PDF reports no pages or more than *max_pages*, no page was
-            rendered, or a page was rendered far smaller than its size implies.
+            PDF reports no pages or more than *max_pages*, pdftoppm ran out of
+            memory, no page was rendered, or a page was rendered far smaller
+            than its size implies.
     """
     temp_dir = tempfile.mkdtemp(prefix="paperless-ocr-")
     try:
@@ -499,28 +508,77 @@ def _run_pdftoppm(
     max_side: int | None,
     timeout: int | None,
 ) -> None:
-    """Render pages 1..*last_page* to ``<out_prefix>-<page>.png``."""
+    """Render pages 1..*last_page* to ``<out_prefix>-<page>.png``.
+
+    Raises:
+        ImageConversionError: pdftoppm cannot run, times out, or reports
+            running out of memory. Under the memory cap it can exit 0 with
+            full-size pages that are missing content, but it still says so on
+            stderr even with ``-q``.
+    """
     cmd = ["pdftoppm", "-q", "-r", str(dpi), "-f", "1", "-l", str(last_page), "-png"]
     if max_side is not None:
         # -scale-to caps the long side; -scale-to-x/-y would fix one axis only.
         cmd += ["-scale-to", str(max_side)]
     cmd += [pdf_path, out_prefix]
     try:
-        result = subprocess.run(
+        proc = subprocess.Popen(
             poppler_command(cmd),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=timeout,
-            check=False,
+            stderr=subprocess.PIPE,
         )
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise ImageConversionError(
+            f"PDF rasterisation failed: could not run pdftoppm: {exc}"
+        ) from exc
+    stderr = proc.stderr
+    assert stderr is not None
+    out_of_memory: list[bool] = []
+    # Drained on a thread so a file that makes pdftoppm print without end can
+    # neither fill the pipe (stalling it until the timeout) nor fill memory.
+    reader = threading.Thread(
+        target=lambda: out_of_memory.append(_reports_out_of_memory(stderr)),
+        daemon=True,
+    )
+    reader.start()
+    try:
+        returncode = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise ImageConversionError(
             f"PDF rasterisation failed: pdftoppm timed out after {timeout}s"
         ) from exc
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise ImageConversionError(
-            f"PDF rasterisation failed: could not run pdftoppm: {exc}"
-        ) from exc
-    if result.returncode in (126, 127):
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        reader.join(timeout=5)
+        stderr.close()
+    if returncode in (126, 127):
         raise ImageConversionError("PDF rasterisation failed: could not run pdftoppm")
+    # The stderr text itself is never passed on: it can quote the document.
+    if any(out_of_memory):
+        raise ImageConversionError(
+            "PDF rasterisation failed: pdftoppm ran out of memory, so a page "
+            "may be incomplete"
+        )
+
+
+def _reports_out_of_memory(stream: IO[bytes]) -> bool:
+    """Read *stream* to its end, holding one chunk at a time; True if it reports running out of memory."""
+    carry = b""
+    found = False
+    try:
+        while chunk := stream.read(_STDERR_CHUNK_BYTES):
+            if not found:
+                window = carry + chunk.lower()
+                found = any(marker in window for marker in _OUT_OF_MEMORY_MARKERS)
+                # Keep enough of the tail to catch a marker split across chunks.
+                carry = window[-_MARKER_OVERLAP:]
+    except (OSError, ValueError):
+        # The pipe was closed under us after a kill; what was read stands.
+        pass
+    return found
