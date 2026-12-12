@@ -66,7 +66,7 @@ function initialState(user: User | null): FormState {
 export function UserEditDrawer({
   user,
   isSelf,
-  activeKeyCount = 0,
+  activeKeyCount,
   onClose,
 }: UserEditDrawerProps): React.ReactElement {
   const isCreate = user === null;
@@ -259,7 +259,7 @@ export function UserEditDrawer({
                 checked={revokeKeys}
                 onChange={(e) => setRevokeKeys(e.target.checked)}
               />
-              <span>Also revoke this user's API keys ({activeKeyCount} active)</span>
+              <span>Also revoke this user's API keys{activeKeyCount === undefined ? '' : ` (${activeKeyCount} active)`}</span>
             </label>
           )}
         </div>

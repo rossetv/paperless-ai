@@ -186,6 +186,19 @@ describe('UserEditDrawer — edit mode', () => {
       expect(screen.getByLabelText(KEY_LABEL)).toBeInTheDocument();
     });
 
+    it('shows no key count until the count is known, and "0 active" once it is loaded as zero', async () => {
+      const { rerender } = render(
+        <UserEditDrawer user={SAMPLE_USER} isSelf={false} onClose={vi.fn()} />,
+      );
+      await enterNewPassword();
+      expect(screen.getByLabelText(/revoke this user's api keys/i)).toBeInTheDocument();
+      expect(screen.queryByText(/active\)/)).not.toBeInTheDocument();
+      rerender(
+        <UserEditDrawer user={SAMPLE_USER} isSelf={false} activeKeyCount={0} onClose={vi.fn()} />,
+      );
+      expect(screen.getByText(/\(0 active\)/)).toBeInTheDocument();
+    });
+
     it("is ticked by default for someone else's account and sends the revoke flag", async () => {
       const mutateAsync = vi.fn().mockResolvedValue(okUser);
       mockUpdate.mockReturnValue(stubMutation(mutateAsync));
