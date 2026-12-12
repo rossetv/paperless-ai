@@ -115,7 +115,8 @@ The index can always be rebuilt from Paperless. Stop the indexer, delete `index.
 ```bash
 pip install -e . -r requirements-dev.txt
 pytest -n auto
-ruff check src tests && mypy src
+ruff check src tests scripts && mypy src
+python scripts/check_pq_tls.py   # does this Python's TLS offer post-quantum key exchange?
 
 cd web && npm ci
 npm run dev        # the web UI, with hot reload
