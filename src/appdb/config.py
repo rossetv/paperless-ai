@@ -312,6 +312,10 @@ def encrypt_plaintext_secrets(conn: sqlite3.Connection) -> int:
             ],
         )
     if plaintext:
+        # The old plaintext pages sit in the WAL until a checkpoint copies
+        # over them and the log is truncated. Best effort: a concurrent
+        # reader can hold the checkpoint back, which is not an error.
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         log.info("appdb.secrets_encrypted", keys=sorted(plaintext))
     return len(plaintext)
 

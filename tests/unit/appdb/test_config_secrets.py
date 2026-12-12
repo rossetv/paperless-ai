@@ -252,6 +252,24 @@ def test_plaintext_secrets_are_encrypted_once_a_key_is_set(conn, monkeypatch) ->
     assert config_store.get_config_version(conn) == version_before
 
 
+def test_no_plaintext_secret_remains_in_the_database_files_after_encrypting(
+    conn, db_path, monkeypatch
+) -> None:
+    _store_plaintext(conn)
+    monkeypatch.setenv("APP_SECRET_KEY", _KEY_B64)
+
+    config_store.encrypt_plaintext_secrets(conn)
+
+    for suffix in ("", "-wal"):
+        try:
+            with open(db_path + suffix, "rb") as f:
+                content = f.read()
+        except FileNotFoundError:
+            continue
+        assert b"sk-real-secret" not in content
+        assert b"pl-token" not in content
+
+
 def test_encrypting_plaintext_secrets_is_idempotent(conn, monkeypatch) -> None:
     _store_plaintext(conn)
     monkeypatch.setenv("APP_SECRET_KEY", _KEY_B64)

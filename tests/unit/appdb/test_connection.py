@@ -57,6 +57,14 @@ def test_connect_sets_a_busy_timeout(tmp_path) -> None:
         conn.close()
 
 
+def test_connect_erases_deleted_content(tmp_path) -> None:
+    conn = connect(str(tmp_path / "app.db"))
+    try:
+        assert conn.execute("PRAGMA secure_delete").fetchone()[0] != 0
+    finally:
+        conn.close()
+
+
 def test_connect_creates_the_database_file(tmp_path) -> None:
     db_path = tmp_path / "app.db"
     conn = connect(str(db_path))
