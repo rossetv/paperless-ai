@@ -77,6 +77,19 @@ class TestExtractJsonObject:
         """The strict json.loads path accepts non-object JSON; callers type-check."""
         assert extract_json_object("[1, 2, 3]") == [1, 2, 3]
 
+    def test_oversized_number_raises_json_decode_error(self):
+        """A number with thousands of digits must surface as JSONDecodeError."""
+        text = '{"score": ' + "9" * 5000 + "}"
+        with pytest.raises(json.JSONDecodeError):
+            extract_json_object(text)
+
+    def test_deeply_nested_input_raises_json_decode_error(self):
+        text = "[" * 100_000 + "]" * 100_000
+        with pytest.raises(json.JSONDecodeError):
+            extract_json_object(text)
+        with pytest.raises(json.JSONDecodeError):
+            extract_json_object('{"a": ' + text + "}")
+
     def test_invalid_json_raises(self):
         with pytest.raises(json.JSONDecodeError):
             extract_json_object("this is not json at all")
