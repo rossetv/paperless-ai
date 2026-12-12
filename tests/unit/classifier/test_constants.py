@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from common.constants import REFUSAL_PHRASES
 from classifier.constants import (
     BLACKLISTED_TAGS,
@@ -33,6 +35,17 @@ class TestPageHeaderRe:
     def test_matches_in_multiline_text(self):
         text = "Some content\n--- Page 2 ---\nMore content"
         assert PAGE_HEADER_RE.search(text) is not None
+
+    def test_unclosed_model_annotation_scans_in_linear_time(self):
+        # "(" with no ")" used to let the annotation run on across lines, once
+        # per header line.
+        text = "--- Page 1 (x\n" * 20_000
+        start = time.perf_counter()
+        assert PAGE_HEADER_RE.search(text) is None
+        assert time.perf_counter() - start < 1.0
+
+    def test_model_annotation_cannot_span_lines(self):
+        assert PAGE_HEADER_RE.search("--- Page 1 (a\nb) ---") is None
 
     def test_does_not_match_extra_text_on_line(self):
         assert PAGE_HEADER_RE.search("--- Page 1 --- extra") is None

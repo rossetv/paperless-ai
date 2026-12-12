@@ -6,7 +6,9 @@ import re
 
 from .constants import PAGE_HEADER_RE
 
-_DIGITS_RE: re.Pattern[str] = re.compile(r"\d+")
+# At most six digits: a longer number is no real page, and a huge one makes
+# ``int()`` raise.
+_PAGE_NUMBER_RE: re.Pattern[str] = re.compile(r"Page (\d{1,6})(?!\d)")
 
 
 def _split_footer(content: str) -> tuple[str, str]:
@@ -24,13 +26,13 @@ def _split_footer(content: str) -> tuple[str, str]:
 def _extract_page_numbers(matches: list[re.Match[str]]) -> list[int]:
     """Return the page numbers in ``PAGE_HEADER_RE`` matches.
 
-    A header without a number falls back to its 1-based position.
+    A header whose number is too long falls back to its 1-based position.
     """
     numbers: list[int] = []
     for match in matches:
-        num_match = _DIGITS_RE.search(match.group(0))
+        num_match = _PAGE_NUMBER_RE.search(match.group(0))
         if num_match:
-            numbers.append(int(num_match.group()))
+            numbers.append(int(num_match.group(1)))
         else:
             numbers.append(len(numbers) + 1)
     return numbers
