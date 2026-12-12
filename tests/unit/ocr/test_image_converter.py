@@ -996,7 +996,12 @@ class TestPdfRendering:
         only_pdfinfo = tmp_path / "only-pdfinfo"
         only_pdfinfo.mkdir()
         (only_pdfinfo / "pdfinfo").symlink_to(fake_poppler_bin / "pdfinfo")
-        monkeypatch.setenv("PATH", f"{only_pdfinfo}:/usr/bin:/bin")
+        # The converter's shell wrapper is the only other tool needed; leaving
+        # /usr/bin on PATH would find a real pdftoppm wherever poppler is installed.
+        sh = shutil.which("sh")
+        assert sh
+        (only_pdfinfo / "sh").symlink_to(sh)
+        monkeypatch.setenv("PATH", str(only_pdfinfo))
 
         with pytest.raises(ImageConversionError, match="pdftoppm"):
             open_page_source(b"%PDF", "application/pdf")
