@@ -6,7 +6,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from classifier.prompts import CLASSIFICATION_PROMPT, DOCUMENT_FENCE_LABEL
+from classifier.prompts import (
+    CLASSIFICATION_PROMPT,
+    DOCUMENT_FENCE_LABEL,
+    TAXONOMY_DATA_NOTE,
+)
 from classifier.result import ClassificationResult
 from classifier.taxonomy import TaxonomyContext
 from tests.unit.classifier.conftest import (
@@ -350,6 +354,19 @@ class TestUserMessageOrdering:
         import json as _json
 
         assert _json.dumps(["Acmé & Co"], ensure_ascii=True) in user_msg
+
+    def test_taxonomy_names_are_introduced_as_data(self):
+        provider = make_provider(CLASSIFY_MODELS=["gpt-5.4-mini"])
+        taxonomy = TaxonomyContext(
+            correspondents=["Acme"], document_types=["Invoice"], tags=["bills"]
+        )
+
+        user_msg = self._capture_user_message(provider, "body", taxonomy)
+
+        assert user_msg.index(TAXONOMY_DATA_NOTE) < user_msg.index('["Acme"]')
+
+    def test_system_prompt_marks_taxonomy_names_as_data(self):
+        assert TAXONOMY_DATA_NOTE in CLASSIFICATION_PROMPT
 
 
 class TestPromptInjectionGuard:

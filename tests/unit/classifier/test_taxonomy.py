@@ -329,6 +329,41 @@ class TestGetOrCreateTagIds:
         assert cache.get_or_create_tag_ids([]) == []
 
 
+class TestPaperlessNameLimit:
+    def test_name_over_128_characters_is_not_created(self):
+        cache = _make_cache(tags=[_tag(1, "2025")])
+        cache.refresh()
+
+        ids = cache.get_or_create_tag_ids(["2025", "x" * 129])
+
+        assert ids == [1]
+        cache._client.create_tag.assert_not_called()
+
+    def test_existing_over_long_name_is_still_matched(self):
+        name = "w" * 129
+        cache = _make_cache(tags=[_tag(5, name)])
+        cache.refresh()
+
+        assert cache.get_or_create_tag_ids([name]) == [5]
+        cache._client.create_tag.assert_not_called()
+
+    def test_name_of_128_characters_is_created(self):
+        cache = _make_cache()
+        cache.refresh()
+        name = "y" * 128
+        cache._client.create_correspondent.side_effect = None
+        cache._client.create_correspondent.return_value = {"id": 7, "name": name}
+
+        assert cache.get_or_create_correspondent_id(name) == 7
+
+    def test_over_long_document_type_is_not_created(self):
+        cache = _make_cache()
+        cache.refresh()
+
+        assert cache.get_or_create_document_type_id("z" * 129) is None
+        cache._client.create_document_type.assert_not_called()
+
+
 class TestInferMatchingAlgorithm:
     """_infer_matching_algorithm detects int vs string convention."""
 

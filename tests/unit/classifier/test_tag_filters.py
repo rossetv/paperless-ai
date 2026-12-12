@@ -204,6 +204,7 @@ class TestEnrichTags:
             document_date="2024-06-15",
             default_country_tag="",
             tag_limit=10,
+            allowed_models=["gpt-5.4-mini"],
         )
         assert "2024" in result
 
@@ -214,6 +215,7 @@ class TestEnrichTags:
             document_date="2024-01-01",
             default_country_tag="sweden",
             tag_limit=10,
+            allowed_models=["gpt-5.4-mini"],
         )
         assert "sweden" in result
 
@@ -225,6 +227,7 @@ class TestEnrichTags:
             document_date="2024-01-01",
             default_country_tag="",
             tag_limit=10,
+            allowed_models=["gpt-5.4-mini"],
         )
         assert "gpt-5.4-mini" in result
 
@@ -236,6 +239,7 @@ class TestEnrichTags:
             document_date="2024-01-01",
             default_country_tag="",
             tag_limit=10,
+            allowed_models=["gpt-5.4-mini"],
         )
         assert result == ["gpt-5.4-mini", "2024"]
 
@@ -246,6 +250,7 @@ class TestEnrichTags:
             document_date="2024-01-01",
             default_country_tag="",
             tag_limit=2,
+            allowed_models=["gpt-5.4-mini"],
         )
         # The year tag is required and does not count against the limit.
         non_required = [t for t in result if t != "2024"]
@@ -259,6 +264,7 @@ class TestEnrichTags:
             document_date="2024-01-01",
             default_country_tag="sweden",
             tag_limit=1,
+            allowed_models=["gpt-5.4-mini"],
         )
         # The model, year and country tags are required; "bills" fills the limit.
         assert "gpt-5.4-mini" in result
@@ -273,6 +279,7 @@ class TestEnrichTags:
             document_date="2024-01-01",
             default_country_tag="",
             tag_limit=10,
+            allowed_models=["gpt-5.4-mini"],
         )
         for tag in result:
             assert tag == tag.lower(), f"Tag {tag!r} is not lowercase"
@@ -284,6 +291,7 @@ class TestEnrichTags:
             document_date="2024-01-01",
             default_country_tag="",
             tag_limit=10,
+            allowed_models=["gpt-5.4-mini"],
         )
         assert result.count("2024") == 1
 
@@ -294,6 +302,7 @@ class TestEnrichTags:
             document_date="2024-01-01",
             default_country_tag="",
             tag_limit=0,
+            allowed_models=["gpt-5.4-mini"],
         )
         assert "bills" not in result
         assert "finance" not in result
@@ -306,6 +315,7 @@ class TestEnrichTags:
             document_date="",
             default_country_tag="",
             tag_limit=10,
+            allowed_models=["gpt-5.4-mini"],
             today=lambda: _FIXED_TODAY,
         )
         assert "2025" in result
@@ -317,6 +327,7 @@ class TestEnrichTags:
             document_date="2024-01-01",
             default_country_tag="",
             tag_limit=10,
+            allowed_models=["gpt-5.4-mini"],
         )
         assert len(result) == 2
 
@@ -327,6 +338,7 @@ class TestEnrichTags:
             document_date="2024-01-01",
             default_country_tag="",
             tag_limit=-5,
+            allowed_models=["gpt-5.4-mini"],
         )
         assert "bills" not in result
         assert "finance" not in result
@@ -338,6 +350,31 @@ class TestEnrichTags:
             document_date="not-a-date",
             default_country_tag="",
             tag_limit=5,
+            allowed_models=["gpt-5.4-mini"],
             today=lambda: _FIXED_TODAY,
         )
         assert "2025" in result
+
+    def test_footer_names_outside_the_allowed_models_are_dropped(self):
+        text = "Content\n\nTranscribed by model: gpt-5.4-mini, made-up-1, made-up-2"
+        result = enrich_tags(
+            tags=[],
+            text=text,
+            document_date="2024-01-01",
+            default_country_tag="",
+            tag_limit=10,
+            allowed_models=["gpt-5.4-mini"],
+        )
+        assert result == ["gpt-5.4-mini", "2024"]
+
+    def test_footer_names_match_allowed_models_ignoring_case(self):
+        text = "Content\n\nTranscribed by model: GPT-5.4-Mini"
+        result = enrich_tags(
+            tags=[],
+            text=text,
+            document_date="2024-01-01",
+            default_country_tag="",
+            tag_limit=10,
+            allowed_models=["gpt-5.4-mini"],
+        )
+        assert "gpt-5.4-mini" in result

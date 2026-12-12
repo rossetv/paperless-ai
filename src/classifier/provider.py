@@ -18,6 +18,7 @@ from .prompts import (
     CLASSIFICATION_PROMPT,
     DEFAULT_CLASSIFY_TEMPERATURE,
     DOCUMENT_FENCE_LABEL,
+    TAXONOMY_DATA_NOTE,
 )
 from .result import ClassificationResult, parse_classification_response
 from .taxonomy import TaxonomyContext
@@ -156,6 +157,7 @@ class ClassificationProvider(OpenAIChatMixin):
             else ""
         )
         return (
+            f"{TAXONOMY_DATA_NOTE}\n\n"
             "Existing correspondents (prefer these when possible):\n"
             f"{json.dumps(taxonomy.correspondents, ensure_ascii=True)}\n\n"
             "Existing document types (prefer these when possible):\n"

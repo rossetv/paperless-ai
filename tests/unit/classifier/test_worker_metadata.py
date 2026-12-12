@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
+from common.per_document import WriteBackOutcome
 from tests.helpers.factories import make_classification_result
 from tests.unit.classifier.conftest import make_doc_with_content, make_processor
 
@@ -77,6 +78,44 @@ class TestTagEnrichment:
 
         mock_enrich.assert_called_once()
 
+    @patch("classifier.worker.claim_processing_tag", return_value=True)
+    @patch("classifier.worker.release_processing_tag")
+    def test_footer_tag_of_a_configured_ocr_model_is_kept(
+        self, mock_release, mock_claim
+    ):
+        doc = make_doc_with_content("Body\n\nTranscribed by model: gpt-5.4-mini, other")
+        proc = make_processor(
+            doc=doc, settings_overrides={"OCR_MODELS": ["gpt-5.4-mini"]}
+        )
+        proc.paperless_client.get_document.return_value = doc
+        proc.taxonomy_cache.tag_name.return_value = None
+
+        proc.process()
+
+        tag_names = proc.taxonomy_cache.get_or_create_tag_ids.call_args[0][0]
+        assert "gpt-5.4-mini" in tag_names
+        assert "other" not in tag_names
+
+    @patch("classifier.worker.claim_processing_tag", return_value=True)
+    @patch("classifier.worker.release_processing_tag")
+    def test_footer_tag_of_a_former_model_already_on_the_document_is_kept(
+        self, mock_release, mock_claim
+    ):
+        doc = make_doc_with_content(
+            "Body\n\nTranscribed by model: old-model, other", tags=[443, 50]
+        )
+        proc = make_processor(
+            doc=doc, settings_overrides={"OCR_MODELS": ["gpt-5.4-mini"]}
+        )
+        proc.paperless_client.get_document.return_value = doc
+        proc.taxonomy_cache.tag_name.side_effect = {50: "old-model"}.get
+
+        proc.process()
+
+        tag_names = proc.taxonomy_cache.get_or_create_tag_ids.call_args[0][0]
+        assert "old-model" in tag_names
+        assert "other" not in tag_names
+
 
 class TestCustomFieldPerson:
     @patch("classifier.worker.claim_processing_tag", return_value=True)
@@ -132,6 +171,39 @@ class TestCustomFieldPerson:
 
         update_call = proc.paperless_client.update_document_metadata.call_args
         assert update_call.kwargs.get("custom_fields") is None
+
+
+class TestPaperlessLengthLimits:
+    @patch("classifier.worker.claim_processing_tag", return_value=True)
+    @patch("classifier.worker.release_processing_tag")
+    def test_long_title_is_cut_to_128_characters(self, mock_release, mock_claim):
+        result = make_classification_result(title="T" * 200)
+        doc = make_doc_with_content("text")
+        proc = make_processor(doc=doc)
+        proc.paperless_client.get_document.return_value = doc
+        proc.classifier.classify_text.return_value = (result, "model")
+
+        proc.process()
+
+        update_call = proc.paperless_client.update_document_metadata.call_args
+        assert update_call.kwargs["title"] == "T" * 128
+
+    @patch("classifier.worker.claim_processing_tag", return_value=True)
+    @patch("classifier.worker.release_processing_tag")
+    def test_over_long_person_is_not_written(self, mock_release, mock_claim):
+        result = make_classification_result(person="P" * 129)
+        doc = make_doc_with_content("text")
+        proc = make_processor(
+            doc=doc, settings_overrides={"CLASSIFY_PERSON_FIELD_ID": 999}
+        )
+        proc.paperless_client.get_document.return_value = doc
+        proc.classifier.classify_text.return_value = (result, "model")
+
+        outcome = proc.process()
+
+        update_call = proc.paperless_client.update_document_metadata.call_args
+        assert update_call.kwargs.get("custom_fields") is None
+        assert outcome is WriteBackOutcome.SAVED
 
 
 class TestStatsLogging:

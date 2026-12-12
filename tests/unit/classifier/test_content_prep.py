@@ -14,6 +14,28 @@ from classifier.content_prep import (
 from classifier.constants import PAGE_HEADER_RE
 
 
+class TestExtractPageNumbersHugeMarker:
+    def test_marker_with_huge_number_falls_back_to_position(self):
+        text = "--- Page 1 ---\n--- Page " + "9" * 5000 + " ---\n--- Page 3 ---"
+        matches = list(PAGE_HEADER_RE.finditer(text))
+        assert _extract_page_numbers(matches) == [1, 2, 3]
+
+    def test_model_name_digits_are_not_taken_as_the_page(self):
+        text = "--- Page " + "9" * 20 + " (gpt-6-luna) ---"
+        matches = list(PAGE_HEADER_RE.finditer(text))
+        assert _extract_page_numbers(matches) == [1]
+
+    def test_six_digit_page_number_is_kept(self):
+        matches = list(PAGE_HEADER_RE.finditer("--- Page 999999 ---"))
+        assert _extract_page_numbers(matches) == [999999]
+
+    def test_truncation_by_pages_survives_a_huge_marker(self):
+        text = "--- Page 1 ---\na\n--- Page " + "9" * 5000 + " ---\nb"
+        result, note = truncate_content_by_pages(text, 1, 0, 1000)
+        assert "Page 1" in result
+        assert note is not None
+
+
 class TestSplitFooter:
     def test_content_with_footer(self):
         content = "Body text here\n\nTranscribed by model: gpt-5.4-mini"
