@@ -16,11 +16,16 @@ _FENCE_NONCE_BYTES: int = 16
 
 @dataclass(frozen=True, slots=True)
 class DataFence:
-    """A pair of fence markers sharing one per-request nonce."""
+    """Fence markers sharing one per-request nonce.
+
+    ``entry_marker`` opens each entry (a chunk, a candidate) inside the region,
+    so text in one entry cannot pass for the start of another.
+    """
 
     nonce: str
     open_marker: str
     close_marker: str
+    entry_marker: str
 
     def wrap(self, content: str) -> str:
         """Return *content* between the markers, each on its own line."""
@@ -38,4 +43,5 @@ def build_data_fence(*, label: str) -> DataFence:
         nonce=nonce,
         open_marker=f"<<<{label} {nonce}>>>",
         close_marker=f"<<<END {label} {nonce}>>>",
+        entry_marker=f"<<<ENTRY {nonce}>>>",
     )

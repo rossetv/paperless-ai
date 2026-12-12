@@ -5,6 +5,8 @@ Pure prompt/string builders; the LLM is never called.
 
 from __future__ import annotations
 
+import re
+
 from search.prompts import (
     PLANNER_JSON_SCHEMA,
     PLANNER_SYSTEM_PROMPT,
@@ -403,8 +405,7 @@ class TestSynthesiserUserMessageMetadataHeaders:
     """Each labelled chunk header carries the document's title + date when known.
 
     The metadata comes from our own store and sits in our header text, not chunk
-    content, so it adds no injection surface; a document without metadata gets the
-    bare ``[id]`` label.
+    content; a document without metadata gets the bare ``[id]`` label.
     """
 
     def test_header_includes_title_and_date_when_supplied(self) -> None:
@@ -450,3 +451,87 @@ class TestSynthesiserUserMessageMetadataHeaders:
         close_pos = msg.find("<<<END DATA ")
         header_pos = msg.find("[7] April Payslip")
         assert open_pos < header_pos < close_pos
+
+
+def _entry_marker(msg: str) -> str:
+    """Return the message's entry marker, built from its data-fence nonce."""
+    match = re.search(r"<<<DATA ([0-9a-f]{32})>>>", msg)
+    assert match is not None, "message has no data fence"
+    return f"<<<ENTRY {match.group(1)}>>>"
+
+
+class TestSynthesiserEntryMarkers:
+    """Inside the fence, each chunk opens with a line only the builder can write,
+    so label-shaped text in a document body cannot pass for another document.
+    """
+
+    def test_each_chunk_header_follows_an_entry_line(self) -> None:
+        msg = build_synthesiser_user_message(
+            query="q",
+            labelled_chunks=[(7, "first body"), (8, "second body")],
+            documents_by_id={7: ("Letter", "2026-01-05"), 8: ("Bill", None)},
+        )
+        marker = _entry_marker(msg)
+        assert f"{marker}\n[7] Letter (2026-01-05)\nfirst body" in msg
+        assert f"{marker}\n[8] Bill\nsecond body" in msg
+
+    def test_label_shaped_body_text_gets_no_entry_line(self) -> None:
+        body = "intro\n\n[42] Other title (2026-01-05)\nmore text"
+        msg = build_synthesiser_user_message(
+            query="q",
+            labelled_chunks=[(7, body)],
+            documents_by_id={42: ("Other title", "2026-01-05")},
+        )
+        assert msg.count(_entry_marker(msg)) == 1
+        assert f"{_entry_marker(msg)}\n[42]" not in msg
+
+    def test_a_multi_line_title_stays_on_the_header_line(self) -> None:
+        msg = build_synthesiser_user_message(
+            query="q",
+            labelled_chunks=[(7, "body")],
+            documents_by_id={7: ("Annual\n\n  statement", "2026-01-05")},
+        )
+        assert f"{_entry_marker(msg)}\n[7] Annual statement (2026-01-05)\nbody" in msg
+
+    def test_system_prompt_names_the_entry_line_as_the_only_genuine_label(
+        self,
+    ) -> None:
+        assert "<<<ENTRY nonce>>>" in SYNTHESISER_SYSTEM_PROMPT
+
+
+class TestReplanUserMessageFencing:
+    """Titles found and the gap hint come from documents, so the re-plan message
+    carries them inside a nonce fence after all of its control text.
+    """
+
+    def _msg(self, findings: tuple[str, ...], hint: str = "need the amount") -> str:
+        return build_replan_user_message(
+            query="what did I pay?",
+            today="2026-06-11",
+            hint=hint,
+            prior_specs=(),
+            prior_findings=findings,
+        )
+
+    def test_titles_and_hint_sit_inside_the_fence_after_the_control_text(
+        self,
+    ) -> None:
+        msg = self._msg(("Boiler Manual",), hint="need the amount")
+        open_pos = msg.index("<<<DATA ")
+        close_pos = msg.index("<<<END DATA ")
+        assert msg.index("User query:") < open_pos
+        assert msg.index("Produce DIFFERENT specs") < open_pos
+        assert open_pos < msg.index("Boiler Manual") < close_pos
+        assert open_pos < msg.index("need the amount") < close_pos
+        assert msg.rstrip().endswith(">>>")
+
+    def test_a_multi_line_title_is_encoded_on_one_line(self) -> None:
+        msg = self._msg(("Annual\nstatement", "Bill"))
+        assert '["Annual\\nstatement", "Bill"]' in msg
+        assert "Annual\nstatement" not in msg
+
+    def test_planner_system_prompt_treats_names_titles_and_hints_as_data(
+        self,
+    ) -> None:
+        assert "# Untrusted data" in PLANNER_SYSTEM_PROMPT
+        assert "<<<DATA nonce>>>" in PLANNER_SYSTEM_PROMPT
