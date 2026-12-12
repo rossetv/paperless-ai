@@ -31,3 +31,17 @@ describe('outbound TLS setting', () => {
     }
   });
 });
+
+describe('document limit settings', () => {
+  it('offers the page and size limits as plain numbers that accept 0 for off', () => {
+    const ocr = SETTINGS_SECTIONS.find((s) => s.id === 'ocr')!;
+    const fields = ocr.groups.flatMap((g) => [...g.fields, ...(g.advanced ?? [])]);
+    for (const key of ['OCR_MAX_PAGES', 'MAX_DOCUMENT_MB']) {
+      const field = fields.find((f) => f.key === key)!;
+      expect(field.control.kind).toBe('number');
+      if (field.control.kind === 'number') {
+        expect(field.control.min).toBe(0);
+      }
+    }
+  });
+});

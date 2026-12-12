@@ -1,6 +1,6 @@
 """Born-digital vs scan detection on a document's *original* PDF.
 
-Shells out to poppler-utils, the same trust boundary pdf2image already uses.
+Shells out to poppler-utils, the same trust boundary the OCR page renderer uses.
 Any probe or parse failure becomes a fail-safe "OCR" decision; parsers fail
 closed, so a garbled layout never reads as "no signal".
 """
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import resource
 import select
 import subprocess
 import tempfile
@@ -22,6 +23,10 @@ log = structlog.get_logger(__name__)
 COVERAGE_THRESHOLD: float = 0.85
 PROBE_TIMEOUT: int = 30
 PROBE_MAX_OUTPUT_BYTES: int = 32 * 1024 * 1024
+# Address-space cap on every poppler child. Normal documents stay far below it
+# at the OCR render size; a file that makes poppler allocate without end is
+# stopped at it instead of taking the daemon's memory.
+POPPLER_MEMORY_LIMIT: int = 1024 * 1024 * 1024
 _GLYPHLESS_NAME: str = "glyphlessfont"
 _SUBSET_PREFIX_RE = re.compile(r"^[A-Z]{6}\+")
 # A semicolon between two letters never occurs in prose; it fingerprints a text
@@ -37,20 +42,44 @@ class ProbeError(Exception):
     """A poppler probe failed or its output could not be parsed."""
 
 
-def _run_probe(cmd: list[str], timeout: float) -> str:
-    """Run a poppler command with a real deadline and a hard stdout cap.
+def poppler_command(cmd: list[str]) -> list[str]:
+    """Return *cmd* wrapped to run under :data:`POPPLER_MEMORY_LIMIT`.
+
+    A shell sets the cap and execs the tool, so nothing runs in the forked
+    child of this threaded process before exec. The cap and every argument
+    are passed as separate argv entries, never spliced into the script. A
+    lower existing limit is kept; a platform that refuses the cap (macOS)
+    runs the tool uncapped. A shell exit of 126 or 127 means the tool could
+    not be run.
+    """
+    limit = POPPLER_MEMORY_LIMIT
+    # ``ulimit -v`` sets the soft and the hard limit, so both bound it.
+    for existing in resource.getrlimit(resource.RLIMIT_AS):
+        if existing != resource.RLIM_INFINITY:
+            limit = min(limit, existing)
+    return [
+        "sh",
+        "-c",
+        'ulimit -v "$0" 2>/dev/null; exec "$@"',
+        str(limit // 1024),
+        *cmd,
+    ]
+
+
+def run_probe(cmd: list[str], timeout: float) -> str:
+    """Run a poppler command with a real deadline, a hard stdout cap and a memory cap.
 
     The deadline covers the whole read via select(): a binary that spins without
     output (a malformed xref loop) would hang a plain read(). stderr goes to
     DEVNULL so it cannot fill a pipe and deadlock. POSIX only.
     """
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except FileNotFoundError as exc:
-        if cmd[0] not in _warned_missing:
-            _warned_missing.add(cmd[0])
-            log.warning("born_digital.poppler_missing", binary=cmd[0])
-        raise ProbeError(f"{cmd[0]} not found") from exc
+        proc = subprocess.Popen(
+            poppler_command(cmd),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
     except (OSError, ValueError) as exc:
         raise ProbeError(f"could not start {cmd[0]}: {exc}") from exc
     assert proc.stdout is not None
@@ -86,6 +115,11 @@ def _run_probe(cmd: list[str], timeout: float) -> str:
             rc = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
         except subprocess.TimeoutExpired as exc:
             raise ProbeError(f"{cmd[0]} timed out") from exc
+        if rc in (126, 127):
+            if cmd[0] not in _warned_missing:
+                _warned_missing.add(cmd[0])
+                log.warning("born_digital.poppler_missing", binary=cmd[0])
+            raise ProbeError(f"{cmd[0]} not found")
         if rc != 0:
             raise ProbeError(f"{cmd[0]} exited {rc}")
         return b"".join(chunks).decode("utf-8", "replace")
@@ -100,7 +134,7 @@ def _run_probe(cmd: list[str], timeout: float) -> str:
                 pass
 
 
-def _parse_pdfinfo(text: str) -> tuple[int, float | None]:
+def parse_pdfinfo(text: str) -> tuple[int, float | None]:
     m = re.search(r"^Pages:\s+(\d+)", text, re.MULTILINE)
     if not m:
         raise ProbeError("pdfinfo: no Pages field")
@@ -198,16 +232,16 @@ class _ProbeSignals:
 
 def _probe_signals(path: str, timeout: float) -> _ProbeSignals:
     """Run the four poppler probes; any failure raises ProbeError."""
-    pages, area = _parse_pdfinfo(_run_probe(["pdfinfo", path], timeout))
+    pages, area = parse_pdfinfo(run_probe(["pdfinfo", path], timeout))
     if pages <= 0:
         raise ProbeError("pdfinfo: non-positive page count")
-    text = _run_probe(["pdftotext", "-q", path, "-"], timeout)
+    text = run_probe(["pdftotext", "-q", path, "-"], timeout)
     char_counts = _parse_char_counts(text, pages)
     mangled_hits = _count_mangled_ligatures(text)
     coverage = _parse_max_coverage(
-        _run_probe(["pdfimages", "-list", path], timeout), area
+        run_probe(["pdfimages", "-list", path], timeout), area
     )
-    glyphless = _has_glyphless(_run_probe(["pdffonts", path], timeout))
+    glyphless = _has_glyphless(run_probe(["pdffonts", path], timeout))
     return _ProbeSignals(char_counts, coverage, glyphless, mangled_hits)
 
 

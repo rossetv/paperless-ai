@@ -162,6 +162,18 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
             control: { kind: 'number', min: 1, suffix: 'px' },
           },
           {
+            key: 'OCR_MAX_PAGES',
+            label: 'Max pages',
+            hint: 'Documents longer than this are flagged with the error tag instead of being OCR-d. 0 means no limit.',
+            control: { kind: 'number', min: 0 },
+          },
+          {
+            key: 'MAX_DOCUMENT_MB',
+            label: 'Max document size',
+            hint: 'Larger downloads are stopped and the document is flagged with the error tag. 0 means no limit.',
+            control: { kind: 'number', min: 0, suffix: 'MB' },
+          },
+          {
             key: 'PAGE_WORKERS',
             label: 'Page workers',
             hint: 'Pages OCR-d in parallel within a document. Drop to 1–2 on Ollama single-GPU.',

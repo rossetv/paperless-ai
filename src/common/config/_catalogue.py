@@ -54,6 +54,8 @@ CONFIG_KEYS: frozenset[str] = frozenset(
         "STALE_LOCK_RECOVERY",
         "OCR_DPI",
         "OCR_MAX_SIDE",
+        "OCR_MAX_PAGES",
+        "MAX_DOCUMENT_MB",
         "OCR_IMAGE_DETAIL",
         "OCR_REASONING_EFFORT",
         "PAGE_WORKERS",

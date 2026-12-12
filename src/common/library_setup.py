@@ -23,9 +23,11 @@ if TYPE_CHECKING:
     from .config import Settings
 
 # Pillow's decompression-bomb cap: it warns above this many pixels and refuses
-# to decode above twice it; the OCR image converter refuses above it. 250 MP clears every real document (A0 at 400 DPI
-# is ~248 MP, large phone photos ~200 MP) while keeping Pillow's bomb checks —
-# several of its CVE fixes rely on them — live for untrusted uploads.
+# to decode above twice it; the OCR image converter refuses above it, and also
+# above a decoded-size cap that a colour image reaches first. 250 MP clears every
+# real document (A0 at 400 DPI is ~248 MP, large phone photos ~200 MP) while
+# keeping Pillow's bomb checks — several of its CVE fixes rely on them — live
+# for untrusted uploads.
 _MAX_IMAGE_PIXELS = 250_000_000
 
 

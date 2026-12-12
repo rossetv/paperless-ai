@@ -184,8 +184,8 @@ _POPPLER_AVAILABLE = shutil.which("pdftoppm") is not None
 class TestRealPopplerPdfStreaming:
     """End-to-end PDF rasterisation against the real poppler binary.
 
-    The unit tests mock ``convert_from_bytes``, so only these catch file-lifecycle
-    bugs: a lazy page handle going stale once its temp directory is cleaned, a
+    The unit tests run stand-in poppler programs, so only these catch
+    file-lifecycle bugs: a lazy page handle going stale once its temp directory is cleaned, a
     wrong long-side scale, or a leaked temp directory.
     """
 
