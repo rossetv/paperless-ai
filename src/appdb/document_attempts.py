@@ -1,0 +1,48 @@
+"""Per-document attempt counts, the ``document_attempts`` table.
+
+A daemon that dies mid-document is restarted and the document is queued again,
+so only a count kept in ``app.db`` can stop a document that kills its worker
+from being retried for ever. The caller records an attempt before working on a
+document, and clears the count when the document is done, so only unfinished
+attempts add up.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+
+from appdb.connection import transaction, utc_now_iso
+
+
+def record_attempt(conn: sqlite3.Connection, doc_id: int) -> int:
+    """Count one more attempt on *doc_id* and return the new total.
+
+    The increment is done in SQL under ``BEGIN IMMEDIATE``, so concurrent
+    callers cannot lose each other's attempt.
+    """
+    with transaction(conn):
+        conn.execute(
+            "INSERT INTO document_attempts (doc_id, attempts, updated_at) "
+            "VALUES (?, 1, ?) "
+            "ON CONFLICT(doc_id) DO UPDATE SET "
+            "attempts = attempts + 1, updated_at = excluded.updated_at",
+            (doc_id, utc_now_iso()),
+        )
+        row = conn.execute(
+            "SELECT attempts FROM document_attempts WHERE doc_id = ?", (doc_id,)
+        ).fetchone()
+    return int(row["attempts"])
+
+
+def get_attempts(conn: sqlite3.Connection, doc_id: int) -> int:
+    """Return how many attempts *doc_id* has had, or ``0`` if none."""
+    row = conn.execute(
+        "SELECT attempts FROM document_attempts WHERE doc_id = ?", (doc_id,)
+    ).fetchone()
+    return int(row["attempts"]) if row is not None else 0
+
+
+def clear_attempts(conn: sqlite3.Connection, doc_id: int) -> None:
+    """Forget *doc_id*'s attempts. A no-op when it has none."""
+    with transaction(conn):
+        conn.execute("DELETE FROM document_attempts WHERE doc_id = ?", (doc_id,))
