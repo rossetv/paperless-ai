@@ -109,10 +109,11 @@ _NO_MATCHES_ANSWER = (
     "Try rephrasing, or broaden your search."
 )
 
-# Fixed answer for the planner's adequacy gate. The model's reason is logged but
-# never shown, so the message is stable whichever model phrased the rejection.
 _SHORT_QUERY_REASON = "query below SEARCH_MIN_QUERY_CHARS"
 
+# Fixed answer for the planner's adequacy gate. The model's reason is never shown
+# (only its length is logged), so the message is stable whichever model phrased
+# the rejection.
 _CLARIFY_ANSWER = (
     "That search is a bit too broad for me to answer well. "
     "Add a detail or two, or use the filters to pick a correspondent or document type."

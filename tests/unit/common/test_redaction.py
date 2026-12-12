@@ -93,3 +93,18 @@ class TestFormatException:
             text = format_exception(sys.exc_info())  # type: ignore[arg-type]
 
         assert "RuntimeError: plain failure" in text
+
+
+class TestExceptionGroups:
+    def test_members_are_rendered_and_their_library_messages_replaced(self):
+        try:
+            raise ExceptionGroup(
+                "grp", [_bad_request(_SECRET), _status_error(f"https://p/?q={_SECRET}")]
+            )
+        except ExceptionGroup:
+            text = format_exception(sys.exc_info())  # type: ignore[arg-type]
+
+        assert "SENTINEL" not in text
+        assert "BadRequestError" in text
+        assert "HTTPStatusError" in text
+        assert "status=404" in text

@@ -150,6 +150,7 @@ class TestMainUvicornWiring:
             forwarded_allow_ips="10.0.0.0/8",
             ssl_certfile=None,
             ssl_keyfile=None,
+            log_config=None,
         )
 
     def test_native_tls_passes_the_files_to_uvicorn(self, tmp_path: Path) -> None:
