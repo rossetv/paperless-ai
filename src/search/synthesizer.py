@@ -16,6 +16,7 @@ JSON response is parsed into an ``Answered`` or ``NeedsMore``.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -45,6 +46,8 @@ log = structlog.get_logger(__name__)
 # Per attempt: a hung hosted call is retried while the person is still waiting.
 _ANSWER_TIMEOUT_SECONDS = 60
 
+_CITATION_PATTERN = re.compile(r"-?[0-9]+")
+
 _FALLBACK_FINAL_ANSWER = (
     "No answer could be produced: the retrieved context did not yield "
     "a parseable response."
@@ -53,6 +56,25 @@ _FALLBACK_FINAL_ANSWER = (
 _FALLBACK_EXPLORATORY_ADJUSTMENT = (
     "LLM response was unparseable; broadening the query may help."
 )
+
+
+def _parse_citation(raw: object) -> int | None:
+    """Return *raw* as a citation id, or ``None`` when it is not a plain integer.
+
+    Accepts an ``int`` or an ASCII-digit string with an optional single ``-``;
+    anything else (booleans, ``"²"``, ``"--5"``, ``"n/a"``, a digit string too
+    long to convert) is skipped.
+    """
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, str) and _CITATION_PATTERN.fullmatch(raw.strip()):
+        try:
+            return int(raw)
+        except ValueError:
+            return None
+    return None
 
 
 class Synthesizer(OpenAIChatMixin):
@@ -181,10 +203,8 @@ class Synthesizer(OpenAIChatMixin):
             cit_list = raw_citations if isinstance(raw_citations, list) else []
             # Skip citations that are not ints (e.g. "n/a", null): one junk
             # element must not discard a valid answer.
-            citations: tuple[int, ...] = tuple(
-                int(c)
-                for c in cit_list
-                if isinstance(c, (int, str)) and str(c).strip().lstrip("-").isdigit()
+            citations = tuple(
+                n for n in (_parse_citation(c) for c in cit_list) if n is not None
             )
             return Answered(answer=answer, citations=citations)
 
