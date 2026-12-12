@@ -75,6 +75,8 @@ Tag IDs are the numbers Paperless shows for each tag. The defaults are examples;
 | `OCR_BORN_DIGITAL_TAG_ID` | unset | Extra tag for documents that skipped OCR. |
 | `OCR_DPI` | `300` | Resolution PDF pages are rendered at. |
 | `OCR_MAX_SIDE` | `1600` | Longest side, in pixels, of the image sent to the model. |
+| `OCR_MAX_PAGES` | `0` | Longest document, in pages, that is sent to OCR. Longer ones get the error tag and keep their text. `0` is no limit. |
+| `MAX_DOCUMENT_MB` | `0` | Largest download, in megabytes. A bigger file is stopped and the document gets the error tag. `0` is no limit. |
 | `OCR_IMAGE_DETAIL` | `high` | `high`, `auto` or `low`; lower is cheaper. |
 | `OCR_REFUSAL_MARKERS` | built-in list | Phrases that mean the model refused; the next model is tried. |
 | `OCR_INCLUDE_PAGE_MODELS` | `false` | Name the model in each page header. |
