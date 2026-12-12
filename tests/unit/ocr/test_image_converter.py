@@ -17,7 +17,7 @@ import pytest
 from PIL import Image, ImageOps
 
 import ocr.image_converter as image_converter
-from ocr.born_digital import limit_poppler_memory
+from ocr.born_digital import POPPLER_MEMORY_LIMIT
 from ocr.image_converter import (
     ImageConversionError,
     PageSource,
@@ -853,20 +853,50 @@ class TestPdfRendering:
 
     def test_poppler_children_run_under_the_memory_cap(self, fake_poppler, monkeypatch):
         fake_poppler(pages=1, rendered=1)
-        launched: list[dict] = []
+        launched: list[list[str]] = []
         real_popen = subprocess.Popen
 
-        def spy(*args, **kwargs):
-            launched.append(kwargs)
-            return real_popen(*args, **kwargs)
+        def spy(cmd, *args, **kwargs):
+            assert "preexec_fn" not in kwargs
+            launched.append(list(cmd))
+            return real_popen(cmd, *args, **kwargs)
 
         monkeypatch.setattr(subprocess, "Popen", spy)
 
         with open_page_source(b"%PDF", "application/pdf"):
             pass
 
-        assert len(launched) == 2  # pdfinfo, then pdftoppm
-        assert all(kw.get("preexec_fn") is limit_poppler_memory for kw in launched)
+        assert [cmd[4] for cmd in launched] == ["pdfinfo", "pdftoppm"]
+        for cmd in launched:
+            assert cmd[:2] == ["sh", "-c"]
+            assert "ulimit -v" in cmd[2]
+            assert cmd[3] == str(POPPLER_MEMORY_LIMIT // 1024)
+            # The PDF path is an argument of its own, never part of the script.
+            assert any(arg.endswith("document.pdf") for arg in cmd[5:])
+            assert "document.pdf" not in cmd[2]
+
+    def test_a_pdf_over_the_page_limit_is_refused_before_any_page_renders(
+        self, fake_poppler, created_temp_dirs
+    ):
+        fake_poppler(pages=5, rendered=5)
+
+        with pytest.raises(ImageConversionError, match="5 pages"):
+            open_page_source(b"%PDF", "application/pdf", max_pages=3)
+
+        with pytest.raises(FileNotFoundError):
+            fake_poppler.args()  # pdftoppm was never started
+        assert created_temp_dirs and not os.path.exists(created_temp_dirs[0])
+
+    @pytest.mark.parametrize("max_pages", [0, None, 5])
+    def test_a_pdf_within_or_without_a_page_limit_renders(
+        self, fake_poppler, max_pages
+    ):
+        fake_poppler(pages=5, rendered=5)
+
+        with open_page_source(
+            b"%PDF", "application/pdf", max_pages=max_pages
+        ) as source:
+            assert len(source) == 5
 
     def test_a_render_stopped_part_way_reports_the_pages_it_is_missing(
         self, fake_poppler

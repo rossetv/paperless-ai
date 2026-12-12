@@ -22,8 +22,8 @@ from PIL import Image, ImageSequence
 from .born_digital import (
     PROBE_TIMEOUT,
     ProbeError,
-    limit_poppler_memory,
     parse_pdfinfo,
+    poppler_command,
     run_probe,
 )
 
@@ -181,6 +181,7 @@ def open_page_source(
     dpi: int = 300,
     max_side: int | None = None,
     timeout: int | None = None,
+    max_pages: int | None = None,
 ) -> PageSource:
     """Decode raw document bytes into a streamable :class:`PageSource`.
 
@@ -195,14 +196,18 @@ def open_page_source(
             ``size=(max_side, None)`` would only fix the width; images are only
             ever shrunk). ``None`` leaves images at their size.
         timeout: Seconds before ``pdftoppm`` is killed; ``None`` means no limit.
+        max_pages: Refuse a PDF whose page count is above this before any page
+            is rendered; ``None`` or ``0`` means no limit.
 
     Raises:
         ImageConversionError: The bytes cannot be decoded or rasterised, a PDF
-            renders no page, or an image is above the pixel, decoded-size or
+            is over *max_pages* or renders no page, or an image is above the pixel, decoded-size or
             frame cap.
     """
     if "pdf" in content_type.lower():
-        return _pdf_to_page_source(content, dpi=dpi, max_side=max_side, timeout=timeout)
+        return _pdf_to_page_source(
+            content, dpi=dpi, max_side=max_side, timeout=timeout, max_pages=max_pages
+        )
 
     try:
         img = Image.open(BytesIO(content))
@@ -392,7 +397,12 @@ def _multiframe_to_page_source(content: bytes, max_side: int | None) -> PageSour
 
 
 def _pdf_to_page_source(
-    content: bytes, *, dpi: int, max_side: int | None, timeout: int | None
+    content: bytes,
+    *,
+    dpi: int,
+    max_side: int | None,
+    timeout: int | None,
+    max_pages: int | None,
 ) -> PageSource:
     """Rasterise a PDF to per-page temp files and wrap them in a PageSource.
 
@@ -405,7 +415,8 @@ def _pdf_to_page_source(
 
     Raises:
         ImageConversionError: pdfinfo or pdftoppm cannot run or times out, the
-            PDF reports no pages, or no page was rendered.
+            PDF reports no pages or more than *max_pages*, or no page was
+            rendered.
     """
     temp_dir = tempfile.mkdtemp(prefix="paperless-ocr-")
     try:
@@ -413,6 +424,10 @@ def _pdf_to_page_source(
         with open(pdf_path, "wb") as fh:
             fh.write(content)
         expected = _pdf_page_count(pdf_path)
+        if max_pages and expected > max_pages:
+            raise ImageConversionError(
+                f"PDF has {expected} pages, over the limit of {max_pages}"
+            )
         _run_pdftoppm(
             pdf_path,
             os.path.join(temp_dir, _PDF_PAGE_PREFIX),
@@ -465,13 +480,12 @@ def _run_pdftoppm(
         cmd += ["-scale-to", str(max_side)]
     cmd += [pdf_path, out_prefix]
     try:
-        subprocess.run(
-            cmd,
+        result = subprocess.run(
+            poppler_command(cmd),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=timeout,
-            preexec_fn=limit_poppler_memory,
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
@@ -482,3 +496,5 @@ def _run_pdftoppm(
         raise ImageConversionError(
             f"PDF rasterisation failed: could not run pdftoppm: {exc}"
         ) from exc
+    if result.returncode in (126, 127):
+        raise ImageConversionError("PDF rasterisation failed: could not run pdftoppm")
