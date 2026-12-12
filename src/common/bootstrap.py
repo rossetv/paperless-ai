@@ -4,7 +4,8 @@
 the search server::
 
     1. Settings          – parse and validate environment variables
-    2. Logging           – configure structlog / stdlib logging
+    2. Logging           – configure structlog / stdlib logging, then log the
+                           linked OpenSSL version (:mod:`common.tls`)
     3. Libraries         – initialise the OpenAI client (``_openai_holder``)
     4. Signal handlers   – register SIGTERM / SIGINT
     5. Concurrency       – ``llm_limiter.init()``
@@ -33,6 +34,7 @@ from .paperless import PaperlessClient
 from .preflight import PreflightError, run_preflight_checks
 from .shutdown import register_signal_handlers
 from .stale_lock import recover_stale_locks
+from .tls import log_openssl_version
 
 log = structlog.get_logger(__name__)
 
@@ -50,6 +52,7 @@ def bootstrap_process() -> Settings:
     """
     settings = current_settings()
     configure_logging(settings)
+    log_openssl_version()
     setup_libraries(settings)
     register_signal_handlers()
     llm_limiter.init(settings.LLM_MAX_CONCURRENT)

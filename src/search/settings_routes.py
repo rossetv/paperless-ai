@@ -23,8 +23,15 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from appdb import config as config_store
 from appdb.connection import transaction
-from common.config import REINDEX_KEYS, SECRET_KEYS, Settings, build_settings
+from common.config import (
+    REINDEX_KEYS,
+    SECRET_KEYS,
+    Settings,
+    build_settings,
+    check_url_transport,
+)
 from common.paperless import PaperlessClient
+from common.tls import openai_ssl_context, self_hosted_ssl_context
 from search.deps import get_app_db, require_admin
 from search.index_sentinel import request_index_rebuild
 from search.sessions import CurrentUser
@@ -243,7 +250,9 @@ def _probe_openai(probe_settings: Settings) -> None:
     client = openai.OpenAI(
         api_key=probe_settings.OPENAI_API_KEY,
         http_client=httpx.Client(
-            trust_env=False, timeout=probe_settings.REQUEST_TIMEOUT
+            trust_env=False,
+            timeout=probe_settings.REQUEST_TIMEOUT,
+            verify=openai_ssl_context(trust_env=False),
         ),
         timeout=probe_settings.REQUEST_TIMEOUT,
     )
@@ -261,7 +270,10 @@ def _probe_ollama(probe_settings: Settings) -> None:
     """
     base_url = (probe_settings.OLLAMA_BASE_URL or "").rstrip("/")
     models_url = f"{base_url}/models"
-    with httpx.Client(trust_env=False) as client:
+    verify = self_hosted_ssl_context(
+        probe_settings.SELF_HOSTED_TLS_MIN_VERSION, trust_env=False
+    )
+    with httpx.Client(trust_env=False, verify=verify) as client:
         client.get(models_url, timeout=10).raise_for_status()
 
 
@@ -285,6 +297,8 @@ def _test_connection(
         merged["OPENAI_API_KEY"] = body.openai_api_key
     if body.ollama_base_url:
         merged["OLLAMA_BASE_URL"] = body.ollama_base_url
+    if body.allow_insecure_http is not None:
+        merged["ALLOW_INSECURE_HTTP"] = "true" if body.allow_insecure_http else "false"
     # build_settings requires every SECRET_KEY; fill the missing ones so
     # validation passes whichever service is probed.
     _SENTINEL = "__test_connection_placeholder__"
@@ -306,6 +320,12 @@ def _test_connection(
             return TestConnectionResponse(
                 ok=False, document_count=0, detail="Not configured"
             )
+        # build_settings skips this URL while no step uses Ollama, but the
+        # probe still connects to it.
+        try:
+            check_url_transport(merged, "OLLAMA_BASE_URL")
+        except ValueError as exc:
+            return TestConnectionResponse(ok=False, document_count=0, detail=str(exc))
 
     try:
         probe_settings = build_settings(merged)

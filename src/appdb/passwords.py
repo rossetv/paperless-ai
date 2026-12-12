@@ -2,7 +2,9 @@
 
 Argon2id is memory-hard, so brute-forcing a leaked hash is expensive even on a
 GPU. The library's recommended cost parameters are used as-is; a config knob
-for password cost would be a footgun.
+for password cost would be a footgun. When those defaults are raised, a stored
+hash is upgraded at the holder's next successful login (see
+:func:`needs_rehash`).
 """
 
 from __future__ import annotations
@@ -32,4 +34,17 @@ def verify_password(password: str, encoded_hash: str) -> bool:
         return _HASHER.verify(encoded_hash, password)
     except (InvalidHashError, Argon2Error):
         # Argon2Error covers VerifyMismatchError (wrong password).
+        return False
+
+
+def needs_rehash(encoded_hash: str) -> bool:
+    """Return whether *encoded_hash* was made with weaker or different parameters.
+
+    Call only after :func:`verify_password` succeeds; the caller then stores a
+    fresh :func:`hash_password` of the same password. Fails closed (``False``)
+    on a malformed hash, so the check can never break a login.
+    """
+    try:
+        return _HASHER.check_needs_rehash(encoded_hash)
+    except (InvalidHashError, Argon2Error):
         return False

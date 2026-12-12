@@ -224,6 +224,35 @@ def test_put_settings_rejects_an_invalid_value(admin_client) -> None:
     assert config_store.get(app_db, "CHUNK_SIZE") is None
 
 
+def test_put_settings_rejects_a_plaintext_public_paperless_url(admin_client) -> None:
+    """A URL the daemons would refuse at startup cannot be saved either."""
+    client, app_db = admin_client
+    response = client.put(
+        "/api/settings",
+        json={"changes": {"PAPERLESS_URL": "http://paperless.example.com"}},
+    )
+    assert response.status_code == 400
+    assert "ALLOW_INSECURE_HTTP" in response.json()["detail"]
+    assert config_store.get(app_db, "PAPERLESS_URL") is None
+
+
+def test_put_settings_accepts_a_plaintext_public_url_with_the_override(
+    admin_client,
+) -> None:
+    client, app_db = admin_client
+    response = client.put(
+        "/api/settings",
+        json={
+            "changes": {
+                "ALLOW_INSECURE_HTTP": "true",
+                "PAPERLESS_URL": "http://paperless.example.com",
+            }
+        },
+    )
+    assert response.status_code == 200
+    assert config_store.get(app_db, "PAPERLESS_URL") == "http://paperless.example.com"
+
+
 def test_put_settings_rejects_out_of_order_relevance_tiers(admin_client) -> None:
     """A partial cut-point above the good cut-point breaks the badge ordering
     invariant: 400, the message names the constraint, and nothing is persisted."""

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-# They tell a process where its databases live, so they cannot be stored in one.
-BOOTSTRAP_KEYS: frozenset[str] = frozenset({"APP_DB_PATH", "INDEX_DB_PATH"})
+# Environment-only. The database paths say where the config is stored, so they
+# cannot be stored in it; the TLS files are loaded once when the search server
+# starts, so a stored value could never be hot-reloaded.
+BOOTSTRAP_KEYS: frozenset[str] = frozenset(
+    {"APP_DB_PATH", "INDEX_DB_PATH", "SEARCH_TLS_CERT_FILE", "SEARCH_TLS_KEY_FILE"}
+)
 
 # Masked by GET /api/settings unless explicitly revealed, and encrypted at rest
 # by appdb.config when APP_SECRET_KEY (or APP_SECRET_KEY_FILE) is set; otherwise
@@ -17,6 +21,7 @@ CONFIG_KEYS: frozenset[str] = frozenset(
         "PAPERLESS_URL",
         "PAPERLESS_PUBLIC_URL",
         "PAPERLESS_TOKEN",
+        "ALLOW_INSECURE_HTTP",
         "LLM_PROVIDER",
         "OCR_PROVIDER",
         "CLASSIFY_PROVIDER",
@@ -44,6 +49,7 @@ CONFIG_KEYS: frozenset[str] = frozenset(
         "MAX_RETRIES",
         "MAX_RETRY_BACKOFF_SECONDS",
         "REQUEST_TIMEOUT",
+        "SELF_HOSTED_TLS_MIN_VERSION",
         "LLM_MAX_CONCURRENT",
         "STALE_LOCK_RECOVERY",
         "OCR_DPI",

@@ -112,8 +112,16 @@ class TestBlankAndPaddedValues:
 
 
 class TestForwardedAllowIps:
-    def test_default_trusts_any_proxy(self) -> None:
-        assert _make_settings().SEARCH_FORWARDED_ALLOW_IPS == "*"
+    def test_default_trusts_loopback_and_private_ranges_only(self) -> None:
+        assert _make_settings().SEARCH_FORWARDED_ALLOW_IPS == (
+            "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+        )
+
+    def test_explicit_star_is_kept_as_an_opt_in(self) -> None:
+        assert (
+            _make_settings(SEARCH_FORWARDED_ALLOW_IPS="*").SEARCH_FORWARDED_ALLOW_IPS
+            == "*"
+        )
 
     def test_blank_stays_blank_so_no_proxy_is_trusted(self) -> None:
         assert (

@@ -18,6 +18,7 @@ from common.config import (
     REINDEX_KEYS,
     SECRET_KEYS,
     build_settings,
+    check_url_transport,
 )
 
 # Where a key's effective value came from, in precedence order.
@@ -176,6 +177,10 @@ def validate_change_set(
         config_table=config_table, environ=environ, changes=changes
     )
     after = build_settings(merged)
+    # build_settings checks OLLAMA_BASE_URL only while a step uses Ollama;
+    # check a saved one now, rather than when Ollama is later selected.
+    if "OLLAMA_BASE_URL" in changes:
+        check_url_transport(merged, "OLLAMA_BASE_URL")
 
     # Ollama cannot serve an OpenAI embedding model. Saving
     # EMBEDDING_PROVIDER=ollama with the default model would wipe the index
