@@ -19,6 +19,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from starlette.responses import StreamingResponse
 
+from common.redaction import describe_error
 from search.deps import require_api_scope
 from search.document_routes._documents import DocumentId
 from search.offload import run_blocking
@@ -135,7 +136,7 @@ async def _stream_document_pdf(
         log.warning(
             "api.document_pdf_unreachable",
             document_id=document_id,
-            error=str(exc),
+            error=describe_error(exc),
         )
         raise HTTPException(
             status_code=502, detail="Document store unavailable"
@@ -187,7 +188,7 @@ async def _stream_document_thumb(
         log.warning(
             "api.document_thumb_unreachable",
             document_id=document_id,
-            error=str(exc),
+            error=describe_error(exc),
         )
         raise HTTPException(
             status_code=502, detail="Document store unavailable"

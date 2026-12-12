@@ -93,6 +93,28 @@ def _named_item_payload(
     return payload
 
 
+# Paperless's messages for these fields quote only ids ("Invalid pk 47"); the
+# messages for other fields can quote the rejected title or content.
+_ID_FIELDS = ("tags", "correspondent", "document_type")
+
+
+def _error_body_summary(response: httpx.Response) -> dict[str, object]:
+    """Log fields for a Paperless error body: field names, never their text."""
+    try:
+        body: object = response.json()
+    except ValueError:
+        return {
+            "body_length": len(response.content),
+            "content_type": response.headers.get("content-type", ""),
+        }
+    if not isinstance(body, dict):
+        return {"body_type": type(body).__name__, "body_length": len(response.content)}
+    return {
+        "rejected_fields": sorted(str(key) for key in body),
+        "field_errors": {key: body[key] for key in _ID_FIELDS if key in body},
+    }
+
+
 class PaperlessClient:
     """Paperless-ngx REST client handling auth, retries, pagination and timeouts.
 
@@ -125,23 +147,19 @@ class PaperlessClient:
     def _raise_for_status_logging_body(
         self, response: httpx.Response, *, doc_id: int, payload_keys: list[str]
     ) -> None:
-        """``raise_for_status`` that first logs the response body on an error.
+        """``raise_for_status`` that first logs what the error body names.
 
         ``HTTPStatusError`` omits the body, which is where Paperless says which
         field it rejected (e.g. ``{"tags": ["Invalid pk 47 - ..."]}``).
         """
         if response.is_success:
             return
-        try:
-            body: object = response.json()
-        except ValueError:
-            body = response.text
         log.error(
             "Paperless rejected document write",
             doc_id=doc_id,
             status_code=response.status_code,
             payload_keys=payload_keys,
-            response_body=body,
+            **_error_body_summary(response),
         )
         response.raise_for_status()
 
@@ -255,7 +273,7 @@ class PaperlessClient:
         log.info(
             "paperless.item_creating",
             item_label=item_label,
-            name=name,
+            name_length=len(name),
             matching_algorithm=matching_algorithm,
         )
 

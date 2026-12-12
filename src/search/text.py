@@ -1,18 +1,8 @@
-"""Query-text helpers: log-truncation caps and the trivial-query predicate."""
+"""Query-text helpers: the trivial-query predicate."""
 
 from __future__ import annotations
 
 import re
-
-# Maximum characters of a raw user query included in a structured log event.
-# A query is logged for triage, not stored — ~60 chars identifies it without
-# bloating the log line or risking a very long line in a JSON sink.
-QUERY_LOG_PREFIX_CHARS = 60
-
-# Maximum characters of a synthesiser adjustment hint included in a log event.
-# An adjustment is a short instruction phrase; 120 chars captures it whole in
-# the common case while still bounding a pathological one.
-ADJUSTMENT_LOG_PREFIX_CHARS = 120
 
 
 # A query is "trivial" (worth skipping the planner LLM for) only when it is

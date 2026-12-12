@@ -19,6 +19,7 @@ from openai.types.chat import ChatCompletion
 
 from .concurrency import llm_limiter
 from .model_compat import model_compat_cache
+from .redaction import describe_error
 from .retry import retry
 from .shutdown import is_shutdown_requested
 
@@ -273,7 +274,9 @@ class OpenAIChatMixin:
                     return None
                 stripped_params = self._strip_rejected_param(error, params, model)
                 if stripped_params is None:
-                    log.warning("llm.request_rejected", model=model, error=str(error))
+                    log.warning(
+                        "llm.request_rejected", model=model, error=describe_error(error)
+                    )
                     self._record_api_error()
                     return None
                 params = stripped_params
@@ -282,11 +285,15 @@ class OpenAIChatMixin:
                 if error.code == "insufficient_quota":
                     # Out of credit: waiting would freeze the worker until
                     # billing is topped up.
-                    log.warning("llm.quota_exhausted", model=model, error=str(error))
+                    log.warning(
+                        "llm.quota_exhausted", model=model, error=describe_error(error)
+                    )
                     self._record_api_error()
                     return None
                 if params.get("service_tier") != "flex":
-                    log.warning("llm.model_failed", model=model, error=str(error))
+                    log.warning(
+                        "llm.model_failed", model=model, error=describe_error(error)
+                    )
                     self._record_api_error()
                     return None
                 # Flex capacity shortage: unbilled and transient, so wait it out
@@ -295,7 +302,7 @@ class OpenAIChatMixin:
                     "llm.flex_capacity_wait",
                     model=model,
                     wait_seconds=flex_wait,
-                    error=str(error),
+                    error=describe_error(error),
                 )
                 if not _wait_for_flex_capacity(flex_wait):
                     log.warning("llm.flex_wait_aborted_by_shutdown", model=model)
@@ -303,7 +310,9 @@ class OpenAIChatMixin:
                     return None
                 flex_wait = min(flex_wait * 2, _FLEX_BACKOFF_CAP_SECONDS)
             except openai.APIError as error:
-                log.warning("llm.model_failed", model=model, error=str(error))
+                log.warning(
+                    "llm.model_failed", model=model, error=describe_error(error)
+                )
                 self._record_api_error()
                 return None
 

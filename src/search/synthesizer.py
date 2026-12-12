@@ -35,7 +35,6 @@ from search.prompts import (
     _synthesiser_response_format,
     build_synthesiser_user_message,
 )
-from search.text import ADJUSTMENT_LOG_PREFIX_CHARS, QUERY_LOG_PREFIX_CHARS
 
 if TYPE_CHECKING:
     from common.config import Settings
@@ -219,8 +218,8 @@ class Synthesizer(OpenAIChatMixin):
             if mode == "final":
                 log.warning(
                     "synthesiser.needs_more_in_final_mode",
-                    query_prefix=query[:QUERY_LOG_PREFIX_CHARS],
-                    adjustment=adjustment[:ADJUSTMENT_LOG_PREFIX_CHARS],
+                    query_length=len(query),
+                    adjustment_length=len(adjustment),
                 )
                 return Answered(
                     answer=(
@@ -231,9 +230,7 @@ class Synthesizer(OpenAIChatMixin):
                 )
             return NeedsMore(adjustment=adjustment)
 
-        return self._degrade(
-            mode, reason=f"LLM response had unknown outcome type: {outcome_type!r}"
-        )
+        return self._degrade(mode, reason="LLM response had unknown outcome type")
 
     def _degrade(self, mode: SearchMode, reason: str) -> AnswerOutcome:
         """Log *reason* and return the safe fallback outcome for *mode*."""

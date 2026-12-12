@@ -11,6 +11,7 @@ import json as _json
 from unittest.mock import patch
 
 import pytest
+import structlog
 
 from search.models import (
     EMPTY_FILTER_CANDIDATES,
@@ -834,3 +835,45 @@ class TestPlannerAsker:
         assert any("Vilmar Rosset" in m for m in captured), (
             "Asker not found in the planner's user message."
         )
+
+
+class TestLogsKeepQueryAndModelTextOut:
+    QUESTION = "how much did SECRET-QUESTION-c4 cost"
+    PROSE = "SECRET-PROSE-e9"
+
+    def test_clarify_log_carries_lengths_not_text(self) -> None:
+        planner = build_planner(
+            make_search_settings(SEARCH_GATE_ADEQUACY=True), _clarify_json(self.PROSE)
+        )
+        with structlog.testing.capture_logs() as logs:
+            planner.plan(self.QUESTION)
+
+        assert "SECRET" not in repr(logs)
+        event = next(e for e in logs if e["event"] == "planner.clarify_needed")
+        assert event["query_length"] == len(self.QUESTION)
+        assert event["reason_length"] == len(self.PROSE)
+
+    def test_fallback_log_keeps_the_fixed_reason_and_drops_the_query(self) -> None:
+        planner = build_planner(make_search_settings(), "not json at all")
+        with structlog.testing.capture_logs() as logs:
+            planner.plan(self.QUESTION)
+
+        assert "SECRET" not in repr(logs)
+        event = next(e for e in logs if e["event"] == "planner.degraded_to_fallback")
+        assert event["reason"] == "LLM response was not valid JSON"
+        assert event["query_length"] == len(self.QUESTION)
+
+    def test_structure_error_log_names_the_error_class_not_its_message(self) -> None:
+        planner = build_planner(make_search_settings(), planner_response_json())
+        with (
+            patch(
+                "search.planner._build_retrieval_plan",
+                side_effect=ValueError(self.PROSE),
+            ),
+            structlog.testing.capture_logs() as logs,
+        ):
+            planner.plan(self.QUESTION)
+
+        assert "SECRET" not in repr(logs)
+        event = next(e for e in logs if e["event"] == "planner.degraded_to_fallback")
+        assert "ValueError" in event["reason"]

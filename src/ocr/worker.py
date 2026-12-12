@@ -84,7 +84,7 @@ class OcrProcessor:
         Returns ``SAVED``, ``QUARANTINED`` on a permanent Paperless rejection,
         or ``None`` when no transcription was saved.
         """
-        log.info("Processing document", doc_id=self.doc_id, title=self.title)
+        log.info("Processing document", doc_id=self.doc_id)
         self.ocr_provider.reset_stats()
         start_time = dt.datetime.now()
         claimed = False
@@ -170,7 +170,12 @@ class OcrProcessor:
                     "Paperless rejected OCR write; quarantining document to "
                     "break the re-OCR loop",
                     doc_id=self.doc_id,
-                    error=str(exc),
+                    error=type(exc).__name__,
+                    status=(
+                        exc.response.status_code
+                        if isinstance(exc, httpx.HTTPStatusError)
+                        else None
+                    ),
                 )
                 self._finalise_with_error(content=full_text)
                 return WriteBackOutcome.QUARANTINED

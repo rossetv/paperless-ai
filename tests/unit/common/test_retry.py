@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import httpx
 import pytest
+import structlog
 
 from common.retry import _sleep_backoff, retry
 
@@ -216,3 +218,26 @@ class TestWraps:
 
     def test_docstring_preserved(self):
         assert "Flaky method" in (_Client.flaky.__doc__ or "")
+
+
+class TestAttemptFailureLog:
+    @patch("common.retry._sleep_backoff")
+    def test_failed_attempt_log_names_the_error_without_its_message(self, _sleep):
+        calls = iter([httpx.ConnectError("SENTINEL"), "ok"])
+
+        class _HttpClient:
+            settings = _FakeSettings()
+
+            @retry(retryable_exceptions=(httpx.ConnectError,))
+            def call(self) -> str:
+                outcome = next(calls)
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome
+
+        with structlog.testing.capture_logs() as captured:
+            assert _HttpClient().call() == "ok"
+
+        failed = [e for e in captured if e["event"] == "retry.attempt_failed"]
+        assert failed[0]["error"] == "ConnectError"
+        assert "SENTINEL" not in repr(captured)

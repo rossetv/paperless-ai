@@ -9,6 +9,7 @@ for its LLM transport.
 from __future__ import annotations
 
 import pytest
+import structlog
 
 from search.models import Answered, NeedsMore, RetrievedChunk
 from search.synthesizer import Synthesizer
@@ -410,3 +411,35 @@ class TestPromptInjectionSafety:
         assert "Vilmar Rosset" in user_content
         # Identity must be in the control plane — before the data fence.
         assert user_content.index("Vilmar Rosset") < user_content.index("<<<DATA ")
+
+
+class TestLogsKeepQueryAndModelTextOut:
+    QUESTION = "what is SECRET-QUESTION-c4"
+    PROSE = "look for SECRET-PROSE-e9"
+
+    def test_needs_more_in_final_mode_logs_lengths_not_text(self) -> None:
+        synthesiser = build_synthesizer(
+            make_search_settings(), needs_more_response_json(self.PROSE)
+        )
+        with structlog.testing.capture_logs() as logs:
+            synthesiser.synthesise(self.QUESTION, [_chunk(1, "text")], mode="final")
+
+        assert "SECRET" not in repr(logs)
+        event = next(
+            e for e in logs if e["event"] == "synthesiser.needs_more_in_final_mode"
+        )
+        assert event["query_length"] == len(self.QUESTION)
+        assert event["adjustment_length"] == len(self.PROSE)
+
+    def test_unknown_outcome_log_keeps_a_fixed_reason(self) -> None:
+        synthesiser = build_synthesizer(
+            make_search_settings(), '{"outcome": "SECRET-PROSE-e9"}'
+        )
+        with structlog.testing.capture_logs() as logs:
+            synthesiser.synthesise(self.QUESTION, [_chunk(1, "text")], mode="final")
+
+        assert "SECRET" not in repr(logs)
+        event = next(
+            e for e in logs if e["event"] == "synthesiser.degraded_to_fallback"
+        )
+        assert event["reason"] == "LLM response had unknown outcome type"

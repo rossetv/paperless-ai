@@ -73,8 +73,6 @@ from search.retriever import NameMatch, _match_name, resolve_specs
 from search.relevance import RelevanceThresholds
 from search.sources import _paperless_url, _snippet, assemble_sources
 from search.text import (
-    ADJUSTMENT_LOG_PREFIX_CHARS,
-    QUERY_LOG_PREFIX_CHARS,
     is_trivial_query,
 )
 from search.fetch import assemble_fetched
@@ -111,8 +109,11 @@ _NO_MATCHES_ANSWER = (
     "Try rephrasing, or broaden your search."
 )
 
-# Fixed answer for the planner's adequacy gate. The model's reason is logged but
-# never shown, so the message is stable whichever model phrased the rejection.
+_SHORT_QUERY_REASON = "query below SEARCH_MIN_QUERY_CHARS"
+
+# Fixed answer for the planner's adequacy gate. The model's reason is never shown
+# (only its length is logged), so the message is stable whichever model phrased
+# the rejection.
 _CLARIFY_ANSWER = (
     "That search is a bit too broad for me to answer well. "
     "Add a detail or two, or use the filters to pick a correspondent or document type."
@@ -304,9 +305,7 @@ class SearchCore:
         if cache is not None and cache_key is not None:
             cached = cache.get(cache_key)
             if cached is not None:
-                log.info(
-                    "search.cache_hit", query_prefix=query[:QUERY_LOG_PREFIX_CHARS]
-                )
+                log.info("search.cache_hit", query_length=len(query))
                 if on_event is not None:
                     self._emit_cache_phase(on_event, cached)
                 if on_cache_hit is not None:
@@ -373,9 +372,7 @@ class SearchCore:
 
         # Degenerate-input guard, before any phase, so the trace is empty.
         if len(query.strip()) < self._settings.SEARCH_MIN_QUERY_CHARS:
-            return self._clarify_result(
-                "query below SEARCH_MIN_QUERY_CHARS", budget, started, tele
-            )
+            return self._clarify_result(_SHORT_QUERY_REASON, budget, started, tele)
 
         # Fetched once: the planner sees the real taxonomy names, and the same
         # facets are reused for filter resolution in the retrieve phase.
@@ -396,7 +393,7 @@ class SearchCore:
         if not chunks:
             log.info(
                 "search.no_matches",
-                query_prefix=query[:QUERY_LOG_PREFIX_CHARS],
+                query_length=len(query),
             )
             return self._no_match_result(
                 plan,
@@ -412,7 +409,7 @@ class SearchCore:
         ):
             log.info(
                 "search.synth_skipped_no_relevance",
-                query_prefix=query[:QUERY_LOG_PREFIX_CHARS],
+                query_length=len(query),
                 best_vector_similarity=signal.best_vector_similarity,
                 has_keyword_hit=signal.has_keyword_hit,
             )
@@ -440,7 +437,7 @@ class SearchCore:
             today=today_iso,
         )
         if filtered is None:
-            log.info("search.judge_bailed", query_prefix=query[:QUERY_LOG_PREFIX_CHARS])
+            log.info("search.judge_bailed", query_length=len(query))
             return self._no_match_result(
                 plan,
                 budget,
@@ -532,7 +529,7 @@ class SearchCore:
         try:
             stats = self._store_reader.get_stats()
         except StoreError as exc:
-            log.debug("search.cache_version_unavailable", error=str(exc))
+            log.debug("search.cache_version_unavailable", error=type(exc).__name__)
             return None
         content_signal = stats.latest_indexed_at or "none"
         return f"{stats.document_count}:{stats.chunk_count}:{content_signal}"
@@ -558,9 +555,7 @@ class SearchCore:
         budget = _LlmBudget(max_calls=_max_llm_calls(self._settings))
 
         if len(query.strip()) < self._settings.SEARCH_MIN_QUERY_CHARS:
-            return self._clarify_result(
-                "query below SEARCH_MIN_QUERY_CHARS", budget, started, tele
-            )
+            return self._clarify_result(_SHORT_QUERY_REASON, budget, started, tele)
 
         facets = self._store_reader.list_facets()
         plan = raw_rag_plan(query)
@@ -696,7 +691,7 @@ class SearchCore:
         if self._settings.SEARCH_SKIP_PLANNER_FOR_TRIVIAL and is_trivial_query(query):
             log.info(
                 "search.planner_skipped_trivial",
-                query_prefix=query[:QUERY_LOG_PREFIX_CHARS],
+                query_length=len(query),
             )
             return trivial_plan(query)
         budget.record()
@@ -969,14 +964,12 @@ class SearchCore:
             if dropped:
                 log.info(
                     "search.judge_filtered",
-                    query_prefix=query[:QUERY_LOG_PREFIX_CHARS],
+                    query_length=len(query),
                     kept=len(kept_ids),
                     dropped=dropped,
                 )
         else:
-            log.info(
-                "search.judge_degraded", query_prefix=query[:QUERY_LOG_PREFIX_CHARS]
-            )
+            log.info("search.judge_degraded", query_length=len(query))
         return kept
 
     def _synthesise(
@@ -1048,8 +1041,8 @@ class SearchCore:
         """
         log.info(
             "search.refined",
-            query_prefix=query[:QUERY_LOG_PREFIX_CHARS],
-            adjustment=needs_more.adjustment[:ADJUSTMENT_LOG_PREFIX_CHARS],
+            query_length=len(query),
+            adjustment_length=len(needs_more.adjustment),
         )
         prior_findings = _finding_titles(previous_chunks, documents_by_id)
         replan_outcome = self._replan_phase(
@@ -1293,11 +1286,12 @@ class SearchCore:
         """Build the clarify SearchResult.
 
         *reason* is only logged; the user sees the fixed ``_CLARIFY_ANSWER``.
+        A planner's reason is model prose, so only its length is logged.
         """
-        log.info(
-            "search.clarify_needed",
-            reason=reason,
-        )
+        if reason == _SHORT_QUERY_REASON:
+            log.info("search.clarify_needed", reason=reason)
+        else:
+            log.info("search.clarify_needed", reason_length=len(reason))
         # No retrieval ran, but callers always get a non-null plan.
         minimal_plan = RetrievalPlan(specs=(), clarify=ClarifyNeeded(reason=reason))
         stats = SearchStats(

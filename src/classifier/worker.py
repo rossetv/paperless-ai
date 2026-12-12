@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import httpx
 import structlog
 
 from common.claims import claim_processing_tag
@@ -105,7 +106,7 @@ class ClassificationProcessor:
         ``QUARANTINED`` when Paperless permanently rejected the write, or
         ``None`` when nothing was written back.
         """
-        log.info("Classifying document", doc_id=self.document_id, title=self.title)
+        log.info("Classifying document", doc_id=self.document_id)
         self.classifier.reset_stats()
         # A "not claimed" default so the finally block is safe if
         # _prepare_or_divert raises.
@@ -147,7 +148,12 @@ class ClassificationProcessor:
                     "Paperless rejected classification write; quarantining "
                     "document to break the reprocessing loop",
                     doc_id=self.document_id,
-                    error=str(exc),
+                    error=type(exc).__name__,
+                    status=(
+                        exc.response.status_code
+                        if isinstance(exc, httpx.HTTPStatusError)
+                        else None
+                    ),
                 )
                 finalise_document_with_error(
                     self.paperless_client,
@@ -258,7 +264,7 @@ class ClassificationProcessor:
             log.warning(
                 "Classification returned generic document type",
                 doc_id=self.document_id,
-                document_type=result.document_type,
+                document_type_length=len(result.document_type),
             )
             finalise_document_with_error(
                 self.paperless_client, self.document_id, current_tags, self.settings

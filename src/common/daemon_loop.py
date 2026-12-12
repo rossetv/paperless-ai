@@ -10,6 +10,7 @@ from typing import TypeVar
 import structlog
 
 from .paperless import PAPERLESS_CALL_EXCEPTIONS
+from .redaction import describe_error
 from .shutdown import is_shutdown_requested, wait_for_shutdown
 
 log = structlog.get_logger(__name__)
@@ -180,7 +181,7 @@ def run_polling_threadpool(
                 "Transient error in daemon loop; sleeping before retry",
                 daemon=daemon_name,
                 poll_interval_seconds=poll_interval_seconds,
-                error=str(exc),
+                error=describe_error(exc),
                 error_type=type(exc).__name__,
                 exc_info=True,
             )
