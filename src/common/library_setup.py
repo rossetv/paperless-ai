@@ -1,7 +1,7 @@
-"""One-shot third-party library configuration (OpenAI SDK, Pillow, httpx).
+"""One-shot third-party library configuration (OpenAI SDK, Pillow, httpx2).
 
 Builds the per-provider chat clients in :mod:`common.llm`; embeddings build
-their own. Safe to re-run on every config hot-reload: previous httpx clients are
+their own. Safe to re-run on every config hot-reload: previous httpx2 clients are
 closed and one ``atexit`` hook is rewired, so nothing accumulates.
 """
 
@@ -12,7 +12,7 @@ import ssl
 import threading
 from typing import TYPE_CHECKING
 
-import httpx
+import httpx2
 import openai
 from PIL import Image
 
@@ -29,8 +29,8 @@ if TYPE_CHECKING:
 _MAX_IMAGE_PIXELS = 250_000_000
 
 
-# The currently active httpx clients, one per built provider slot.
-_active_http_clients: list[httpx.Client] = []
+# The currently active httpx2 clients, one per built provider slot.
+_active_http_clients: list[httpx2.Client] = []
 _atexit_registered = False
 # Serialises the close-then-replace pair so two concurrent re-init calls cannot
 # lose a close. Process startup is single-threaded; this matters only on the
@@ -42,7 +42,7 @@ _OLLAMA_PLACEHOLDER_API_KEY = "dummy"
 
 
 def _close_active_http_clients() -> None:
-    """Close every currently active httpx client; also the ``atexit`` hook."""
+    """Close every currently active httpx2 client; also the ``atexit`` hook."""
     global _active_http_clients
     clients = _active_http_clients
     _active_http_clients = []
@@ -52,15 +52,15 @@ def _close_active_http_clients() -> None:
 
 def _build_provider_client(
     *, api_key: str, base_url: str | None, timeout: int, verify: ssl.SSLContext
-) -> tuple[openai.OpenAI, httpx.Client]:
-    """Build one provider's chat client and its dedicated httpx client.
+) -> tuple[openai.OpenAI, httpx2.Client]:
+    """Build one provider's chat client and its dedicated httpx2 client.
 
     ``trust_env=False`` ignores proxy env vars, often set unintentionally in
     containers; *verify* must therefore be built with ``trust_env=False`` too.
     The timeout makes a hung provider fail fast into the fallback path instead
     of blocking on the SDK's ~600 s default.
     """
-    http_client = httpx.Client(trust_env=False, verify=verify)
+    http_client = httpx2.Client(trust_env=False, verify=verify)
     client = openai.OpenAI(
         api_key=api_key,
         base_url=base_url,
@@ -89,7 +89,7 @@ def setup_libraries(settings: Settings) -> None:
             atexit.register(_close_active_http_clients)
             _atexit_registered = True
 
-        new_http_clients: list[httpx.Client] = []
+        new_http_clients: list[httpx2.Client] = []
 
         if settings.OPENAI_API_KEY:
             client, http_client = _build_provider_client(
