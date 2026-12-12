@@ -71,6 +71,8 @@ def make_settings_obj(**overrides: Any) -> MagicMock:
         "OCR_IMAGE_DETAIL": "high",
         "OCR_REASONING_EFFORT": "medium",
         "OCR_SKIP_BORN_DIGITAL": False,
+        "OCR_MAX_PAGES": 0,
+        "MAX_DOCUMENT_MB": 0,
         "OCR_BORN_DIGITAL_MIN_CHARS": 1,
         "OCR_BORN_DIGITAL_TAG_ID": None,
         "PAGE_WORKERS": 2,
