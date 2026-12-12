@@ -75,6 +75,9 @@ _MAX_ROW_ID = 2**63 - 1
 # sign-ins is refused rather than queued without bound.
 _MAX_CONCURRENT_PASSWORD_CHECKS = 8
 _password_checks = threading.BoundedSemaphore(_MAX_CONCURRENT_PASSWORD_CHECKS)
+# One more slot, kept for an address that has signed in as the user before, so
+# sign-ins from elsewhere filling every slot do not turn the owner away.
+_known_password_check = threading.BoundedSemaphore(1)
 # How long a sign-in waits for a free slot before it is refused, so a short
 # burst does not turn the owner away.
 _PASSWORD_CHECK_WAIT_SECONDS = 2.0
@@ -256,14 +259,23 @@ def _setup(
     return UserEnvelope(user=to_user_response(user))
 
 
-async def _take_password_check_slot() -> bool:
-    """Take a password-check slot, waiting up to the limit on the event loop."""
+async def _take_password_check_slot(
+    *, known: bool
+) -> threading.BoundedSemaphore | None:
+    """Take a password-check slot, waiting up to the limit on the event loop.
+
+    A *known* caller may also take the kept slot. Returns the semaphore to
+    release, or ``None`` when no slot freed in time.
+    """
     deadline = time.monotonic() + _PASSWORD_CHECK_WAIT_SECONDS
-    while not _password_checks.acquire(blocking=False):
+    while True:
+        if _password_checks.acquire(blocking=False):
+            return _password_checks
+        if known and _known_password_check.acquire(blocking=False):
+            return _known_password_check
         if time.monotonic() >= deadline:
-            return False
+            return None
         await asyncio.sleep(_PASSWORD_CHECK_POLL_SECONDS)
-    return True
 
 
 async def _login(
@@ -300,7 +312,10 @@ async def _login(
         )
 
     try:
-        if not await _take_password_check_slot():
+        slot = await _take_password_check_slot(
+            known=throttle.has_signed_in(attempt_key)
+        )
+        if slot is None:
             log.warning("search.login_busy")
             raise HTTPException(
                 status_code=429,
@@ -312,7 +327,7 @@ async def _login(
                 authenticate, app_db, body.username, body.password
             )
         finally:
-            _password_checks.release()
+            slot.release()
     except BaseException:
         throttle.abandon_attempt(attempt_key)
         raise
