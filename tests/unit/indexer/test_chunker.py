@@ -194,6 +194,25 @@ class TestChunkTextPageHint:
         assert chunks[0].page_hint == 3
 
 
+class TestChunkTextHugePageMarker:
+    """A page number too large to store gives no page hint."""
+
+    def test_huge_marker_gives_no_page_hint(self) -> None:
+        content = "--- Page " + "9" * 20 + " ---\nText on a page."
+        chunks = chunk_text(content, chunk_size=200, overlap=0)
+        assert len(chunks) == 1
+        assert chunks[0].page_hint is None
+
+    def test_huge_marker_resets_the_hint_of_the_text_after_it(self) -> None:
+        content = "--- Page 2 ---\nFirst.\n\n--- Page " + "9" * 5000 + " ---\nSecond."
+        chunks = chunk_text(content, chunk_size=10, overlap=0)
+        assert [c.page_hint for c in chunks] == [2, None]
+
+    def test_six_digit_marker_is_kept(self) -> None:
+        chunks = chunk_text("--- Page 999999 ---\nText.", chunk_size=200, overlap=0)
+        assert chunks[0].page_hint == 999999
+
+
 class TestChunkTextChunkIndex:
     """chunk_index is contiguous from 0 regardless of input."""
 

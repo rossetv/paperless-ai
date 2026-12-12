@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -10,6 +11,7 @@ from indexer.worker import DocumentIndexer, IndexOutcome
 from store.models import IndexState
 from tests.helpers.factories import make_paperless_document, make_settings_obj
 from tests.helpers.mocks import make_mock_embedding_client
+from tests.helpers.store import open_writer
 
 # make_settings_obj() defaults to ERROR_TAG_ID=552, CHUNK_SIZE=2000 and
 # CHUNK_OVERLAP=256.
@@ -171,6 +173,23 @@ class TestNewDocument:
 
         store_writer.upsert_document.assert_called_once()
         store_writer.update_metadata.assert_not_called()
+
+
+class TestHugePageMarker:
+    """A page marker too large for the store must not make the document unstorable."""
+
+    def test_document_is_stored_in_one_embed_call(self, tmp_path: Path) -> None:
+        writer = open_writer(str(tmp_path / "index.db"))
+        embedding_client = make_mock_embedding_client()
+        indexer = DocumentIndexer(make_settings_obj(), writer, embedding_client)
+        doc = _make_doc(content="--- Page " + "9" * 20 + " ---\nText on a page.")
+        try:
+            outcome = indexer.index_document(doc, existing=None)
+            assert outcome is IndexOutcome.INDEXED
+            assert embedding_client.embed.call_count == 1
+            assert doc["id"] in writer.get_index_state()
+        finally:
+            writer.close()
 
 
 class TestUnchangedHash:

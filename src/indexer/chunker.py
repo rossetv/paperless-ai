@@ -26,8 +26,10 @@ from dataclasses import dataclass
 
 # Matches the OCR page-marker lines produced by ocr.text_assembly:
 #   "--- Page N ---"  or  "--- Page N (model-name) ---"
-# Capture group 1 is the 1-based page number.
+# Capture group 1 is the 1-based page number; one with more than six digits
+# is no real page and would overflow the store's integer column.
 _PAGE_MARKER_RE = re.compile(r"^--- Page (\d+)(?: \([^)]+\))? ---$")
+_MAX_PAGE_DIGITS = 6
 
 # Hard character cap applied after chunking so no chunk exceeds the embedding
 # model's 8191-token limit. CHUNK_SIZE is in characters, but dense CJK or
@@ -203,7 +205,8 @@ def chunk_text(
         if marker_match:
             _flush_paragraph(paragraph_lines, paragraph_page, paragraphs)
             paragraph_lines = []
-            current_page = int(marker_match.group(1))
+            digits = marker_match.group(1)
+            current_page = int(digits) if len(digits) <= _MAX_PAGE_DIGITS else None
             paragraph_page = current_page
             continue
 
