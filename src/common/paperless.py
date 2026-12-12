@@ -172,9 +172,16 @@ class PaperlessClient:
                 body += chunk
                 if limit and len(body) > limit:
                     raise DocumentTooLargeError(limit_mb)
+            # iter_bytes() already decoded the body, so the encoding and length
+            # headers no longer describe it and would make httpx decode it again.
+            headers = {
+                k: v
+                for k, v in response.headers.items()
+                if k.lower() not in ("content-encoding", "content-length")
+            }
             return httpx.Response(
                 response.status_code,
-                headers=response.headers,
+                headers=headers,
                 content=bytes(body),
                 request=response.request,
             )
