@@ -12,23 +12,34 @@ from __future__ import annotations
 import os
 import shutil
 import struct
+import subprocess
 import tempfile
 from io import BytesIO
 from types import TracebackType
-from typing import Any, cast
 
-from PIL import Image, ImageSequence, UnidentifiedImageError
-from pdf2image import convert_from_bytes
-from pdf2image.exceptions import (
-    PDFPageCountError,
-    PDFPopplerTimeoutError,
-    PDFSyntaxError,
-    PopplerNotInstalledError,
+from PIL import Image, ImageSequence
+
+from .born_digital import (
+    PROBE_TIMEOUT,
+    ProbeError,
+    limit_poppler_memory,
+    parse_pdfinfo,
+    run_probe,
 )
 
-# Lossless like the default PPM but far smaller on disk, which matters while a
-# large scan's pages wait in the temp dir.
-_PDF_PAGE_FORMAT = "png"
+# pdftoppm writes <prefix>-<page>.png, the page number zero-padded to the width
+# of the last one, so lexical order is page order. PNG is lossless like the
+# default PPM but far smaller on disk while a large scan's pages wait.
+_PDF_PAGE_PREFIX = "page"
+_PDF_PAGE_SUFFIX = ".png"
+
+# Decoded size an image (or one frame) may take, judged from its header before
+# any pixel is decoded; the decode plus the copies made to turn and convert it
+# come to about twice this. An A3 colour scan at 600 DPI is ~280 MB, and a JPEG
+# counts at the reduced size it is decoded at.
+_MAX_DECODED_BYTES = 512 * 1024 * 1024
+# Frames a multi-frame image may have; far beyond any scanned document.
+_MAX_FRAMES = 1000
 
 # Modes the provider can thumbnail and PNG-encode as-is.
 _PAGE_SAFE_MODES = frozenset({"1", "L", "LA", "P", "RGB", "RGBA"})
@@ -63,22 +74,10 @@ _ORIENTATION_TRANSPOSE = {
 # the 32-bit intermediate then stays a strip, not the whole page.
 _STRIP_ROWS = 256
 
-# Errors that mean Pillow cannot (or must not) decode the bytes. The bomb
-# error is not an OSError; uncaught it escapes the worker, the pre-tag stays,
-# and the document is re-downloaded and re-decoded every poll. So do the plain
-# errors Pillow raises on damaged header tags (a TIFF with a bad strip offset
-# gives a TypeError, a bad width a ValueError, a cut-off GIF an IndexError).
-_UNDECODABLE = (
-    UnidentifiedImageError,
-    OSError,
-    Image.DecompressionBombError,
-    ValueError,
-    TypeError,
-    SyntaxError,
-    struct.error,
-    EOFError,
-    IndexError,
-)
+# Bytes Pillow holds per pixel: 1 for bilevel and greyscale, 2 for 16-bit
+# greyscale, 4 for every other mode. Palette images count as 4 because they are
+# converted to RGB(A) at full size before they are shrunk.
+_ONE_BYTE_MODES = frozenset({"1", "L"})
 
 
 class ImageConversionError(Exception):
@@ -100,6 +99,10 @@ class PageSource:
     Every loaded page is fully in memory, 8-bit, and in a mode the provider can
     resize and PNG-encode. When the source was opened with ``max_side``, no page
     is longer than that on either side.
+
+    ``expected_pages`` is how many pages the document says it has. For a PDF
+    that is pdfinfo's count, and ``len()`` falls short of it when pdftoppm
+    stopped part-way; for an image the two are always equal.
     """
 
     def __init__(
@@ -108,11 +111,13 @@ class PageSource:
         paths: list[str] | None = None,
         temp_dir: str | None = None,
         images: list[Image.Image] | None = None,
+        expected_pages: int | None = None,
     ) -> None:
         # Exactly one backing is populated.
         self._paths = paths or []
         self._temp_dir = temp_dir
         self._images = images or []
+        self.expected_pages = len(self) if expected_pages is None else expected_pages
 
     def __len__(self) -> int:
         """Return the number of pages, known before any page is loaded."""
@@ -192,8 +197,9 @@ def open_page_source(
         timeout: Seconds before ``pdftoppm`` is killed; ``None`` means no limit.
 
     Raises:
-        ImageConversionError: The bytes cannot be decoded or rasterised, or an
-            image is larger than Pillow's pixel cap.
+        ImageConversionError: The bytes cannot be decoded or rasterised, a PDF
+            renders no page, or an image is above the pixel, decoded-size or
+            frame cap.
     """
     if "pdf" in content_type.lower():
         return _pdf_to_page_source(content, dpi=dpi, max_side=max_side, timeout=timeout)
@@ -201,8 +207,14 @@ def open_page_source(
     try:
         img = Image.open(BytesIO(content))
         _check_pixel_cap(img)
+        frames = getattr(img, "n_frames", 1)
         # An MPO's extra frames are previews or depth maps of its one picture.
-        if getattr(img, "n_frames", 1) > 1 and img.format != "MPO":
+        if frames > 1 and img.format != "MPO":
+            if frames > _MAX_FRAMES:
+                raise ImageConversionError(
+                    f"Unable to open image: {frames} frames is too many "
+                    f"(limit {_MAX_FRAMES})"
+                )
             # Stream frames like PDF pages: decoding all of a 100-page 300-DPI
             # TIFF at once is ~2.6 GB.
             img.close()
@@ -210,6 +222,7 @@ def open_page_source(
         if max_side is not None:
             # JPEG decodes at a reduced size; a no-op for other formats.
             img.draft(None, (max_side, max_side))
+        _check_decoded_size(img)
         upright = _apply_exif_orientation(img)
         page = _normalise(upright, max_side)
         page.load()
@@ -217,8 +230,21 @@ def open_page_source(
             if page is not source:
                 source.close()
         return PageSource(images=[page])
-    except _UNDECODABLE as e:
-        raise ImageConversionError(f"Unable to open image: {e}") from e
+    except (ImageConversionError, MemoryError):
+        raise
+    except Exception as e:
+        raise _undecodable(e) from e
+
+
+def _undecodable(exc: Exception) -> ImageConversionError:
+    """Wrap a decode failure so the worker error-tags the document.
+
+    Pillow's decoders raise almost any exception on damaged input (a bad TIFF
+    tag gives a TypeError, a cut-off GIF an IndexError or KeyError). Left
+    unwrapped, one escapes the worker, the pre-tag stays, and the document is
+    re-downloaded and re-decoded every poll.
+    """
+    return ImageConversionError(f"Unable to open image: {exc!r}")
 
 
 def _check_pixel_cap(image: Image.Image) -> None:
@@ -232,6 +258,24 @@ def _check_pixel_cap(image: Image.Image) -> None:
     if limit is not None and width * height > limit:
         raise ImageConversionError(
             f"Unable to open image: {width}x{height} pixels is too large (limit {limit})"
+        )
+
+
+def _check_decoded_size(image: Image.Image) -> None:
+    """Refuse an image whose decoded pixels would exceed :data:`_MAX_DECODED_BYTES`."""
+    width, height = image.size
+    mode = image.mode
+    if mode in _ONE_BYTE_MODES:
+        per_pixel = 1
+    elif mode.startswith("I;16"):
+        per_pixel = 2
+    else:
+        per_pixel = 4
+    decoded = width * height * per_pixel
+    if decoded > _MAX_DECODED_BYTES:
+        raise ImageConversionError(
+            f"Unable to open image: {width}x{height} {mode} decodes to "
+            f"{decoded} bytes, too large (limit {_MAX_DECODED_BYTES})"
         )
 
 
@@ -331,18 +375,19 @@ def _multiframe_to_page_source(content: bytes, max_side: int | None) -> PageSour
         with Image.open(BytesIO(content)) as img:
             for frame_index, frame in enumerate(ImageSequence.Iterator(img)):
                 _check_pixel_cap(frame)
+                _check_decoded_size(frame)
                 page = _normalise(frame, max_side)
                 path = os.path.join(temp_dir, f"frame-{frame_index:04d}.png")
                 page.save(path, format="PNG")
                 if page is not frame:
                     page.close()
                 paths.append(path)
-    except _UNDECODABLE as exc:
-        shutil.rmtree(temp_dir, ignore_errors=True)
-        raise ImageConversionError(f"Unable to open image: {exc}") from exc
-    except Exception:
+    except (ImageConversionError, MemoryError):
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise
+    except Exception as exc:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise _undecodable(exc) from exc
     return PageSource(paths=paths, temp_dir=temp_dir)
 
 
@@ -351,41 +396,89 @@ def _pdf_to_page_source(
 ) -> PageSource:
     """Rasterise a PDF to per-page temp files and wrap them in a PageSource.
 
-    The returned :class:`PageSource` owns the temp directory; on failure it is
-    removed before the error propagates.
+    pdfinfo counts the pages first; pdftoppm then renders them quietly (``-q``,
+    its error output dropped: a damaged file can make it print without end) under
+    the poppler memory cap. Its exit status is not trusted: a killed or failing
+    pdftoppm still leaves the pages it finished, so the source reports them
+    against ``expected_pages``. The returned :class:`PageSource` owns the temp
+    directory; on failure it is removed before the error propagates.
 
     Raises:
-        ImageConversionError: Any pdf2image / Poppler failure.
+        ImageConversionError: pdfinfo or pdftoppm cannot run or times out, the
+            PDF reports no pages, or no page was rendered.
     """
     temp_dir = tempfile.mkdtemp(prefix="paperless-ocr-")
-    # ``size`` is omitted rather than passed as None, which the published type
-    # rejects. pdf2image publishes no TypedDict for these mixed kwargs.
-    kwargs: dict[str, Any] = {
-        "dpi": dpi,
-        "output_folder": temp_dir,
-        "paths_only": True,
-        "fmt": _PDF_PAGE_FORMAT,
-    }
-    if max_side is not None:
-        kwargs["size"] = max_side
-    if timeout is not None:
-        kwargs["timeout"] = timeout
     try:
-        raw_paths = convert_from_bytes(content, **kwargs)
-    except (
-        PDFSyntaxError,
-        PDFPageCountError,
-        PDFPopplerTimeoutError,
-        PopplerNotInstalledError,
-    ) as exc:
-        # Wrapped so the worker error-tags the document and it leaves the queue.
-        shutil.rmtree(temp_dir, ignore_errors=True)
-        raise ImageConversionError(f"PDF rasterisation failed: {exc}") from exc
-    except Exception:
-        # Any other failure must not strand the temp directory.
+        pdf_path = os.path.join(temp_dir, "document.pdf")
+        with open(pdf_path, "wb") as fh:
+            fh.write(content)
+        expected = _pdf_page_count(pdf_path)
+        _run_pdftoppm(
+            pdf_path,
+            os.path.join(temp_dir, _PDF_PAGE_PREFIX),
+            last_page=expected,
+            dpi=dpi,
+            max_side=max_side,
+            timeout=timeout,
+        )
+        os.remove(pdf_path)
+        paths = sorted(
+            os.path.join(temp_dir, name)
+            for name in os.listdir(temp_dir)
+            if name.startswith(_PDF_PAGE_PREFIX + "-")
+            and name.endswith(_PDF_PAGE_SUFFIX)
+        )
+        if not paths:
+            raise ImageConversionError(
+                f"PDF rasterisation failed: no page rendered of {expected}"
+            )
+    except BaseException:
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise
-    # paths_only=True yields str paths, which the published type does not model.
-    # They are named by zero-padded page number, so lexical order is page order.
-    paths = cast("list[str]", raw_paths)
-    return PageSource(paths=paths, temp_dir=temp_dir)
+    return PageSource(paths=paths, temp_dir=temp_dir, expected_pages=expected)
+
+
+def _pdf_page_count(pdf_path: str) -> int:
+    """Return pdfinfo's page count, refusing a PDF that reports none."""
+    try:
+        pages, _ = parse_pdfinfo(run_probe(["pdfinfo", pdf_path], PROBE_TIMEOUT))
+    except ProbeError as exc:
+        raise ImageConversionError(f"PDF rasterisation failed: {exc}") from exc
+    if pages <= 0:
+        raise ImageConversionError("PDF rasterisation failed: the PDF has no pages")
+    return pages
+
+
+def _run_pdftoppm(
+    pdf_path: str,
+    out_prefix: str,
+    *,
+    last_page: int,
+    dpi: int,
+    max_side: int | None,
+    timeout: int | None,
+) -> None:
+    """Render pages 1..*last_page* to ``<out_prefix>-<page>.png``."""
+    cmd = ["pdftoppm", "-q", "-r", str(dpi), "-f", "1", "-l", str(last_page), "-png"]
+    if max_side is not None:
+        # -scale-to caps the long side; -scale-to-x/-y would fix one axis only.
+        cmd += ["-scale-to", str(max_side)]
+    cmd += [pdf_path, out_prefix]
+    try:
+        subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            preexec_fn=limit_poppler_memory,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ImageConversionError(
+            f"PDF rasterisation failed: pdftoppm timed out after {timeout}s"
+        ) from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ImageConversionError(
+            f"PDF rasterisation failed: could not run pdftoppm: {exc}"
+        ) from exc
