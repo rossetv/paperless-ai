@@ -301,6 +301,27 @@ class TestTiffStreaming:
             assert source._images == []
             assert len(source._paths) == 3
 
+    @pytest.mark.parametrize("fmt", ["TIFF", "GIF"])
+    def test_multiframe_image_over_page_limit_is_refused_before_any_frame_is_decoded(
+        self, fmt
+    ):
+        frames = [Image.new("RGB", (10, 10), color=c) for c in ("red", "green", "blue")]
+        content = _encode(frames, fmt)
+
+        with (
+            patch.object(image_converter, "_normalise") as normalise,
+            pytest.raises(ImageConversionError, match="over the limit of 2"),
+        ):
+            open_page_source(content, f"image/{fmt.lower()}", max_pages=2)
+        normalise.assert_not_called()
+
+    @pytest.mark.parametrize("max_pages", [3, 0])
+    def test_multiframe_image_at_page_limit_or_with_no_limit_is_opened(self, max_pages):
+        tiff_bytes = _make_tiff_bytes(num_frames=3)
+
+        with open_page_source(tiff_bytes, "image/tiff", max_pages=max_pages) as source:
+            assert len(source) == 3
+
     def test_single_frame_image_stays_in_memory(self):
         # Single-frame images are small; the in-memory path is kept for them
         # to avoid unnecessary temp-file overhead.
