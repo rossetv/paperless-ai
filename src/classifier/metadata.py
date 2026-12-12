@@ -46,14 +46,14 @@ def parse_document_date(value: str) -> str | None:
     parsed = parse_iso_date_prefix(value)
     if parsed is None:
         if value:
-            log.warning("classification.invalid_date", value=value)
+            log.warning("classification.invalid_date", length=len(value))
         return None
     today = dt.date.today()
     ceiling = today + dt.timedelta(days=_DATE_FUTURE_DAYS)
     if parsed < _DATE_FLOOR or parsed > ceiling:
         log.warning(
             "classification.implausible_date",
-            value=value,
+            length=len(value),
             floor=_DATE_FLOOR.isoformat(),
             ceiling=ceiling.isoformat(),
         )
