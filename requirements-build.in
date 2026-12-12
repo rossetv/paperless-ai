@@ -1,0 +1,4 @@
+# Build tools for the image and CI: pip itself and the build backend named in
+# pyproject.toml. Compiled to requirements-build.txt; see README.md.
+pip==26.3
+setuptools==84.2.1
