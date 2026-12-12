@@ -24,7 +24,7 @@ RUN npm run build
 # even for an arm64 dependency with no prebuilt wheel.
 # Manifest-list digest (amd64 and arm64), from
 # `docker buildx imagetools inspect python:3.11-slim` on 2026-11-22.
-FROM python:3.11-slim@sha256:07d4824036af339fa1b6ef769cc99d9c10a141769538b52b3b597c84f7a7b535 AS builder
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
@@ -73,7 +73,7 @@ RUN if [ "$RUN_TESTS" = "1" ]; then \
 
 # Stage 3: runtime image with no build toolchain; dependencies are installed
 # offline from the wheelhouse.
-FROM python:3.11-slim@sha256:07d4824036af339fa1b6ef769cc99d9c10a141769538b52b3b597c84f7a7b535
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 
 RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser
 
