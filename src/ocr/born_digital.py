@@ -42,21 +42,27 @@ class ProbeError(Exception):
     """A poppler probe failed or its output could not be parsed."""
 
 
-def limit_poppler_memory() -> None:
-    """Cap this process's address space at :data:`POPPLER_MEMORY_LIMIT`.
+def poppler_command(cmd: list[str]) -> list[str]:
+    """Return *cmd* wrapped to run under :data:`POPPLER_MEMORY_LIMIT`.
 
-    Passed as ``preexec_fn``, so it runs in the forked child before exec. It
-    only calls getrlimit/setrlimit, which take no lock another thread could
-    hold at fork. A platform that refuses RLIMIT_AS (macOS) runs uncapped.
+    A shell sets the cap and execs the tool, so nothing runs in the forked
+    child of this threaded process before exec. The cap and every argument
+    are passed as separate argv entries, never spliced into the script. A
+    lower existing limit is kept; a platform that refuses the cap (macOS)
+    runs the tool uncapped. A shell exit of 126 or 127 means the tool could
+    not be run.
     """
     limit = POPPLER_MEMORY_LIMIT
     _, hard = resource.getrlimit(resource.RLIMIT_AS)
     if hard != resource.RLIM_INFINITY:
         limit = min(limit, hard)
-    try:
-        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
-    except (ValueError, OSError):
-        pass
+    return [
+        "sh",
+        "-c",
+        'ulimit -v "$0" 2>/dev/null; exec "$@"',
+        str(limit // 1024),
+        *cmd,
+    ]
 
 
 def run_probe(cmd: list[str], timeout: float) -> str:
@@ -68,17 +74,13 @@ def run_probe(cmd: list[str], timeout: float) -> str:
     """
     try:
         proc = subprocess.Popen(
-            cmd,
+            poppler_command(cmd),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            preexec_fn=limit_poppler_memory,
         )
     except FileNotFoundError as exc:
-        if cmd[0] not in _warned_missing:
-            _warned_missing.add(cmd[0])
-            log.warning("born_digital.poppler_missing", binary=cmd[0])
-        raise ProbeError(f"{cmd[0]} not found") from exc
+        raise ProbeError(f"could not start {cmd[0]}: {exc}") from exc
     except (OSError, ValueError) as exc:
         raise ProbeError(f"could not start {cmd[0]}: {exc}") from exc
     assert proc.stdout is not None
@@ -114,6 +116,11 @@ def run_probe(cmd: list[str], timeout: float) -> str:
             rc = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
         except subprocess.TimeoutExpired as exc:
             raise ProbeError(f"{cmd[0]} timed out") from exc
+        if rc in (126, 127):
+            if cmd[0] not in _warned_missing:
+                _warned_missing.add(cmd[0])
+                log.warning("born_digital.poppler_missing", binary=cmd[0])
+            raise ProbeError(f"{cmd[0]} not found")
         if rc != 0:
             raise ProbeError(f"{cmd[0]} exited {rc}")
         return b"".join(chunks).decode("utf-8", "replace")

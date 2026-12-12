@@ -1,5 +1,6 @@
 import os
 import resource
+import subprocess
 import sys
 from unittest.mock import patch
 
@@ -14,7 +15,6 @@ from ocr.born_digital import (
     _parse_char_counts,
     _parse_max_coverage,
     classify_original,
-    limit_poppler_memory,
     parse_pdfinfo,
     run_probe,
 )
@@ -202,14 +202,28 @@ def test_run_probe_runs_the_child_under_the_memory_cap():
 
 
 def test_the_memory_cap_never_raises_a_lower_existing_limit(monkeypatch):
-    set_to: list[tuple[int, int]] = []
     lower = POPPLER_MEMORY_LIMIT // 2
     monkeypatch.setattr(resource, "getrlimit", lambda _: (lower, lower))
-    monkeypatch.setattr(resource, "setrlimit", lambda _, limits: set_to.append(limits))
+    launched: list[list[str]] = []
+    real_popen = subprocess.Popen
 
-    limit_poppler_memory()
+    def spy(cmd, *args, **kwargs):
+        launched.append(list(cmd))
+        return real_popen(cmd, *args, **kwargs)
 
-    assert set_to == [(lower, lower)]
+    monkeypatch.setattr(subprocess, "Popen", spy)
+
+    run_probe(["true"], timeout=5)
+
+    assert launched[0][3] == str(lower // 1024)
+
+
+def test_run_probe_passes_each_argument_through_the_wrapper_unchanged():
+    awkward = ["a b", "$(echo x)", "q'\"", "; exit 3"]
+
+    out = run_probe(["printf", "%s\\n", *awkward], timeout=5)
+
+    assert out.split("\n")[:-1] == awkward
 
 
 def test_run_probe_output_cap_trips_on_a_flood():

@@ -127,6 +127,16 @@ class TestPageLimit:
         proc.paperless_client.update_document.assert_not_called()
         proc.ocr_provider.transcribe_image.assert_not_called()
 
+    def test_page_limit_is_handed_to_the_page_source_so_it_refuses_before_render(
+        self, app_db_path
+    ):
+        proc, _ = _processor(app_db_path, OCR_MAX_PAGES=2)
+
+        with patch("ocr.worker.open_page_source", return_value=_pages(1)) as opened:
+            proc.process()
+
+        assert opened.call_args.kwargs["max_pages"] == 2
+
     def test_document_at_page_limit_is_processed(self, app_db_path):
         proc, state = _processor(app_db_path, OCR_MAX_PAGES=2)
 

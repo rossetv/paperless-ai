@@ -310,6 +310,7 @@ class OcrProcessor:
                 dpi=self.settings.OCR_DPI,
                 max_side=self.settings.OCR_MAX_SIDE,
                 timeout=self.settings.REQUEST_TIMEOUT,
+                max_pages=self.settings.OCR_MAX_PAGES,
             )
         except ImageConversionError:
             log.exception(
