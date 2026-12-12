@@ -11,7 +11,6 @@ dependencies = [
     "httpx2~=2.18",
     "openai~=3.66",
     "Pillow~=13.0",
-    "pdf2image~=1.17",
     "structlog~=26.1",
     "sqlite-vec~=0.1",
     "fastapi~=0.136",
