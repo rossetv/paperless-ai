@@ -29,6 +29,25 @@ COMPANY_SUFFIXES: frozenset[str] = frozenset(
 )
 
 
+# Paperless keeps titles, taxonomy names and text custom fields in
+# 128-character columns and rejects a longer value.
+PAPERLESS_TEXT_MAX_CHARS = 128
+
+
+def fits_paperless_limit(value: str) -> bool:
+    """Whether *value*, stripped, fits a Paperless 128-character field."""
+    return len(value.strip()) <= PAPERLESS_TEXT_MAX_CHARS
+
+
+def cut_to_paperless_limit(value: str) -> str:
+    """Strip *value* and cut it to fit a Paperless 128-character field.
+
+    >>> len(cut_to_paperless_limit("x" * 200))
+    128
+    """
+    return value.strip()[:PAPERLESS_TEXT_MAX_CHARS].rstrip()
+
+
 def normalise_simple(value: str) -> str:
     """
     Collapse whitespace and lowercase a string.

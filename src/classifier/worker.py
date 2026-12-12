@@ -34,7 +34,11 @@ from .metadata import (
     resolve_date_for_tags,
     update_custom_fields,
 )
-from .normalisers import normalise_simple
+from .normalisers import (
+    cut_to_paperless_limit,
+    fits_paperless_limit,
+    normalise_simple,
+)
 from .provider import ClassificationProvider
 from .result import ClassificationResult
 from .quality_gates import is_generic_document_type, needs_error_tag
@@ -328,8 +332,13 @@ class ClassificationProcessor:
         result: ClassificationResult,
         content: str,
         date_for_tags: str,
+        current_tags: set[int],
     ) -> list[str]:
-        """Build the filtered and enriched tag name list from classification output."""
+        """Build the filtered and enriched tag name list from classification output.
+
+        Footer model names count only for a configured OCR model or a tag the
+        document already has, so a document read by a former model keeps its tag.
+        """
         base_tags = self._drop_reserved_tags(filter_blacklisted_tags(result.tags))
         base_tags = filter_redundant_tags(
             base_tags,
@@ -343,7 +352,13 @@ class ClassificationProcessor:
             date_for_tags,
             self.settings.CLASSIFY_DEFAULT_COUNTRY_TAG,
             self.settings.CLASSIFY_TAG_LIMIT,
+            allowed_models=[*self.settings.OCR_MODELS, *self._tag_names(current_tags)],
         )
+
+    def _tag_names(self, tag_ids: set[int]) -> list[str]:
+        """Return the cached names of *tag_ids*, skipping any not cached."""
+        names = (self.taxonomy_cache.tag_name(tag_id) for tag_id in tag_ids)
+        return [name for name in names if name]
 
     def _reserved_tag_ids(self) -> set[int]:
         """Tag ids only the pipeline itself may set: pipeline and born-digital."""
@@ -411,7 +426,7 @@ class ClassificationProcessor:
         parsed_date = parse_document_date(result.document_date)
         date_for_tags = resolve_date_for_tags(parsed_date, document.get("created"))  # type: ignore[arg-type]
 
-        tag_names = self._build_tag_names(result, content, date_for_tags)
+        tag_names = self._build_tag_names(result, content, date_for_tags, current_tags)
         resolved = self._resolve_taxonomy_ids(result, tag_names)
 
         current_tags = clean_pipeline_tags(current_tags, self.settings)
@@ -421,14 +436,21 @@ class ClassificationProcessor:
 
         custom_fields = None
         if self.settings.CLASSIFY_PERSON_FIELD_ID and result.person:
-            custom_fields = update_custom_fields(
-                document.get("custom_fields"),  # type: ignore[arg-type]
-                self.settings.CLASSIFY_PERSON_FIELD_ID,
-                result.person,
-            )
+            if fits_paperless_limit(result.person):
+                custom_fields = update_custom_fields(
+                    document.get("custom_fields"),  # type: ignore[arg-type]
+                    self.settings.CLASSIFY_PERSON_FIELD_ID,
+                    result.person,
+                )
+            else:
+                log.warning(
+                    "Person name too long for Paperless; not written",
+                    doc_id=self.document_id,
+                    length=len(result.person),
+                )
 
         language = normalise_language(result.language)
-        title = result.title.strip() if result.title else ""
+        title = cut_to_paperless_limit(result.title or "")
 
         # Paperless treats "" like no update; None keeps it out of the PATCH.
         self.paperless_client.update_document_metadata(
