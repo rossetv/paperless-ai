@@ -408,6 +408,24 @@ class TestDownloadSizeCap:
                 headers={"Content-Length": "10"},
             )
 
+    @pytest.mark.parametrize("cap_mb", [0, 1])
+    def test_gzip_encoded_body_is_returned_decoded_once(self, cap_mb):
+        import gzip
+
+        original = b"%PDF-1.7 " + b"hello " * 100
+        packed = gzip.compress(original)
+        data, ct = self._download(
+            packed,
+            cap_mb=cap_mb,
+            headers={
+                "Content-Encoding": "gzip",
+                "Content-Length": str(len(packed)),
+                "Content-Type": "application/pdf",
+            },
+        )
+        assert data == original
+        assert ct == "application/pdf"
+
     def test_too_large_is_not_one_of_the_errors_callers_swallow(self):
         assert not issubclass(DocumentTooLargeError, PAPERLESS_CALL_EXCEPTIONS)
 
