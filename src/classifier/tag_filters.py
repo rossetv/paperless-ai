@@ -109,12 +109,15 @@ def enrich_tags(
     default_country_tag: str,
     tag_limit: int,
     *,
+    allowed_models: Iterable[str],
     today: Callable[[], dt.date] = dt.date.today,
 ) -> list[str]:
     """Combine the LLM's tags with the required tags, capping the LLM's at *tag_limit*.
 
     Required tags (OCR model names, the document year or today's, and
     *default_country_tag*) come first and do not count toward the limit.
+    A footer model name counts only when it is one of *allowed_models*, since
+    the footer is document text and anyone can write one.
     Returns a lowercased, deduplicated list.
     """
     tag_limit = max(0, tag_limit)
@@ -122,7 +125,15 @@ def enrich_tags(
     base_tags = dedupe_tags(tags)
     required_tags: list[str] = []
 
-    required_tags.extend(filter_blacklisted_tags(extract_model_tags(text)))
+    allowed = {normalise_simple(model) for model in allowed_models}
+    footer_tags = filter_blacklisted_tags(extract_model_tags(text))
+    model_tags = [tag for tag in footer_tags if normalise_simple(tag) in allowed]
+    if len(model_tags) < len(footer_tags):
+        log.warning(
+            "Dropped footer model names that are not known models",
+            dropped=len(footer_tags) - len(model_tags),
+        )
+    required_tags.extend(model_tags)
 
     year_tag = _extract_year(document_date) or today().strftime("%Y")
     required_tags.append(year_tag)

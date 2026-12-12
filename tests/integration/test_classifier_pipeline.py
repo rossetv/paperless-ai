@@ -87,6 +87,7 @@ class TestClassificationPipelineIntegration:
             result.document_date,
             default_country_tag="DE",
             tag_limit=5,
+            allowed_models=["gpt-5.4-mini"],
         )
 
         assert "gpt-5.4-mini" in enriched

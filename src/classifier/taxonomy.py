@@ -9,7 +9,12 @@ from typing import Callable, Iterable, NamedTuple
 import structlog
 
 from common.paperless import PAPERLESS_CALL_EXCEPTIONS, PaperlessClient, PaperlessItem
-from .normalisers import name_words, normalise_name, normalise_simple
+from .normalisers import (
+    fits_paperless_limit,
+    name_words,
+    normalise_name,
+    normalise_simple,
+)
 from .tag_filters import dedupe_tags
 
 log = structlog.get_logger(__name__)
@@ -259,6 +264,8 @@ class TaxonomyCache:
     ) -> int | None:
         """Look up an item by name, creating it in Paperless if necessary.
 
+        A new name too long for Paperless is not created: the result is ``None``.
+
         The lock is released around the HTTP create so other workers are not
         serialised behind a slow Paperless call; the mapping is re-checked
         afterwards in case another thread created the same item meanwhile.
@@ -279,6 +286,15 @@ class TaxonomyCache:
                 return self._extract_id(matched)
             creator = kind.creator
             label = kind.label
+
+        if not fits_paperless_limit(name):
+            # Paperless would refuse it, failing the whole document's write.
+            log.warning(
+                "Name too long for Paperless; not created",
+                item_label=label,
+                length=len(name.strip()),
+            )
+            return None
 
         try:
             created = creator(name.strip())
