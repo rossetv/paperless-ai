@@ -91,6 +91,11 @@ class TestExtractJsonObject:
         with pytest.raises(json.JSONDecodeError):
             extract_json_object('{"a": ' + text + "}")
 
+    def test_nesting_up_to_the_cap_parses_and_beyond_it_raises(self):
+        assert extract_json_object("[" * 512 + "]" * 512) is not None
+        with pytest.raises(json.JSONDecodeError):
+            extract_json_object("[" * 513 + "]" * 513)
+
     def test_invalid_json_raises(self):
         with pytest.raises(json.JSONDecodeError):
             extract_json_object("this is not json at all")

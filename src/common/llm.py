@@ -440,11 +440,39 @@ def _loads(text: str) -> object:
     catch only ``JSONDecodeError`` and degrade on it.
     """
     try:
-        return json.loads(text)
+        value = json.loads(text)
     except json.JSONDecodeError:
         raise
     except (ValueError, RecursionError) as error:
         raise json.JSONDecodeError(str(error), text, 0) from error
+    # From Python 3.14 the parser no longer stops at the recursion limit, so
+    # cap the depth here: code that walks the result recursively must not see
+    # nesting deeper than older interpreters would parse.
+    if _nesting_depth(value) > _MAX_JSON_DEPTH:
+        raise json.JSONDecodeError("JSON nested too deeply", text, 0)
+    return value
+
+
+_MAX_JSON_DEPTH = 512
+
+
+def _nesting_depth(value: object) -> int:
+    deepest = 0
+    stack: list[tuple[object, int]] = [(value, 0)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, dict):
+            children: Iterable[object] = item.values()
+        elif isinstance(item, list):
+            children = item
+        else:
+            continue
+        depth += 1
+        if depth > _MAX_JSON_DEPTH:
+            return depth
+        deepest = max(deepest, depth)
+        stack.extend((child, depth) for child in children)
+    return deepest
 
 
 def extract_json_object(text: str) -> object:
