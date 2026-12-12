@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
+import structlog
 from PIL import Image
 
 from common.per_document import WriteBackOutcome
@@ -451,3 +452,65 @@ class TestProcessSkipsBornDigital:
         assert outcome is None  # breaker-neutral
         assert proc.ocr_provider.transcribe_image.call_count == 0
         release.assert_called_once()  # processing tag released
+
+
+class TestLogsKeepDocumentDataOut:
+    SECRET = "SECRET-TITLE-7f3a"
+
+    @patch("ocr.worker.release_processing_tag")
+    @patch("ocr.worker.claim_processing_tag")
+    @patch("common.tags.clean_pipeline_tags", return_value={552})
+    def test_processing_log_names_the_document_by_id_not_title(
+        self, mock_clean, mock_claim, mock_release
+    ):
+        settings = make_settings_obj(ERROR_TAG_ID=552)
+        paperless = make_mock_paperless()
+        paperless.get_document.return_value = {"id": 7, "tags": [443, 552]}
+        proc = make_processor(
+            doc=make_document(id=7, title=self.SECRET),
+            paperless=paperless,
+            settings=settings,
+        )
+
+        with structlog.testing.capture_logs() as logs:
+            proc.process()
+
+        assert self.SECRET not in repr(logs)
+        started = [e for e in logs if e["event"] == "Processing document"]
+        assert started[0]["doc_id"] == 7
+
+    @patch("ocr.worker.get_latest_tags", return_value={443})
+    @patch("ocr.worker.release_processing_tag")
+    @patch("ocr.worker.claim_processing_tag", return_value=True)
+    @patch("ocr.worker.open_page_source")
+    @patch("ocr.worker.assemble_full_text")
+    def test_rejected_write_logs_the_error_class_not_its_message(
+        self, mock_assemble, mock_open_pages, mock_claim, mock_release, mock_latest
+    ):
+        settings = make_settings_obj(OCR_PROCESSING_TAG_ID=999, ERROR_TAG_ID=552)
+        paperless = make_mock_paperless()
+        paperless.get_document.return_value = {"id": 1, "title": "T", "tags": [443]}
+        paperless.download_content.return_value = (b"pdf-data", "application/pdf")
+        mock_open_pages.return_value = make_page_source([make_image()])
+        mock_assemble.return_value = ("Full transcription text", {"model-a"})
+        request = httpx.Request("PATCH", "http://paperless:8000/api/documents/1/")
+        rejected = httpx.HTTPStatusError(
+            self.SECRET,
+            request=request,
+            response=httpx.Response(400, request=request),
+        )
+        paperless.update_document.side_effect = [rejected, None]
+        proc = OcrProcessor(
+            {"id": 1, "title": "T", "tags": [443]},
+            paperless,
+            make_mock_ocr_provider(),
+            settings,
+        )
+
+        with structlog.testing.capture_logs() as logs:
+            proc.process()
+
+        assert self.SECRET not in repr(logs)
+        event = next(e for e in logs if e["event"].startswith("Paperless rejected"))
+        assert event["error"] == "HTTPStatusError"
+        assert event["status"] == 400

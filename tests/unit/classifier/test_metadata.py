@@ -5,6 +5,8 @@ from __future__ import annotations
 import datetime as dt
 from unittest.mock import patch
 
+import structlog
+
 from classifier.metadata import (
     is_empty_classification,
     normalise_language,
@@ -220,3 +222,20 @@ class TestIsEmptyClassification:
     def test_empty_tags_list_returns_true(self):
         result = _make_result(tags=())
         assert is_empty_classification(result) is True
+
+
+class TestDateLogsCarryLengthNotValue:
+    def test_unparseable_date_log_carries_its_length(self):
+        secret = "SECRET-DATE-a81f"
+        with structlog.testing.capture_logs() as logs:
+            parse_document_date(secret)
+        assert secret not in repr(logs)
+        assert logs[0]["length"] == len(secret)
+
+    def test_implausible_date_log_carries_its_length(self):
+        value = "1066-10-14TSECRET-DATE-a81f"
+        with structlog.testing.capture_logs() as logs:
+            assert parse_document_date(value) is None
+        assert "SECRET-DATE-a81f" not in repr(logs)
+        assert logs[0]["event"] == "classification.implausible_date"
+        assert logs[0]["length"] == len(value)

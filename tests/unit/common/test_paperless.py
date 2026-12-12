@@ -646,13 +646,40 @@ class TestMetadataWriteLogsRejectionBody:
         ]
         assert rejected, "expected a rejection log carrying the body"
         assert rejected[0]["status_code"] == 400
-        assert rejected[0]["response_body"] == body
+        assert rejected[0]["rejected_fields"] == ["tags"]
+        assert rejected[0]["field_errors"] == body
         assert "tags" in rejected[0]["payload_keys"]
+
+    def test_rejection_log_omits_messages_of_text_fields(self):
+        body = {
+            "title": ["SENTINEL-TITLE is too long."],
+            "correspondent": ['Invalid pk "9" - object does not exist.'],
+        }
+        with respx.mock:
+            respx.patch(f"{BASE}/api/documents/1/").mock(
+                return_value=httpx.Response(400, json=body),
+            )
+            client = _make_client()
+            with structlog.testing.capture_logs() as captured:
+                with pytest.raises(httpx.HTTPStatusError):
+                    client.update_document_metadata(1, title="t", correspondent_id=9)
+            client.close()
+
+        rejected = [
+            e for e in captured if e["event"] == "Paperless rejected document write"
+        ]
+        assert rejected[0]["rejected_fields"] == ["correspondent", "title"]
+        assert rejected[0]["field_errors"] == {"correspondent": body["correspondent"]}
+        assert "SENTINEL" not in repr(captured)
 
     def test_update_document_logs_body_on_400(self):
         with respx.mock:
             respx.patch(f"{BASE}/api/documents/1/").mock(
-                return_value=httpx.Response(400, text="bad request"),
+                return_value=httpx.Response(
+                    400,
+                    text="SENTINEL bad request",
+                    headers={"content-type": "text/plain"},
+                ),
             )
             client = _make_client()
             with structlog.testing.capture_logs() as captured:
@@ -664,7 +691,10 @@ class TestMetadataWriteLogsRejectionBody:
             e for e in captured if e["event"] == "Paperless rejected document write"
         ]
         assert rejected
-        assert rejected[0]["response_body"] == "bad request"
+        assert rejected[0]["status_code"] == 400
+        assert rejected[0]["body_length"] == len("SENTINEL bad request")
+        assert rejected[0]["content_type"] == "text/plain"
+        assert "SENTINEL" not in repr(captured)
 
     def test_successful_metadata_write_does_not_log_rejection(self):
         with respx.mock:
@@ -752,6 +782,21 @@ class TestCreateNamedItems:
 
         assert result == {"id": 10, "name": "new-tag"}
         client.close()
+
+    def test_creation_log_carries_kind_and_length_not_name(self):
+        with respx.mock:
+            respx.post(f"{BASE}/api/tags/").mock(
+                return_value=httpx.Response(201, json={"id": 10, "name": "x"}),
+            )
+            client = _make_client()
+            with structlog.testing.capture_logs() as captured:
+                client.create_tag("SENTINEL-NAME", matching_algorithm="none")
+            client.close()
+
+        creating = [e for e in captured if e["event"] == "paperless.item_creating"]
+        assert creating[0]["item_label"] == "tag"
+        assert creating[0]["name_length"] == len("SENTINEL-NAME")
+        assert "SENTINEL" not in repr(captured)
 
     def test_falls_back_string_to_int_on_400_error(self):
         # "none" is rejected with a 400; the retry with 0 succeeds.

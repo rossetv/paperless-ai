@@ -237,7 +237,7 @@ def _to_taxonomy_entries(
         entry_id = entry.get("id")
         name = entry.get("name")
         if entry_id is None or name is None:
-            log.warning("reconcile.taxonomy_entry_skipped", kind=kind, entry=entry)
+            log.warning("reconcile.taxonomy_entry_skipped", kind=kind, id=entry_id)
             continue
         entries.append(TaxonomyEntry(kind=kind, id=entry_id, name=name))
     return entries

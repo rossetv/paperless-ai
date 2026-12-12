@@ -9,6 +9,8 @@ from typing import Any, Callable, TypeVar
 
 import structlog
 
+from .redaction import describe_error
+
 log = structlog.get_logger(__name__)
 T = TypeVar("T")
 
@@ -37,7 +39,7 @@ def retry(
                     log.warning(
                         "retry.attempt_failed",
                         func_name=func.__name__,
-                        error=str(exc),
+                        error=describe_error(exc),
                         attempt=attempt,
                         max_retries=settings.MAX_RETRIES,
                     )

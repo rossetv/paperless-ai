@@ -240,6 +240,32 @@ def test_proxy_names_a_rejected_or_unpermitted_server_token(
     paperless.close.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("suffix", "method", "event"),
+    [
+        ("pdf", "download_stream", "api.document_pdf_unreachable"),
+        ("thumb", "thumb_stream", "api.document_thumb_unreachable"),
+    ],
+)
+def test_unreachable_paperless_error_text_is_not_logged(
+    app_db_path, conn, suffix, method, event
+) -> None:
+    """The transport error's message (it may hold a URL) never reaches the log."""
+    import structlog.testing
+
+    paperless = MagicMock()
+    getattr(paperless, method).side_effect = httpx.ConnectError("SENTINEL-host-detail")
+    client = _client(app_db_path, paperless)
+    client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+    with structlog.testing.capture_logs() as logs:
+        response = client.get(f"/api/documents/100/{suffix}")
+    assert response.status_code == 502
+    entry = next(e for e in logs if e["event"] == event)
+    assert entry["log_level"] == "warning"
+    assert entry["error"] == "ConnectError"
+    assert "SENTINEL" not in str(logs)
+
+
 def test_pdf_proxy_502_when_paperless_is_unreachable(app_db_path, conn) -> None:
     """A Paperless network error maps to a 502 Bad Gateway."""
     paperless = MagicMock()

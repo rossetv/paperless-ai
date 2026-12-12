@@ -8,6 +8,7 @@ from openai import APIError as OpenAIAPIError
 from .config import Settings
 from .llm import get_openai_client, is_openai_client_ready
 from .paperless import PAPERLESS_CALL_EXCEPTIONS, PaperlessClient
+from .redaction import describe_error
 
 log = structlog.get_logger(__name__)
 
@@ -83,5 +84,5 @@ def _check_llm_reachable() -> None:
         log.warning(
             "Preflight: LLM provider is not reachable; "
             "the daemon will retry when processing documents",
-            error=str(exc),
+            error=describe_error(exc),
         )

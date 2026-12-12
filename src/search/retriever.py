@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 import structlog
 
 from common.embeddings import EMBEDDING_FAILURE_EXCEPTIONS
+from common.redaction import describe_error
 from search.dates import extract_date_range, normalise_iso_date
 from search.models import (
     FilterCandidates,
@@ -522,7 +523,7 @@ class Retriever:
         except EMBEDDING_FAILURE_EXCEPTIONS as exc:
             log.warning(
                 "retriever.embedding_failed",
-                error=str(exc),
+                error=describe_error(exc),
                 error_type=type(exc).__name__,
                 query_count=len(texts),
             )

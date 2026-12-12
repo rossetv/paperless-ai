@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+import structlog
 
 from common.per_document import WriteBackOutcome
 from tests.helpers.factories import make_classification_result
@@ -409,3 +410,65 @@ class TestProcessWriteBackFailure:
         # Only the apply was attempted — no error-tag finalisation.
         assert proc.paperless_client.update_document_metadata.call_count == 1
         mock_release.assert_called_once()
+
+
+class TestLogsKeepDocumentDataOut:
+    SECRET = "SECRET-NAME-91c2"
+
+    @patch("classifier.worker.claim_processing_tag", return_value=True)
+    @patch("classifier.worker.release_processing_tag")
+    def test_classifying_log_names_the_document_by_id_not_title(
+        self, mock_release, mock_claim
+    ):
+        doc = make_doc_with_content("text")
+        doc["id"] = 7
+        doc["title"] = self.SECRET
+        proc = make_processor(doc=doc)
+        proc.paperless_client.get_document.return_value = {**doc, "title": "x"}
+
+        with structlog.testing.capture_logs() as logs:
+            proc.process()
+
+        assert self.SECRET not in repr(logs)
+        started = [e for e in logs if e["event"] == "Classifying document"]
+        assert started[0]["doc_id"] == 7
+
+    @patch("classifier.worker.claim_processing_tag", return_value=True)
+    @patch("classifier.worker.release_processing_tag")
+    def test_generic_type_log_carries_its_length_not_the_value(
+        self, mock_release, mock_claim
+    ):
+        result = make_classification_result(document_type="Document")
+        doc = make_doc_with_content("valid content")
+        proc = make_processor(doc=doc)
+        proc.paperless_client.get_document.return_value = doc
+        proc.classifier.classify_text.return_value = (result, "model")
+
+        with structlog.testing.capture_logs() as logs:
+            proc.process()
+
+        event = next(e for e in logs if e["event"].endswith("generic document type"))
+        assert "document_type" not in event
+        assert event["document_type_length"] == len("Document")
+
+    @patch("classifier.worker.claim_processing_tag", return_value=True)
+    @patch("classifier.worker.release_processing_tag")
+    def test_rejected_write_logs_the_error_class_not_its_message(
+        self, mock_release, mock_claim
+    ):
+        doc = make_doc_with_content("text")
+        proc = make_processor(doc=doc, settings_overrides={"ERROR_TAG_ID": 552})
+        proc.paperless_client.get_document.return_value = doc
+        request = httpx.Request("PATCH", "http://paperless:8000/api/documents/1/")
+        rejected = httpx.HTTPStatusError(
+            self.SECRET, request=request, response=httpx.Response(400, request=request)
+        )
+        proc.paperless_client.update_document_metadata.side_effect = [rejected, None]
+
+        with structlog.testing.capture_logs() as logs:
+            proc.process()
+
+        assert self.SECRET not in repr(logs)
+        event = next(e for e in logs if e["event"].startswith("Paperless rejected"))
+        assert event["error"] == "HTTPStatusError"
+        assert event["status"] == 400
