@@ -5,6 +5,8 @@ from __future__ import annotations
 import time
 from unittest.mock import MagicMock, patch
 
+import httpx
+
 from common.daemon_loop import _safe_item_summary, run_polling_threadpool
 
 MODULE = "common.daemon_loop"
@@ -686,3 +688,30 @@ def test_default_wait_returns_soon_after_shutdown_is_requested_mid_wait():
 
     assert calls == [1]
     assert time.monotonic() - start < 3
+
+
+def test_transient_loop_error_logs_the_class_not_the_http_message() -> None:
+    secret = "SENT" + "INEL"
+    request = httpx.Request("GET", f"https://p/api/?query={secret}")
+    failure = httpx.HTTPStatusError(
+        f"404 for {request.url}",
+        request=request,
+        response=httpx.Response(404, request=request),
+    )
+    mock_sleep = _make_sleep_noop()
+
+    with (
+        patch(f"{MODULE}.is_shutdown_requested", _make_shutdown_after(1, mock_sleep)),
+        patch(f"{MODULE}.log") as mock_log,
+    ):
+        run_polling_threadpool(
+            daemon_name="test",
+            fetch_work=MagicMock(side_effect=failure),
+            process_item=MagicMock(),
+            poll_interval_seconds=5,
+            max_workers=1,
+            sleep=mock_sleep,
+        )
+
+    assert secret not in str(mock_log.warning.call_args_list)
+    assert "HTTPStatusError" in str(mock_log.warning.call_args_list)

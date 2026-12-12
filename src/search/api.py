@@ -31,6 +31,7 @@ from appdb.model_pricing import load_cached_prices, save_cached_prices
 from appdb.schema import ensure_schema as ensure_app_db_schema
 from common.concurrency import llm_limiter
 from common.heartbeat import Heartbeat, run_heartbeat_ticker
+from common.redaction import describe_error
 from common.library_setup import setup_libraries
 from common.shutdown import is_shutdown_requested
 from search.pricing_book import (
@@ -274,7 +275,7 @@ def register_paperless_exception_handlers(app: FastAPI) -> None:
         request: Request,
         exc: httpx.RequestError,
     ) -> JSONResponse:
-        log.warning("paperless.network_error", error=str(exc))
+        log.warning("paperless.network_error", error=describe_error(exc))
         return JSONResponse(
             status_code=502,
             content={"detail": "Could not reach Paperless-ngx"},
@@ -635,4 +636,7 @@ def main() -> None:
         # None (the default) serves plain HTTP.
         ssl_certfile=settings.SEARCH_TLS_CERT_FILE,
         ssl_keyfile=settings.SEARCH_TLS_KEY_FILE,
+        # None leaves uvicorn's loggers handlerless so they propagate to the
+        # root handler, whose formatter redacts provider exception messages.
+        log_config=None,
     )

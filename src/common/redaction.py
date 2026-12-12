@@ -50,7 +50,7 @@ def format_exception(exc_info: ExcInfo) -> str:
     """Render a traceback like :func:`traceback.format_exception`.
 
     Frames are kept; the message of every openai, httpx or pydantic exception
-    in the ``__cause__`` / ``__context__`` chain is replaced by
+    in the ``__cause__`` / ``__context__`` chain, and in exception groups, is replaced by
     :func:`describe_error`. No local variables are rendered.
     """
     lines: list[str] = []
@@ -80,6 +80,12 @@ def format_exception(exc_info: ExcInfo) -> str:
             lines.append("Traceback (most recent call last):\n")
             lines.extend(traceback.format_tb(tb))
         lines.extend(_exception_lines(exc))
+        if isinstance(exc, BaseExceptionGroup):
+            total = len(exc.exceptions)
+            for number, member in enumerate(exc.exceptions, start=1):
+                if id(member) not in seen:
+                    lines.append(f"\nSub-exception {number} of {total}:\n\n")
+                    render(member, member.__traceback__)
 
     render(exc_info[1], exc_info[2])
     return "".join(lines).rstrip("\n")

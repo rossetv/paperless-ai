@@ -28,13 +28,18 @@ def _clean_root_logger():
     original_handlers = root.handlers[:]
     original_level = root.level
     original_structlog_config = structlog.get_config()
-    access = logging.getLogger("uvicorn.access")
-    original_access = (access.handlers[:], access.filters[:], access.propagate)
+    uvicorn_loggers = [
+        logging.getLogger(n) for n in ("uvicorn", "uvicorn.error", "uvicorn.access")
+    ]
+    original_uvicorn = [
+        (lg.handlers[:], lg.filters[:], lg.propagate) for lg in uvicorn_loggers
+    ]
     yield
     root.handlers = original_handlers
     root.level = original_level
     structlog.configure(**original_structlog_config)
-    access.handlers, access.filters, access.propagate = original_access
+    for lg, state in zip(uvicorn_loggers, original_uvicorn, strict=True):
+        lg.handlers, lg.filters, lg.propagate = state
 
 
 class TestConsoleFormat:
@@ -153,3 +158,54 @@ class TestAccessLogQueryFilter:
         assert "GET /api/documents HTTP/1.1" in out
         assert "200" in out
         assert "SENTINEL" not in out
+
+
+class TestUvicornErrorLogger:
+    def test_library_exception_message_is_redacted_on_the_uvicorn_error_logger(
+        self, capsys
+    ):
+        from unittest.mock import patch
+
+        from search.api import main
+
+        secret = "SENT" + "INEL"
+        # A fresh process: uvicorn's loggers carry no configuration yet.
+        for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+            fresh = logging.getLogger(name)
+            fresh.handlers.clear()
+            fresh.propagate = True
+        settings = _make_settings()
+        settings.SEARCH_SERVER_HOST = "127.0.0.1"
+        settings.SEARCH_SERVER_PORT = 8000
+        settings.SEARCH_FORWARDED_ALLOW_IPS = "127.0.0.1"
+        settings.SEARCH_TLS_CERT_FILE = None
+        settings.SEARCH_TLS_KEY_FILE = None
+        with (
+            patch("common.bootstrap.bootstrap_process", return_value=settings),
+            patch("search.api.create_app"),
+            patch("search.api.uvicorn.run") as run,
+        ):
+            main()
+        configure_logging(settings)
+        # What uvicorn does at startup with the config the app hands it.
+        uvicorn.Config(
+            app=None,
+            log_config=run.call_args.kwargs.get(
+                "log_config", uvicorn.config.LOGGING_CONFIG
+            ),
+        ).configure_logging()
+
+        try:
+            raise openai.BadRequestError(
+                message=secret,
+                response=MagicMock(status_code=400, headers={}),
+                body=None,
+            )
+        except openai.BadRequestError:
+            logging.getLogger("uvicorn.error").exception(
+                "Exception in ASGI application"
+            )
+
+        out = capsys.readouterr().out
+        assert "BadRequestError" in out
+        assert secret not in out
