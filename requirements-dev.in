@@ -1,0 +1,17 @@
+# Test, lint and lock tools. Compiled to requirements-dev.txt; see README.md.
+# The constraints keep any package shared with the other locks at their pins.
+-c requirements.txt
+-c requirements-build.txt
+
+pytest==9.2.0
+pytest-cov==7.1.0
+pytest-mock==3.17.0
+pytest-asyncio==1.5.0
+pytest-xdist==3.8.0
+respx==0.23.1
+mypy==2.4.1
+ruff==0.17.6
+bandit[toml]==1.9.4
+pip-audit==2.10.1
+pip-tools==7.7.0
+pyyaml==6.0.4
