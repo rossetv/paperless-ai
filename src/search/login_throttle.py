@@ -51,6 +51,8 @@ _FAILURE_WINDOW_SECONDS = 900
 _LOCKOUT_SECONDS = 900
 #: Memory-leak guard, not a tuning knob; oldest unlocked keys are evicted first.
 _MAX_TRACKED_KEYS = 4096
+#: How long (seconds) a sign-in exempts its address; addresses get reassigned.
+_SIGNED_IN_SECONDS = 30 * 24 * 3600
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,17 +250,26 @@ class LoginThrottle:
         self._username_pending: dict[str, int] = {}
         self._address_records: OrderedDict[str, _AttemptRecord] = OrderedDict()
         self._address_pending: dict[str, int] = {}
-        # (address, username) pairs that have signed in, oldest first.
-        self._signed_in: OrderedDict[tuple[str, str], None] = OrderedDict()
+        # (address, username) pairs that have signed in, with the monotonic
+        # time of their last sign-in, oldest first.
+        self._signed_in: OrderedDict[tuple[str, str], float] = OrderedDict()
 
     def _known(self, key: AttemptKey) -> bool:
-        """Whether *key*'s address has signed in as its username. Caller holds lock.
+        """Whether *key*'s address has signed in as its username lately.
 
-        Never for an address that may be forged or stand for many callers.
+        Never for an address that may be forged or stand for many callers. An
+        expired entry is dropped here. Caller holds the lock.
         """
-        return (
-            key.address is not None and (key.address, key.username) in self._signed_in
-        )
+        if key.address is None:
+            return False
+        pair = (key.address, key.username)
+        signed_in_at = self._signed_in.get(pair)
+        if signed_in_at is None:
+            return False
+        if self._clock() - signed_in_at >= _SIGNED_IN_SECONDS:
+            del self._signed_in[pair]
+            return False
+        return True
 
     def _address_counted(self, key: AttemptKey) -> str | None:
         """*key*'s per-address counter key, or ``None`` when it is exempt.
@@ -395,7 +406,7 @@ class LoginThrottle:
             self._username_records.pop(key.username, None)
             if key.address is not None:
                 pair = (key.address, key.username)
-                self._signed_in[pair] = None
+                self._signed_in[pair] = self._clock()
                 self._signed_in.move_to_end(pair)
                 while len(self._signed_in) > _MAX_TRACKED_KEYS:
                     self._signed_in.popitem(last=False)

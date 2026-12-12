@@ -14,6 +14,7 @@ from search.login_throttle import (
     _MAX_FAILURES_PER_ADDRESS,
     _MAX_FAILURES_PER_USERNAME,
     _MAX_TRACKED_KEYS,
+    _SIGNED_IN_SECONDS,
     AttemptKey,
     LoginThrottle,
     build_attempt_key,
@@ -502,3 +503,27 @@ def test_has_signed_in_is_true_only_for_the_address_and_name_that_signed_in() ->
     assert throttle.has_signed_in(_from("203.0.113.7", "owner"))
     assert not throttle.has_signed_in(_from("203.0.113.8", "owner"))
     assert not throttle.has_signed_in(_from("203.0.113.7", "someone"))
+
+
+def test_a_sign_in_stops_exempting_its_address_once_it_is_old() -> None:
+    clock = _FakeClock()
+    throttle = LoginThrottle(clock=clock)
+    owner = _from("203.0.113.7", "owner")
+    _sign_in(throttle, owner)
+    clock.advance(_SIGNED_IN_SECONDS - 1)
+    assert throttle.has_signed_in(owner)
+    clock.advance(1)
+    assert not throttle.has_signed_in(owner)
+    _lock_username_from_others(throttle, "owner")
+    assert not _admits(throttle, owner)
+
+
+def test_a_fresh_sign_in_renews_the_exemption() -> None:
+    clock = _FakeClock()
+    throttle = LoginThrottle(clock=clock)
+    owner = _from("203.0.113.7", "owner")
+    _sign_in(throttle, owner)
+    clock.advance(_SIGNED_IN_SECONDS - 1)
+    _sign_in(throttle, owner)
+    clock.advance(_SIGNED_IN_SECONDS - 1)
+    assert throttle.has_signed_in(owner)
