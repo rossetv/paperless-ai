@@ -49,7 +49,8 @@ def configure_logging(settings: Settings) -> None:
     root_logger.addHandler(handler)
     root_logger.setLevel(settings.LOG_LEVEL)
 
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    for logger_name in ("httpx", "httpx2"):
+        logging.getLogger(logger_name).setLevel(logging.WARNING)
     for logger_name in ("openai", "openai._base_client"):
         logger = logging.getLogger(logger_name)
         logger.handlers.clear()
