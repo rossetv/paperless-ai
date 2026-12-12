@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import ssl
 import sys
 import threading
 import time
@@ -164,9 +165,10 @@ def _start_price_refresh(settings: Settings, app_db_path: str) -> None:
         return
 
     interval_seconds = settings.PRICING_REFRESH_INTERVAL_HOURS * 3600
+    tls_min_version = settings.SELF_HOSTED_TLS_MIN_VERSION
 
     def _run() -> None:
-        _refresh_once(url, app_db_path)
+        _refresh_once(url, app_db_path, tls_min_version=tls_min_version)
         # Short ticks so shutdown is honoured promptly, not after a multi-hour
         # sleep.
         next_refresh = time.monotonic() + interval_seconds
@@ -175,7 +177,7 @@ def _start_price_refresh(settings: Settings, app_db_path: str) -> None:
             if is_shutdown_requested():
                 return
             if time.monotonic() >= next_refresh:
-                _refresh_once(url, app_db_path)
+                _refresh_once(url, app_db_path, tls_min_version=tls_min_version)
                 next_refresh = time.monotonic() + interval_seconds
 
     thread = threading.Thread(target=_run, name="search-price-refresh", daemon=True)
@@ -187,14 +189,14 @@ def _start_price_refresh(settings: Settings, app_db_path: str) -> None:
     )
 
 
-def _refresh_once(url: str, app_db_path: str) -> None:
+def _refresh_once(url: str, app_db_path: str, *, tls_min_version: str = "1.2") -> None:
     """Fetch the price book from *url* once; persist and publish on success.
 
     A fetch or parse failure keeps the current book. A failure persisting the
     cache is logged, and the fetched book is still published.
     """
     try:
-        book = refresh_price_book(url)
+        book = refresh_price_book(url, tls_min_version=tls_min_version)
     except PricingRefreshError as exc:
         log.warning("api.price_refresh_failed", source=url, error=str(exc))
         return
@@ -508,19 +510,104 @@ def _seed_core_cache(app_db_path: str, core: SearchCore) -> None:
     _CORE_CACHE[app_db_path] = (version, core)
 
 
+def _warn_if_trusting_every_proxy(forwarded_allow_ips: str) -> None:
+    """Log a warning when ``SEARCH_FORWARDED_ALLOW_IPS`` trusts every peer.
+
+    uvicorn treats exactly ``"*"`` as trust-all; with it, any client that can
+    reach the port directly can forge ``X-Forwarded-For`` (dodging the per-IP
+    login throttle and falsifying ``sessions.ip``) and ``X-Forwarded-Proto``
+    (wrongly setting the session cookie's ``Secure`` flag).
+    """
+    if forwarded_allow_ips == "*":
+        log.warning(
+            "search_server.forwarded_allow_ips_trusts_everyone",
+            message=(
+                "SEARCH_FORWARDED_ALLOW_IPS is '*', so any client that can reach "
+                "the search port directly can spoof its IP address and scheme. "
+                "Only use '*' if the reverse proxy is the sole route to this "
+                "port; otherwise set it to the proxy's address or network."
+            ),
+        )
+
+
+def _refuse_key_password() -> bytes:
+    """Password callback that rejects an encrypted TLS key instead of prompting.
+
+    Without it OpenSSL would block on a terminal prompt no container has.
+    """
+    raise ValueError(
+        "SEARCH_TLS_KEY_FILE is encrypted; the search server needs an "
+        "unencrypted PEM private key."
+    )
+
+
+def _check_tls_files(settings: Settings) -> None:
+    """Fail fast unless the native-TLS certificate and key load, if set.
+
+    Unset (plain HTTP, for a TLS-terminating reverse proxy) is a no-op.
+    Settings has already enforced that both files are set or neither is; this
+    loads the pair once so an unreadable file, a mismatched key or an
+    encrypted key stops startup with a clear message rather than a uvicorn
+    traceback (or a hang on a password prompt).
+
+    Raises:
+        ValueError: A file cannot be read, or the pair does not load.
+    """
+    cert_file = settings.SEARCH_TLS_CERT_FILE
+    key_file = settings.SEARCH_TLS_KEY_FILE
+    if cert_file is None or key_file is None:
+        return
+    for name, path in (
+        ("SEARCH_TLS_CERT_FILE", cert_file),
+        ("SEARCH_TLS_KEY_FILE", key_file),
+    ):
+        try:
+            with open(path, "rb"):
+                pass
+        except OSError as exc:
+            raise ValueError(
+                f"{name} {path!r} cannot be read: {exc.strerror or exc}."
+            ) from exc
+    try:
+        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(
+            cert_file, key_file, password=_refuse_key_password
+        )
+    except ssl.SSLError as exc:
+        raise ValueError(
+            "SEARCH_TLS_CERT_FILE and SEARCH_TLS_KEY_FILE must be a PEM "
+            f"certificate and its matching private key: {exc}."
+        ) from exc
+
+
 def main() -> None:
     """Start the search server (entry point: ``paperless-search-server``).
 
     ``proxy_headers=True`` makes the request scheme and client IP reflect the
     reverse proxy's forwarded values, so the session cookie gets ``Secure`` and
     ``sessions.ip`` records the real client. ``SEARCH_FORWARDED_ALLOW_IPS``
-    defaults to ``"*"``, which is only safe when the uvicorn port is reachable
-    solely by the proxy; otherwise pin it to the proxy's address so the
-    forwarded headers cannot be spoofed.
+    defaults to loopback plus the private ranges, so a proxy on the same host
+    or Docker network is trusted but a client whose public address reaches the
+    container cannot spoof the forwarded headers. Clients that arrive from a
+    private address (a LAN peer, or a published port forwarded by Docker
+    Desktop or a rootless runtime) are still trusted, so such deployments
+    should pin it to the proxy's own address. With an explicit list uvicorn
+    takes the right-most untrusted ``X-Forwarded-For`` hop as the client, so
+    every proxy hop must be listed. ``"*"`` trusts every peer and is only safe
+    when the uvicorn port is reachable solely by the proxy, so it is logged as
+    a warning at startup.
+
+    With ``SEARCH_TLS_CERT_FILE`` and ``SEARCH_TLS_KEY_FILE`` set, uvicorn serves
+    HTTPS itself, so the scheme is ``https`` without any proxy header.
     """
     from common.bootstrap import bootstrap_process
 
     settings = bootstrap_process()
+
+    try:
+        _check_tls_files(settings)
+    except ValueError as exc:
+        log.error("search.tls_config_invalid", error=str(exc))
+        sys.exit(1)
 
     try:
         app = create_app(settings)
@@ -534,11 +621,16 @@ def main() -> None:
         "search_server.starting",
         host=settings.SEARCH_SERVER_HOST,
         port=settings.SEARCH_SERVER_PORT,
+        tls=settings.SEARCH_TLS_CERT_FILE is not None,
     )
+    _warn_if_trusting_every_proxy(settings.SEARCH_FORWARDED_ALLOW_IPS)
     uvicorn.run(
         app,
         host=settings.SEARCH_SERVER_HOST,
         port=settings.SEARCH_SERVER_PORT,
         proxy_headers=True,
         forwarded_allow_ips=settings.SEARCH_FORWARDED_ALLOW_IPS,
+        # None (the default) serves plain HTTP.
+        ssl_certfile=settings.SEARCH_TLS_CERT_FILE,
+        ssl_keyfile=settings.SEARCH_TLS_KEY_FILE,
     )

@@ -8,7 +8,9 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Superseded PR runs are cancelled. Runs on main queue instead: cancelling
+  # one between pushing tags and signing them would leave an unsigned image.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Least-privilege default: jobs opt in to the permissions they need.
 permissions:
@@ -32,13 +34,17 @@ jobs:
           cache: "pip"
           cache-dependency-path: |
             pyproject.toml
+            requirements.txt
             requirements-dev.txt
 
       - name: Install dependencies
+        # The locked runtime set first, so the suite runs against the versions
+        # the image ships; the dev deps then reuse whatever already satisfies them.
         run: |
           python -m pip install --upgrade pip
+          pip install --require-hashes -r requirements.txt
           pip install -r requirements-dev.txt
-          pip install .
+          pip install --no-deps .
 
       - name: Run tests with coverage
         # pytest-cov merges the xdist workers' data, so the gate covers the whole suite.
@@ -67,10 +73,10 @@ jobs:
         run: pip install ruff==0.17.6
 
       - name: ruff check
-        run: ruff check src tests
+        run: ruff check src tests scripts
 
       - name: ruff format
-        run: ruff format --check src tests
+        run: ruff format --check src tests scripts
 
   security-scan:
     name: Security scan (bandit)
@@ -106,22 +112,32 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python
+        # 3.11 to match the image: pip-compile resolves for the running
+        # interpreter and records its version in the lock's header.
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Install project + pip-audit
-        # No lockfile, so audit the installed environment. pip and setuptools
-        # are upgraded first: the runner's bundled copies are scanned too and
-        # often carry CVEs that newer releases fix.
+      - name: Install pip-tools + pip-audit
+        # pip is pinned too: pip-tools drives pip's resolver, so a new pip
+        # release could otherwise change the regenerated lock.
         run: |
-          python -m pip install --upgrade pip setuptools
-          pip install .
-          pip install pip-audit==2.10.1
+          python -m pip install pip==26.3
+          pip install pip-tools==7.7.0 pip-audit==2.10.1
+
+      - name: Lock in sync with pyproject.toml
+        # pip-compile keeps the existing pins and hashes, so the lock only
+        # changes, and this fails, when pyproject.toml's dependencies no longer
+        # match it. Regenerate with the command in the lock's header.
+        run: |
+          pip-compile --quiet --generate-hashes --allow-unsafe --strip-extras --output-file=requirements.txt pyproject.toml
+          git diff --exit-code requirements.txt
 
       - name: pip-audit
-        run: pip-audit
+        # Audits exactly the locked set the image installs; --disable-pip skips
+        # resolving it again, since every requirement is pinned and hashed.
+        run: pip-audit -r requirements.txt --require-hashes --disable-pip
 
   frontend:
     name: Frontend
@@ -200,7 +216,8 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # Pull requests: build this architecture natively to validate the
-      # Dockerfile. Nothing is pushed.
+      # Dockerfile. Nothing is pushed; the image is loaded into the runner's
+      # Docker under a local-only tag so the next step can run it.
       - name: Build (PR validation)
         if: github.event_name == 'pull_request'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
@@ -208,6 +225,8 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           push: false
+          load: true
+          tags: paperless-ai:pq-tls-check
           # The `tests` job already ran pytest.
           build-args: |
             RUN_TESTS=0
@@ -218,6 +237,16 @@ jobs:
           # Dependabot PRs, and the extra manifest entries break push-by-digest.
           provenance: false
           sbom: false
+
+      # The runtime image's OpenSSL must offer the hybrid post-quantum group
+      # X25519MLKEM768 in its default ClientHello; a base-image bump could
+      # silently drop it. --network none: the check only uses loopback.
+      - name: Check post-quantum TLS (PR)
+        if: github.event_name == 'pull_request'
+        run: |
+          docker run --rm --network none --entrypoint python \
+            -v "$PWD/scripts:/checks:ro" \
+            paperless-ai:pq-tls-check /checks/check_pq_tls.py
 
       # main: build this architecture natively and push it BY DIGEST (untagged).
       # docker-merge assembles the tagged manifest list from both digests.
@@ -236,6 +265,18 @@ jobs:
           # Attestations off, as in the PR build.
           provenance: false
           sbom: false
+
+      # Same check against the exact image just pushed. It runs before the
+      # digest is exported, so a failure stops docker-merge from tagging it.
+      # REGISTRY_IMAGE and DIGEST come from the environment, as in docker-merge.
+      - name: Check post-quantum TLS (main)
+        if: github.event_name == 'push'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          docker run --rm --network none --entrypoint python \
+            -v "$PWD/scripts:/checks:ro" \
+            "${REGISTRY_IMAGE}@${DIGEST}" /checks/check_pq_tls.py
 
       - name: Export digest
         if: github.event_name == 'push'
@@ -258,6 +299,12 @@ jobs:
     needs: docker
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      # Keyless signing: cosign swaps this job's GitHub OIDC token for a
+      # short-lived Sigstore certificate. No other job can mint one.
+      id-token: write
 
     env:
       REGISTRY_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/paperless-ai
@@ -291,6 +338,63 @@ jobs:
 
       - name: Inspect manifest
         run: docker buildx imagetools inspect "${REGISTRY_IMAGE}:latest"
+
+      # Sign and attest by digest, never by tag: a tag can be moved after
+      # signing, a digest cannot. The sha- tag is unique to this commit, so it
+      # resolves to the manifest list pushed above even if a later run has
+      # already moved :latest.
+      - name: Resolve manifest list digest
+        id: manifest
+        run: |
+          digest="$(docker buildx imagetools inspect "${REGISTRY_IMAGE}:sha-${GITHUB_SHA}" --format '{{json .Manifest}}' | jq -r '.digest')"
+          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Unexpected manifest list digest: '${digest}'" >&2
+            exit 1
+          fi
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+        with:
+          cosign-release: v3.1.5
+
+      - name: Sign manifest list (keyless)
+        env:
+          DIGEST: ${{ steps.manifest.outputs.digest }}
+        run: cosign sign --yes "${REGISTRY_IMAGE}@${DIGEST}"
+
+      # syft comes straight from its release tarball, checked against a
+      # SHA-256 pinned here (from the release's signed checksums file), so the
+      # binary cannot change under us the way an install script fetched from a
+      # tag could. The runner is x86_64, hence the linux_amd64 build.
+      - name: Install syft
+        env:
+          SYFT_VERSION: 1.57.2
+          SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+        run: |
+          tarball="${RUNNER_TEMP}/syft.tar.gz"
+          curl -fsSL --retry 3 -o "${tarball}" \
+            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "${SYFT_SHA256}  ${tarball}" | sha256sum --check --strict -
+          mkdir -p "${RUNNER_TEMP}/syft"
+          tar -xzf "${tarball}" -C "${RUNNER_TEMP}/syft" syft
+          echo "${RUNNER_TEMP}/syft" >> "${GITHUB_PATH}"
+
+      # One SPDX SBOM per architecture, attested to that architecture's image
+      # digest: syft resolves a manifest list to a single platform, so an SBOM
+      # of the list would describe only one of them. cosign stores the
+      # attestations as separate registry artefacts, so the manifest list and
+      # the push-by-digest flow above are untouched (unlike BuildKit's
+      # sbom/provenance, which add entries to the image itself).
+      - name: Generate and attest SBOMs
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          for digest in *; do
+            ref="${REGISTRY_IMAGE}@sha256:${digest}"
+            sbom="${RUNNER_TEMP}/sbom-${digest}.spdx.json"
+            syft scan "registry:${ref}" -o "spdx-json=${sbom}"
+            cosign attest --yes --type spdxjson --predicate "${sbom}" "${ref}"
+          done
 
   cloudflare-refresh:
     name: Cloudflare cache purge

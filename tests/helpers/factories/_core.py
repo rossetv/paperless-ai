@@ -63,6 +63,7 @@ def make_settings_obj(**overrides: Any) -> MagicMock:
         "MAX_RETRIES": 3,
         "MAX_RETRY_BACKOFF_SECONDS": 30,
         "REQUEST_TIMEOUT": 180,
+        "SELF_HOSTED_TLS_MIN_VERSION": "1.2",
         "LLM_MAX_CONCURRENT": 0,
         "OPENAI_FLEX_TIER": True,
         "OCR_DPI": 300,

@@ -42,6 +42,34 @@ def test_main_exits_nonzero_when_lock_contended(
     assert exc_info.value.code != 0
 
 
+def test_main_logs_the_openssl_version_at_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from indexer.lock import IndexerLockError
+
+    monkeypatch.setattr(
+        "indexer.daemon._boot.acquire_writer_lock",
+        lambda path: (_ for _ in ()).throw(IndexerLockError("lock held")),
+    )
+    settings = make_settings_obj(INDEX_DB_PATH=str(tmp_path / "index.db"))
+    monkeypatch.setattr(
+        "indexer.daemon._boot.current_settings", lambda *a, **kw: settings
+    )
+    monkeypatch.setattr("indexer.daemon._boot.configure_logging", lambda s: None)
+    monkeypatch.setattr("indexer.daemon._boot.setup_libraries", lambda s: None)
+    mock_log_openssl_version = MagicMock()
+    monkeypatch.setattr(
+        "indexer.daemon._boot.log_openssl_version", mock_log_openssl_version
+    )
+
+    with pytest.raises(SystemExit):
+        from indexer import daemon
+
+        daemon.main()
+
+    mock_log_openssl_version.assert_called_once_with()
+
+
 def test_main_proceeds_when_lock_acquired(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

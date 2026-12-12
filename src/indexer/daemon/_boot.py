@@ -16,6 +16,7 @@ from common.library_setup import setup_libraries
 from common.logging_config import configure_logging
 from common.paperless import PAPERLESS_CALL_EXCEPTIONS, PaperlessClient
 from common.shutdown import register_signal_handlers
+from common.tls import log_openssl_version
 from indexer.activity import IndexerActivityRecorder
 from indexer.daemon._loop import _run_loop
 from indexer.lock import IndexerLockError, acquire_writer_lock
@@ -44,6 +45,7 @@ def main() -> None:
     # _run_loop re-reads settings every cycle, so later config changes hot-load.
     settings = current_settings()
     configure_logging(settings)
+    log_openssl_version()
     setup_libraries(settings)
 
     lock_path = settings.INDEX_DB_PATH

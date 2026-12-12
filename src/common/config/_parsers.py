@@ -213,6 +213,17 @@ def _resolve_log_format(source: Mapping[str, str]) -> Literal["json", "console"]
     return log_format  # type: ignore[return-value]
 
 
+def _resolve_self_hosted_tls_min_version(
+    source: Mapping[str, str],
+) -> Literal["1.2", "1.3"]:
+    """Resolve and validate ``SELF_HOSTED_TLS_MIN_VERSION`` (defaults to ``1.2``)."""
+    version = _get_str_env(source, "SELF_HOSTED_TLS_MIN_VERSION", "1.2")
+    if version not in ("1.2", "1.3"):
+        raise ValueError("SELF_HOSTED_TLS_MIN_VERSION must be '1.2' or '1.3'")
+    # Validated above; mypy cannot narrow `str` to the Literal.
+    return version  # type: ignore[return-value]
+
+
 def _resolve_ocr_image_detail(
     source: Mapping[str, str],
 ) -> Literal["low", "high", "auto"]:
@@ -370,6 +381,26 @@ def _resolve_server_port(source: Mapping[str, str]) -> int:
     if not 1 <= port <= 65535:
         raise ValueError(f"SEARCH_SERVER_PORT must be between 1 and 65535, got {port}.")
     return port
+
+
+def _resolve_search_tls_files(
+    source: Mapping[str, str],
+) -> tuple[str | None, str | None]:
+    """Resolve ``SEARCH_TLS_CERT_FILE`` and ``SEARCH_TLS_KEY_FILE`` as a pair.
+
+    Blank means unset. Both or neither must be set: a certificate without its
+    key (or the reverse) is a half-done TLS setup that must fail at startup,
+    not silently serve plain HTTP. Readability is checked by the search
+    server, the only process that opens the files.
+    """
+    cert = source.get("SEARCH_TLS_CERT_FILE", "").strip() or None
+    key = source.get("SEARCH_TLS_KEY_FILE", "").strip() or None
+    if (cert is None) != (key is None):
+        raise ValueError(
+            "SEARCH_TLS_CERT_FILE and SEARCH_TLS_KEY_FILE must be set together "
+            "(or both left unset for plain HTTP)."
+        )
+    return cert, key
 
 
 def _resolve_pricing_refresh_url(source: Mapping[str, str]) -> str:

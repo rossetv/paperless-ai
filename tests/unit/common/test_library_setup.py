@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ssl
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -15,11 +16,12 @@ def _make_settings(
     api_key: str = "sk-test",
     base_url: str | None = None,
 ) -> MagicMock:
-    """setup_libraries reads only these three; LLM_PROVIDER is just a per-step seed."""
+    """setup_libraries reads only these four; LLM_PROVIDER is just a per-step seed."""
     s = MagicMock()
     s.OPENAI_API_KEY = api_key
     s.OLLAMA_BASE_URL = base_url
     s.REQUEST_TIMEOUT = 180
+    s.SELF_HOSTED_TLS_MIN_VERSION = "1.2"
     return s
 
 
@@ -145,7 +147,9 @@ class TestHttpxClientAndCleanup:
         mock_client_cls.return_value = mock_http
         settings = _make_settings()  # openai-only
         setup_libraries(settings)
-        mock_client_cls.assert_called_once_with(trust_env=False)
+        mock_client_cls.assert_called_once()
+        assert mock_client_cls.call_args.kwargs["trust_env"] is False
+        assert isinstance(mock_client_cls.call_args.kwargs["verify"], ssl.SSLContext)
         assert mock_openai_cls.call_args.kwargs["http_client"] is mock_http
         # Registering the module function rather than a client's .close means
         # exit closes whichever clients are active, not ones a hot-reload replaced.
@@ -189,3 +193,54 @@ class TestHttpxClientAndCleanup:
         callback = mock_register.call_args.args[0]
         callback()
         second_http.close.assert_called_once()
+
+
+class TestTlsPolicy:
+    """Each provider's httpx client gets its provider's TLS floor."""
+
+    @patch("common.library_setup.openai.OpenAI")
+    @patch("common.library_setup.httpx.Client")
+    @patch("common.library_setup.atexit.register")
+    def test_openai_client_requires_tls_1_3(
+        self, mock_register, mock_client_cls, mock_openai_cls
+    ):
+        setup_libraries(_make_settings())
+
+        verify = mock_client_cls.call_args.kwargs["verify"]
+        assert verify.minimum_version == ssl.TLSVersion.TLSv1_3
+
+    @pytest.mark.parametrize(
+        ("setting", "expected"),
+        [("1.2", ssl.TLSVersion.TLSv1_2), ("1.3", ssl.TLSVersion.TLSv1_3)],
+    )
+    @patch("common.library_setup.openai.OpenAI")
+    @patch("common.library_setup.httpx.Client")
+    @patch("common.library_setup.atexit.register")
+    def test_ollama_client_follows_the_self_hosted_floor(
+        self, mock_register, mock_client_cls, mock_openai_cls, setting, expected
+    ):
+        settings = _make_settings(api_key="", base_url="https://ollama:11434/v1/")
+        settings.SELF_HOSTED_TLS_MIN_VERSION = setting
+        setup_libraries(settings)
+
+        kwargs = mock_client_cls.call_args.kwargs
+        assert kwargs["trust_env"] is False
+        assert kwargs["verify"].minimum_version == expected
+
+    @patch("common.library_setup.openai.OpenAI")
+    @patch("common.library_setup.httpx.Client")
+    @patch("common.library_setup.atexit.register")
+    def test_contexts_ignore_ssl_cert_file_like_the_trust_env_false_client(
+        self, mock_register, mock_client_cls, mock_openai_cls
+    ):
+        """These clients ran with trust_env=False, so SSL_CERT_FILE never applied."""
+        with patch("common.tls.httpx.create_ssl_context") as mock_create:
+            mock_create.return_value = ssl.create_default_context()
+            setup_libraries(
+                _make_settings(api_key="sk-x", base_url="http://ollama:11434/v1/")
+            )
+
+        assert [c.kwargs["trust_env"] for c in mock_create.call_args_list] == [
+            False,
+            False,
+        ]
