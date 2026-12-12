@@ -391,7 +391,10 @@ def _register_search_tools(
         _in_flight.add(work)
         work.add_done_callback(_in_flight.discard)
         try:
-            return await asyncio.shield(work)
+            # Not asyncio.shield: from Python 3.14 it reports the failure of
+            # a shielded task whose caller left, on top of the log below.
+            await asyncio.wait({work})
+            return work.result()
         except asyncio.CancelledError:
             # Nobody is left to receive the work's outcome, so log a failure
             # rather than let the loop report it as never retrieved.
