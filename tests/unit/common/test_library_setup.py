@@ -115,7 +115,7 @@ class TestOllamaProvider:
 
 class TestBothProviders:
     @patch("common.library_setup.openai.OpenAI")
-    @patch("common.library_setup.httpx.Client")
+    @patch("common.library_setup.httpx2.Client")
     @patch("common.library_setup.atexit.register")
     def test_both_clients_built_when_both_connections_configured(
         self, mock_register, mock_client_cls, mock_openai_cls
@@ -138,7 +138,7 @@ class TestBothProviders:
 
 class TestHttpxClientAndCleanup:
     @patch("common.library_setup.openai.OpenAI")
-    @patch("common.library_setup.httpx.Client")
+    @patch("common.library_setup.httpx2.Client")
     @patch("common.library_setup.atexit.register")
     def test_httpx_client_created_and_registered_once(
         self, mock_register, mock_client_cls, mock_openai_cls
@@ -156,7 +156,7 @@ class TestHttpxClientAndCleanup:
         mock_register.assert_called_once_with(library_setup._close_active_http_clients)
 
     @patch("common.library_setup.openai.OpenAI")
-    @patch("common.library_setup.httpx.Client")
+    @patch("common.library_setup.httpx2.Client")
     @patch("common.library_setup.atexit.register")
     def test_hot_reload_closes_the_previous_clients_and_replaces_them(
         self, mock_register, mock_client_cls, mock_openai_cls
@@ -175,7 +175,7 @@ class TestHttpxClientAndCleanup:
         mock_register.assert_called_once()
 
     @patch("common.library_setup.openai.OpenAI")
-    @patch("common.library_setup.httpx.Client")
+    @patch("common.library_setup.httpx2.Client")
     @patch("common.library_setup.atexit.register")
     def test_atexit_callback_closes_the_currently_active_clients(
         self, mock_register, mock_client_cls, mock_openai_cls
@@ -199,7 +199,7 @@ class TestTlsPolicy:
     """Each provider's httpx client gets its provider's TLS floor."""
 
     @patch("common.library_setup.openai.OpenAI")
-    @patch("common.library_setup.httpx.Client")
+    @patch("common.library_setup.httpx2.Client")
     @patch("common.library_setup.atexit.register")
     def test_openai_client_requires_tls_1_3(
         self, mock_register, mock_client_cls, mock_openai_cls
@@ -214,7 +214,7 @@ class TestTlsPolicy:
         [("1.2", ssl.TLSVersion.TLSv1_2), ("1.3", ssl.TLSVersion.TLSv1_3)],
     )
     @patch("common.library_setup.openai.OpenAI")
-    @patch("common.library_setup.httpx.Client")
+    @patch("common.library_setup.httpx2.Client")
     @patch("common.library_setup.atexit.register")
     def test_ollama_client_follows_the_self_hosted_floor(
         self, mock_register, mock_client_cls, mock_openai_cls, setting, expected
@@ -228,7 +228,7 @@ class TestTlsPolicy:
         assert kwargs["verify"].minimum_version == expected
 
     @patch("common.library_setup.openai.OpenAI")
-    @patch("common.library_setup.httpx.Client")
+    @patch("common.library_setup.httpx2.Client")
     @patch("common.library_setup.atexit.register")
     def test_contexts_ignore_ssl_cert_file_like_the_trust_env_false_client(
         self, mock_register, mock_client_cls, mock_openai_cls
