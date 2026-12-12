@@ -140,3 +140,34 @@ def test_an_address_that_never_signed_in_is_refused_when_all_slots_are_taken(
     other = _client_from(http, "203.0.113.8")
     response = login(other, username="alice", password="alice-password")
     assert response.status_code == 429
+
+
+class _AlwaysFullSlots:
+    """Normal slots that never free; releasing one that was never taken fails."""
+
+    def acquire(self, blocking: bool = True, timeout: float | None = None) -> bool:
+        return False
+
+    def release(self) -> None:
+        raise ValueError("released a slot that was never taken")
+
+
+@pytest.mark.parametrize(
+    ("first_password", "first_status"),
+    [("alice-password", 200), ("wrong-password", 401)],
+)
+def test_the_kept_slot_is_free_again_after_a_known_address_signs_in(
+    client, monkeypatch, first_password: str, first_status: int
+) -> None:
+    http, _ = client
+    monkeypatch.setattr(account_routes, "_password_checks", _AlwaysFullSlots())
+    monkeypatch.setattr(
+        account_routes, "_known_password_check", threading.BoundedSemaphore(1)
+    )
+    monkeypatch.setattr(account_routes, "_PASSWORD_CHECK_WAIT_SECONDS", 0.05)
+    _mark_signed_in("203.0.113.7", "alice", _PROXIES)
+    known = _client_from(http, "203.0.113.7")
+    first = login(known, username="alice", password=first_password)
+    second = login(known, username="alice", password="alice-password")
+    assert first.status_code == first_status, first.text
+    assert second.status_code == 200, second.text
