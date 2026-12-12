@@ -2,15 +2,27 @@ import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import type { UseQueryResult } from '@tanstack/react-query';
-import type { UsersResponse, User } from '../../../api/types';
+import type { ApiKey, UsersResponse, User } from '../../../api/types';
 import { UsersScreen } from './UsersScreen';
 
-vi.mock('../../../api/hooks', () => ({ useUsers: vi.fn() }));
+vi.mock('../../../api/hooks', () => ({ useUsers: vi.fn(), useApiKeys: vi.fn() }));
 vi.mock('../../../hooks/useAuth', () => ({ useAuth: vi.fn() }));
 // The drawer is a separate unit — stub it so this test is about the screen.
 vi.mock('../UserEditDrawer/UserEditDrawer', () => ({
-  UserEditDrawer: ({ user, onClose }: { user: User | null; onClose: () => void }) => (
-    <div data-testid="user-drawer" data-mode={user === null ? 'create' : 'edit'}>
+  UserEditDrawer: ({
+    user,
+    activeKeyCount,
+    onClose,
+  }: {
+    user: User | null;
+    activeKeyCount?: number;
+    onClose: () => void;
+  }) => (
+    <div
+      data-testid="user-drawer"
+      data-mode={user === null ? 'create' : 'edit'}
+      data-active-keys={activeKeyCount}
+    >
       <button type="button" onClick={onClose}>
         close-drawer
       </button>
@@ -18,9 +30,10 @@ vi.mock('../UserEditDrawer/UserEditDrawer', () => ({
   ),
 }));
 
-import { useUsers } from '../../../api/hooks';
+import { useApiKeys, useUsers } from '../../../api/hooks';
 import { useAuth } from '../../../hooks/useAuth';
 const mockUseUsers = useUsers as ReturnType<typeof vi.fn>;
+const mockUseApiKeys = useApiKeys as ReturnType<typeof vi.fn>;
 const mockUseAuth = useAuth as ReturnType<typeof vi.fn>;
 
 const USERS: User[] = [
@@ -78,7 +91,25 @@ function renderScreen() {
   );
 }
 
+function aKey(overrides: Partial<ApiKey>): ApiKey {
+  return {
+    id: 1,
+    name: 'ci',
+    key_prefix: 'sk-pls-abcd',
+    scopes: ['api'],
+    owner_id: 2,
+    owner_name: 'sam.patel',
+    created_at: '2026-01-01T00:00:00Z',
+    expires_at: null,
+    last_used_at: null,
+    revoked_at: null,
+    request_count: 0,
+    ...overrides,
+  };
+}
+
 beforeEach(() => {
+  mockUseApiKeys.mockReturnValue({ data: { keys: [] } });
   mockUseAuth.mockReturnValue({
     user: USERS[0],
     role: 'admin',
@@ -165,6 +196,34 @@ describe('UsersScreen', () => {
     await userEvent.click(screen.getByRole('button', { name: /add user/i }));
     const drawer = screen.getByTestId('user-drawer');
     expect(drawer).toHaveAttribute('data-mode', 'create');
+  });
+
+  it("tells the edit drawer how many of that user's keys are still active", async () => {
+    mockUseUsers.mockReturnValue(usersResult({ isSuccess: true, data: { users: USERS } }));
+    mockUseApiKeys.mockReturnValue({
+      data: {
+        keys: [
+          aKey({ id: 1 }),
+          aKey({ id: 2, expires_at: '2999-01-01T00:00:00Z' }),
+          aKey({ id: 3, revoked_at: '2026-02-01T00:00:00Z' }),
+          aKey({ id: 4, expires_at: '2020-01-01T00:00:00Z' }),
+          aKey({ id: 5, owner_id: 1 }),
+        ],
+      },
+    });
+    renderScreen();
+    const samRow = screen.getByText('Sam Patel').closest('tr') as HTMLElement;
+    await userEvent.click(within(samRow).getByRole('button', { name: /edit/i }));
+    expect(screen.getByTestId('user-drawer')).toHaveAttribute('data-active-keys', '2');
+  });
+
+  it('passes no key count to the edit drawer until the keys have loaded', async () => {
+    mockUseUsers.mockReturnValue(usersResult({ isSuccess: true, data: { users: USERS } }));
+    mockUseApiKeys.mockReturnValue({ data: undefined });
+    renderScreen();
+    const samRow = screen.getByText('Sam Patel').closest('tr') as HTMLElement;
+    await userEvent.click(within(samRow).getByRole('button', { name: /edit/i }));
+    expect(screen.getByTestId('user-drawer')).not.toHaveAttribute('data-active-keys');
   });
 
   it('opens the edit drawer when a row Edit is clicked', async () => {

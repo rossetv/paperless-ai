@@ -28,6 +28,8 @@ export interface UserEditDrawerProps {
   user: User | null;
   /** True when `user` is the signed-in user — disables self-destructive actions. */
   isSelf: boolean;
+  /** How many of `user`'s API keys are neither revoked nor expired. */
+  activeKeyCount?: number;
   /** Called to dismiss the drawer (cancel, Escape, successful submit). */
   onClose: () => void;
 }
@@ -64,12 +66,15 @@ function initialState(user: User | null): FormState {
 export function UserEditDrawer({
   user,
   isSelf,
+  activeKeyCount,
   onClose,
 }: UserEditDrawerProps): React.ReactElement {
   const isCreate = user === null;
   const [form, setForm] = React.useState<FormState>(() => initialState(user));
   const [fieldError, setFieldError] = React.useState<Partial<Record<keyof FormState, string>>>({});
   const [serverError, setServerError] = React.useState<string | null>(null);
+  // Revoking is the safer default when resetting someone else; not when editing yourself.
+  const [revokeKeys, setRevokeKeys] = React.useState(!isSelf);
   const confirmDelete = useArmedConfirm<true>();
 
   const createUser = useCreateUser();
@@ -150,7 +155,10 @@ export function UserEditDrawer({
     if (displayName !== (user.display_name ?? null)) body.display_name = displayName;
     if (email !== (user.email ?? null)) body.email = email;
     if (form.role !== user.role) body.role = form.role;
-    if (form.password.length > 0) body.password = form.password;
+    if (form.password.length > 0) {
+      body.password = form.password;
+      if (revokeKeys) body.revoke_api_keys = true;
+    }
     return body;
   }
 
@@ -244,6 +252,16 @@ export function UserEditDrawer({
               />
             </div>
           </div>
+          {!isCreate && form.password.length > 0 && (
+            <label className={cn(styles['full'], styles['revoke-keys'])}>
+              <input
+                type="checkbox"
+                checked={revokeKeys}
+                onChange={(e) => setRevokeKeys(e.target.checked)}
+              />
+              <span>Also revoke this user's API keys{activeKeyCount === undefined ? '' : ` (${activeKeyCount} active)`}</span>
+            </label>
+          )}
         </div>
 
         {serverError !== null && (

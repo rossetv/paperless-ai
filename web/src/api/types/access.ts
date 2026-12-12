@@ -14,7 +14,8 @@ export interface CreateUserRequest {
 /**
  * Body for PATCH /api/users/{id} — edit a user; only the supplied fields change.
  *
- * A non-empty `password` resets the password. Fields are `field?: X | null` to
+ * A non-empty `password` resets the password; `revoke_api_keys` makes that reset
+ * also revoke the user's API keys (ignored without a password). Fields are `field?: X | null` to
  * mirror the backend's `str | None = None`.
  */
 export interface UpdateUserRequest {
@@ -23,6 +24,7 @@ export interface UpdateUserRequest {
   role?: 'admin' | 'member' | 'readonly' | null;
   status?: 'active' | 'suspended' | null;
   password?: string | null;
+  revoke_api_keys?: boolean;
 }
 
 /** Response body for GET /api/users — all user accounts. */

@@ -7,6 +7,7 @@ and key generation live in :mod:`search.api_keys`.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 
 import structlog
@@ -196,6 +197,31 @@ def revoke(conn: sqlite3.Connection, api_key_id: int, *, revoked_at: str) -> Non
             (revoked_at, api_key_id),
         )
     log.info("appdb.api_key_revoked", api_key_id=api_key_id)
+
+
+def revoke_all_for_user(
+    conn: sqlite3.Connection, owner_user_id: int, *, revoked_at: str
+) -> None:
+    """Mark every not-yet-revoked key of *owner_user_id* revoked at *revoked_at*.
+
+    Keys already revoked keep their earlier timestamp. Inside the caller's
+    :func:`~appdb.connection.transaction` it does not commit, so a password
+    change and this revocation land together.
+    """
+    scope: AbstractContextManager[object] = (
+        nullcontext() if conn.in_transaction else conn
+    )
+    with scope:
+        cursor = conn.execute(
+            "UPDATE api_keys SET revoked_at = ? "
+            "WHERE owner_user_id = ? AND revoked_at IS NULL",
+            (revoked_at, owner_user_id),
+        )
+    log.info(
+        "appdb.api_keys_revoked_for_user",
+        owner_user_id=owner_user_id,
+        count=cursor.rowcount,
+    )
 
 
 def delete(conn: sqlite3.Connection, api_key_id: int) -> None:

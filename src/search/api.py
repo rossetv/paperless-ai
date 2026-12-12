@@ -524,8 +524,10 @@ def _warn_if_trusting_every_proxy(forwarded_allow_ips: str) -> None:
             message=(
                 "SEARCH_FORWARDED_ALLOW_IPS is '*', so any client that can reach "
                 "the search port directly can spoof its IP address and scheme. "
-                "Only use '*' if the reverse proxy is the sole route to this "
-                "port; otherwise set it to the proxy's address or network."
+                "With this value the per-address sign-in limit cannot see real "
+                "client addresses and is effectively off. Only use '*' if the "
+                "reverse proxy is the sole route to this port; otherwise pin it "
+                "to the proxy's address or network."
             ),
         )
 

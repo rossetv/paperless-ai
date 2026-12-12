@@ -1,23 +1,30 @@
 """In-process failed-login throttle for ``POST /api/auth/login``.
 
 argon2id's per-verify cost alone does not stop a sustained online guessing
-campaign, so two failure counters are kept and a login is denied (429, before
-any argon2 work) if either is locked:
+campaign, so three failure counters are kept and a login is denied (429, before
+any argon2 work) if any is locked:
 
-- per (client IP, username): the single-source case;
-- per username, ignoring the IP: a trusted peer (any peer, if
+- per (client address, username): the single-source case;
+- per username, ignoring the address: a trusted peer (any peer, if
   ``SEARCH_FORWARDED_ALLOW_IPS`` is ``"*"``) can rotate ``X-Forwarded-For`` and
-  get a fresh per-IP key on every request. Its threshold is higher so a user
-  behind a shared NAT is not locked out as eagerly as a lone attacker.
+  get a fresh per-address key on every request. Its threshold is higher so a
+  user behind a shared NAT is not locked out as eagerly as a lone attacker.
+- per client address, across usernames. Only kept for an address that can be
+  trusted: one inside ``SEARCH_FORWARDED_ALLOW_IPS`` is a proxy (or, with
+  ``"*"``, may be forged), and locking it would lock everyone behind it. A
+  success does not clear it, or one valid account could keep resetting it;
+  instead a username that has signed in from that address is exempt from it.
 
-Only repeated failures inside the rolling window accrue; a success clears both
-entries. An attempt still being checked counts toward the limit too. The
+An address is an IPv4 address or the /64 holding an IPv6 one, since one IPv6
+host usually controls a whole /64. Only repeated failures inside the rolling
+window accrue; an attempt still being checked counts toward the limit too. The
 counters are process-local, which is correct for this single-process server but
 would not be shared across replicas.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import math
 import threading
 import time
@@ -34,6 +41,8 @@ _K = TypeVar("_K")
 _MAX_FAILURES_BEFORE_LOCKOUT = 5
 #: In-window failures tolerated for one username across all IPs.
 _MAX_FAILURES_PER_USERNAME = 20
+#: In-window failures tolerated for one client address across all usernames.
+_MAX_FAILURES_PER_ADDRESS = 30
 #: Rolling window (seconds); a slow trickle of wrong guesses never trips a lock.
 _FAILURE_WINDOW_SECONDS = 900
 #: How long (seconds) a key stays locked once it trips.
@@ -49,17 +58,71 @@ class AttemptKey:
     The username is an account identifier, not a secret, so it is safe to log.
 
     Attributes:
-        client_ip: The caller's IP, or ``""`` when it cannot be determined.
+        client_ip: The caller's address (an IPv6 one as its /64), the raw value
+            when it is not an IP, or ``""`` when it cannot be determined.
         username: Case-folded so case variants of one account share a counter.
+        address: The key of the per-address counter, or ``None`` when that
+            counter does not apply to this caller.
     """
 
     client_ip: str
     username: str
+    address: str | None = None
 
 
-def build_attempt_key(*, client_ip: str | None, username: str) -> AttemptKey:
-    """Build an :class:`AttemptKey` from a request's IP and submitted username."""
-    return AttemptKey(client_ip=client_ip or "", username=username.casefold())
+_IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+def _parse_ip(client_ip: str) -> _IPAddress | None:
+    """*client_ip* as an address, an IPv4-mapped IPv6 one unwrapped; else ``None``."""
+    try:
+        ip = ipaddress.ip_address(client_ip)
+    except ValueError:
+        return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
+def _is_forwarding_peer(ip: _IPAddress, forwarded_allow_ips: str) -> bool:
+    """Whether *ip* is trusted to forward for others (every peer is, with ``"*"``).
+
+    *forwarded_allow_ips* has the form of ``SEARCH_FORWARDED_ALLOW_IPS``:
+    comma-separated addresses and networks. An entry that is neither is
+    skipped, as it names no IP peer.
+    """
+    for entry in forwarded_allow_ips.split(","):
+        entry = entry.strip()
+        if entry == "*":
+            return True
+        try:
+            if ip in ipaddress.ip_network(entry, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def build_attempt_key(
+    *, client_ip: str | None, username: str, forwarded_allow_ips: str
+) -> AttemptKey:
+    """Build an :class:`AttemptKey` from a request's IP and submitted username.
+
+    *forwarded_allow_ips* is the startup ``SEARCH_FORWARDED_ALLOW_IPS``, the
+    value the server's proxy-header handling uses.
+    """
+    ip = _parse_ip(client_ip or "")
+    if ip is None:
+        return AttemptKey(client_ip=client_ip or "", username=username.casefold())
+    if isinstance(ip, ipaddress.IPv6Address):
+        grouped = str(ipaddress.IPv6Network((ip, 64), strict=False))
+    else:
+        grouped = str(ip)
+    return AttemptKey(
+        client_ip=grouped,
+        username=username.casefold(),
+        address=None if _is_forwarding_peer(ip, forwarded_allow_ips) else grouped,
+    )
 
 
 @dataclass
@@ -181,6 +244,19 @@ class LoginThrottle:
         # so these stay as small as the number of logins in flight.
         self._pending: dict[AttemptKey, int] = {}
         self._username_pending: dict[str, int] = {}
+        self._address_records: OrderedDict[str, _AttemptRecord] = OrderedDict()
+        self._address_pending: dict[str, int] = {}
+        # (address, username) pairs that have signed in, oldest first.
+        self._signed_in: OrderedDict[tuple[str, str], None] = OrderedDict()
+
+    def _address_counted(self, key: AttemptKey) -> str | None:
+        """*key*'s per-address counter key, or ``None`` when it is exempt.
+
+        Caller holds the lock.
+        """
+        if key.address is None or (key.address, key.username) in self._signed_in:
+            return None
+        return key.address
 
     def begin_attempt(self, key: AttemptKey) -> bool:
         """Reserve a slot for a login attempt; ``False`` when *key* is locked.
@@ -197,28 +273,45 @@ class LoginThrottle:
             self._username_pending[key.username] = (
                 self._username_pending.get(key.username, 0) + 1
             )
+            # Counted for exempt names too, so settling never depends on
+            # whether the name became exempt meanwhile.
+            if key.address is not None:
+                self._address_pending[key.address] = (
+                    self._address_pending.get(key.address, 0) + 1
+                )
             return True
 
     def retry_after_seconds(self, key: AttemptKey) -> int:
         """Whole seconds until *key* may try again, rounded up, at least 1.
 
-        The longer of the two lockouts counts; with none running (the refusal
+        The longest lockout counts; with none running (the refusal
         came from attempts still under way) one second is a fair wait.
         """
         now = self._clock()
         with self._lock:
+            address = self._address_counted(key)
             remaining = [
                 record.locked_until - now
                 for record in (
                     self._records.get(key),
                     self._username_records.get(key.username),
+                    self._address_records.get(address) if address else None,
                 )
                 if record is not None and record.locked_until is not None
             ]
         return max(1, math.ceil(max(remaining, default=0)))
 
     def _is_locked(self, key: AttemptKey, now: float) -> bool:
-        """Whether either counter refuses one more attempt. Caller holds the lock."""
+        """Whether any counter refuses one more attempt. Caller holds the lock."""
+        address = self._address_counted(key)
+        if address is not None and _would_lock(
+            self._address_records,
+            self._address_pending,
+            address,
+            now,
+            threshold=_MAX_FAILURES_PER_ADDRESS,
+        ):
+            return True
         return _would_lock(
             self._records,
             self._pending,
@@ -234,9 +327,11 @@ class LoginThrottle:
         )
 
     def _settle(self, key: AttemptKey) -> None:
-        """Drop one attempt under way for *key* in both maps. Caller holds lock."""
+        """Drop one attempt under way for *key* in every map. Caller holds lock."""
         _settle(self._pending, key)
         _settle(self._username_pending, key.username)
+        if key.address is not None:
+            _settle(self._address_pending, key.address)
 
     def abandon_attempt(self, key: AttemptKey) -> None:
         """Settle an attempt that ended in an error, counting no failure."""
@@ -244,10 +339,18 @@ class LoginThrottle:
             self._settle(key)
 
     def record_failure(self, key: AttemptKey) -> None:
-        """Record one failed login for *key* against both counters."""
+        """Record one failed login for *key* against every counter that applies."""
         now = self._clock()
         with self._lock:
             self._settle(key)
+            address = self._address_counted(key)
+            if address is not None:
+                _register_failure(
+                    self._address_records,
+                    address,
+                    now,
+                    threshold=_MAX_FAILURES_PER_ADDRESS,
+                )
             _register_failure(
                 self._records,
                 key,
@@ -262,11 +365,20 @@ class LoginThrottle:
             )
 
     def record_success(self, key: AttemptKey) -> None:
-        """Clear *key*'s history in both counters, including the per-username one."""
+        """Clear *key*'s per-pair and per-username history.
+
+        The per-address counter is kept; the username becomes exempt from it.
+        """
         with self._lock:
             self._settle(key)
             self._records.pop(key, None)
             self._username_records.pop(key.username, None)
+            if key.address is not None:
+                pair = (key.address, key.username)
+                self._signed_in[pair] = None
+                self._signed_in.move_to_end(pair)
+                while len(self._signed_in) > _MAX_TRACKED_KEYS:
+                    self._signed_in.popitem(last=False)
 
     def size(self) -> int:
         """Return the per-(IP, username) tracked-key count (tests/observability)."""
@@ -279,12 +391,15 @@ class LoginThrottle:
             return len(self._username_records)
 
     def reset(self) -> None:
-        """Drop every tracked key in both maps — for tests, never the request path."""
+        """Drop every tracked key in every map — for tests, never the request path."""
         with self._lock:
             self._records.clear()
             self._username_records.clear()
+            self._address_records.clear()
             self._pending.clear()
             self._username_pending.clear()
+            self._address_pending.clear()
+            self._signed_in.clear()
 
 
 # Process-wide: a fresh instance per request would forget every prior failure.

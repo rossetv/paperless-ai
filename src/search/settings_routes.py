@@ -13,6 +13,7 @@ this router only ever sees plaintext.
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 
@@ -20,7 +21,9 @@ import httpx
 import httpx2
 import openai
 import structlog
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 
 from appdb import config as config_store
 from appdb.connection import transaction
@@ -56,6 +59,44 @@ log = structlog.get_logger(__name__)
 _SECRET_MASK = "********"
 
 
+async def _settings_body(
+    request: Request, _admin: CurrentUser = Depends(require_admin)
+) -> UpdateSettingsRequest:
+    """Parse the settings update, only once the caller is known to be an admin.
+
+    A body parameter would be read before any dependency runs, so anyone could
+    make the server hold a body as large as this route allows. Failures are
+    422s shaped like FastAPI's own, minus ``input``: the body may hold secrets.
+    """
+
+    def refuse(error_type: str, msg: str, loc: tuple[str | int, ...] = ("body",)):
+        return RequestValidationError([{"type": error_type, "loc": loc, "msg": msg}])
+
+    content_type = request.headers.get("content-type", "")
+    media_type = content_type.split(";")[0].strip().lower()
+    if (
+        media_type
+        and media_type != "application/json"
+        and not media_type.endswith("+json")
+    ):
+        raise refuse("model_attributes_type", "Input should be a valid dictionary")
+    raw = await request.body()
+    if not raw:
+        raise refuse("missing", "Field required")
+    try:
+        payload = json.loads(raw)
+    except (UnicodeDecodeError, ValueError) as exc:
+        pos = exc.pos if isinstance(exc, json.JSONDecodeError) else 0
+        raise refuse("json_invalid", "JSON decode error", ("body", pos)) from exc
+    try:
+        return UpdateSettingsRequest.model_validate(payload)
+    except ValidationError as exc:
+        errors = exc.errors(include_url=False, include_input=False)
+        raise RequestValidationError(
+            [{**error, "loc": ("body", *error["loc"])} for error in errors]
+        ) from exc
+
+
 class _ReindexScheduleError(Exception):
     """Scheduling the index rebuild failed mid-save.
 
@@ -87,7 +128,7 @@ def build_settings_router(settings: Settings) -> APIRouter:
 
     @router.put("/api/settings", dependencies=[Depends(require_admin)])
     def put_settings(
-        body: UpdateSettingsRequest,
+        body: UpdateSettingsRequest = Depends(_settings_body),
         app_db: sqlite3.Connection = Depends(get_app_db),
     ) -> SettingsResponse:
         """Validate and apply configuration changes.

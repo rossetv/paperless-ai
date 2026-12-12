@@ -30,7 +30,7 @@ def utc_now_iso() -> str:
 
 
 def connect(db_path: str) -> sqlite3.Connection:
-    """Open an ``app.db`` connection: WAL, foreign keys on, ``Row`` factory.
+    """Open an ``app.db`` connection: WAL, foreign keys on, secure delete, ``Row`` factory.
 
     The file is created if its parent directory exists.
     """
@@ -48,6 +48,9 @@ def connect(db_path: str) -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous=NORMAL")
     # Needed for the ON DELETE CASCADE foreign keys to fire.
     conn.execute("PRAGMA foreign_keys=ON")
+    # Zero deleted and overwritten content, so a removed secret or session
+    # token does not linger in free pages.
+    conn.execute("PRAGMA secure_delete=ON")
     conn.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
 
     return conn
