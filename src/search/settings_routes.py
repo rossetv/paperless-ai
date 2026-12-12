@@ -13,6 +13,7 @@ this router only ever sees plaintext.
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 
@@ -64,12 +65,33 @@ async def _settings_body(
     """Parse the settings update, only once the caller is known to be an admin.
 
     A body parameter would be read before any dependency runs, so anyone could
-    make the server hold a body as large as this route allows.
+    make the server hold a body as large as this route allows. Failures are
+    422s shaped like FastAPI's own, minus ``input``: the body may hold secrets.
     """
+
+    def refuse(error_type: str, msg: str, loc: tuple[str | int, ...] = ("body",)):
+        return RequestValidationError([{"type": error_type, "loc": loc, "msg": msg}])
+
+    content_type = request.headers.get("content-type", "")
+    media_type = content_type.split(";")[0].strip().lower()
+    if (
+        media_type
+        and media_type != "application/json"
+        and not media_type.endswith("+json")
+    ):
+        raise refuse("model_attributes_type", "Input should be a valid dictionary")
+    raw = await request.body()
+    if not raw:
+        raise refuse("missing", "Field required")
     try:
-        return UpdateSettingsRequest.model_validate_json(await request.body())
+        payload = json.loads(raw)
+    except (UnicodeDecodeError, ValueError) as exc:
+        pos = exc.pos if isinstance(exc, json.JSONDecodeError) else 0
+        raise refuse("json_invalid", "JSON decode error", ("body", pos)) from exc
+    try:
+        return UpdateSettingsRequest.model_validate(payload)
     except ValidationError as exc:
-        errors = exc.errors(include_url=False)
+        errors = exc.errors(include_url=False, include_input=False)
         raise RequestValidationError(
             [{**error, "loc": ("body", *error["loc"])} for error in errors]
         ) from exc
