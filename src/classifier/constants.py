@@ -7,7 +7,7 @@ import re
 # Matches OCR output headers like ``--- Page 3 ---`` or
 # ``--- Page 3 (gpt-6-luna) ---``.
 PAGE_HEADER_RE: re.Pattern[str] = re.compile(
-    r"^--- Page \d+(?: \([^)]+\))? ---$", re.MULTILINE
+    r"^--- Page \d+(?: \([^)\n]+\))? ---$", re.MULTILINE
 )
 
 # Matches the footer line the OCR daemon appends, e.g.

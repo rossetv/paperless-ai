@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import re
 from typing import Iterable
-
-_REDACTED_RE = re.compile(r"\[[^\]]*redacted[^\]]*\]", re.IGNORECASE)
 
 # Written into a document's content when every vision model refuses it.
 REFUSAL_MARK = "CHATGPT REFUSED TO TRANSCRIBE"
@@ -17,7 +14,14 @@ _REFUSAL_DOMINANCE_THRESHOLD_CHARS = 200
 
 def contains_redacted_marker(text: str) -> bool:
     """Return ``True`` if *text* includes bracketed ``[REDACTED …]`` markers."""
-    return bool(_REDACTED_RE.search(text))
+    # Split instead of a regex: ``[[^]]*redacted`` rescans to the end of the
+    # text from every "[", which is quadratic on a long run of them.
+    *closed, _unclosed_tail = text.lower().split("]")
+    for segment in closed:
+        start = segment.find("[")
+        if start != -1 and "redacted" in segment[start + 1 :]:
+            return True
+    return False
 
 
 def is_error_content(text: str, error_phrases: Iterable[str]) -> bool:

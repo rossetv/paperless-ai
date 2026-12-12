@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from PIL import Image
 
 from common.content_checks import contains_redacted_marker, is_error_content
@@ -48,6 +50,23 @@ class TestIsBlank:
 
 
 class TestContainsRedactedMarker:
+    def test_unclosed_brackets_scan_in_linear_time(self):
+        # A run of "[" with no "]" took quadratic time with the old pattern.
+        start = time.perf_counter()
+        assert contains_redacted_marker("[" * 200_000) is False
+        assert contains_redacted_marker("[" * 200_000 + "redacted") is False
+        assert time.perf_counter() - start < 1.0
+
+    def test_marker_after_other_brackets_is_found(self):
+        assert contains_redacted_marker("[a] [[b redacted c] tail") is True
+
+    def test_redacted_outside_the_bracket_is_not_a_marker(self):
+        assert contains_redacted_marker("redacted [name] and [other]") is False
+
+    def test_redacted_before_the_open_bracket_is_not_a_marker(self):
+        assert contains_redacted_marker("[x redacted") is False
+        assert contains_redacted_marker("redacted [x]") is False
+
     def test_redacted_in_brackets(self):
         assert contains_redacted_marker("[REDACTED]") is True
 
