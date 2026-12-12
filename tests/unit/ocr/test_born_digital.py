@@ -201,9 +201,13 @@ def test_run_probe_runs_the_child_under_the_memory_cap():
     assert int(out) * 1024 == POPPLER_MEMORY_LIMIT
 
 
-def test_the_memory_cap_never_raises_a_lower_existing_limit(monkeypatch):
+@pytest.mark.parametrize(
+    "hard", ["same", "unlimited"], ids=["hard-also-lower", "hard-unlimited"]
+)
+def test_the_memory_cap_never_raises_a_lower_existing_limit(monkeypatch, hard):
     lower = POPPLER_MEMORY_LIMIT // 2
-    monkeypatch.setattr(resource, "getrlimit", lambda _: (lower, lower))
+    hard_limit = lower if hard == "same" else resource.RLIM_INFINITY
+    monkeypatch.setattr(resource, "getrlimit", lambda _: (lower, hard_limit))
     launched: list[list[str]] = []
     real_popen = subprocess.Popen
 

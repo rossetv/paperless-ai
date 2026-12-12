@@ -415,8 +415,8 @@ def _pdf_to_page_source(
 
     Raises:
         ImageConversionError: pdfinfo or pdftoppm cannot run or times out, the
-            PDF reports no pages or more than *max_pages*, or no page was
-            rendered.
+            PDF reports no pages or more than *max_pages*, no page was
+            rendered, or a page was rendered far smaller than its size implies.
     """
     temp_dir = tempfile.mkdtemp(prefix="paperless-ocr-")
     try:
@@ -447,10 +447,36 @@ def _pdf_to_page_source(
             raise ImageConversionError(
                 f"PDF rasterisation failed: no page rendered of {expected}"
             )
+        _check_rendered_sizes(paths, dpi=dpi, max_side=max_side)
     except BaseException:
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise
     return PageSource(paths=paths, temp_dir=temp_dir, expected_pages=expected)
+
+
+def _check_rendered_sizes(paths: list[str], *, dpi: int, max_side: int | None) -> None:
+    """Refuse a rendered page far smaller than any real page renders to.
+
+    When the memory cap stops pdftoppm on a page it still exits 0 and writes a
+    1x1 white image for it, which would pass for a blank page. With
+    ``-scale-to`` every page's long side is *max_side*; without it, the smallest
+    page a PDF can have (1 pt) is ``dpi / 72`` pixels.
+    """
+    smallest = max_side // 2 if max_side is not None else dpi // 72
+    for number, path in enumerate(paths, start=1):
+        try:
+            # Opening reads only the header; no pixel is decoded.
+            with Image.open(path) as page:
+                width, height = page.size
+        except Exception as exc:
+            raise ImageConversionError(
+                f"PDF rasterisation failed: page {number} is unreadable: {exc!r}"
+            ) from exc
+        if max(width, height) < smallest:
+            raise ImageConversionError(
+                f"PDF rasterisation failed: page {number} rendered at "
+                f"{width}x{height}, below the {smallest} pixels its size implies"
+            )
 
 
 def _pdf_page_count(pdf_path: str) -> int:

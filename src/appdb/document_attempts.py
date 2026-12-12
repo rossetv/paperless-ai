@@ -3,8 +3,9 @@
 A daemon that dies mid-document is restarted and the document is queued again,
 so only a count kept in ``app.db`` can stop a document that kills its worker
 from being retried for ever. The caller records an attempt before working on a
-document, and clears the count when the document is done, so only unfinished
-attempts add up.
+document, clears the count when the document is done or given up on, and takes
+the attempt back when the run failed through no fault of the document, so only
+unfinished attempts the document caused add up.
 """
 
 from __future__ import annotations
@@ -46,3 +47,17 @@ def clear_attempts(conn: sqlite3.Connection, doc_id: int) -> None:
     """Forget *doc_id*'s attempts. A no-op when it has none."""
     with transaction(conn):
         conn.execute("DELETE FROM document_attempts WHERE doc_id = ?", (doc_id,))
+
+
+def forget_attempt(conn: sqlite3.Connection, doc_id: int) -> None:
+    """Take back one attempt on *doc_id*; the count never goes below zero."""
+    with transaction(conn):
+        conn.execute(
+            "UPDATE document_attempts SET attempts = attempts - 1, updated_at = ? "
+            "WHERE doc_id = ?",
+            (utc_now_iso(), doc_id),
+        )
+        conn.execute(
+            "DELETE FROM document_attempts WHERE doc_id = ? AND attempts <= 0",
+            (doc_id,),
+        )
