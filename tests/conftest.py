@@ -108,3 +108,12 @@ def sample_document():
     from tests.helpers.factories import make_document
 
     return make_document()
+
+
+@pytest.fixture(autouse=True)
+def _no_inherited_secret_key(monkeypatch):
+    """Drop any encryption key in the developer's shell, so secrets are stored in
+    clear unless a test sets a key itself."""
+    monkeypatch.delenv("APP_SECRET_KEY", raising=False)
+    monkeypatch.delenv("APP_SECRET_KEY_FILE", raising=False)
+    yield

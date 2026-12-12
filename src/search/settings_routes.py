@@ -6,8 +6,9 @@
 
 Saving bumps ``config_version``, so every process hot-loads the change.
 Secret values are masked unless the caller passes ``?reveal=true``; the mask
-only guards against shoulder-surfing (``app.db`` is not encrypted), and each
-reveal is audit-logged.
+only guards against shoulder-surfing (an admin can always reveal them), and each
+reveal is audit-logged. Encryption at rest is :mod:`appdb.config`'s concern:
+this router only ever sees plaintext.
 """
 
 from __future__ import annotations
