@@ -7,6 +7,8 @@ transport with a stubbed core.
 
 from __future__ import annotations
 
+import json
+import sqlite3
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -21,7 +23,7 @@ from appdb.schema import ensure_schema
 from appdb.users import create as create_user
 from search.api_keys import hash_key
 from search.mcp_server import _BearerAuthMiddleware, build_mcp_app
-from search.models import FetchedDocument
+from search.models import FetchedDocument, SearchResult
 from search.offload import LazySemaphore
 from search.spend_quota import mcp_api_key_id
 from store.models import (
@@ -122,6 +124,70 @@ def test_a_key_without_the_mcp_scope_is_refused_but_its_use_is_recorded(
     raw_key = _mint_key(app_db_path, scopes="api")
 
     assert _post_with_key(app_db_path, raw_key) == 401
+
+    assert _key_row(app_db_path, raw_key).request_count == 1
+
+
+def _hold_write_lock(
+    app_db_path: str, monkeypatch: pytest.MonkeyPatch
+) -> sqlite3.Connection:
+    """Lock the database for writing, with a busy timeout a test can wait out."""
+    monkeypatch.setattr("appdb.connection._BUSY_TIMEOUT_MS", 50)
+    writer = connect(app_db_path)
+    writer.execute("BEGIN IMMEDIATE")
+    return writer
+
+
+def test_a_request_goes_on_when_the_use_of_its_key_cannot_be_recorded(
+    app_db_path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw_key = _mint_key(app_db_path, scopes="mcp")
+    key_id = _key_row(app_db_path, raw_key).id
+    writer = _hold_write_lock(app_db_path, monkeypatch)
+    try:
+        with structlog.testing.capture_logs() as logs:
+            status = _post_with_key(app_db_path, raw_key)
+    finally:
+        writer.rollback()
+        writer.close()
+
+    assert status == 204
+    assert [
+        (entry["log_level"], entry["api_key_id"])
+        for entry in logs
+        if entry["event"] == "mcp.key_use_not_recorded"
+    ] == [("warning", key_id)]
+    assert raw_key not in repr(logs)
+    assert _key_row(app_db_path, raw_key).request_count == 0
+
+
+def test_a_key_without_the_mcp_scope_is_refused_when_its_use_cannot_be_recorded(
+    app_db_path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw_key = _mint_key(app_db_path, scopes="api")
+    writer = _hold_write_lock(app_db_path, monkeypatch)
+    try:
+        status = _post_with_key(app_db_path, raw_key)
+    finally:
+        writer.rollback()
+        writer.close()
+
+    assert status == 401
+
+
+def test_a_last_used_time_with_no_offset_does_not_fail_the_request(
+    app_db_path: str,
+) -> None:
+    """A hand-edited row may hold one; it is read as UTC."""
+    raw_key = _mint_key(app_db_path, scopes="mcp")
+    conn = connect(app_db_path)
+    try:
+        with conn:
+            conn.execute("UPDATE api_keys SET last_used_at = '2000-01-01T00:00:00'")
+    finally:
+        conn.close()
+
+    assert _post_with_key(app_db_path, raw_key) == 204
 
     assert _key_row(app_db_path, raw_key).request_count == 1
 
@@ -272,6 +338,47 @@ async def test_a_search_tool_logs_the_documents_it_returned_but_not_the_query(
         _completed_event(tool, result_count=2, document_ids=[3, 8])
     ]
     assert PRIVATE not in repr(logs)
+
+
+def _answer_citing_one_of_three_documents() -> SearchResult:
+    """An answer written from documents 3, 8 and 12 that cites only 3."""
+    return make_search_result(
+        answer=f"{PRIVATE} answer",
+        sources=(make_source_document(document_id=3, title=PRIVATE, snippet=PRIVATE),),
+        synthesised_document_ids=(3, 8, 12),
+    )
+
+
+@pytest.mark.anyio
+async def test_deep_search_logs_every_document_its_answer_was_written_from(
+    as_api_key: None,
+) -> None:
+    """The count stays the number of sources returned; the ids go beyond them."""
+    core = _make_core()
+    core.answer.return_value = _answer_citing_one_of_three_documents()
+
+    result, logs = await _call(core, "deep_search", {"question": PRIVATE})
+
+    assert result.isError is False
+    assert _completed(logs) == [
+        _completed_event("deep_search", result_count=1, document_ids=[3, 8, 12])
+    ]
+    assert PRIVATE not in repr(logs)
+
+
+@pytest.mark.anyio
+async def test_deep_search_returns_only_its_sources_to_the_caller(
+    as_api_key: None,
+) -> None:
+    """The ids of the uncited documents are for the log, not the result."""
+    core = _make_core()
+    core.answer.return_value = _answer_citing_one_of_three_documents()
+
+    result, _logs = await _call(core, "deep_search", {"question": PRIVATE})
+
+    payload = json.loads(result.content[0].text)
+    assert "synthesised_document_ids" not in payload
+    assert [source["document_id"] for source in payload["sources"]] == [3]
 
 
 @pytest.mark.anyio

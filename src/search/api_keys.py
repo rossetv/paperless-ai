@@ -85,7 +85,8 @@ def should_touch(last_used_at: str | None) -> bool:
     """Return whether the key's usage stats are due a refresh.
 
     An unparseable timestamp counts as due, so corrupt data cannot freeze usage
-    tracking.
+    tracking. A tz-naive value, e.g. from a hand-edited row, is read as UTC so
+    the comparison cannot raise.
     """
     if last_used_at is None:
         return True
@@ -93,6 +94,8 @@ def should_touch(last_used_at: str | None) -> bool:
         stamped = datetime.fromisoformat(last_used_at)
     except ValueError:
         return True
+    if stamped.tzinfo is None:
+        stamped = stamped.replace(tzinfo=timezone.utc)
     return datetime.now(timezone.utc) - stamped >= _TOUCH_INTERVAL
 
 

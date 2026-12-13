@@ -136,3 +136,12 @@ def test_should_touch_is_true_for_a_stale_timestamp() -> None:
 def test_should_touch_is_true_for_an_unparseable_timestamp() -> None:
     """Corrupt data must not freeze usage tracking — touch anyway."""
     assert should_touch("not-a-timestamp") is True
+
+
+def test_should_touch_reads_a_timestamp_with_no_offset_as_utc() -> None:
+    """A hand-edited row may hold one; comparing it must not raise."""
+    from datetime import datetime, timezone
+
+    just_now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+    assert should_touch(just_now) is False
+    assert should_touch("2000-01-01T00:00:00") is True

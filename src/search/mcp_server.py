@@ -4,7 +4,7 @@ Five tools; only ``deep_search`` calls the chat LLM and counts against the
 per-key spend quota. Every request needs a session cookie or an API key with
 the ``mcp`` scope. A request made with a key counts as a use of it, and each
 tool call that succeeds is logged with the key's id and the ids of the
-documents it returned.
+documents it returned or wrote its answer from.
 """
 
 from __future__ import annotations
@@ -71,8 +71,10 @@ OFFSET_MAX = 2**63 - 1
 class _ToolOutput:
     """A tool's serialised result, plus what the log records of it.
 
-    *document_ids* are the documents the result returns; ids and counts are
-    all the log may carry, never a query or any document text.
+    *result_count* is how many items the result lists. *document_ids* are the
+    documents whose text the result carries or was written from, so a written
+    answer can name more documents than it lists as sources. Ids and counts
+    are all the log may carry, never a query or any document text.
     """
 
     text: str
@@ -159,7 +161,17 @@ class _BearerAuthMiddleware:
                 return False, None, None
             # As on the REST surface, a key that resolves counts as used even
             # when its scopes then refuse the request.
-            touch_api_key(app_db, resolved.api_key_id, resolved.last_used_at)
+            try:
+                touch_api_key(app_db, resolved.api_key_id, resolved.last_used_at)
+            except Exception as exc:
+                # The use count is bookkeeping: a database that is locked or
+                # read-only must not refuse a caller the key lets in.
+                log.warning(
+                    "mcp.key_use_not_recorded",
+                    api_key_id=resolved.api_key_id,
+                    error=str(exc),
+                    error_type=type(exc).__name__,
+                )
             if SCOPE_MCP in resolved.scopes:
                 return True, resolved.owner_display_name, resolved.api_key_id
             return False, None, None
@@ -225,12 +237,28 @@ def _dumps_untrusted(payload: dict[str, Any], fields: tuple[str, ...]) -> str:
 
 
 def _serialise_result(result: SearchResult) -> str:
-    """Serialise a SearchResult to JSON, dropping the SPA-only reasoning trace."""
+    """Serialise a SearchResult to JSON, dropping the SPA-only reasoning trace.
+
+    The ids of the documents the synthesiser was given are dropped too: they
+    are for the log (see :func:`_logged_document_ids`).
+    """
     payload = dataclasses.asdict(result)
+    payload.pop("synthesised_document_ids", None)
     stats = payload.get("stats")
     if isinstance(stats, dict):
         stats.pop("trace", None)
     return _dumps_untrusted(payload, _SEARCH_UNTRUSTED_FIELDS)
+
+
+def _logged_document_ids(result: SearchResult) -> tuple[int, ...]:
+    """Return the ids of every document *result* shows or was written from.
+
+    The sources come first, in their order; then any other document the
+    synthesiser was given, which the answer may draw on without citing.
+    """
+    listed = tuple(source.document_id for source in result.sources)
+    unlisted = sorted(set(result.synthesised_document_ids).difference(listed))
+    return (*listed, *unlisted)
 
 
 def _total_tokens(serialised_result: str) -> int:
@@ -283,7 +311,7 @@ def _run_search_tool(
         return _ToolOutput(
             text=_serialise_result(result),
             result_count=len(result.sources),
-            document_ids=tuple(source.document_id for source in result.sources),
+            document_ids=_logged_document_ids(result),
         )
     except Exception:
         log.exception(error_event)
@@ -361,7 +389,8 @@ def _register_search_tools(
         recorded after (none when *cache_hits* shows a cached answer). A body
         that fails is charged for the tokens *spent* by its LLM calls. A body
         that succeeds is logged as ``mcp.tool_completed`` under *tool*, with
-        the caller's key id and the ids of the documents returned.
+        the caller's key id and the ids of the documents it returned or drew
+        on.
         """
         core = await run_blocking(lambda: resolve_core(app_db_path))
         api_key_id = mcp_api_key_id.get()
