@@ -11,9 +11,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import structlog.testing
 from fastapi.testclient import TestClient
 
+from appdb import api_keys as key_store
 from search.api import create_app
+from search.api_keys import hash_key
 from store.reader import StoreReader
 from tests.integration.accounts_helpers import (
     make_mock_core,
@@ -76,3 +79,62 @@ def test_mcp_initialize_succeeds_through_the_real_mount(tmp_path: Path) -> None:
     # The initialize result carries the server's identity — proof the request
     # reached the live MCP handler, not a stray 200 from elsewhere.
     assert "paperless-search" in response.text
+
+
+def test_a_tool_call_with_an_api_key_is_logged_under_that_key_and_counted(
+    tmp_path: Path,
+) -> None:
+    """The key's id must reach the tool across the transport, not only the middleware."""
+    settings = make_settings(tmp_path)
+    seed_store(settings)
+
+    app_db = open_app_db(tmp_path)
+    try:
+        user = seed_user(app_db, username="agent", role="member")
+        raw_key = mint_api_key(app_db, owner_user_id=user.id, scopes="mcp")
+        key_id = key_store.get_by_hash(app_db, hash_key(raw_key)).id
+    finally:
+        app_db.close()
+
+    app = create_app(
+        settings, core=make_mock_core(), store_reader=StoreReader(settings)
+    )
+
+    with TestClient(
+        app, raise_server_exceptions=False, base_url="https://testserver"
+    ) as client:
+        with structlog.testing.capture_logs() as logs:
+            response = client.post(
+                "/mcp",
+                headers={
+                    "Authorization": f"Bearer {raw_key}",
+                    "Accept": _MCP_ACCEPT,
+                },
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "deep_search",
+                        "arguments": {"question": "gas bill"},
+                    },
+                },
+            )
+
+    assert response.status_code == 200, response.text
+    completed = [e for e in logs if e["event"] == "mcp.tool_completed"]
+    assert completed == [
+        {
+            "event": "mcp.tool_completed",
+            "log_level": "info",
+            "tool": "deep_search",
+            "api_key_id": key_id,
+            "result_count": 1,
+            "document_ids": [100],
+        }
+    ]
+    app_db = open_app_db(tmp_path)
+    try:
+        assert key_store.get_by_hash(app_db, hash_key(raw_key)).request_count == 1
+    finally:
+        app_db.close()

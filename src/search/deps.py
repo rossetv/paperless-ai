@@ -85,7 +85,7 @@ def resolve_caller(
     bearer = extract_bearer(request.headers.get("authorization"))
     resolved = resolve_api_key(app_db, bearer)
     if resolved is not None:
-        _touch_api_key(app_db, resolved.api_key_id, resolved.last_used_at)
+        touch_api_key(app_db, resolved.api_key_id, resolved.last_used_at)
         return Caller(
             user=CurrentUser(
                 id=resolved.owner_user_id,
@@ -234,10 +234,13 @@ def refresh_last_seen(app_db: sqlite3.Connection, cookie_token: str | None) -> N
         )
 
 
-def _touch_api_key(
+def touch_api_key(
     app_db: sqlite3.Connection, api_key_id: int, last_used_at: str | None
 ) -> None:
-    """Record a use of the API key when its usage stats are stale."""
+    """Record a use of the API key when its usage stats are stale.
+
+    Public so the MCP ASGI middleware can use it too.
+    """
     if should_touch(last_used_at):
         key_store.touch(
             app_db,
