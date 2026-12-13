@@ -61,6 +61,9 @@ _DEFAULT_PAPERLESS_URL = "http://paperless:8000"
 DEFAULT_FORWARDED_ALLOW_IPS = (
     "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
 )
+# An answered query is estimated at 15,000 to 35,000 LLM tokens with the
+# default search limits, so this allows a key a few dozen a day.
+_DEFAULT_SEARCH_KEY_DAILY_TOKEN_QUOTA = 1_000_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,12 +276,12 @@ class Settings:
     MCP ``deep_search`` tool) per UTC calendar day. The free MCP
     ``semantic_search`` tool makes no LLM call and records no tokens.
 
-    ``0`` (the default) means **unlimited** — the quota is disabled and the
-    search path performs zero quota-related database I/O, so a deployment that
-    has not opted in is wholly unaffected. A positive value enables the cap:
+    Defaults to 1,000,000 tokens, so a deployment that never set it is capped:
     an API-key caller whose tokens-used-today has reached the quota is rejected
     (HTTP 429 on REST, an error on MCP) before the pipeline runs, and a
     completed query's total tokens are recorded against the key's daily bucket.
+    ``0`` means **unlimited** — the quota is disabled and the search path
+    performs zero quota-related database I/O.
 
     Cookie/browser callers are never limited — the cap targets programmatic
     keys, the credentials a leak exposes. It is a **soft** cap: usage is
@@ -809,10 +812,14 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
         ),
         # 0 means unbounded, mirroring LLM_MAX_CONCURRENT.
         SEARCH_MAX_CONCURRENT=max(0, _get_int_env(source, "SEARCH_MAX_CONCURRENT", 4)),
-        # 0 disables the quota; a negative typo clamps to 0 rather than
-        # enabling a surprise cap.
+        # 0 disables the quota; a negative value clamps to 0.
         SEARCH_KEY_DAILY_TOKEN_QUOTA=max(
-            0, _get_int_env(source, "SEARCH_KEY_DAILY_TOKEN_QUOTA", 0)
+            0,
+            _get_int_env(
+                source,
+                "SEARCH_KEY_DAILY_TOKEN_QUOTA",
+                _DEFAULT_SEARCH_KEY_DAILY_TOKEN_QUOTA,
+            ),
         ),
         SEARCH_PLANNER_REASONING_EFFORT=_resolve_search_reasoning_effort(
             source, "SEARCH_PLANNER_REASONING_EFFORT"

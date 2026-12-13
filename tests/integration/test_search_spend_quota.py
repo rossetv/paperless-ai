@@ -204,14 +204,14 @@ def _login_as_cookie_user(
 
 
 class TestDisabledQuotaZeroIO:
-    """SEARCH_KEY_DAILY_TOKEN_QUOTA=0 (the default) must write no api_key_usage rows."""
+    """SEARCH_KEY_DAILY_TOKEN_QUOTA=0 must write no api_key_usage rows."""
 
     def test_api_key_search_writes_no_usage_rows_when_quota_disabled(
         self, tmp_path: Path
     ) -> None:
         """A successful API-key search with quota=0 must leave api_key_usage empty.
 
-        A deployment that has not opted in pays no quota I/O on the search path.
+        A deployment that turned the quota off pays no quota I/O on the search path.
         """
         _ensure_app_db(tmp_path)
         core = _make_core(total_tokens=500)
