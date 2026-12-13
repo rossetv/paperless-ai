@@ -130,6 +130,55 @@ def test_a_seeded_deployment_loads_unchanged_on_second_start(app_db_path) -> Non
     assert second.OCR_DPI == first.OCR_DPI == 200
 
 
+def _save_settings(app_db_path: str, values: dict[str, str]) -> None:
+    """Store *values* as an install that has saved its settings would hold them."""
+    conn = connect(app_db_path)
+    try:
+        config_store.set_many(conn, {"OCR_DPI": "200", **values})
+    finally:
+        conn.close()
+
+
+def _stored_token_quota(app_db_path: str) -> str | None:
+    conn = connect(app_db_path)
+    try:
+        return config_store.get(conn, "SEARCH_KEY_DAILY_TOKEN_QUOTA")
+    finally:
+        conn.close()
+
+
+def test_an_install_that_never_set_the_token_quota_gets_the_default_cap(
+    app_db_path,
+) -> None:
+    _save_settings(app_db_path, {})
+    with patch.dict(os.environ, _MINIMAL_ENV, clear=True):
+        settings = load_settings(app_db_path)
+    assert settings.SEARCH_KEY_DAILY_TOKEN_QUOTA == 1_000_000
+    # The default is not written back, so a later default still reaches it.
+    assert _stored_token_quota(app_db_path) is None
+
+
+@pytest.mark.parametrize("stored", ["0", "250000"])
+def test_a_saved_token_quota_is_kept_over_the_default(app_db_path, stored) -> None:
+    """A saved ``0`` is the owner choosing no cap, so it must stay ``0``."""
+    _save_settings(app_db_path, {"SEARCH_KEY_DAILY_TOKEN_QUOTA": stored})
+    with patch.dict(os.environ, _MINIMAL_ENV, clear=True):
+        settings = load_settings(app_db_path)
+    assert settings.SEARCH_KEY_DAILY_TOKEN_QUOTA == int(stored)
+    assert _stored_token_quota(app_db_path) == stored
+
+
+def test_a_token_quota_of_zero_in_the_environment_is_kept_over_the_default(
+    app_db_path,
+) -> None:
+    """The environment still applies to a key the saved settings do not hold."""
+    _save_settings(app_db_path, {})
+    env = {**_MINIMAL_ENV, "SEARCH_KEY_DAILY_TOKEN_QUOTA": "0"}
+    with patch.dict(os.environ, env, clear=True):
+        settings = load_settings(app_db_path)
+    assert settings.SEARCH_KEY_DAILY_TOKEN_QUOTA == 0
+
+
 def test_current_settings_rebuilds_when_config_version_changes(app_db_path) -> None:
     """The hot-load path: a cached Settings is served until config_version moves."""
     from common.config import current_settings

@@ -483,8 +483,12 @@ class TestClassifyClamping:
 
 
 class TestSearchKeyDailyTokenQuota:
-    def test_defaults_to_zero_disabled(self, mocker):
+    def test_defaults_to_a_cap_of_a_million_tokens(self, mocker):
         s = _build(mocker, dict(_MINIMAL_ENV))
+        assert s.SEARCH_KEY_DAILY_TOKEN_QUOTA == 1_000_000
+
+    def test_zero_is_kept_as_no_cap(self, mocker):
+        s = _build(mocker, {**_MINIMAL_ENV, "SEARCH_KEY_DAILY_TOKEN_QUOTA": "0"})
         assert s.SEARCH_KEY_DAILY_TOKEN_QUOTA == 0
 
     def test_positive_value_is_kept(self, mocker):
