@@ -236,6 +236,12 @@ class SearchResult:
     - the distinct-document count over the retrieved chunks for
       ``"weak_relevance"`` and ``"judge_rejected"``.
     """
+    synthesised_document_ids: tuple[int, ...] = ()
+    """Ids of every document a synthesiser call was given text from, ascending.
+
+    Covers each pass, so it names documents the answer does not cite; empty
+    when no synthesiser ran. Kept for the access log and sent to no client.
+    """
 
 
 @dataclass(frozen=True, slots=True)

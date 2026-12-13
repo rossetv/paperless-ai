@@ -16,6 +16,9 @@ from tests.helpers.llm import (
     ScriptedLLMClient,
     _make_spec,
     answered_response_json,
+    judge_response_json,
+    make_chat_completion,
+    needs_more_response_json,
     planner_response_json,
 )
 from tests.unit.search.conftest import build_search_core
@@ -311,6 +314,67 @@ class TestSourcesReflectCitations:
 
         ordered_ids = [source.document_id for source in result.sources]
         assert ordered_ids == [7, 8]
+
+    def test_an_uncited_document_is_still_named_as_given_to_the_synthesiser(
+        self,
+    ) -> None:
+        """The answer may draw on document 8 without citing it."""
+        result = self._core_over_two_docs(citations=[7])
+
+        assert [source.document_id for source in result.sources] == [7]
+        assert result.synthesised_document_ids == (7, 8)
+
+
+class _RejudgingLLM(ScriptedLLMClient):
+    """Keeps document 7 on the first judge call and only document 8 after it."""
+
+    def route(self, *, model, messages, **kwargs):  # type: ignore[no-untyped-def]
+        system = next((m["content"] for m in messages if m["role"] == "system"), "")
+        if "document-relevance judge" not in system:
+            return super().route(model=model, messages=messages, **kwargs)
+        self.judge_calls += 1
+        if self.judge_calls == 1:
+            return make_chat_completion(judge_response_json([7]))
+        return make_chat_completion(judge_response_json([8], dropped_document_ids=[7]))
+
+
+class TestSynthesisedDocumentIds:
+    """A result names every document whose text a synthesiser call was given."""
+
+    def test_a_document_only_an_earlier_pass_was_given_is_named(self) -> None:
+        """Pass 1 reads document 7; the refinement finds 8 and the judge drops 7."""
+        llm_client = _RejudgingLLM(
+            planner_response=planner_response_json(),
+            replan_response=planner_response_json(
+                specs=[_make_spec(semantic="warranty certificate")]
+            ),
+            synthesiser_responses=[
+                needs_more_response_json("Look for the warranty certificate."),
+                answered_response_json("It runs to 2028 [8].", citations=[8]),
+            ],
+        )
+        store_reader = _store_reader()
+        store_reader.vector_search.side_effect = [
+            [make_chunk_hit(chunk_id=1, document_id=7)],
+            [make_chunk_hit(chunk_id=2, document_id=8)],
+        ]
+        store_reader.get_documents.side_effect = lambda ids: [
+            _indexed(document_id=document_id) for document_id in ids
+        ]
+        core = build_search_core(
+            settings=make_search_settings(
+                SEARCH_GATE_JUDGE=True, SEARCH_MAX_REFINEMENTS=1
+            ),
+            llm_client=llm_client,
+            store_reader=store_reader,
+            embedding_client=_embedding_client(),
+        )
+
+        result = core.answer("when does my boiler warranty expire?")
+
+        assert llm_client.synthesiser_calls == 2
+        assert [source.document_id for source in result.sources] == [8]
+        assert result.synthesised_document_ids == (7, 8)
 
 
 class TestUiFilters:

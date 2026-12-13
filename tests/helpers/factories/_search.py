@@ -192,6 +192,7 @@ def make_search_result(
     plan: RetrievalPlan | None = None,
     stats: SearchStats | None = None,
     outcome_kind: str = "answered",
+    synthesised_document_ids: tuple[int, ...] = (),
 ) -> SearchResult:
     """Create a SearchResult with one source, a default plan, and default stats.
 
@@ -204,6 +205,7 @@ def make_search_result(
         plan=plan if plan is not None else make_retrieval_plan(),
         stats=stats if stats is not None else make_search_stats(),
         outcome_kind=outcome_kind,
+        synthesised_document_ids=synthesised_document_ids,
     )
 
 

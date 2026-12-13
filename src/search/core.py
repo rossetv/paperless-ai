@@ -449,6 +449,9 @@ class SearchCore:
         chunks = filtered
 
         max_refinements = self._settings.SEARCH_MAX_REFINEMENTS
+        # Every synthesis adds its documents here, the ones a later pass's
+        # judge drops included.
+        synthesised_ids: set[int] = set()
         # With no refinement allowed nothing could act on a needs-more outcome,
         # so the only synthesis must answer.
         outcome = self._synthesise(
@@ -459,6 +462,7 @@ class SearchCore:
             asker=asker,
             tele=tele,
             documents_by_id=documents_by_id,
+            synthesised_ids=synthesised_ids,
         )
 
         # Intermediate passes stay "exploratory" (may ask for more); the last
@@ -480,6 +484,7 @@ class SearchCore:
                 tele=tele,
                 judge_scores=judge_scores,
                 documents_by_id=documents_by_id,
+                synthesised_ids=synthesised_ids,
             )
             refinements += 1
         refined = refinements > 0
@@ -494,7 +499,14 @@ class SearchCore:
         )
         sources = _cited_sources(sources, outcome)
         return self._build_result(
-            answer_text, sources, plan, budget, started, tele, refined=refined
+            answer_text,
+            sources,
+            plan,
+            budget,
+            started,
+            tele,
+            refined=refined,
+            synthesised_document_ids=tuple(sorted(synthesised_ids)),
         )
 
     def _cache_key(
@@ -982,15 +994,18 @@ class SearchCore:
         asker: str | None = None,
         tele: _Telemetry,
         documents_by_id: dict[int, IndexedDocument],
+        synthesised_ids: set[int],
     ) -> Answered | NeedsMore:
         """Run one synthesiser LLM call, emit the ``synthesise`` phase, budget it.
 
         Emitted once per call: the exploratory pass and each refinement pass.
+        The documents of *chunks* are added to *synthesised_ids* in place.
         """
         tele.start("synthesise", "Synthesising the answer")
         started = time.monotonic()
         sink = budget.usage_sink()
         budget.record()
+        synthesised_ids.update(chunk.document_id for chunk in chunks)
         outcome = self._synthesizer.synthesise(
             query,
             chunks,
@@ -1023,6 +1038,7 @@ class SearchCore:
         tele: _Telemetry,
         judge_scores: dict[int, float],
         documents_by_id: dict[int, IndexedDocument],
+        synthesised_ids: set[int],
     ) -> tuple[Answered | NeedsMore, list[RetrievedChunk], tuple[RetrievalSpec, ...]]:
         """Run one refinement pass driven by the synthesiser's gap hint.
 
@@ -1068,6 +1084,7 @@ class SearchCore:
                 asker=asker,
                 tele=tele,
                 documents_by_id=documents_by_id,
+                synthesised_ids=synthesised_ids,
             )
             return outcome, previous_chunks, prior_specs
 
@@ -1091,6 +1108,7 @@ class SearchCore:
                 asker=asker,
                 tele=tele,
                 documents_by_id=documents_by_id,
+                synthesised_ids=synthesised_ids,
             )
             return outcome, previous_chunks, prior_specs
 
@@ -1125,6 +1143,7 @@ class SearchCore:
             asker=asker,
             tele=tele,
             documents_by_id=documents_by_id,
+            synthesised_ids=synthesised_ids,
         )
         return outcome, kept, new_specs
 
@@ -1229,6 +1248,7 @@ class SearchCore:
         tele: _Telemetry,
         *,
         refined: bool,
+        synthesised_document_ids: tuple[int, ...] = (),
     ) -> SearchResult:
         """Assemble the final SearchResult with execution statistics.
 
@@ -1242,7 +1262,13 @@ class SearchCore:
             trace=tele.trace(),
             cost=tele.cost_summary(),
         )
-        return SearchResult(answer=answer, sources=sources, plan=plan, stats=stats)
+        return SearchResult(
+            answer=answer,
+            sources=sources,
+            plan=plan,
+            stats=stats,
+            synthesised_document_ids=synthesised_document_ids,
+        )
 
     def _no_match_result(
         self,
