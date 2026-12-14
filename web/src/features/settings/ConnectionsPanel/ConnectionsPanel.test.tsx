@@ -98,14 +98,20 @@ function renderEditablePanel(initial: Record<string, string>) {
   function Harness() {
     const [draft, setDraft] = React.useState<Record<string, string>>(initial);
     return (
-      <ConnectionsPanel
-        section={CONNECTIONS_SECTION}
-        values={draft}
-        onChange={(key, value) => setDraft((prev) => ({ ...prev, [key]: String(value ?? '') }))}
-        onChangeMany={() => undefined}
-        reindexKeys={new Set()}
-        defaultKeys={new Set()}
-      />
+      <>
+        <ConnectionsPanel
+          section={CONNECTIONS_SECTION}
+          values={draft}
+          // A null value is "not changing this key": back to what was loaded.
+          onChange={(key, value) =>
+            setDraft((prev) => ({ ...prev, [key]: value === null ? (initial[key] ?? '') : String(value) }))
+          }
+          onChangeMany={() => undefined}
+          reindexKeys={new Set()}
+          defaultKeys={new Set()}
+        />
+        <button type="button" onClick={() => setDraft(initial)}>Discard</button>
+      </>
     );
   }
   render(<Harness />, { wrapper: makeWrapper() });
@@ -394,6 +400,19 @@ describe('ConnectionsPanel', () => {
       await userEvent.type(screen.getByLabelText(`${service} API key`), 'sk-new');
       expect(screen.queryByText('The key was rejected.')).not.toBeInTheDocument();
       expect(screen.getByText('Untested')).toBeInTheDocument();
+    });
+
+    it.each(['Cancel', 'Discard'])('%s brings back the verdict for the saved key', async (action) => {
+      mockMutateAsync.mockResolvedValue({ ok: true, document_count: 0, detail: 'ok' });
+      renderEditablePanel({ ...DRAFT_EMPTY_CREDS, ANTHROPIC_API_KEY: MASK });
+      await waitFor(() => expect(screen.getByText('Connected')).toBeInTheDocument());
+      await userEvent.click(screen.getByRole('button', { name: /^Anthropic/ }));
+      await userEvent.click(screen.getByRole('button', { name: 'Replace' }));
+      await userEvent.type(screen.getByLabelText('Anthropic API key'), 'sk-ant-new');
+      expect(screen.getByText('Untested')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: action }));
+      expect(screen.getByText('Connected')).toBeInTheDocument();
+      expect(screen.queryByText('Untested')).not.toBeInTheDocument();
     });
 
     it('a cleared key reads Not configured', async () => {
