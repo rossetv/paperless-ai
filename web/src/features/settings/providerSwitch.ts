@@ -127,3 +127,8 @@ export function summariseChanges(changedKeys: readonly string[]): ChangeCounts {
   }
   return counts;
 }
+
+/** The step each provider settings key belongs to; embeddings are not a step. */
+export const STEP_BY_PROVIDER_KEY: Readonly<Record<string, Step>> = Object.fromEntries(
+  STEPS.map((step) => [STEP_KEYS[step].provider, step]),
+);
