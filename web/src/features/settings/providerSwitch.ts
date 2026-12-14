@@ -88,16 +88,19 @@ export type SetupDescription =
   | { kind: 'single'; provider: LlmProvider; embeddings: LlmProvider }
   | { kind: 'mixed'; byStep: Record<Step, LlmProvider>; embeddings: LlmProvider };
 
-function providerOf(values: Values, key: string): LlmProvider {
-  const raw = values[key] || values['LLM_PROVIDER'];
+function providerOf(values: Values, key: string, fallback?: string): LlmProvider {
+  const raw = values[key] || fallback;
   return raw === 'anthropic' || raw === 'ollama' ? raw : 'openai';
 }
 
 /** Whether every step runs on one provider, and which provider each step uses. */
 export function describeSetup(values: Values): SetupDescription {
+  const global = values['LLM_PROVIDER'];
   const byStep = Object.fromEntries(
-    STEPS.map((step) => [step, providerOf(values, STEP_KEYS[step].provider)]),
+    STEPS.map((step) => [step, providerOf(values, STEP_KEYS[step].provider, global)]),
   ) as Record<Step, LlmProvider>;
+  // The server's judge follows the planner, and embeddings ignore LLM_PROVIDER.
+  byStep.judge = providerOf(values, STEP_KEYS.judge.provider, byStep.planner);
   const embeddings = providerOf(values, 'EMBEDDING_PROVIDER');
   const first = byStep.ocr;
   if (STEPS.every((step) => byStep[step] === first)) {

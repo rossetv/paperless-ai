@@ -99,6 +99,16 @@ describe('describeSetup', () => {
     });
     expect(describeSetup({})).toMatchObject({ kind: 'single', provider: 'openai' });
   });
+
+  it('resolves an unset judge to the planner, not LLM_PROVIDER', () => {
+    const d = describeSetup({ LLM_PROVIDER: 'openai', SEARCH_PLANNER_PROVIDER: 'ollama' });
+    expect(d.kind).toBe('mixed');
+    if (d.kind === 'mixed') expect(d.byStep.judge).toBe('ollama');
+  });
+
+  it('resolves unset embeddings to openai whatever LLM_PROVIDER is', () => {
+    expect(describeSetup({ LLM_PROVIDER: 'anthropic' }).embeddings).toBe('openai');
+  });
 });
 
 describe('summariseChanges', () => {
