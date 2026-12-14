@@ -219,7 +219,7 @@ export function AiProviderCard({
                     <td data-label="After saving" className={styles['strong']}>
                       {modelChain(catalogue, after, values[row.modelKey])}
                     </td>
-                    <td data-label="Price per 1M (in / out)">
+                    <td data-label="Price / 1M">
                       {priceOf(catalogue, after, values[row.modelKey])}
                     </td>
                   </tr>
@@ -233,7 +233,7 @@ export function AiProviderCard({
                 <td data-label="After saving" className={styles['muted']}>
                   Stays on {embeddingsLabel} (no re-embed)
                 </td>
-                <td data-label="Price per 1M (in / out)" className={styles['muted']}>
+                <td data-label="Price / 1M" className={styles['muted']}>
                   unchanged
                 </td>
               </tr>
