@@ -129,8 +129,13 @@
     white-space: nowrap;
   }
 
-  /* The count gives way to the buttons, never the other way round. */
+  /* The count and its breakdown lay out as items of the bar's own rows. */
   .message {
+    display: contents;
+  }
+
+  /* The count gives way to the buttons, never the other way round. */
+  .count {
     flex: 1 1 0;
     min-width: 0;
     overflow: hidden;
@@ -138,8 +143,20 @@
     white-space: nowrap;
   }
 
-  .caption {
+  /* The count keeps the row with the buttons; its breakdown wraps on a line of its own. */
+  .breakdown {
     order: 1;
+    flex: 1 0 100%;
+    font-size: var(--font-size-micro);
+    font-weight: var(--font-weight-caption);
+  }
+
+  .separator {
+    display: none;
+  }
+
+  .caption {
+    order: 2;
     flex: 1 0 100%;
     margin: 0;
     white-space: normal;

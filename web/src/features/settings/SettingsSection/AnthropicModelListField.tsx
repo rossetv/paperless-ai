@@ -1,10 +1,11 @@
 import React from 'react';
-import { Button } from '../../../components/primitives/Button/Button';
 import { SettingsListField } from '../../../components/primitives/SettingsListField/SettingsListField';
 import { SettingsSelectField } from '../../../components/primitives/SettingsSelectField/SettingsSelectField';
 import type { ProviderModel } from '../../../api/types';
 import { claudeModelOptions } from './AnthropicModelField';
 import styles from './AnthropicModelField.module.css';
+// The list's own Add style, so the two Add buttons of this field look alike.
+import listStyles from '../../../components/primitives/SettingsListField/SettingsListField.module.css';
 
 const ADD = '';
 
@@ -51,9 +52,9 @@ export function AnthropicModelListField({
             value={pending}
             onChange={setPicked}
           />
-          <Button
-            variant="secondary"
-            size="small"
+          <button
+            type="button"
+            className={listStyles['add-button']}
             disabled={pending === ADD}
             aria-label={`${label}: add the chosen Claude model`}
             onClick={() => {
@@ -62,7 +63,7 @@ export function AnthropicModelListField({
             }}
           >
             Add
-          </Button>
+          </button>
         </div>
       )}
       <SettingsListField

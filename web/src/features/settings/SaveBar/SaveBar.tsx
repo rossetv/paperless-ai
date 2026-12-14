@@ -82,8 +82,13 @@ export function SaveBar({
         <div className={styles['inner']}>
           <span className={styles['dot']} aria-hidden="true" />
           <span className={styles['message']}>
-            {plural(dirtyCount, 'unsaved change')}
-            {detail !== '' && ` · ${detail}`}
+            <span className={styles['count']}>{plural(dirtyCount, 'unsaved change')}</span>
+            {detail !== '' && (
+              <span className={styles['breakdown']}>
+                <span className={styles['separator']}> · </span>
+                {detail}
+              </span>
+            )}
           </span>
           <span className={cn(styles['caption'], reindexPending && styles['caption-reindex'])}>
             {reindexPending
