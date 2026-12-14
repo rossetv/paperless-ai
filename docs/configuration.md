@@ -193,7 +193,7 @@ Each process logs its OpenSSL version at start-up, with a warning below 3.5, the
 | `LLM_MAX_CONCURRENT` | `4` | LLM calls in flight per process; `0` for no limit. |
 | `MAX_RETRIES` | `3` | Attempts for a failed network call. |
 | `MAX_RETRY_BACKOFF_SECONDS` | `30` | Longest wait between attempts. |
-| `REQUEST_TIMEOUT` | `180` | Seconds before a model call times out. Search answers on OpenAI and Anthropic use at most 60 per attempt. |
+| `REQUEST_TIMEOUT` | `180` | Seconds before a model call times out. Search answers on OpenAI use at most 60 per attempt. |
 | `LOG_LEVEL` | `INFO` | |
 | `LOG_FORMAT` | `console` | `console` or `json`. |
 
