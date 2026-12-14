@@ -154,7 +154,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
             key: 'OCR_MODELS',
             label: 'Model fallback chain',
             hint: 'Model ids tried in order until one accepts the request. OpenAI, Claude or Ollama ids, matching the provider.',
-            control: { kind: 'list' },
+            control: { kind: 'list', claudeModels: { providerKey: 'OCR_PROVIDER', step: 'ocr' } },
           },
           {
             key: 'OCR_REASONING_EFFORT',
@@ -258,7 +258,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
             key: 'CLASSIFY_MODELS',
             label: 'Model fallback chain',
             hint: 'Model ids tried in order until one accepts the request. OpenAI, Claude or Ollama ids, matching the provider.',
-            control: { kind: 'list' },
+            control: { kind: 'list', claudeModels: { providerKey: 'CLASSIFY_PROVIDER', step: 'classify' } },
           },
           {
             key: 'CLASSIFY_REASONING_EFFORT',

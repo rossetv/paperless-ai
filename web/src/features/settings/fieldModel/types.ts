@@ -56,6 +56,11 @@ export interface SelectControl {
 /** A comma-separated text field whose value is a `string[]`. */
 export interface ListControl {
   kind: 'list';
+  /**
+   * An ordered model list: while `providerKey`'s draft is `anthropic`, the catalogue's Claude
+   * models can be picked from a dropdown (marking `step`'s default) as well as typed.
+   */
+  claudeModels?: { providerKey: string; step: 'ocr' | 'classify' };
 }
 
 /**

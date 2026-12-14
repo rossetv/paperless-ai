@@ -20,6 +20,15 @@ function optionLabel(model: ProviderModel, isDefault: boolean): string {
   return parts.join(' · ');
 }
 
+/** The catalogue's models as dropdown options: current generation first, each priced, the default marked. */
+export function claudeModelOptions(
+  models: readonly ProviderModel[],
+  defaultModel: string | undefined,
+): { value: string; label: string }[] {
+  const ordered = [...models.filter((m) => m.current), ...models.filter((m) => !m.current)];
+  return ordered.map((m) => ({ value: m.id, label: optionLabel(m, m.id === defaultModel) }));
+}
+
 export interface AnthropicModelFieldProps {
   id: string;
   /** Accessible name of the model dropdown. */
@@ -50,10 +59,9 @@ export function AnthropicModelField({
     return <SettingsTextField id={id} label={label} mono value={value} onChange={onChange} />;
   }
 
-  const ordered = [...models.filter((m) => m.current), ...models.filter((m) => !m.current)];
   const custom = otherChosen || (value !== '' && !models.some((m) => m.id === value));
   const options = [
-    ...ordered.map((m) => ({ value: m.id, label: optionLabel(m, m.id === defaultModel) })),
+    ...claudeModelOptions(models, defaultModel),
     { value: OTHER, label: 'Other model ID…' },
   ];
 
