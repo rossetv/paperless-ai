@@ -239,9 +239,14 @@ class TestMalformedResponseExploratory:
 class TestAnswerTimeout:
     @pytest.mark.parametrize(
         ("provider", "request_timeout", "expected"),
-        [("openai", 180, 60), ("openai", 30, 30), ("ollama", 180, None)],
+        [
+            ("openai", 180, 60),
+            ("openai", 30, 30),
+            ("anthropic", 180, 180),
+            ("ollama", 180, None),
+        ],
     )
-    def test_only_hosted_answers_are_capped(
+    def test_only_openai_answers_are_capped(
         self, provider: str, request_timeout: int, expected: int | None
     ) -> None:
         synthesiser = build_synthesizer(
