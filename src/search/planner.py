@@ -145,7 +145,9 @@ class QueryPlanner(OpenAIChatMixin):
         return [
             {
                 "type": "text",
-                "text": taxonomy_block,
+                # The separator lives in the cached part so the parts join to
+                # exactly the string OpenAI gets.
+                "text": f"{taxonomy_block}\n\n",
                 "cache_control": {"type": "ephemeral"},
             },
             {"type": "text", "text": build("")},
