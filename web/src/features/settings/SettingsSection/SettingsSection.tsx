@@ -7,7 +7,8 @@ import { FieldControl } from '../FieldControl/FieldControl';
 import { AnthropicModelField } from './AnthropicModelField';
 import { AnthropicModelListField } from './AnthropicModelListField';
 import type { ProviderCatalogue } from '../../../api/types';
-import { STEP_BY_PROVIDER_KEY } from '../providerSwitch';
+import { MODEL_KEY_BY_EFFORT_KEY, STEP_BY_PROVIDER_KEY } from '../providerSwitch';
+import { claudeEffortOptions } from '../fieldModel';
 import { cn } from '../../../lib/cn';
 import styles from './SettingsSection.module.css';
 import type {
@@ -68,6 +69,33 @@ function applySegmentedLocks(
 }
 
 /**
+ * A Claude step's effort offers only what its models can do. A saved "none" on a model that
+ * cannot turn thinking off runs at Low with thinking on, so it shows as Low.
+ */
+function claudeEffort(
+  field: SettingsField,
+  control: ConcreteControl,
+  values: SettingsDraft,
+): { control: ConcreteControl; value: ConfigValue | undefined } {
+  const value = values[field.key];
+  const modelKey = MODEL_KEY_BY_EFFORT_KEY[field.key];
+  if (
+    modelKey === undefined ||
+    control.kind !== 'segmented' ||
+    field.control.kind !== 'conditional' ||
+    values[field.control.on] !== 'anthropic'
+  ) {
+    return { control, value };
+  }
+  const raw = values[modelKey];
+  const models = Array.isArray(raw) ? raw : typeof raw === 'string' && raw.trim() !== '' ? [raw] : [];
+  const options = claudeEffortOptions(models);
+  const thinkingOff = options.some((option) => option.value === 'none');
+  const showAsLow = !thinkingOff && typeof value === 'string' && value.toLowerCase() === 'none';
+  return { control: { ...control, options }, value: showAsLow ? 'low' : value };
+}
+
+/**
  * A field with `visibleWhen` shows only when the referenced key matches (e.g. no reasoning effort
  * on Ollama).
  */
@@ -120,10 +148,12 @@ export function FieldRow({
   catalogueFailed?: boolean | undefined;
   last: boolean;
 }): React.ReactElement {
-  let control = applySegmentedLocks(
-    resolveControl(field.control, values),
+  const effort = claudeEffort(
+    field,
+    applySegmentedLocks(resolveControl(field.control, values), values),
     values,
   );
+  let control = effort.control;
   // A step's provider switch rewrites its models from the catalogue, so it waits for it.
   const providerLocked =
     catalogue === undefined && control.kind === 'segmented' && STEP_PROVIDER_KEYS.has(field.key);
@@ -186,7 +216,7 @@ export function FieldRow({
       ) : (
         <FieldControl
           field={resolvedField}
-          value={values[field.key]}
+          value={effort.value}
           onChange={onChange}
           {...(controlId !== undefined ? { controlId } : {})}
           {...(reasoningValue !== undefined ? { reasoningValue } : {})}

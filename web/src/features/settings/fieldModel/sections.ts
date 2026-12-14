@@ -27,7 +27,10 @@ export const REASONING_EFFORT_OPTIONS = [
   { value: 'xhigh', label: 'XHigh' },
 ];
 
-/** Claude effort levels. "none" runs with thinking off, which only some models allow. */
+/**
+ * Claude effort levels. "none" runs at Low with thinking off, which only some models allow; the
+ * settings screen offers it only on those (see `claudeEffortOptions`).
+ */
 export const CLAUDE_EFFORT_OPTIONS = [
   { value: 'none', label: 'Low, thinking off' },
   { value: 'low', label: 'Low' },
