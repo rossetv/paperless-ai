@@ -104,7 +104,10 @@ def test_validate_accepts_a_good_change_set() -> None:
 def test_validate_rejects_selecting_ollama_without_a_base_url() -> None:
     """A step may not select Ollama unless OLLAMA_BASE_URL is configured — the
     backstop for the UI's disabled Ollama option."""
-    with pytest.raises(ValueError, match="OLLAMA_BASE_URL"):
+    with pytest.raises(
+        ValueError,
+        match="OLLAMA_BASE_URL under Connections before using Ollama for: OCR\\.",
+    ):
         validate_change_set(
             changes={"OCR_PROVIDER": "ollama"},
             config_table={},
@@ -113,7 +116,7 @@ def test_validate_rejects_selecting_ollama_without_a_base_url() -> None:
 
 
 def test_validate_names_the_offending_step_in_the_ollama_message() -> None:
-    with pytest.raises(ValueError, match="SEARCH_JUDGE_PROVIDER"):
+    with pytest.raises(ValueError, match="using Ollama for: Search judge"):
         validate_change_set(
             changes={"SEARCH_JUDGE_PROVIDER": "ollama"},
             config_table={},
@@ -167,7 +170,10 @@ def test_validate_accepts_a_plaintext_public_url_with_the_override() -> None:
 def test_validate_rejects_selecting_openai_without_an_api_key() -> None:
     """The mirror guard fires when a step is actively switched TO OpenAI with no
     key configured anywhere."""
-    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
+    with pytest.raises(
+        ValueError,
+        match="OPENAI_API_KEY under Connections before using OpenAI for: OCR\\.",
+    ):
         validate_change_set(
             changes={"OCR_PROVIDER": "openai"},
             config_table={},
@@ -313,8 +319,7 @@ def test_validate_refuses_anthropic_without_a_key_and_names_the_steps() -> None:
             config_table={},
             environ=_SECRETS,
         )
-    assert "OCR_PROVIDER" in str(exc.value)
-    assert "SEARCH_ANSWER_PROVIDER" in str(exc.value)
+    assert str(exc.value).endswith("before using Anthropic for: OCR, Search answer.")
 
 
 def test_validate_accepts_anthropic_with_a_key_in_the_same_save() -> None:
@@ -336,7 +341,7 @@ def test_validate_accepts_anthropic_with_a_saved_key() -> None:
 
 
 def test_validate_refuses_dropping_the_key_while_a_step_uses_anthropic() -> None:
-    with pytest.raises(ValueError, match="OCR_PROVIDER"):
+    with pytest.raises(ValueError, match=r"Anthropic for: OCR\."):
         validate_change_set(
             changes={"ANTHROPIC_API_KEY": ""},
             config_table={"OCR_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k"},
