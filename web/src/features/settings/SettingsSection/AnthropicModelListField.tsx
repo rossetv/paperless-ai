@@ -1,4 +1,5 @@
 import React from 'react';
+import { Button } from '../../../components/primitives/Button/Button';
 import { SettingsListField } from '../../../components/primitives/SettingsListField/SettingsListField';
 import { SettingsSelectField } from '../../../components/primitives/SettingsSelectField/SettingsSelectField';
 import type { ProviderModel } from '../../../api/types';
@@ -35,18 +36,34 @@ export function AnthropicModelListField({
     defaultModel,
   );
 
+  // Choosing only stages a model: a change event fires per arrow key on a closed select.
+  const [picked, setPicked] = React.useState(ADD);
+  const pending = options.some((o) => o.value === picked) ? picked : ADD;
+
   return (
     <div className={styles['field']}>
       {options.length > 0 && (
-        <SettingsSelectField
-          id={`${id}-pick`}
-          label={`${label}: add a Claude model`}
-          options={[{ value: ADD, label: 'Add a Claude model…' }, ...options]}
-          value={ADD}
-          onChange={(next) => {
-            if (next !== ADD) onChange([...value, next]);
-          }}
-        />
+        <div className={styles['pick']}>
+          <SettingsSelectField
+            id={`${id}-pick`}
+            label={`${label}: add a Claude model`}
+            options={[{ value: ADD, label: 'Add a Claude model…' }, ...options]}
+            value={pending}
+            onChange={setPicked}
+          />
+          <Button
+            variant="secondary"
+            size="small"
+            disabled={pending === ADD}
+            aria-label={`${label}: add the chosen Claude model`}
+            onClick={() => {
+              onChange([...value, pending]);
+              setPicked(ADD);
+            }}
+          >
+            Add
+          </Button>
+        </div>
       )}
       <SettingsListField
         id={id}

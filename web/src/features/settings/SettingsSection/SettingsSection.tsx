@@ -32,6 +32,17 @@ function resolveControl(
   return variant ?? control.fallback;
 }
 
+/** The providers' keys for the steps that carry models and effort along with a provider switch. */
+const STEP_PROVIDER_KEYS: ReadonlySet<string> = new Set([
+  'OCR_PROVIDER',
+  'CLASSIFY_PROVIDER',
+  'SEARCH_PLANNER_PROVIDER',
+  'SEARCH_JUDGE_PROVIDER',
+  'SEARCH_ANSWER_PROVIDER',
+]);
+
+const CATALOGUE_FAILED_HINT = 'The provider list failed to load, so the provider cannot be switched. Reload to try again.';
+
 /**
  * Grey out any segmented option whose `disabledWhenEmpty` key has no value.
  *
@@ -83,6 +94,8 @@ export interface SettingsSectionProps {
   onChange: (key: string, value: ConfigValue | null) => void;
   /** The provider catalogue, which lists the Claude models; absent until it loads. */
   catalogue?: ProviderCatalogue;
+  /** The catalogue request failed; the step provider controls stay locked and say why. */
+  catalogueFailed?: boolean | undefined;
   /** Group id to a node rendered in that group's card-header actions slot. */
   groupActions?: Record<string, React.ReactNode>;
 }
@@ -100,6 +113,7 @@ export function FieldRow({
   defaultKeys,
   onChange,
   catalogue,
+  catalogueFailed = false,
   last,
 }: {
   field: SettingsField;
@@ -108,12 +122,26 @@ export function FieldRow({
   defaultKeys?: ReadonlySet<string>;
   onChange: (key: string, value: ConfigValue | null) => void;
   catalogue?: ProviderCatalogue | undefined;
+  catalogueFailed?: boolean | undefined;
   last: boolean;
 }): React.ReactElement {
-  const control = applySegmentedLocks(
+  let control = applySegmentedLocks(
     resolveControl(field.control, values),
     values,
   );
+  // A step's provider switch rewrites its models from the catalogue, so it waits for it.
+  const providerLocked =
+    catalogue === undefined && control.kind === 'segmented' && STEP_PROVIDER_KEYS.has(field.key);
+  if (providerLocked && control.kind === 'segmented') {
+    control = {
+      ...control,
+      options: control.options.map((option) => ({
+        ...option,
+        disabled: true,
+        title: catalogueFailed ? CATALOGUE_FAILED_HINT : 'Loading the provider list…',
+      })),
+    };
+  }
   const resolvedField =
     control === field.control ? field : { ...field, control };
 
@@ -132,7 +160,7 @@ export function FieldRow({
   return (
     <Row
       label={field.label}
-      hint={field.hint}
+      hint={providerLocked && catalogueFailed ? `${field.hint} ${CATALOGUE_FAILED_HINT}` : field.hint}
       env={field.key}
       {...(controlId !== undefined ? { controlId } : {})}
       className={cn(styles['field'])}
@@ -184,6 +212,7 @@ export function SettingsSection({
   defaultKeys,
   onChange,
   catalogue,
+  catalogueFailed,
   groupActions,
 }: SettingsSectionProps): React.ReactElement {
   return (
@@ -221,6 +250,7 @@ export function SettingsSection({
                 {...(defaultKeys !== undefined ? { defaultKeys } : {})}
                 onChange={onChange}
                 catalogue={catalogue}
+                catalogueFailed={catalogueFailed}
                 last={index === primaryFields.length - 1 && !hasAdvanced}
               />
             ))}

@@ -5,3 +5,10 @@
   gap: var(--spacing-6);
   width: 100%;
 }
+
+/* The Claude model dropdown beside its Add button. */
+.pick {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-6);
+}

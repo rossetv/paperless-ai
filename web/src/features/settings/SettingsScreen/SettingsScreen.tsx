@@ -73,7 +73,8 @@ function SettingsContent({
   const defaultKeys = React.useMemo(() => defaultKeySet(items), [items]);
   const { draft, setValue, setValues, changedKeys, isDirty, changedValues, discard } =
     useUnsavedSettings(baseline);
-  const catalogue = useProviderCatalogue().data;
+  const catalogueQuery = useProviderCatalogue();
+  const catalogue = catalogueQuery.data;
   const save = useUpdateSettings();
   // A re-index-forcing save (embedding model / chunking) shows a toast: the whole library is
   // being re-embedded server-side.
@@ -168,7 +169,9 @@ function SettingsContent({
     const base = baseline[key];
     const step = STEP_BY_PROVIDER_KEY[key];
     // A step's provider brings its models and effort along: the old provider's would not run.
-    if (step !== undefined && typeof value === 'string' && catalogue !== undefined) {
+    if (step !== undefined && typeof value === 'string') {
+      // Without the catalogue the new provider's models are unknown, so the switch waits.
+      if (catalogue === undefined) return;
       const current: Record<string, string> = {};
       for (const [k, v] of Object.entries(draft)) current[k] = serialiseValue(v);
       if (value === 'openai' || value === 'anthropic' || value === 'ollama') {
@@ -247,6 +250,7 @@ function SettingsContent({
                 defaultKeys={defaultKeys}
                 onChange={handleChange}
                 {...(catalogue !== undefined ? { catalogue } : {})}
+                catalogueFailed={catalogueQuery.isError}
               />
             ),
           )}

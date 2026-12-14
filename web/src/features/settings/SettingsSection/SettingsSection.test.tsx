@@ -446,13 +446,19 @@ describe('SettingsSection model lists on a provider', () => {
     ]);
   });
 
-  it('on Anthropic appends the picked model after the existing ones', async () => {
+  it('on Anthropic choosing a model adds nothing until Add is pressed, and then adds once', async () => {
     const onChange = renderModels('anthropic');
-    await userEvent.selectOptions(
-      screen.getByRole('combobox', { name: 'Model fallback chain: add a Claude model' }),
-      'claude-opus-5-5',
-    );
+    const pick = screen.getByRole('combobox', { name: 'Model fallback chain: add a Claude model' });
+    const add = screen.getByRole('button', { name: 'Model fallback chain: add the chosen Claude model' });
+    expect(add).toBeDisabled();
+    await userEvent.selectOptions(pick, 'claude-opus-5-5');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(add).toBeEnabled();
+    await userEvent.click(add);
+    expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenCalledWith('OCR_MODELS', ['claude-sonnet-5-5', 'claude-opus-5-5']);
+    expect(pick).toHaveValue('');
+    expect(add).toBeDisabled();
   });
 
   it('on Anthropic still adds a typed id', async () => {

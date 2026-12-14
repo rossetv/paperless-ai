@@ -843,8 +843,7 @@ export function phaseToStages(
     const detailNode = phaseDetailNode(record);
     const summary = phaseSummary(record);
     const model = str(record.detail, 'model');
-    const phaseBody = phaseBodyNode(record, planSpecs);
-    const body = phaseBody;
+    const body = phaseBodyNode(record, planSpecs);
     const costLabel = formatCostLabel(record.tokens, record.cost);
     const verdicts = verdictsOf(record);
     return {
