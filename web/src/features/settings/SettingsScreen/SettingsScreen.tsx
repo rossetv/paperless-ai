@@ -56,13 +56,23 @@ function unsetKeySet(items: SettingItem[]): Set<string> {
   return new Set(items.filter((i) => i.source === 'default').map((i) => i.key));
 }
 
-/** Keys that hold their default, whether unset or set to it (as a provider switch can). */
-function defaultKeySet(items: SettingItem[]): Set<string> {
-  return new Set(
-    items
-      .filter((i) => i.source === 'default' || (i.value !== null && i.value === i.default_value))
-      .map((i) => i.key),
-  );
+/**
+ * Keys whose shown value, saved or not, is their default. A key with no default of its own to
+ * compare against counts while it stays unset and untouched.
+ */
+function defaultKeySet(items: SettingItem[], draft: SettingsDraft, baseline: SettingsDraft): Set<string> {
+  const keys = new Set<string>();
+  for (const item of items) {
+    const field = fieldByKey(item.key);
+    const shown = draft[item.key];
+    if (field === undefined || shown === undefined) continue;
+    const isDefault =
+      item.default_value !== null
+        ? serialiseValue(shown) === serialiseValue(parseValue(field, item.default_value))
+        : item.source === 'default' && serialiseValue(shown) === serialiseValue(baseline[item.key] ?? '');
+    if (isDefault) keys.add(item.key);
+  }
+  return keys;
 }
 
 /**
@@ -77,9 +87,9 @@ function SettingsContent({
   const baseline = React.useMemo(() => toDraft(items), [items]);
   const reindexKeys = React.useMemo(() => reindexKeySet(items), [items]);
   const unsetKeys = React.useMemo(() => unsetKeySet(items), [items]);
-  const defaultKeys = React.useMemo(() => defaultKeySet(items), [items]);
   const { draft, setValue, setValues, changedKeys, isDirty, changedValues, discard } =
     useUnsavedSettings(baseline);
+  const defaultKeys = React.useMemo(() => defaultKeySet(items, draft, baseline), [items, draft, baseline]);
   const catalogueQuery = useProviderCatalogue();
   const catalogue = catalogueQuery.data;
   const save = useUpdateSettings();
@@ -88,6 +98,8 @@ function SettingsContent({
   const [reindexNotice, setReindexNotice] = React.useState(false);
   const [savedNotice, setSavedNotice] = React.useState(false);
   const [saveError, setSaveError] = React.useState<string | null>(null);
+  // The server sends a saved secret back masked; the connection cards need to know what it holds.
+  const [savedSecrets, setSavedSecrets] = React.useState<Record<string, string>>({});
   const screenRef = React.useRef<HTMLDivElement>(null);
   const barRef = React.useRef<HTMLDivElement>(null);
   // The last settings control the person focused, where focus returns after a save.
@@ -213,6 +225,8 @@ function SettingsContent({
       { changes },
       {
         onSuccess: (data) => {
+          const secrets = Object.entries(changes).filter(([key]) => fieldByKey(key)?.secret === true);
+          if (secrets.length > 0) setSavedSecrets((prev) => ({ ...prev, ...Object.fromEntries(secrets) }));
           if (data.reindex_triggered) {
             setReindexNotice(true);
           } else {
@@ -257,6 +271,7 @@ function SettingsContent({
                 onChangeMany={handleChangeMany}
                 reindexKeys={reindexKeys}
                 defaultKeys={defaultKeys}
+                savedSecrets={savedSecrets}
               />
             ) : (
               <SettingsSection

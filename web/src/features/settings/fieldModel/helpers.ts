@@ -41,13 +41,17 @@ function canTurnThinkingOff(model: string): boolean {
 }
 
 /**
- * Claude's effort options for a step running `models`. Thinking off is offered only when every
- * model can turn it off: the others run "none" at Low with thinking on.
+ * Claude's effort options for a step running `models`. Each model takes "none" on its own: those
+ * that can turn thinking off do, the others run at Low with thinking on. So thinking off is
+ * offered when any model can, and on a mixed chain its label says it holds only where supported.
  */
 export function claudeEffortOptions(models: readonly string[]): typeof CLAUDE_EFFORT_OPTIONS {
-  return models.length > 0 && models.every(canTurnThinkingOff)
-    ? CLAUDE_EFFORT_OPTIONS
-    : CLAUDE_EFFORT_OPTIONS.filter((option) => option.value !== 'none');
+  const able = models.filter(canTurnThinkingOff).length;
+  if (able === 0) return CLAUDE_EFFORT_OPTIONS.filter((option) => option.value !== 'none');
+  if (able === models.length) return CLAUDE_EFFORT_OPTIONS;
+  return CLAUDE_EFFORT_OPTIONS.map((option) =>
+    option.value === 'none' ? { ...option, label: 'Low, thinking off where supported' } : option,
+  );
 }
 
 /**

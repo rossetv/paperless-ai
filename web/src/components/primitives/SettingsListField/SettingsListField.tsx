@@ -11,6 +11,8 @@ export interface SettingsListFieldProps {
   value: string[];
   /** Called with the updated array whenever an item is added, removed, or reordered. */
   onChange: (next: string[]) => void;
+  /** The text shown for an item; the item itself then shows on hover. Defaults to the item. */
+  itemLabel?: (item: string) => string;
   /** Placeholder for the add-item input. */
   placeholder?: string;
   /** When true the field is shown but cannot be edited. */
@@ -27,6 +29,7 @@ export function SettingsListField({
   label,
   value,
   onChange,
+  itemLabel = (item) => item,
   placeholder = 'Add a value…',
   disabled = false,
   className,
@@ -68,45 +71,50 @@ export function SettingsListField({
     <div className={cn(styles['wrapper'], className)}>
       {value.length > 0 && (
         <ol className={styles['pill-list']} aria-label={`${label} items`}>
-          {value.map((item, index) => (
-            // key={item} not key={index}: the list is reorderable, so
-            // positional keys cause React to mis-associate DOM/state on swap.
-            // Duplicates are not supported by this field — each entry is a
-            // distinct string value, making the item itself a stable key.
-            <li key={item} className={styles['pill']}>
-              <span className={styles['pill-number']}>{index + 1}</span>
-              <span className={styles['pill-text']}>{item}</span>
-              <div className={styles['pill-actions']}>
-                <button
-                  type="button"
-                  className={styles['order-button']}
-                  aria-label={`Move ${item} up`}
-                  disabled={disabled || index === 0}
-                  onClick={() => moveItem(index, -1)}
-                >
-                  ↑
-                </button>
-                <button
-                  type="button"
-                  className={styles['order-button']}
-                  aria-label={`Move ${item} down`}
-                  disabled={disabled || index === value.length - 1}
-                  onClick={() => moveItem(index, 1)}
-                >
-                  ↓
-                </button>
-                <button
-                  type="button"
-                  className={styles['remove-button']}
-                  aria-label={`Remove ${item}`}
-                  disabled={disabled}
-                  onClick={() => removeItem(index)}
-                >
-                  ×
-                </button>
-              </div>
-            </li>
-          ))}
+          {value.map((item, index) => {
+            const name = itemLabel(item);
+            return (
+              // key={item} not key={index}: the list is reorderable, so
+              // positional keys cause React to mis-associate DOM/state on swap.
+              // Duplicates are not supported by this field — each entry is a
+              // distinct string value, making the item itself a stable key.
+              <li key={item} className={styles['pill']}>
+                <span className={styles['pill-number']}>{index + 1}</span>
+                <span className={styles['pill-text']} {...(name !== item ? { title: item } : {})}>
+                  {name}
+                </span>
+                <div className={styles['pill-actions']}>
+                  <button
+                    type="button"
+                    className={styles['order-button']}
+                    aria-label={`Move ${name} up`}
+                    disabled={disabled || index === 0}
+                    onClick={() => moveItem(index, -1)}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    className={styles['order-button']}
+                    aria-label={`Move ${name} down`}
+                    disabled={disabled || index === value.length - 1}
+                    onClick={() => moveItem(index, 1)}
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    className={styles['remove-button']}
+                    aria-label={`Remove ${name}`}
+                    disabled={disabled}
+                    onClick={() => removeItem(index)}
+                  >
+                    ×
+                  </button>
+                </div>
+              </li>
+            );
+          })}
         </ol>
       )}
       <div className={styles['add-row']}>
