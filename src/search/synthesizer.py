@@ -144,10 +144,10 @@ class Synthesizer(OpenAIChatMixin):
                 else ()
             ),
             log_event_prefix="synthesiser",
-            # reasoning_effort is OpenAI-only; omit it for a non-OpenAI answer.
+            # reasoning_effort is for OpenAI and Claude; omit it for Ollama.
             reasoning_effort=(
                 self.settings.SEARCH_ANSWER_REASONING_EFFORT
-                if self.settings.SEARCH_ANSWER_PROVIDER == "openai"
+                if self.settings.SEARCH_ANSWER_PROVIDER in ("openai", "anthropic")
                 else None
             ),
             response_format=_synthesiser_response_format(self.settings),
@@ -160,10 +160,11 @@ class Synthesizer(OpenAIChatMixin):
             # Local models can legitimately need the full REQUEST_TIMEOUT.
             timeout=(
                 min(self.settings.REQUEST_TIMEOUT, _ANSWER_TIMEOUT_SECONDS)
-                if self.settings.SEARCH_ANSWER_PROVIDER == "openai"
+                if self.settings.SEARCH_ANSWER_PROVIDER in ("openai", "anthropic")
                 else None
             ),
             usage_sink=usage_sink,
+            cache_key="search-answer",
         )
         if raw_content is None:
             return self._degrade(

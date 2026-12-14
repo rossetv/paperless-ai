@@ -8,10 +8,12 @@ from __future__ import annotations
 import re
 
 from search.prompts import (
+    JUDGE_JSON_SCHEMA,
     PLANNER_JSON_SCHEMA,
     PLANNER_SYSTEM_PROMPT,
     SYNTHESISER_JSON_SCHEMA,
     SYNTHESISER_SYSTEM_PROMPT,
+    _judge_response_format,
     _planner_response_format,
     _synthesiser_response_format,
     build_planner_taxonomy_block,
@@ -108,6 +110,23 @@ class TestResponseFormatGating:
     def test_synthesiser_response_format_none_for_ollama(self) -> None:
         settings = make_search_settings(SEARCH_ANSWER_PROVIDER="ollama")
         assert _synthesiser_response_format(settings) is None
+
+    def test_claude_gets_the_same_schemas_as_openai(self) -> None:
+        planner = make_search_settings(SEARCH_PLANNER_PROVIDER="anthropic")
+        answer = make_search_settings(SEARCH_ANSWER_PROVIDER="anthropic")
+        judge = make_search_settings(SEARCH_JUDGE_PROVIDER="anthropic")
+        assert _planner_response_format(planner) == {
+            "type": "json_schema",
+            "json_schema": PLANNER_JSON_SCHEMA,
+        }
+        assert _synthesiser_response_format(answer) == {
+            "type": "json_schema",
+            "json_schema": SYNTHESISER_JSON_SCHEMA,
+        }
+        assert _judge_response_format(judge) == {
+            "type": "json_schema",
+            "json_schema": JUDGE_JSON_SCHEMA,
+        }
 
 
 class TestPlannerSystemPromptByteStable:
