@@ -400,3 +400,21 @@ def test_view_reports_step_defaults_as_the_server_resolves_them() -> None:
     assert default["SEARCH_JUDGE_REASONING_EFFORT"] == "none"
     # A saved planner model does not change the default of the model key itself.
     assert default["SEARCH_PLANNER_MODEL"] == "claude-sonnet-5-5"
+
+
+def test_validate_refuses_clearing_the_key_with_the_connections_message() -> None:
+    with pytest.raises(ValueError, match="Anthropic API key under Connections"):
+        validate_change_set(
+            changes={"ANTHROPIC_API_KEY": ""},
+            config_table={"OCR_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k"},
+            environ=_SECRETS,
+        )
+
+
+def test_validate_refuses_a_blank_key_even_with_one_in_the_environment() -> None:
+    with pytest.raises(ValueError, match="Anthropic API key under Connections"):
+        validate_change_set(
+            changes={"ANTHROPIC_API_KEY": "  "},
+            config_table={"OCR_PROVIDER": "anthropic"},
+            environ={**_SECRETS, "ANTHROPIC_API_KEY": "env-key"},
+        )

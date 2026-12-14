@@ -122,6 +122,19 @@ def _merged_for_build(
     return merged
 
 
+def _layered(
+    key: str,
+    changes: Mapping[str, str],
+    config_table: Mapping[str, str],
+    environ: Mapping[str, str],
+) -> str:
+    """Return *key* from the first layer that holds it, else ``""``."""
+    for layer in (changes, config_table, environ):
+        if key in layer:
+            return layer[key]
+    return ""
+
+
 def _is_openai_embedding_model(model: str) -> bool:
     """Whether *model* names an OpenAI embedding model (``text-embedding-*``)."""
     return model.startswith("text-embedding-")
@@ -228,6 +241,15 @@ def validate_change_set(
     merged = _merged_for_build(
         config_table=config_table, environ=environ, changes=changes
     )
+    # Read with the same precedence as the build, so a key saved or sent blank
+    # counts as missing rather than falling back to one further down.
+    raw_anthropic_key = _layered(
+        "ANTHROPIC_API_KEY", changes, config_table, environ
+    ).strip()
+    if not raw_anthropic_key:
+        # The build would refuse a step on Anthropic with its own message; the
+        # guard below says where to add the key instead.
+        merged["ANTHROPIC_API_KEY"] = _VALIDATION_SENTINEL
     after = build_settings(merged)
     # build_settings checks OLLAMA_BASE_URL only while a step uses Ollama;
     # check a saved one now, rather than when Ollama is later selected.
@@ -273,14 +295,8 @@ def validate_change_set(
             f"for: {', '.join(openai_selected)}."
         )
 
-    # This guard looks at the resulting providers and falls back to the stored
-    # key, so clearing the key while a step still uses Anthropic is refused.
-    raw_anthropic_key = (
-        changes.get("ANTHROPIC_API_KEY")
-        or config_table.get("ANTHROPIC_API_KEY")
-        or environ.get("ANTHROPIC_API_KEY")
-        or ""
-    ).strip()
+    # This guard looks at the resulting providers, so clearing the key while a
+    # step still uses Anthropic is refused too.
     anthropic_steps = [
         k for k in _STEP_PROVIDER_KEYS if getattr(after, k) == "anthropic"
     ]
