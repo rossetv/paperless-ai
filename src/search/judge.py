@@ -122,10 +122,10 @@ class RelevanceJudge(OpenAIChatMixin):
                 else ()
             ),
             log_event_prefix="judge",
-            # reasoning_effort is OpenAI-only; omit it for a non-OpenAI judge.
+            # reasoning_effort is for OpenAI and Claude; omit it for Ollama.
             reasoning_effort=(
                 self.settings.SEARCH_JUDGE_REASONING_EFFORT
-                if self.settings.SEARCH_JUDGE_PROVIDER == "openai"
+                if self.settings.SEARCH_JUDGE_PROVIDER in ("openai", "anthropic")
                 else None
             ),
             response_format=_judge_response_format(self.settings),
@@ -135,6 +135,7 @@ class RelevanceJudge(OpenAIChatMixin):
                 "default" if self.settings.SEARCH_JUDGE_PROVIDER == "openai" else None
             ),
             usage_sink=usage_sink,
+            cache_key="search-judge",
         )
         if raw_content is None:
             return self._fail_open(

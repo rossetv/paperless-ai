@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+from common.anthropic_chat import ModelRefusal
 from search.models import Answered, NeedsMore, RetrievedChunk
+from search.prompts import SYNTHESISER_JSON_SCHEMA
 from search.synthesizer import Synthesizer
 from tests.helpers.factories import make_retrieved_chunk, make_search_settings
 from tests.helpers.llm import (
@@ -301,3 +303,80 @@ class TestSynthesizerReadsClassifyModels:
 
         assert synthesiser._create_completion.call_count == 2  # type: ignore[attr-defined]
         assert isinstance(result, Answered)
+
+
+def _synth_call_kwargs(provider: str, **overrides: object) -> dict[str, object]:
+    settings = make_search_settings(
+        SEARCH_ANSWER_PROVIDER=provider, REQUEST_TIMEOUT=300, **overrides
+    )
+    synthesiser = build_synthesizer(
+        settings, answered_response_json("ok [1].", citations=[1])
+    )
+    synthesiser.synthesise(
+        "q", [make_retrieved_chunk(chunk_id=1, document_id=1)], mode="exploratory"
+    )
+    return synthesiser._create_completion.call_args.kwargs  # type: ignore[attr-defined]
+
+
+class TestSynthPerProvider:
+    """What each provider is sent: cache key, effort, schema and timeout."""
+
+    def test_openai_gets_a_stable_cache_key_and_the_timeout_cap(self) -> None:
+        kwargs = _synth_call_kwargs("openai")
+        assert kwargs["prompt_cache_key"] == "search-answer"
+        assert kwargs["timeout"] == 60
+
+    def test_ollama_gets_no_cache_key_effort_schema_or_cap(self) -> None:
+        kwargs = _synth_call_kwargs("ollama")
+        for name in (
+            "prompt_cache_key",
+            "reasoning_effort",
+            "response_format",
+            "timeout",
+        ):
+            assert name not in kwargs
+
+    def test_claude_gets_effort_schema_and_the_timeout_cap(self) -> None:
+        kwargs = _synth_call_kwargs("anthropic", SEARCH_ANSWER_REASONING_EFFORT="high")
+        assert kwargs["reasoning_effort"] == "high"
+        assert kwargs["response_format"] == {
+            "type": "json_schema",
+            "json_schema": SYNTHESISER_JSON_SCHEMA,
+        }
+        assert kwargs["timeout"] == 60
+        assert "prompt_cache_key" not in kwargs
+        assert "service_tier" not in kwargs
+
+
+class TestSynthRefusal:
+    """A refusal from every model degrades to the fallback outcome."""
+
+    def test_final_mode_refusal_is_not_presented_as_an_answer(self) -> None:
+        settings = make_search_settings(
+            SEARCH_ANSWER_PROVIDER="anthropic", CLASSIFY_PROVIDER="anthropic"
+        )
+        synthesiser = Synthesizer(settings)
+        synthesiser._create_completion = MagicMock(  # type: ignore[method-assign]
+            side_effect=ModelRefusal("claude", "cyber")
+        )
+
+        outcome = synthesiser.synthesise(
+            "q", [make_retrieved_chunk(chunk_id=1, document_id=1)], mode="final"
+        )
+
+        assert isinstance(outcome, Answered)
+        assert outcome.answer.startswith("No answer could be produced")
+        assert outcome.citations == ()
+
+    def test_exploratory_refusal_asks_for_more(self) -> None:
+        settings = make_search_settings(SEARCH_ANSWER_PROVIDER="anthropic")
+        synthesiser = Synthesizer(settings)
+        synthesiser._create_completion = MagicMock(  # type: ignore[method-assign]
+            side_effect=ModelRefusal("claude", None)
+        )
+
+        outcome = synthesiser.synthesise(
+            "q", [make_retrieved_chunk(chunk_id=1, document_id=1)], mode="exploratory"
+        )
+
+        assert isinstance(outcome, NeedsMore)
