@@ -1,5 +1,5 @@
 .toast {
-  /* Clears the save bar (about 74px) and the mobile tab bar plus the home-indicator inset. */
+  /* Clears the save bar (about 74px) on wider screens. */
   position: fixed;
   bottom: calc(var(--height-mobile-tab-bar) + var(--spacing-16) + env(safe-area-inset-bottom, 0%));
   left: 50%;
@@ -60,4 +60,15 @@
   flex-shrink: 0;
   color: var(--colour-text-tertiary);
   align-self: flex-start;
+}
+
+/*
+ * On a phone the save bar sits over the tab bar and a long toast would cover both and the
+ * controls above them, so the toast drops in under the top bar and the settings section strip.
+ */
+@media (width <= 699.98px) {
+  .toast {
+    top: calc(var(--height-nav) + var(--height-settings-strip) + var(--spacing-8));
+    bottom: auto;
+  }
 }
