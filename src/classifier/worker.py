@@ -9,6 +9,7 @@ import structlog
 
 from common.claims import claim_processing_tag
 from common.config import Settings
+from common.llm import OutagePause, ProviderUnavailable
 from common.paperless import (
     PAPERLESS_CALL_EXCEPTIONS,
     PaperlessClient,
@@ -51,6 +52,10 @@ from .tag_filters import (
 from .taxonomy import TaxonomyCache
 
 log = structlog.get_logger(__name__)
+
+# Set when the classification provider is down or out of credit, so the rest of
+# the queue waits for the next poll instead of each document finding that out.
+_outage_pause = OutagePause()
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +111,12 @@ class ClassificationProcessor:
         ``QUARANTINED`` when Paperless permanently rejected the write, or
         ``None`` when nothing was written back.
         """
+        if _outage_pause.active():
+            log.info(
+                "Classification provider unavailable; leaving document queued",
+                doc_id=self.document_id,
+            )
+            return None
         log.info("Classifying document", doc_id=self.document_id)
         self.classifier.reset_stats()
         # A "not claimed" default so the finally block is safe if
@@ -120,11 +131,28 @@ class ClassificationProcessor:
 
             input_text, truncation_notes = self._truncate_content(prepare.content)
             truncation_note = "\n".join(truncation_notes) if truncation_notes else None
-            result, model = self.classifier.classify_text(
-                input_text,
-                self.taxonomy_cache.taxonomy_context(),
-                truncation_note=truncation_note,
-            )
+            try:
+                with self.classifier.raise_if_provider_unavailable():
+                    result, model = self.classifier.classify_text(
+                        input_text,
+                        self.taxonomy_cache.taxonomy_context(),
+                        truncation_note=truncation_note,
+                    )
+            except ProviderUnavailable as exc:
+                if _outage_pause.start(self.settings.POLL_INTERVAL):
+                    log.warning(
+                        "Classification provider unavailable; leaving documents "
+                        "queued until the next poll",
+                        provider=exc.provider,
+                        reason=exc.reason,
+                        doc_id=self.document_id,
+                    )
+                else:
+                    log.info(
+                        "Classification provider unavailable; leaving document queued",
+                        doc_id=self.document_id,
+                    )
+                return None
 
             usable = self._usable_result(result, prepare.current_tags)
             if usable is None:

@@ -19,6 +19,7 @@ import structlog
 from common.llm import (
     LlmCallUsage,
     OpenAIChatMixin,
+    ProviderUnavailable,
     _STRIPPABLE_PARAMS,
     _strippable_param_for_error,
     _wait_for_flex_capacity,
@@ -960,3 +961,59 @@ class TestPromptCacheKey:
 
         kwargs = registry["openai"].chat.completions.create.call_args.kwargs
         assert kwargs["prompt_cache_key"] == "paperless-ai:search-judge"
+
+
+class TestRaiseIfProviderUnavailable:
+    """Only a step whose every call found the provider down or broke raises."""
+
+    def _run_chain(self, step: _StepClient, models: list[str]) -> None:
+        with step.raise_if_provider_unavailable():
+            for model in models:
+                if step._create_with_compat({"model": model, "messages": []}, model):
+                    return
+
+    def test_an_empty_account_on_every_model_raises(self, registry):
+        no_credit = _anthropic_error(
+            anthropic.BadRequestError, 400, "Your credit balance is too low."
+        )
+        registry["anthropic"].messages.create.side_effect = no_credit
+        registry["anthropic"].beta.messages.create.side_effect = no_credit
+        step = _StepClient("anthropic")
+
+        with pytest.raises(ProviderUnavailable) as raised:
+            self._run_chain(step, ["claude-opus-5-5", "claude-haiku-5-5"])
+
+        assert raised.value.provider == "anthropic"
+        assert "credit" in raised.value.reason
+
+    def test_a_fallback_model_that_answers_after_an_outage_does_not_raise(
+        self, registry
+    ):
+        registry["openai"].chat.completions.create.side_effect = [
+            openai.APIConnectionError(message="down", request=MagicMock()),
+            openai.APIConnectionError(message="down", request=MagicMock()),
+            _ok_completion(),
+        ]
+        step = _StepClient("openai")
+
+        self._run_chain(step, ["gpt-5.4", "gpt-5.4-mini"])
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            _anthropic_error(anthropic.BadRequestError, 400, "messages: required"),
+            _anthropic_error(anthropic.AuthenticationError, 401, "invalid key"),
+        ],
+        ids=["bad-request", "bad-key"],
+    )
+    def test_a_rejected_request_does_not_raise(self, registry, error):
+        registry["anthropic"].messages.create.side_effect = error
+
+        self._run_chain(_StepClient("anthropic"), ["claude-haiku-5-5"])
+
+    def test_a_refusal_does_not_raise(self, registry):
+        registry["anthropic"].messages.create.return_value = _claude_message(
+            "", stop_reason="refusal", category="cyber"
+        )
+
+        self._run_chain(_StepClient("anthropic"), ["claude-haiku-5-5"])

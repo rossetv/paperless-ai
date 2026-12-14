@@ -11,7 +11,8 @@ from __future__ import annotations
 import json
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import cast
 
@@ -96,6 +97,67 @@ _PARAM_TO_STAT: dict[str, str] = {}
 for _param, _matcher, _stat in _STRIPPABLE_PARAMS:
     _PARAM_TO_STAT.setdefault(_param, _stat)
 del _param, _matcher, _stat
+
+# How one _create_with_compat call ended, as recorded by
+# OpenAIChatMixin.recorded_call_outcomes.
+CALL_SUCCEEDED = "succeeded"
+CALL_REFUSED = "refused"
+CALL_OUT_OF_CREDIT = "out_of_credit"
+CALL_UNREACHABLE = "unreachable"
+CALL_FAILED = "failed"
+
+_call_outcomes = threading.local()
+
+
+class ProviderUnavailable(Exception):
+    """Every model a step tried failed because its provider was down or out of credit.
+
+    The fault is the provider's, not the input's, so a worker leaves the
+    document queued for a later poll. *reason* is plain words for the log.
+    """
+
+    def __init__(self, provider: str, reason: str) -> None:
+        super().__init__(f"{provider} is {reason}")
+        self.provider = provider
+        self.reason = reason
+
+
+def _outage_outcome(error: Exception) -> str:
+    """``CALL_UNREACHABLE`` for an error that says the provider is down, else ``CALL_FAILED``.
+
+    Only reached once the retries are spent: a connection failure or timeout,
+    or a 408, 429 or 5xx (Anthropic's 529 included).
+    """
+    if isinstance(error, openai.APIConnectionError | anthropic.APIConnectionError):
+        return CALL_UNREACHABLE
+    status = getattr(error, "status_code", None)
+    if isinstance(status, int) and (status in (408, 429) or status >= 500):
+        return CALL_UNREACHABLE
+    return CALL_FAILED
+
+
+class OutagePause:
+    """Holds a daemon's new documents back for a while after a provider outage.
+
+    Shared by a daemon's worker threads, so the deadline takes a lock.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._until = 0.0
+
+    def start(self, seconds: float) -> bool:
+        """Hold documents back for *seconds*; ``False`` if a pause was already on."""
+        with self._lock:
+            now = time.monotonic()
+            was_active = now < self._until
+            self._until = max(self._until, now + seconds)
+            return not was_active
+
+    def active(self) -> bool:
+        with self._lock:
+            return time.monotonic() < self._until
+
 
 # Flex requests routinely run longer than standard-tier ones — OpenAI's own
 # default timeout for them is 10 minutes — so flex calls floor their per-call
@@ -268,6 +330,56 @@ class OpenAIChatMixin:
         """The provider whose chat client this step uses; steps override it."""
         return "openai"
 
+    @contextmanager
+    def recorded_call_outcomes(self) -> Iterator[list[str]]:
+        """Collect how each chat call this thread makes inside the block ended.
+
+        The list fills with one ``CALL_*`` value per :meth:`_create_with_compat`
+        call, so a caller can tell why a fallback chain came back empty.
+        """
+        outcomes: list[str] = []
+        _call_outcomes.current = outcomes
+        try:
+            yield outcomes
+        finally:
+            _call_outcomes.current = None
+
+    @contextmanager
+    def raise_if_provider_unavailable(self) -> Iterator[None]:
+        """Raise :class:`ProviderUnavailable` when every chat call in the block
+        failed because the provider was down or out of credit.
+
+        A refusal, a rejected request or any reply, even an unusable one, among
+        the calls means the provider was up, and nothing is raised.
+        """
+        with self.recorded_call_outcomes() as outcomes:
+            yield
+        if not outcomes or any(
+            outcome not in (CALL_OUT_OF_CREDIT, CALL_UNREACHABLE)
+            for outcome in outcomes
+        ):
+            return
+        reason = (
+            "out of credit or quota"
+            if CALL_OUT_OF_CREDIT in outcomes
+            else "unreachable or overloaded"
+        )
+        raise ProviderUnavailable(self._provider, reason)
+
+    def _create_with_compat(
+        self, params: dict[str, object], model: str, cache_key: str | None = None
+    ) -> ChatCompletion | None:
+        """Send a chat completion, adapting to parameters *model* rejects.
+
+        See :meth:`_send_with_compat`; this records how the call ended for
+        :meth:`recorded_call_outcomes`.
+        """
+        completion, outcome = self._send_with_compat(params, model, cache_key)
+        current = getattr(_call_outcomes, "current", None)
+        if current is not None:
+            current.append(outcome)
+        return completion
+
     @retry(retryable_exceptions=RETRYABLE_PROVIDER_EXCEPTIONS)
     def _create_completion(self, **kwargs: object) -> ChatCompletion:
         """Send one OpenAI-shaped chat request to the step's provider."""
@@ -283,13 +395,15 @@ class OpenAIChatMixin:
             # Callers never pass stream=True, so the result is a ChatCompletion.
             return cast(openai.OpenAI, client).chat.completions.create(**kwargs)  # type: ignore[call-overload]
 
-    def _create_with_compat(
-        self, params: dict[str, object], model: str, cache_key: str | None = None
-    ) -> ChatCompletion | None:
+    def _send_with_compat(
+        self, params: dict[str, object], model: str, cache_key: str | None
+    ) -> tuple[ChatCompletion | None, str]:
         """Send a chat completion, adapting to parameters *model* rejects.
 
-        *cache_key* is sent as ``prompt_cache_key`` on OpenAI steps only; the
-        provider is told apart by name because Ollama uses the OpenAI client.
+        Returns the completion, or ``None``, with a ``CALL_*`` value saying how
+        the call ended. *cache_key* is sent as ``prompt_cache_key`` on OpenAI
+        steps only; the provider is told apart by name because Ollama uses the
+        OpenAI client.
 
         Parameters already cached as rejected for *model* are stripped up front.
         A 400 naming a strippable parameter strips it, caches it and retries the
@@ -316,20 +430,20 @@ class OpenAIChatMixin:
         while True:
             try:
                 self._record_attempt()
-                return self._create_completion(**params)
+                return self._create_completion(**params), CALL_SUCCEEDED
             except openai.BadRequestError as error:
                 strip_attempts += 1
                 if strip_attempts > len(_STRIPPABLE_PARAMS):
                     log.warning("llm.request_rejected_after_strips", model=model)
                     self._record_api_error()
-                    return None
+                    return None, CALL_FAILED
                 stripped_params = self._strip_rejected_param(error, params, model)
                 if stripped_params is None:
                     log.warning(
                         "llm.request_rejected", model=model, error=describe_error(error)
                     )
                     self._record_api_error()
-                    return None
+                    return None, CALL_FAILED
                 params = stripped_params
             # RateLimitError subclasses APIError, so it must be caught first.
             except openai.RateLimitError as error:
@@ -340,13 +454,13 @@ class OpenAIChatMixin:
                         "llm.quota_exhausted", model=model, error=describe_error(error)
                     )
                     self._record_api_error()
-                    return None
+                    return None, CALL_OUT_OF_CREDIT
                 if params.get("service_tier") != "flex":
                     log.warning(
                         "llm.model_failed", model=model, error=describe_error(error)
                     )
                     self._record_api_error()
-                    return None
+                    return None, CALL_UNREACHABLE
                 # Flex capacity shortage: unbilled and transient, so wait it out
                 # rather than fail the model or error-tag the document.
                 log.warning(
@@ -358,14 +472,14 @@ class OpenAIChatMixin:
                 if not _wait_for_flex_capacity(flex_wait):
                     log.warning("llm.flex_wait_aborted_by_shutdown", model=model)
                     self._record_api_error()
-                    return None
+                    return None, CALL_FAILED
                 flex_wait = min(flex_wait * 2, _FLEX_BACKOFF_CAP_SECONDS)
             except openai.APIError as error:
                 log.warning(
                     "llm.model_failed", model=model, error=describe_error(error)
                 )
                 self._record_api_error()
-                return None
+                return None, _outage_outcome(error)
             except ModelRefusal as refusal:
                 log.warning(
                     "llm.model_refused",
@@ -373,17 +487,20 @@ class OpenAIChatMixin:
                     category=refusal.category or "unspecified",
                 )
                 self._increment_stat_if_declared("refusals")
-                return None
+                return None, CALL_REFUSED
             except anthropic.APIError as error:
                 if is_credit_exhausted(error):
                     event = "llm.quota_exhausted"
+                    outcome = CALL_OUT_OF_CREDIT
                 elif isinstance(error, anthropic.BadRequestError):
                     event = "llm.request_rejected"
+                    outcome = CALL_FAILED
                 else:
                     event = "llm.model_failed"
+                    outcome = _outage_outcome(error)
                 log.warning(event, model=model, error=describe_error(error))
                 self._record_api_error()
-                return None
+                return None, outcome
 
     def _pre_strip_known_rejected(
         self, params: dict[str, object], model: str
