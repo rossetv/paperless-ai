@@ -5,6 +5,7 @@ import { Row } from '../../../components/primitives/Row/Row';
 import { Disclosure } from '../../../components/primitives/Disclosure/Disclosure';
 import { FieldControl } from '../FieldControl/FieldControl';
 import { AnthropicModelField } from './AnthropicModelField';
+import { AnthropicModelListField } from './AnthropicModelListField';
 import type { ProviderCatalogue } from '../../../api/types';
 import { cn } from '../../../lib/cn';
 import styles from './SettingsSection.module.css';
@@ -146,6 +147,17 @@ export function FieldRow({
           value={typeof values[field.key] === 'string' ? String(values[field.key]) : ''}
           models={catalogue?.providers.anthropic.models ?? []}
           defaultModel={catalogue?.providers.anthropic.defaults[control.step].model}
+          onChange={(next) => onChange(field.key, next)}
+        />
+      ) : control.kind === 'list' &&
+        control.claudeModels !== undefined &&
+        values[control.claudeModels.providerKey] === 'anthropic' ? (
+        <AnthropicModelListField
+          id={controlId ?? `setting-${field.key}`}
+          label={field.label}
+          value={Array.isArray(values[field.key]) ? (values[field.key] as string[]) : []}
+          models={catalogue?.providers.anthropic.models ?? []}
+          defaultModel={catalogue?.providers.anthropic.defaults[control.claudeModels.step].models[0]}
           onChange={(next) => onChange(field.key, next)}
         />
       ) : (

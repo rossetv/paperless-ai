@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SettingsSection } from './SettingsSection';
+import { CATALOGUE } from '../AiProviderCard/__fixtures__/catalogue';
 import type { SettingsSection as SectionModel } from '../fieldModel';
 
 const SECTION: SectionModel = {
@@ -399,5 +400,71 @@ describe('SettingsSection', () => {
       const control = screen.getByRole('textbox', { name: 'Embedding model' });
       expect(control).toHaveValue('nomic-embed-text');
     });
+  });
+});
+
+describe('SettingsSection model lists on a provider', () => {
+  const MODEL_SECTION: SectionModel = {
+    id: 'ocr',
+    title: 'OCR',
+    subtitle: 'ocr',
+    groups: [
+      {
+        id: 'model',
+        title: 'Model',
+        fields: [
+          {
+            key: 'OCR_MODELS',
+            label: 'Model fallback chain',
+            hint: 'ids',
+            control: { kind: 'list', claudeModels: { providerKey: 'OCR_PROVIDER', step: 'ocr' } },
+          },
+        ],
+      },
+    ],
+  };
+
+  function renderModels(provider: string, onChange = vi.fn()) {
+    render(
+      <SettingsSection
+        section={MODEL_SECTION}
+        values={{ OCR_PROVIDER: provider, OCR_MODELS: ['claude-sonnet-5-5'] }}
+        catalogue={CATALOGUE}
+        onChange={onChange}
+      />,
+    );
+    return onChange;
+  }
+
+  it('on Anthropic offers the priced catalogue models with the default marked, minus those already listed', () => {
+    renderModels('anthropic');
+    const pick = screen.getByRole('combobox', { name: 'Model fallback chain: add a Claude model' });
+    expect(within(pick).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Add a Claude model…',
+      'Claude Opus 5.5 · $4 / $20',
+      'Claude 3 Old',
+    ]);
+  });
+
+  it('on Anthropic appends the picked model after the existing ones', async () => {
+    const onChange = renderModels('anthropic');
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Model fallback chain: add a Claude model' }),
+      'claude-opus-5-5',
+    );
+    expect(onChange).toHaveBeenCalledWith('OCR_MODELS', ['claude-sonnet-5-5', 'claude-opus-5-5']);
+  });
+
+  it('on Anthropic still adds a typed id', async () => {
+    const onChange = renderModels('anthropic');
+    await userEvent.type(screen.getByRole('textbox', { name: 'Model fallback chain' }), 'claude-x');
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(onChange).toHaveBeenCalledWith('OCR_MODELS', ['claude-sonnet-5-5', 'claude-x']);
+  });
+
+  it.each(['openai', 'ollama'])('on %s offers only the typed list', (provider) => {
+    renderModels(provider);
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Model fallback chain' })).toBeInTheDocument();
   });
 });
