@@ -2,6 +2,7 @@
 
 import type {
   SettingsResponse,
+  ProviderCatalogue,
   UpdateSettingsRequest,
   TestConnectionRequest,
   TestConnectionResponse,
@@ -11,6 +12,13 @@ import { BASE_URL, request } from './core';
 /** GET /api/settings — the current configuration values plus their metadata. */
 export async function getSettings(): Promise<SettingsResponse> {
   return request<SettingsResponse>(`${BASE_URL}/api/settings`, { method: 'GET' });
+}
+
+/** GET /api/settings/providers — each provider's default models and model list. */
+export async function getProviderCatalogue(): Promise<ProviderCatalogue> {
+  return request<ProviderCatalogue>(`${BASE_URL}/api/settings/providers`, {
+    method: 'GET',
+  });
 }
 
 /**

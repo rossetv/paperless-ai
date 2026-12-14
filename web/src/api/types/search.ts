@@ -84,6 +84,8 @@ export interface QueryPlan {
 /** Execution statistics for UI transparency and debugging. */
 export interface SearchStats {
   llm_calls: number;
+  /** Dollars saved across the query by cache reads; absent on older payloads. */
+  cache_saved_usd?: number | null;
   latency_ms: number;
   refined: boolean;
 }
@@ -97,6 +99,10 @@ export interface TokenUsage {
   completion: number;
   reasoning: number;
   total: number;
+  /** Prompt tokens served from the provider's cache; absent on older payloads. */
+  cached?: number;
+  /** Prompt tokens written to the provider's cache; absent on older payloads. */
+  cache_write?: number;
 }
 
 /**
@@ -106,6 +112,8 @@ export interface TokenUsage {
 export interface Cost {
   usd: number | null;
   local: boolean;
+  /** Dollars saved by cache reads versus full-price input; absent on older payloads. */
+  saved_usd?: number | null;
 }
 
 /** The pipeline phases in execution order; `cache` appears only on a cache hit. */
