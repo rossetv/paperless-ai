@@ -92,6 +92,25 @@ describe('PipelineStages', () => {
     expect(screen.getByText('1.2k tok · $0.004')).toBeInTheDocument();
   });
 
+  it('shows the model on the collapsed row, with or without an expandable body', () => {
+    render(
+      <PipelineStages
+        collapsible
+        stages={[
+          { ...stageWithBody, model: 'Claude Sonnet 5.5' },
+          { ...stageWithSummaryOnly, model: 'gpt-5.4-mini' },
+        ]}
+      />,
+    );
+    expect(screen.getByText('Claude Sonnet 5.5')).toBeVisible();
+    expect(screen.getByText('gpt-5.4-mini')).toBeVisible();
+  });
+
+  it('shows no model when a stage has none', () => {
+    render(<PipelineStages stages={stages} />);
+    expect(screen.queryByText(/claude|gpt/i)).not.toBeInTheDocument();
+  });
+
   it('omits the cost chip when no costLabel is given', () => {
     render(
       <PipelineStages

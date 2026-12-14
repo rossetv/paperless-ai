@@ -1011,14 +1011,15 @@ describe('cache and model in the trace', () => {
     ms: 10,
   });
 
-  it('puts the model in the phase body when the server sends one', () => {
+  it('carries the model on the stage so the collapsed row can show it', () => {
     const [stage] = phaseToStages([record({ model: 'claude-sonnet-5-5' })], null);
-    const { container } = render(<>{stage?.body}</>);
-    expect(container.textContent).toBe('Model: Claude Sonnet 5.5');
+    expect(stage?.model).toBe('Claude Sonnet 5.5');
+    expect(stage?.body).toBeUndefined();
   });
 
   it('adds nothing for an older payload without a model', () => {
     const [stage] = phaseToStages([record({})], null);
     expect(stage?.body).toBeUndefined();
+    expect(stage?.model).toBeUndefined();
   });
 });

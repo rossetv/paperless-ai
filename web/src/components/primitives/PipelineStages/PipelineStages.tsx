@@ -56,6 +56,8 @@ export interface PipelineStage {
    * on the stage row. Absent for non-LLM stages.
    */
   costLabel?: string;
+  /** Friendly model name, shown muted beside the label on the row. Absent when unknown. */
+  model?: string;
   /**
    * The judge's per-document verdicts, rendered as a kept/dropped sublist under
    * the stage. Only the judge stage supplies these.
@@ -140,6 +142,19 @@ function VerdictList({
   );
 }
 
+/** The stage name, with the model muted beside it when the stage has one. */
+function StageHeading({ stage }: { stage: PipelineStage }): React.ReactElement {
+  if (stage.model === undefined) {
+    return <span className={styles['label']}>{stage.label}</span>;
+  }
+  return (
+    <span className={styles['heading']}>
+      <span className={styles['label']}>{stage.label}</span>
+      <span className={styles['model']}>{stage.model}</span>
+    </span>
+  );
+}
+
 /** The status dot for a stage row — a tick when done, a pulsing core when
  *  active, an empty disc otherwise. */
 function StageDot({ state }: { state: PipelineStageState }): React.ReactElement {
@@ -190,7 +205,7 @@ export function PipelineStages({
                     <div className={styles['row']}>
                       <StageDot state={stage.state} />
                       <span className={styles['text']}>
-                        <span className={styles['label']}>{stage.label}</span>
+                        <StageHeading stage={stage} />
                         <span className={styles['detail']}>{summaryContent}</span>
                       </span>
                       {/* On the always-visible summary row, so the collapsed row
@@ -230,7 +245,7 @@ export function PipelineStages({
                 <div className={styles['row']}>
                   <StageDot state={stage.state} />
                   <span className={styles['text']}>
-                    <span className={styles['label']}>{stage.label}</span>
+                    <StageHeading stage={stage} />
                     <span className={styles['detail']}>{summaryContent}</span>
                   </span>
                   {stage.costLabel !== undefined && (
