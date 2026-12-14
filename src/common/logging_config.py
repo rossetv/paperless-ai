@@ -93,7 +93,12 @@ def configure_logging(settings: Settings) -> None:
 
     for logger_name in _QUIET_LOGGERS:
         logging.getLogger(logger_name).setLevel(logging.WARNING)
-    for logger_name in ("openai", "openai._base_client"):
+    for logger_name in (
+        "openai",
+        "openai._base_client",
+        "anthropic",
+        "anthropic._base_client",
+    ):
         logger = logging.getLogger(logger_name)
         logger.handlers.clear()
         logger.setLevel(logging.WARNING)

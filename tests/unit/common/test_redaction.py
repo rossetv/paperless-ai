@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from unittest.mock import MagicMock
 
+import anthropic
 import httpx
 import openai
 import pydantic
@@ -43,6 +44,30 @@ class TestDescribeError:
         assert "SENTINEL" not in described
         assert "HTTPStatusError" in described
         assert "status=404" in described
+
+    def test_anthropic_error_gives_class_and_status_without_message(self):
+        error = anthropic.AuthenticationError(
+            "SENTINEL document text",
+            response=MagicMock(status_code=401, headers={}),
+            body=None,
+        )
+
+        described = describe_error(error)
+
+        assert "SENTINEL" not in described
+        assert "AuthenticationError" in described
+        assert "status=401" in described
+
+    def test_anthropic_error_message_is_replaced_in_a_formatted_traceback(self):
+        try:
+            raise anthropic.APIConnectionError(
+                message="SENTINEL " + "prompt", request=MagicMock()
+            )
+        except anthropic.APIConnectionError:
+            text = format_exception(sys.exc_info())  # type: ignore[arg-type]
+
+        assert "SENTINEL" not in text
+        assert "APIConnectionError" in text
 
     def test_plain_exception_gives_only_its_class(self):
         assert describe_error(ValueError("SENTINEL")) == "ValueError"

@@ -11,7 +11,9 @@ import traceback
 from types import TracebackType
 
 # Exceptions from these packages may quote request or response content.
-_REDACTED_PACKAGES = frozenset({"openai", "httpx", "pydantic", "pydantic_core"})
+_REDACTED_PACKAGES = frozenset(
+    {"openai", "anthropic", "httpx", "httpx2", "pydantic", "pydantic_core"}
+)
 
 ExcInfo = tuple[type[BaseException], BaseException, TracebackType | None]
 
