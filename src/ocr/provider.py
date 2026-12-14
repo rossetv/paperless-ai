@@ -124,6 +124,10 @@ class OcrProvider(OpenAIChatMixin):
                 log.warning("Model returned no usable message", model=model, **log_ctx)
                 continue
 
+            if response.choices[0].finish_reason == "length":
+                log.warning("Model output hit the token limit", model=model, **log_ctx)
+                continue
+
             text = (message.content or "").strip()
 
             if is_model_refusal(
