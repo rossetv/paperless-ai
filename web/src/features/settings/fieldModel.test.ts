@@ -125,10 +125,10 @@ describe('settings field model', () => {
     expect(paperless.fields.map((f) => f.key)).toContain('PAPERLESS_URL');
   });
 
-  it('structures connections into paperless/openai/ollama groups (no provider strip)', () => {
+  it('structures connections into paperless/openai/anthropic/ollama groups (no provider strip)', () => {
     const connections = SETTINGS_SECTIONS.find((s) => s.id === 'connections')!;
     const groupIds = connections.groups.map((g) => g.id);
-    expect(groupIds).toEqual(['paperless', 'openai', 'ollama']);
+    expect(groupIds).toEqual(['paperless', 'openai', 'anthropic', 'ollama']);
   });
 
   it('fieldByKey resolves a key nested inside any group', () => {
