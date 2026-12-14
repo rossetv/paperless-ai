@@ -8,6 +8,7 @@ import React from 'react';
 import type { LlmProvider, ProviderCatalogue } from '../../../api/types';
 import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { applyGlobalProvider, describeSetup } from '../providerSwitch';
+import { CATALOGUE_FAILED_HINT } from '../SettingsSection/SettingsSection';
 import type { SetupDescription, Step } from '../providerSwitch';
 import styles from './AiProviderCard.module.css';
 
@@ -20,6 +21,8 @@ export interface AiProviderCardProps {
   saved: Values | undefined;
   /** Until the catalogue loads, the switch is disabled: it holds every provider's defaults. */
   catalogue: ProviderCatalogue | undefined;
+  /** The catalogue failed to load, so the locked switch says why. */
+  catalogueFailed?: boolean | undefined;
   /** Ollama can only be chosen once its URL is set. */
   ollamaAvailable: boolean;
   onChangeMany: (changes: Record<string, string>) => void;
@@ -112,6 +115,7 @@ export function AiProviderCard({
   values,
   saved,
   catalogue,
+  catalogueFailed = false,
   ollamaAvailable,
   onChangeMany,
   onAddAnthropicKey,
@@ -148,6 +152,9 @@ export function AiProviderCard({
             AI provider
           </h3>
           <p className={styles['hint']}>{pending ? PREVIEW_HINT : IDLE_HINT}</p>
+          {catalogue === undefined && catalogueFailed && (
+            <p className={styles['hint']}>{CATALOGUE_FAILED_HINT}</p>
+          )}
         </div>
         <div className={styles['switch']}>
           {now.kind === 'mixed' && (

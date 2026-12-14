@@ -41,6 +41,12 @@ function toDraft(items: SettingItem[]): SettingsDraft {
   return draft;
 }
 
+const JUDGE_KEYS = [
+  'SEARCH_JUDGE_PROVIDER',
+  'SEARCH_JUDGE_MODEL',
+  'SEARCH_JUDGE_REASONING_EFFORT',
+] as const;
+
 function reindexKeySet(items: SettingItem[]): Set<string> {
   return new Set(items.filter((i) => i.requires_reindex).map((i) => i.key));
 }
@@ -177,6 +183,16 @@ function SettingsContent({
     const changes: Record<string, string> = {};
     for (const [key, value] of Object.entries(changedValues())) {
       changes[key] = serialiseValue(value);
+    }
+    // An unset judge follows the planner's provider on the server, so a planner change would
+    // move it unseen; pin the judge to what the screen shows.
+    if ('SEARCH_PLANNER_PROVIDER' in changes && defaultKeys.has('SEARCH_JUDGE_PROVIDER')) {
+      for (const key of JUDGE_KEYS) {
+        const value = draft[key];
+        if (!(key in changes) && defaultKeys.has(key) && value !== undefined) {
+          changes[key] = serialiseValue(value);
+        }
+      }
     }
     const fromKeyboard = keyboardRef.current;
     setSaveError(null);

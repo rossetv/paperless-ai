@@ -857,21 +857,27 @@ describe('SettingsScreen', () => {
     };
 
     /** Serves settings and the catalogue by URL, and a plain echo for a save. */
-    function mockApi(settings: Record<string, unknown> = SETTINGS): void {
+    function mockApi(
+      settings: Record<string, unknown> = SETTINGS,
+      opts: Parameters<typeof toSettingsBody>[1] = {},
+    ): void {
       vi.stubGlobal(
         'fetch',
         vi.fn((url: string) => {
           const body = url.endsWith('/api/settings/providers')
             ? CATALOGUE
-            : toSettingsBody(settings);
+            : toSettingsBody(settings, opts);
           return Promise.resolve(mockResponse({ status: 200, body }));
         }),
       );
     }
 
     /** Renders the screen and waits for settings and the catalogue to land. */
-    async function renderApi(settings: Record<string, unknown> = SETTINGS): Promise<void> {
-      mockApi(settings);
+    async function renderApi(
+      settings: Record<string, unknown> = SETTINGS,
+      opts: Parameters<typeof toSettingsBody>[1] = {},
+    ): Promise<void> {
+      mockApi(settings, opts);
       const client = newClient();
       renderScreen('/settings', client);
       await screen.findByRole('region', { name: 'Search' });
@@ -1073,6 +1079,73 @@ describe('SettingsScreen', () => {
         expect(screen.getByText(/unsaved change/).closest('[inert]')).not.toBeNull(),
       );
     });
+
+    function savedChanges(): Record<string, string> {
+      const calls = (fetch as ReturnType<typeof vi.fn>).mock.calls;
+      const put = calls.find((c) => (c[1] as RequestInit | undefined)?.method === 'PUT');
+      expect(put).toBeDefined();
+      return (JSON.parse((put![1] as RequestInit).body as string) as { changes: Record<string, string> })
+        .changes;
+    }
+
+    const STEP_PROVIDER_KEYS = [
+      'OCR_PROVIDER',
+      'CLASSIFY_PROVIDER',
+      'SEARCH_PLANNER_PROVIDER',
+      'SEARCH_JUDGE_PROVIDER',
+      'SEARCH_ANSWER_PROVIDER',
+    ];
+
+    it('shows unset steps on the provider the server resolves, and moves them all to OpenAI on save', async () => {
+      const unset = new Set(STEP_PROVIDER_KEYS);
+      const defaultValues = Object.fromEntries(STEP_PROVIDER_KEYS.map((k) => [k, 'ollama']));
+      await renderApi({ ...SETTINGS, LLM_PROVIDER: 'ollama' }, { defaultKeys: unset, defaultValues });
+      const card = screen.getByRole('radiogroup', { name: 'AI provider' });
+      expect(within(card).getByRole('radio', { name: 'Ollama' })).toHaveAttribute('aria-checked', 'true');
+      await userEvent.click(within(card).getByRole('radio', { name: 'OpenAI' }));
+      expect(screen.queryByText(/^0 unsaved changes/)).toBeNull();
+      await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+      await waitFor(() => {
+        const changes = savedChanges();
+        for (const key of STEP_PROVIDER_KEYS) expect(changes[key]).toBe('openai');
+      });
+    });
+
+    it('keeps an unset judge where it is shown when only the planner provider changes', async () => {
+      const judgeKeys = ['SEARCH_JUDGE_PROVIDER', 'SEARCH_JUDGE_MODEL', 'SEARCH_JUDGE_REASONING_EFFORT'];
+      const region = await openSearchWith(judgeKeys);
+      const group = within(region).getByRole('radiogroup', { name: 'Planner provider' });
+      await userEvent.click(within(group).getByRole('radio', { name: 'Anthropic' }));
+      await userEvent.click(await screen.findByRole('button', { name: /save changes/i }));
+      await waitFor(() =>
+        expect(savedChanges()).toMatchObject({
+          SEARCH_PLANNER_PROVIDER: 'anthropic',
+          SEARCH_JUDGE_PROVIDER: 'openai',
+          SEARCH_JUDGE_MODEL: 'gpt-6-luna',
+          SEARCH_JUDGE_REASONING_EFFORT: 'none',
+        }),
+      );
+    });
+
+    it('leaves a judge saved on its own provider out of a planner-only save', async () => {
+      const region = await openSearchWith([]);
+      const group = within(region).getByRole('radiogroup', { name: 'Planner provider' });
+      await userEvent.click(within(group).getByRole('radio', { name: 'Anthropic' }));
+      await userEvent.click(await screen.findByRole('button', { name: /save changes/i }));
+      await waitFor(() => expect(savedChanges()).not.toHaveProperty('SEARCH_JUDGE_PROVIDER'));
+    });
+
+    async function openSearchWith(defaultKeys: string[]) {
+      await renderApi(
+        {
+          ...SETTINGS,
+          SEARCH_JUDGE_MODEL: 'gpt-6-luna',
+          SEARCH_JUDGE_REASONING_EFFORT: 'none',
+        },
+        { defaultKeys: new Set(defaultKeys) },
+      );
+      return screen.getByRole('region', { name: 'Search' });
+    }
 
     it('never offers Anthropic for embeddings, and a step switch leaves them alone', async () => {
       await renderApi();

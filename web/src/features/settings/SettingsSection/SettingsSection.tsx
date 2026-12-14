@@ -36,7 +36,7 @@ function resolveControl(
 /** The providers' keys for the steps that carry models and effort along with a provider switch. */
 const STEP_PROVIDER_KEYS: ReadonlySet<string> = new Set(Object.keys(STEP_BY_PROVIDER_KEY));
 
-const CATALOGUE_FAILED_HINT = 'The provider list failed to load, so the provider cannot be switched. Reload to try again.';
+export const CATALOGUE_FAILED_HINT = 'The provider list failed to load, so the provider cannot be switched. Reload to try again.';
 
 /**
  * Grey out any segmented option whose `disabledWhenEmpty` key has no value.
