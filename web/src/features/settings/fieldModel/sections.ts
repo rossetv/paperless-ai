@@ -126,7 +126,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
           {
             key: 'ANTHROPIC_API_KEY',
             label: 'Anthropic API key',
-            hint: 'From the Claude Console, under API keys. Required whenever Anthropic handles a step.',
+            hint: 'From the Claude Console, under API keys. Required whenever Anthropic handles a step. Stored encrypted when APP_SECRET_KEY is set; otherwise in plain text in the app database.',
             control: { kind: 'secret' },
             secret: true,
           },
