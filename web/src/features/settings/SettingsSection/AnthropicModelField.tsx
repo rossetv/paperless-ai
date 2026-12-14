@@ -11,10 +11,14 @@ function price(perMtok: number): string {
   return `$${Number.isInteger(perMtok) ? perMtok : perMtok.toFixed(2)}`;
 }
 
+/**
+ * Short enough for a phone's select: "Claude Opus 5.5" reads as "Opus 5.5" in a list of Claude
+ * models, but "Claude 3 Old" keeps its prefix, since "3 Old" alone names nothing.
+ */
 function optionLabel(model: ProviderModel, isDefault: boolean): string {
-  const parts = [model.label];
+  const parts = [model.label.replace(/^Claude (?=[A-Za-z])/, '')];
   if (model.input_per_mtok !== null && model.output_per_mtok !== null) {
-    parts.push(`${price(model.input_per_mtok)} / ${price(model.output_per_mtok)}`);
+    parts.push(`${price(model.input_per_mtok)}/${price(model.output_per_mtok)}`);
   }
   if (isDefault) parts.push('default');
   return parts.join(' · ');

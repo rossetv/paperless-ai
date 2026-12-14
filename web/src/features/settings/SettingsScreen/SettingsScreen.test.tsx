@@ -142,6 +142,14 @@ function mockFetchSequence(responses: { status: number; body: unknown }[]): void
   vi.stubGlobal('fetch', fn);
 }
 
+/** The save bar's message, read whole though its count and breakdown are separate spans. */
+function saveBarMessage(pattern: RegExp) {
+  return (_: string, el: Element | null): boolean =>
+    el !== null &&
+    pattern.test(el.textContent ?? '') &&
+    !Array.from(el.children).some((child) => pattern.test(child.textContent ?? ''));
+}
+
 function renderScreen(path = '/settings', client = newClient()) {
   // useBlocker needs a data router; /library stands in for any other in-app page.
   const router = createMemoryRouter(
@@ -918,7 +926,7 @@ describe('SettingsScreen', () => {
       expect(anthropic).toBeEnabled();
       await userEvent.click(anthropic);
       expect(
-        await screen.findByText(/^[1-9]\d* unsaved changes? · 1 provider/),
+        await screen.findByText(saveBarMessage(/^[1-9]\d* unsaved changes? · 1 provider/)),
       ).toBeInTheDocument();
       expect(screen.queryByText(/^0 unsaved changes/)).toBeNull();
       const list = await within(ocr).findByRole('list', { name: 'Model fallback chain items' });
@@ -958,11 +966,11 @@ describe('SettingsScreen', () => {
       const select = await within(region).findByRole('combobox', { name: 'Answer model' });
       await waitFor(() => expect(optionTexts(select)).toHaveLength(6));
       expect(optionTexts(select)).toEqual([
-        'Claude Fable 5.2 · $8 / $40',
-        'Claude Opus 5.5 · $4 / $20 · default',
-        'Claude Sonnet 5.5 · $2 / $10',
-        'Claude Haiku 5.5 · $0.10 / $0.50',
-        'Claude Opus 4.1 · $15 / $75',
+        'Fable 5.2 · $8/$40',
+        'Opus 5.5 · $4/$20 · default',
+        'Sonnet 5.5 · $2/$10',
+        'Haiku 5.5 · $0.10/$0.50',
+        'Opus 4.1 · $15/$75',
         'Other model ID…',
       ]);
       expect(select).toHaveValue('claude-opus-5-5');
@@ -1026,7 +1034,7 @@ describe('SettingsScreen', () => {
       const group = within(region).getByRole('radiogroup', { name: 'Planner provider' });
       await userEvent.click(within(group).getByRole('radio', { name: 'Anthropic' }));
       expect(
-        await screen.findByText('3 unsaved changes · 1 provider, 1 model, 1 effort'),
+        await screen.findByText(saveBarMessage(/^3 unsaved changes · 1 provider, 1 model, 1 effort$/)),
       ).toBeInTheDocument();
       expect(within(region).getByRole('combobox', { name: 'Planner model' })).toHaveValue(
         'claude-sonnet-5-5',
@@ -1163,7 +1171,7 @@ describe('SettingsScreen', () => {
       );
       await screen.findByText(/unsaved change/);
       expect(within(group).getByRole('radio', { name: 'OpenAI' })).toBeChecked();
-      expect(screen.getByText(/unsaved changes · 1 provider, 1 model, 1 effort/)).toBeInTheDocument();
+      expect(screen.getByText(saveBarMessage(/unsaved changes · 1 provider, 1 model, 1 effort/))).toBeInTheDocument();
     });
   });
 });

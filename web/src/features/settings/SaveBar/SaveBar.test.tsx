@@ -114,6 +114,9 @@ describe('SaveBar', () => {
     expect(screen.queryByText(/no restart/i)).toBeNull();
   });
 
+  /** Matches the one element reading exactly `text`, though the count and breakdown are separate spans. */
+  const wholeText = (text: string) => (_: string, el: Element | null) => el?.textContent === text;
+
   it('itemises provider, model and effort changes after the count', () => {
     renderBar({
       dirtyCount: 10,
@@ -130,7 +133,7 @@ describe('SaveBar', () => {
         'SEARCH_ANSWER_MODEL',
       ],
     });
-    expect(screen.getByText('10 unsaved changes · 5 providers, 5 models')).toBeInTheDocument();
+    expect(screen.getByText(wholeText('10 unsaved changes · 5 providers, 5 models'))).toBeInTheDocument();
   });
 
   it('adds efforts, keeps singular nouns right and does not itemise other changes', () => {
@@ -139,7 +142,7 @@ describe('SaveBar', () => {
       changedKeys: ['OCR_PROVIDER', 'OCR_MODELS', 'OCR_REASONING_EFFORT', 'SEARCH_TOP_K'],
     });
     expect(
-      screen.getByText('4 unsaved changes · 1 provider, 1 model, 1 effort'),
+      screen.getByText(wholeText('4 unsaved changes · 1 provider, 1 model, 1 effort')),
     ).toBeInTheDocument();
   });
 

@@ -441,7 +441,7 @@ describe('SettingsSection model lists on a provider', () => {
     const pick = screen.getByRole('combobox', { name: 'Model fallback chain: add a Claude model' });
     expect(within(pick).getAllByRole('option').map((o) => o.textContent)).toEqual([
       'Add a Claude model…',
-      'Claude Opus 5.5 · $4 / $20',
+      'Opus 5.5 · $4/$20',
       'Claude 3 Old',
     ]);
   });
