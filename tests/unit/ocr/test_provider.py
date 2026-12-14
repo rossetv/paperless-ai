@@ -701,3 +701,158 @@ class TestIsModelRefusal:
         assert page.model == "model-a"
         # Only one API call — the second (fallback) model was never tried.
         assert provider._create_completion.call_count == 1
+
+
+class TestOcrRequestPerProvider:
+    """What each provider is sent, and which model is named as the transcriber."""
+
+    def _kwargs(self, provider_name: str, response=None, **overrides) -> dict:
+        settings = _make_settings(
+            **{
+                "OCR_MODELS": ["model-a"],
+                "OCR_PROVIDER": provider_name,
+                "OCR_REASONING_EFFORT": "low",
+                "OCR_IMAGE_DETAIL": "high",
+                "OPENAI_FLEX_TIER": False,
+                "REQUEST_TIMEOUT": 180,
+                **overrides,
+            }
+        )
+        provider = OcrProvider(settings)
+        provider._create_completion = MagicMock(
+            return_value=response or _make_response("ok")
+        )
+        provider.transcribe_image(_make_test_image(4, 4))
+        return provider._create_completion.call_args.kwargs
+
+    def test_openai_request_is_unchanged_apart_from_the_cache_key(self):
+        from ocr.prompts import TRANSCRIPTION_PROMPT
+
+        kwargs = self._kwargs("openai")
+
+        image_url = kwargs["messages"][1]["content"][0]["image_url"]
+        assert image_url["url"].startswith("data:image/png;base64,")
+        assert kwargs == {
+            "model": "model-a",
+            "messages": [
+                {"role": "system", "content": TRANSCRIPTION_PROMPT},
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": image_url["url"], "detail": "high"},
+                        }
+                    ],
+                },
+            ],
+            "timeout": 180,
+            "reasoning_effort": "low",
+            "service_tier": "default",
+            "prompt_cache_key": "ocr",
+        }
+
+    def test_ollama_gets_no_cache_key_and_no_effort(self):
+        kwargs = self._kwargs("ollama")
+
+        assert "prompt_cache_key" not in kwargs
+        assert "reasoning_effort" not in kwargs
+        assert "service_tier" not in kwargs
+
+    def test_anthropic_gets_effort_but_no_service_tier(self):
+        kwargs = self._kwargs("anthropic", OCR_REASONING_EFFORT="max")
+
+        assert kwargs["reasoning_effort"] == "max"
+        assert "service_tier" not in kwargs
+        assert "prompt_cache_key" not in kwargs
+
+    def test_anthropic_request_translates_through_the_adapter(self):
+        # The image `detail` and the other kwargs must not trip the adapter's
+        # refusal of unknown arguments.
+        from common.anthropic_chat import create_chat_completion
+
+        kwargs = self._kwargs("anthropic")
+        client = MagicMock()
+        reply = MagicMock(
+            id="msg_1",
+            model="claude-sonnet-5-5",
+            stop_reason="end_turn",
+            content=[MagicMock(type="text", text="page text")],
+        )
+        reply.usage = MagicMock(
+            iterations=None,
+            input_tokens=1,
+            output_tokens=1,
+            cache_read_input_tokens=0,
+            cache_creation_input_tokens=0,
+        )
+        client.messages.create.return_value = reply
+        client.beta.messages.create.return_value = reply
+
+        create_chat_completion(client, **{**kwargs, "model": "claude-haiku-4-5"})
+
+        sent = client.messages.create.call_args
+        image = sent.kwargs["messages"][0]["content"][0]
+        assert image["type"] == "image"
+        assert image["source"]["media_type"] == "image/png"
+
+    def test_anthropic_names_the_model_that_answered(self):
+        settings = _make_settings(
+            OCR_MODELS=["claude-sonnet-5-5"], OCR_PROVIDER="anthropic"
+        )
+        provider = OcrProvider(settings)
+        response = _make_response("text")
+        response.model = "claude-opus-5-5-20260101"
+        provider._create_completion = MagicMock(return_value=response)
+
+        page = provider.transcribe_image(_make_test_image())
+
+        assert page.model == "claude-opus-5-5"
+
+    def test_openai_keeps_the_requested_model_label(self):
+        settings = _make_settings(OCR_MODELS=["gpt-5.4-mini"], OCR_PROVIDER="openai")
+        provider = OcrProvider(settings)
+        response = _make_response("text")
+        response.model = "gpt-5.4-mini-2026-03-01"
+        provider._create_completion = MagicMock(return_value=response)
+
+        assert provider.transcribe_image(_make_test_image()).model == "gpt-5.4-mini"
+
+    def test_a_refusal_on_every_claude_model_is_not_a_valid_empty_page(self):
+        from common.anthropic_chat import ModelRefusal
+
+        settings = _make_settings(
+            OCR_MODELS=["claude-sonnet-5-5", "claude-opus-5-5"],
+            OCR_PROVIDER="anthropic",
+        )
+        provider = OcrProvider(settings)
+        provider._create_completion = MagicMock(
+            side_effect=[
+                ModelRefusal("claude-sonnet-5-5", "cyber"),
+                ModelRefusal("claude-opus-5-5", None),
+            ]
+        )
+
+        page = provider.transcribe_image(_make_test_image())
+
+        assert page.text == settings.REFUSAL_MARK
+        assert page.model == ""
+        assert provider.get_stats()["refusals"] == 2
+
+    def test_a_claude_refusal_moves_to_the_next_model(self):
+        from common.anthropic_chat import ModelRefusal
+
+        settings = _make_settings(
+            OCR_MODELS=["claude-sonnet-5-5", "claude-opus-5-5"],
+            OCR_PROVIDER="anthropic",
+        )
+        provider = OcrProvider(settings)
+        answer = _make_response("transcribed")
+        answer.model = "claude-opus-5-5"
+        provider._create_completion = MagicMock(
+            side_effect=[ModelRefusal("claude-sonnet-5-5", "cyber"), answer]
+        )
+
+        page = provider.transcribe_image(_make_test_image())
+
+        assert (page.text, page.model) == ("transcribed", "claude-opus-5-5")
