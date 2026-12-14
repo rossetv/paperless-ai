@@ -14,8 +14,7 @@ import {
   serialiseValue,
 } from '../fieldModel';
 import { useUnsavedSettings } from '../useUnsavedSettings';
-import { applyStepProvider } from '../providerSwitch';
-import type { Step } from '../providerSwitch';
+import { STEP_BY_PROVIDER_KEY, applyStepProvider } from '../providerSwitch';
 import { SettingsSection } from '../SettingsSection/SettingsSection';
 import { ConnectionsPanel } from '../ConnectionsPanel/ConnectionsPanel';
 import { readStickyOffset } from '../../../components/layout/SettingsSideNav/SettingsSideNav';
@@ -41,15 +40,6 @@ function toDraft(items: SettingItem[]): SettingsDraft {
   }
   return draft;
 }
-
-/** The step each provider key belongs to; embeddings are not a step and never reset. */
-const STEP_BY_PROVIDER_KEY: Readonly<Record<string, Step>> = {
-  OCR_PROVIDER: 'ocr',
-  CLASSIFY_PROVIDER: 'classify',
-  SEARCH_PLANNER_PROVIDER: 'planner',
-  SEARCH_JUDGE_PROVIDER: 'judge',
-  SEARCH_ANSWER_PROVIDER: 'answer',
-};
 
 function reindexKeySet(items: SettingItem[]): Set<string> {
   return new Set(items.filter((i) => i.requires_reindex).map((i) => i.key));

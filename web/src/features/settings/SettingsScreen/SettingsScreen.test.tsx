@@ -911,7 +911,14 @@ describe('SettingsScreen', () => {
       const anthropic = within(ocr).getByRole('radio', { name: 'Anthropic' });
       expect(anthropic).toBeEnabled();
       await userEvent.click(anthropic);
-      expect(screen.getByText(/unsaved change/)).toBeInTheDocument();
+      expect(
+        await screen.findByText(/^[1-9]\d* unsaved changes? · 1 provider/),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/^0 unsaved changes/)).toBeNull();
+      const list = await within(ocr).findByRole('list', { name: 'Model fallback chain items' });
+      expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+        expect.stringContaining('claude-sonnet-5-5'),
+      ]);
     });
 
     it('locks the Ollama provider option until OLLAMA_BASE_URL is configured', async () => {

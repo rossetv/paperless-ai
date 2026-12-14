@@ -7,6 +7,7 @@ import { FieldControl } from '../FieldControl/FieldControl';
 import { AnthropicModelField } from './AnthropicModelField';
 import { AnthropicModelListField } from './AnthropicModelListField';
 import type { ProviderCatalogue } from '../../../api/types';
+import { STEP_BY_PROVIDER_KEY } from '../providerSwitch';
 import { cn } from '../../../lib/cn';
 import styles from './SettingsSection.module.css';
 import type {
@@ -33,13 +34,7 @@ function resolveControl(
 }
 
 /** The providers' keys for the steps that carry models and effort along with a provider switch. */
-const STEP_PROVIDER_KEYS: ReadonlySet<string> = new Set([
-  'OCR_PROVIDER',
-  'CLASSIFY_PROVIDER',
-  'SEARCH_PLANNER_PROVIDER',
-  'SEARCH_JUDGE_PROVIDER',
-  'SEARCH_ANSWER_PROVIDER',
-]);
+const STEP_PROVIDER_KEYS: ReadonlySet<string> = new Set(Object.keys(STEP_BY_PROVIDER_KEY));
 
 const CATALOGUE_FAILED_HINT = 'The provider list failed to load, so the provider cannot be switched. Reload to try again.';
 
