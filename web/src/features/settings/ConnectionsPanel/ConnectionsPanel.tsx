@@ -62,6 +62,14 @@ const CARD_DEFS: readonly CardDef[] = [
   { service: 'ollama', groupId: 'ollama', glyph: 'Ll', title: 'Ollama' },
 ];
 
+const UNTESTED: ServiceStatus = { tone: 'untested', label: 'Untested' };
+const NOT_CONFIGURED: ServiceStatus = { tone: 'off', label: 'Not configured' };
+
+/** An untested card whose credential has been cleared says so rather than "Untested". */
+function shownStatus(service: ServiceName, status: ServiceStatus, values: SettingsDraft): ServiceStatus {
+  return status === UNTESTED && !isConfigured(service, values) ? NOT_CONFIGURED : status;
+}
+
 function isMasked(v: string): boolean {
   return v === SECRET_MASK;
 }
@@ -140,14 +148,30 @@ export function ConnectionsPanel({
   }, [focusAnthropicKey]);
 
   const [statuses, setStatuses] = React.useState<Record<ServiceName, ServiceStatus>>({
-    paperless: { tone: 'untested', label: 'Untested' },
-    openai: { tone: 'untested', label: 'Untested' },
-    anthropic: { tone: 'untested', label: 'Untested' },
-    ollama: { tone: 'untested', label: 'Untested' },
+    paperless: UNTESTED,
+    openai: UNTESTED,
+    anthropic: UNTESTED,
+    ollama: UNTESTED,
   });
 
   const setStatus = (service: ServiceName, status: ServiceStatus): void => {
     setStatuses((prev) => ({ ...prev, [service]: status }));
+  };
+
+  // Bumped by each test and each edit of a card, so a test still running for the old values
+  // cannot put its verdict back over the edit.
+  const probeRuns = React.useRef<Record<ServiceName, number>>({
+    paperless: 0,
+    openai: 0,
+    anthropic: 0,
+    ollama: 0,
+  });
+
+  /** An edited card's last verdict no longer holds: it reads untested until tested again. */
+  const onCardChange = (service: ServiceName, key: string, value: ConfigValue | null): void => {
+    probeRuns.current[service] += 1;
+    setStatus(service, UNTESTED);
+    onChange(key, value);
   };
 
   const buildProbeBody = (service: ServiceName) => {
@@ -197,9 +221,13 @@ export function ConnectionsPanel({
 
   const probeService = React.useCallback(async (service: ServiceName): Promise<void> => {
     if (!isConfigured(service, values)) {
-      setStatus(service, { tone: 'off', label: 'Not configured' });
+      setStatus(service, NOT_CONFIGURED);
       return;
     }
+    const run = ++probeRuns.current[service];
+    const settle = (status: ServiceStatus): void => {
+      if (probeRuns.current[service] === run) setStatus(service, status);
+    };
     setStatus(service, { tone: 'untested', label: 'Testing…' });
     try {
       const body = buildProbeBody(service);
@@ -210,12 +238,12 @@ export function ConnectionsPanel({
           service === 'paperless' && count != null
             ? `${count.toLocaleString()} docs`
             : 'Connected';
-        setStatus(service, { tone: 'ok', label });
+        settle({ tone: 'ok', label });
       } else {
-        setStatus(service, { tone: 'err', label: result.detail ?? 'Error' });
+        settle({ tone: 'err', label: result.detail ?? 'Error' });
       }
     } catch (e) {
-      setStatus(service, { tone: 'err', label: errorDetail(e, 'Error') });
+      settle({ tone: 'err', label: errorDetail(e, 'Error') });
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [values]);
@@ -225,7 +253,7 @@ export function ConnectionsPanel({
 
     SERVICES.forEach((service, index) => {
       if (!isConfigured(service, values)) {
-        setStatus(service, { tone: 'off', label: 'Not configured' });
+        setStatus(service, NOT_CONFIGURED);
         return;
       }
       const timer = setTimeout(() => {
@@ -276,7 +304,7 @@ export function ConnectionsPanel({
             glyph={def.glyph}
             title={def.title}
             {...(group.subtitle !== undefined ? { subtitle: group.subtitle } : {})}
-            status={statuses[def.service]}
+            status={shownStatus(def.service, statuses[def.service], values)}
             onTest={() => { void probeService(def.service); }}
             {...(def.service === 'anthropic' ? { open: anthropicOpen, onOpenChange: setAnthropicOpen } : {})}
           >
@@ -287,7 +315,7 @@ export function ConnectionsPanel({
                 values={values}
                 reindexKeys={reindexKeys}
                 defaultKeys={defaultKeys}
-                onChange={onChange}
+                onChange={(key, value) => onCardChange(def.service, key, value)}
                 last={index === group.fields.length - 1}
               />
             ))}
