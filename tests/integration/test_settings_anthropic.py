@@ -305,3 +305,14 @@ def test_providers_refuses_a_member(admin_client) -> None:
         login(client, username="member", password="member-password").status_code == 200
     )
     assert client.get("/api/settings/providers").status_code == 403
+
+
+def test_saving_an_anthropic_step_with_no_key_saved_is_refused(admin_client) -> None:
+    client, app_db = admin_client
+    response = client.put(
+        "/api/settings", json={"changes": {"OCR_PROVIDER": "anthropic"}}
+    )
+    assert response.status_code == 400
+    assert "OCR_PROVIDER" in response.json()["detail"]
+    assert "Anthropic API key" in response.json()["detail"]
+    assert "OCR_PROVIDER" not in config_store.get_all(app_db)
