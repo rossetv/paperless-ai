@@ -39,7 +39,7 @@ Each step can use its own provider: `openai`, `anthropic` or `ollama`. A step's 
 | `SEARCH_PLANNER_PROVIDER`, `SEARCH_ANSWER_PROVIDER` | `LLM_PROVIDER` | Override the provider for one search stage. |
 | `SEARCH_JUDGE_PROVIDER` | `SEARCH_PLANNER_PROVIDER` | |
 | `OPENAI_API_KEY` | | Required while any step, or embeddings, uses OpenAI. |
-| `ANTHROPIC_API_KEY` | | Required while any step uses Anthropic. Create one in the Claude Console, under *API keys*. Seeds the setting on first start and is stored like `OPENAI_API_KEY`. |
+| `ANTHROPIC_API_KEY` | | Required while any step uses Anthropic. Create one in the Claude Console, under *API keys*. Seeds the setting on first start only; after that, paste or change it in **Settings → Connections** (Anthropic card). Stored like `OPENAI_API_KEY`. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1/` | Must end in `/v1/`. |
 | `OPENAI_FLEX_TIER` | `true` | Run OCR and classification on OpenAI's Flex tier: about half price, slower. Search always uses the standard tier. Steps on Anthropic ignore it. |
 | `OCR_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain, tried in order. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b,gemma3:12b`. |
@@ -47,11 +47,13 @@ Each step can use its own provider: `openai`, `anthropic` or `ollama`. A step's 
 | `SEARCH_PLANNER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:12b`. |
 | `SEARCH_JUDGE_MODEL` | `gpt-6-luna` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:12b`. |
 | `SEARCH_ANSWER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-opus-5-5`. Ollama: `gemma3:27b`. |
-| `OCR_REASONING_EFFORT` | `none` | Each effort is one of `none`, `low`, `medium`, `high`, `xhigh`, or `max` (Anthropic only). Models that don't take the parameter ignore it. On Claude, `none` means low effort with thinking off. Any Claude model id can be entered. |
+| `OCR_REASONING_EFFORT` | `none` | Each effort is one of `none`, `low`, `medium`, `high`, `xhigh`, or `max` (Anthropic only). Models that don't take the parameter ignore it. On Claude, `none` means low effort with thinking off. |
 | `CLASSIFY_REASONING_EFFORT` | `low` | |
 | `SEARCH_PLANNER_REASONING_EFFORT` | `medium` | |
 | `SEARCH_JUDGE_REASONING_EFFORT` | `none` | |
 | `SEARCH_ANSWER_REASONING_EFFORT` | `medium` | |
+
+Any Claude model id can be entered in a model field; the Anthropic entries above are the defaults.
 
 **Prompt caching** is on for both cloud providers. Anthropic requests mark the stable start (instructions, response format, taxonomy) for caching; OpenAI requests send a stable `prompt_cache_key` per step. The search trace shows tokens served from cache and what caching saved, and costs use cache prices. The daily per-key cap (`SEARCH_KEY_DAILY_TOKEN_QUOTA`) counts every processed token, cached ones included.
 
