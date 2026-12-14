@@ -124,7 +124,12 @@ class OcrProvider(OpenAIChatMixin):
                 log.warning("Model returned no usable message", model=model, **log_ctx)
                 continue
 
-            if response.choices[0].finish_reason == "length":
+            # On Claude, thinking can use the whole output budget and leave no
+            # text; other providers keep returning what they produced.
+            if (
+                self._provider == "anthropic"
+                and response.choices[0].finish_reason == "length"
+            ):
                 log.warning("Model output hit the token limit", model=model, **log_ctx)
                 continue
 

@@ -255,7 +255,9 @@ class TestOcrProviderAllFail:
 
 class TestOcrProviderTruncatedOutput:
     def test_length_truncated_page_falls_back_to_the_next_model(self):
-        provider = OcrProvider(_make_settings(OCR_MODELS=["model-a", "model-b"]))
+        provider = OcrProvider(
+            _make_settings(OCR_PROVIDER="anthropic", OCR_MODELS=["model-a", "model-b"])
+        )
         cut_off = _make_response("Half a pa")
         cut_off.choices[0].finish_reason = "length"
         complete = _make_response("Whole page")
@@ -268,7 +270,9 @@ class TestOcrProviderTruncatedOutput:
         assert page.model == "model-b"
 
     def test_length_truncated_page_with_no_fallback_fails_the_page(self):
-        provider = OcrProvider(_make_settings(OCR_MODELS=["model-a"]))
+        provider = OcrProvider(
+            _make_settings(OCR_PROVIDER="anthropic", OCR_MODELS=["model-a"])
+        )
         cut_off = _make_response("Half a pa")
         cut_off.choices[0].finish_reason = "length"
         provider._create_completion = MagicMock(return_value=cut_off)
@@ -276,6 +280,20 @@ class TestOcrProviderTruncatedOutput:
         page = provider.transcribe_image(_make_test_image())
 
         assert page.text == provider.settings.REFUSAL_MARK
+
+    @pytest.mark.parametrize("name", ["openai", "ollama"])
+    def test_length_truncated_page_is_still_returned_on_other_providers(self, name):
+        provider = OcrProvider(
+            _make_settings(OCR_PROVIDER=name, OCR_MODELS=["model-a"])
+        )
+        cut_off = _make_response("Half a pa")
+        cut_off.choices[0].finish_reason = "length"
+        provider._create_completion = MagicMock(return_value=cut_off)
+
+        page = provider.transcribe_image(_make_test_image())
+
+        assert page.text == "Half a pa"
+        assert page.model == "model-a"
 
 
 class TestOcrProviderEmptyChoices:
@@ -626,6 +644,20 @@ class TestOcrProviderServiceTier:
         provider = OcrProvider(settings)
 
         assert "service_tier" not in self._capture_kwargs(provider)
+
+    def test_omitted_for_anthropic_with_flex_on(self):
+        settings = _make_settings(
+            OCR_MODELS=["model-a"],
+            OCR_PROVIDER="anthropic",
+            OPENAI_FLEX_TIER=True,
+            REQUEST_TIMEOUT=180,
+        )
+        provider = OcrProvider(settings)
+
+        kwargs = self._capture_kwargs(provider)
+
+        assert "service_tier" not in kwargs
+        assert kwargs["timeout"] == 180
 
 
 class TestOcrProviderReadsOcrModels:
