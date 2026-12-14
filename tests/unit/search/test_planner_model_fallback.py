@@ -368,7 +368,7 @@ class TestPlannerPerProvider:
         today = date.today().isoformat()
         assert user[0] == {
             "type": "text",
-            "text": _TAXONOMY,
+            "text": f"{_TAXONOMY}\n\n",
             "cache_control": {"type": "ephemeral"},
         }
         assert len(user) == 2
@@ -377,7 +377,7 @@ class TestPlannerPerProvider:
             query="my boiler", today=today, asker="Ada"
         )
         # Same words as the OpenAI turn, split at the taxonomy.
-        assert f"{user[0]['text']}\n\n{user[1]['text']}" == build_planner_user_message(
+        assert "".join(part["text"] for part in user) == build_planner_user_message(
             query="my boiler", today=today, asker="Ada", taxonomy_block=_TAXONOMY
         )
 
@@ -393,7 +393,7 @@ class TestPlannerPerProvider:
         )
 
         user = planner._create_completion.call_args.kwargs["messages"][1]["content"]  # type: ignore[attr-defined]
-        assert user[0]["text"] == _TAXONOMY
+        assert user[0]["text"] == f"{_TAXONOMY}\n\n"
         assert user[0]["cache_control"] == {"type": "ephemeral"}
         assert "RE-PLAN" in user[1]["text"]
         assert "no date found" in user[1]["text"]
