@@ -6,9 +6,11 @@ version recomputes and a degraded result is never cached.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from search.cache import reset_search_result_cache
+from search.models import PhaseRecord
 from tests.helpers.factories import (
     make_chunk_hit,
     make_facet_set,
@@ -63,6 +65,22 @@ def _answered_client() -> ScriptedLLMClient:
     )
 
 
+class _CachingLLMClient(ScriptedLLMClient):
+    """Scripted client whose every reply reports prompt-cache reads and writes."""
+
+    def route(self, **kwargs):
+        completion = super().route(**kwargs)
+        completion.usage = SimpleNamespace(
+            prompt_tokens=1_000_000,
+            completion_tokens=10,
+            total_tokens=1_000_010,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=600_000),
+            cache_creation_input_tokens=100_000,
+            completion_tokens_details=None,
+        )
+        return completion
+
+
 class TestCacheHit:
     def test_identical_repeat_makes_no_further_llm_calls(self) -> None:
         reset_search_result_cache()
@@ -92,6 +110,31 @@ class TestCacheHit:
         core.answer("a query", on_cache_hit=lambda: hits.append("second"))
 
         assert hits == ["second"]
+
+    def test_a_cache_hit_carries_the_original_cache_tokens_and_savings(self) -> None:
+        reset_search_result_cache()
+        core = _core(
+            _store_reader(),
+            _CachingLLMClient(
+                planner_response=planner_response_json(),
+                synthesiser_responses=[
+                    answered_response_json("Cached [1].", citations=[1])
+                ],
+            ),
+            SEARCH_PLANNER_MODEL="gpt-5.5",
+        )
+        core.answer("a query")
+        events: list = []
+
+        core.answer("a query", on_event=events.append)
+
+        (record,) = [
+            e for e in events if isinstance(e, PhaseRecord) and e.phase == "cache"
+        ]
+        original = record.detail["original_cost"]
+        assert original["tokens"]["cached"] > 0
+        assert original["tokens"]["cache_write"] > 0
+        assert original["cache_saved_usd"] is not None
 
 
 class TestCacheDisabled:
