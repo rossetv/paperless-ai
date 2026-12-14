@@ -44,6 +44,7 @@ x-paperless-ai: &paperless-ai
     PAPERLESS_URL: http://paperless:8000
     PAPERLESS_TOKEN: ${PAPERLESS_TOKEN}
     OPENAI_API_KEY: ${OPENAI_API_KEY}
+    # ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}   # optional, to use Claude
     PRE_TAG_ID: "443"      # needs OCR
     POST_TAG_ID: "444"     # OCR done
     ERROR_TAG_ID: "552"    # failed
@@ -92,7 +93,7 @@ The search server speaks plain HTTP on port 8080, which is fine on `localhost`. 
 
 ## Use Claude
 
-Add `ANTHROPIC_API_KEY` (from the Claude Console, under *API keys*) to the container, then pick **Anthropic** in **Settings → Connections → AI provider**. The switch moves OCR, classification and the three search steps together and resets their models and efforts to Claude's defaults; nothing changes until you save. Any step can still be set to another provider in its own section.
+Paste your key (from the Claude Console, under *API keys*) into the Anthropic card under **Settings → Connections**, or set `ANTHROPIC_API_KEY` on the container, which fills it in on first start. Then pick **Anthropic** in **Settings → Connections → AI provider**. The switch moves OCR, classification and the three search steps together and resets their models and efforts to Claude's defaults; nothing changes until you save. Any step can still be set to another provider in its own section.
 
 Embeddings stay on OpenAI or Ollama, so keep an `OPENAI_API_KEY` (or point embeddings at Ollama). The container needs outbound HTTPS to `api.anthropic.com:443`. There is no automatic fallback between providers. Settings are in [docs/configuration.md](docs/configuration.md#ai-provider-and-models).
 

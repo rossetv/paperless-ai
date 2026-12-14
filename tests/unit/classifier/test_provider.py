@@ -624,6 +624,12 @@ class TestClassifyRequestPerProvider:
         assert "service_tier" not in kwargs
         assert "prompt_cache_key" not in kwargs
 
+    def test_anthropic_sends_no_service_tier_with_flex_on(self):
+        kwargs = _sent_kwargs("anthropic", OPENAI_FLEX_TIER=True)
+
+        assert "service_tier" not in kwargs
+        assert kwargs["timeout"] == 180
+
     def test_anthropic_first_part_is_identical_across_documents(self):
         first_run = _sent_kwargs("anthropic")["messages"][1]["content"][0]
         second_run = _sent_kwargs("anthropic")["messages"][1]["content"][0]
