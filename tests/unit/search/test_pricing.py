@@ -144,3 +144,33 @@ def test_seed_table_prices_the_claude_models_and_openai_cache_reads():
     ):
         assert MODEL_PRICES[model].cache_write_per_mtok is not None
     assert MODEL_PRICES["gpt-5.5"].cache_read_per_mtok == 0.5
+
+
+@pytest.mark.parametrize(
+    ("model", "input_rate", "output_rate"),
+    [
+        ("claude-fable-5-1", 10.0, 50.0),
+        ("claude-fable-5", 10.0, 50.0),
+        ("claude-opus-5", 5.0, 25.0),
+        ("claude-opus-4-8", 5.0, 25.0),
+        ("claude-opus-4-7", 5.0, 25.0),
+        ("claude-opus-4-6", 5.0, 25.0),
+        ("claude-sonnet-5", 2.0, 10.0),
+        ("claude-sonnet-4-6", 3.0, 15.0),
+        ("claude-haiku-4-5", 1.0, 5.0),
+        ("claude-haiku-4-5-20251001", 1.0, 5.0),
+    ],
+)
+def test_reachable_claude_models_are_priced_with_standard_cache_ratios(
+    model, input_rate, output_rate
+):
+    price = MODEL_PRICES[model]
+    assert (price.input_per_mtok, price.output_per_mtok) == (input_rate, output_rate)
+    assert price.cache_read_per_mtok == pytest.approx(input_rate * 0.1)
+    assert price.cache_write_per_mtok == pytest.approx(input_rate * 1.25)
+
+
+def test_a_fallback_answer_from_sonnet_5_gets_a_cost():
+    usage = TokenUsage(1_000_000, 1_000_000, 0, 2_000_000)
+    got = price_call("claude-sonnet-5", "anthropic", usage, table=MODEL_PRICES)
+    assert got.usd == pytest.approx(12.0)
