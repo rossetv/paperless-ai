@@ -306,6 +306,47 @@ def test_usage_sums_every_iteration_when_a_fallback_ran():
     assert result.usage.completion_tokens_details.reasoning_tokens == 0
 
 
+def test_usage_keeps_each_attempt_with_its_own_model():
+    def attempt(model, fresh, read, write, out):
+        return SimpleNamespace(
+            model=model,
+            input_tokens=fresh,
+            cache_read_input_tokens=read,
+            cache_creation_input_tokens=write,
+            output_tokens=out,
+        )
+
+    usage = SimpleNamespace(
+        input_tokens=10,
+        cache_read_input_tokens=0,
+        cache_creation_input_tokens=0,
+        output_tokens=3,
+        output_tokens_details=None,
+        iterations=[
+            attempt("claude-fable-5-2", 100, 0, 5, 7),
+            attempt("claude-sonnet-5-5", 10, 50, 0, 3),
+        ],
+    )
+    _, result = _send(response=_response(usage=usage))
+    assert result.usage.attempts == [
+        {
+            "model": "claude-fable-5-2",
+            "prompt": 105,
+            "completion": 7,
+            "cache_read": 0,
+            "cache_write": 5,
+        },
+        {
+            "model": "claude-sonnet-5-5",
+            "prompt": 60,
+            "completion": 3,
+            "cache_read": 50,
+            "cache_write": 0,
+        },
+    ]
+    assert result.usage.prompt_tokens == 165
+
+
 def _status_error(cls, status, message, error_type="invalid_request_error"):
     response = httpx2.Response(
         status, request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages")

@@ -330,6 +330,20 @@ def _to_usage(usage: Any) -> CompletionUsage:
     output = sum(getattr(i, "output_tokens", 0) or 0 for i in iterations)
     reasoning = _thinking_tokens(usage)
     prompt = fresh + read + write
+    # Each attempt bills at its own model's rates, so the split is kept beside
+    # the sums (which the daily token cap uses).
+    attempts = [
+        {
+            "model": getattr(i, "model", None) or "",
+            "prompt": (getattr(i, "input_tokens", 0) or 0)
+            + (getattr(i, "cache_read_input_tokens", 0) or 0)
+            + (getattr(i, "cache_creation_input_tokens", 0) or 0),
+            "completion": getattr(i, "output_tokens", 0) or 0,
+            "cache_read": getattr(i, "cache_read_input_tokens", 0) or 0,
+            "cache_write": getattr(i, "cache_creation_input_tokens", 0) or 0,
+        }
+        for i in iterations
+    ]
     # model_validate keeps the extra cache_creation_input_tokens field, which
     # OpenAI's usage model allows but does not declare.
     return CompletionUsage.model_validate(
@@ -342,5 +356,6 @@ def _to_usage(usage: Any) -> CompletionUsage:
                 reasoning_tokens=reasoning
             ),
             "cache_creation_input_tokens": write,
+            "attempts": attempts,
         }
     )

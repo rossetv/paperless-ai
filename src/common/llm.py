@@ -23,6 +23,7 @@ from openai.types.chat import ChatCompletion
 from .anthropic_chat import (
     RETRYABLE_ANTHROPIC_EXCEPTIONS,
     ModelRefusal,
+    _base_id,
     create_chat_completion,
     is_credit_exhausted,
 )
@@ -456,28 +457,54 @@ class OpenAIChatMixin:
                 usage = getattr(completion, "usage", None)
                 details = getattr(usage, "completion_tokens_details", None)
                 prompt_details = getattr(usage, "prompt_tokens_details", None)
-                # Anthropic's refusal fallback can answer with another model, and
-                # the summed tokens are priced at that one. OpenAI ids are dated
-                # and would miss the price table, so only Anthropic is trusted.
-                answered = getattr(completion, "model", None)
-                if self._provider != "anthropic" or not (
-                    isinstance(answered, str) and answered
-                ):
-                    answered = model
-                usage_sink.append(
-                    LlmCallUsage(
-                        model=answered,
-                        provider=self._provider,
-                        prompt=getattr(usage, "prompt_tokens", 0) or 0,
-                        completion=getattr(usage, "completion_tokens", 0) or 0,
-                        reasoning=getattr(details, "reasoning_tokens", 0) or 0,
-                        total=getattr(usage, "total_tokens", 0) or 0,
-                        cache_read=getattr(prompt_details, "cached_tokens", 0) or 0,
-                        # Set only by the Anthropic adapter.
-                        cache_write=getattr(usage, "cache_creation_input_tokens", 0)
-                        or 0,
+                reasoning = getattr(details, "reasoning_tokens", 0) or 0
+                # Anthropic's refusal fallback can answer with another model and
+                # bills each attempt at its own rates; OpenAI ids are dated and
+                # would miss the price table, so only Anthropic is trusted.
+                attempts = getattr(usage, "attempts", None)
+                if self._provider == "anthropic" and isinstance(attempts, list):
+                    attempts = [a for a in attempts if isinstance(a, dict)]
+                else:
+                    attempts = []
+                if len(attempts) > 1:
+                    for index, attempt in enumerate(attempts):
+                        last = index == len(attempts) - 1
+                        prompt = attempt.get("prompt", 0)
+                        out = attempt.get("completion", 0)
+                        usage_sink.append(
+                            LlmCallUsage(
+                                model=_base_id(attempt.get("model") or model),
+                                provider=self._provider,
+                                prompt=prompt,
+                                completion=out,
+                                reasoning=reasoning if last else 0,
+                                total=prompt + out,
+                                cache_read=attempt.get("cache_read", 0),
+                                cache_write=attempt.get("cache_write", 0),
+                            )
+                        )
+                else:
+                    answered = getattr(completion, "model", None)
+                    if self._provider != "anthropic" or not (
+                        isinstance(answered, str) and answered
+                    ):
+                        answered = model
+                    else:
+                        answered = _base_id(answered)
+                    usage_sink.append(
+                        LlmCallUsage(
+                            model=answered,
+                            provider=self._provider,
+                            prompt=getattr(usage, "prompt_tokens", 0) or 0,
+                            completion=getattr(usage, "completion_tokens", 0) or 0,
+                            reasoning=reasoning,
+                            total=getattr(usage, "total_tokens", 0) or 0,
+                            cache_read=getattr(prompt_details, "cached_tokens", 0) or 0,
+                            # Set only by the Anthropic adapter.
+                            cache_write=getattr(usage, "cache_creation_input_tokens", 0)
+                            or 0,
+                        )
                     )
-                )
             if not completion.choices:
                 log.warning("llm.empty_choices", stage=log_event_prefix, model=model)
                 continue
