@@ -375,3 +375,28 @@ def test_validate_accepts_max_effort_on_an_anthropic_step() -> None:
         environ=_SECRETS,
     )
     assert "SEARCH_ANSWER_REASONING_EFFORT" in changed
+
+
+def test_view_reports_step_defaults_as_the_server_resolves_them() -> None:
+    views = view_settings(
+        config_table={
+            "SEARCH_PLANNER_PROVIDER": "anthropic",
+            "ANTHROPIC_API_KEY": "sk-ant-x",
+        },
+        environ={
+            **_SECRETS,
+            "LLM_PROVIDER": "ollama",
+            "OLLAMA_BASE_URL": "http://localhost:11434",
+        },
+    )
+    default = {v.key: v.default_value for v in views}
+    for key in ("OCR_PROVIDER", "CLASSIFY_PROVIDER", "SEARCH_ANSWER_PROVIDER"):
+        assert default[key] == "ollama"
+    assert default["OCR_MODELS"] == "gemma3:27b, gemma3:12b"
+    assert default["SEARCH_ANSWER_MODEL"] == "gemma3:27b"
+    # An unset judge follows the planner's provider, not LLM_PROVIDER.
+    assert default["SEARCH_JUDGE_PROVIDER"] == "anthropic"
+    assert default["SEARCH_JUDGE_MODEL"] == "claude-sonnet-5-5"
+    assert default["SEARCH_JUDGE_REASONING_EFFORT"] == "none"
+    # A saved planner model does not change the default of the model key itself.
+    assert default["SEARCH_PLANNER_MODEL"] == "claude-sonnet-5-5"
