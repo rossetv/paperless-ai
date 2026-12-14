@@ -1,6 +1,7 @@
 """Shared LLM helpers: retried chat completion, model dedup, thread-safe stats.
 
-``_openai_holder`` holds one chat client per provider; it is filled by
+``_openai_holder`` holds one chat client per provider (OpenAI SDK clients for
+openai and ollama, an Anthropic client for anthropic); it is filled by
 :func:`common.library_setup.setup_libraries` during daemon bootstrap, and using
 a slot before then raises ``RuntimeError``.
 """
@@ -12,11 +13,19 @@ import threading
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import cast
 
+import anthropic
 import openai
 import structlog
 from openai.types.chat import ChatCompletion
 
+from .anthropic_chat import (
+    RETRYABLE_ANTHROPIC_EXCEPTIONS,
+    ModelRefusal,
+    create_chat_completion,
+    is_credit_exhausted,
+)
 from .concurrency import llm_limiter
 from .model_compat import model_compat_cache
 from .redaction import describe_error
@@ -32,6 +41,8 @@ class LlmCallUsage:
 
     ``provider`` is the registry key of the endpoint that served the call, so
     search telemetry can price each step even when steps use different providers.
+    ``cache_read`` and ``cache_write`` are the parts of ``prompt`` read from and
+    written to the provider's prompt cache.
     """
 
     model: str
@@ -40,6 +51,8 @@ class LlmCallUsage:
     completion: int
     reasoning: int
     total: int
+    cache_read: int = 0
+    cache_write: int = 0
 
 
 RETRYABLE_OPENAI_EXCEPTIONS = (
@@ -47,6 +60,10 @@ RETRYABLE_OPENAI_EXCEPTIONS = (
     openai.APITimeoutError,
     openai.RateLimitError,
     openai.InternalServerError,
+)
+
+RETRYABLE_PROVIDER_EXCEPTIONS: tuple[type[Exception], ...] = (
+    RETRYABLE_OPENAI_EXCEPTIONS + RETRYABLE_ANTHROPIC_EXCEPTIONS
 )
 
 # ``(param_key, error_message_substring, stat_key)``: a 400 whose lower-cased
@@ -67,6 +84,7 @@ _STRIPPABLE_PARAMS: tuple[tuple[str, str, str], ...] = (
     ("reasoning_effort", "reasoning_effort", "reasoning_effort_retries"),
     ("verbosity", "verbosity", "verbosity_retries"),
     ("service_tier", "service_tier", "service_tier_retries"),
+    ("prompt_cache_key", "prompt_cache_key", "prompt_cache_key_retries"),
 )
 
 # Param -> stat key. Several rows may share a param_key; the first one wins.
@@ -137,21 +155,24 @@ def _strippable_param_for_error(error: openai.BadRequestError) -> str | None:
     return None
 
 
+_ChatClient = openai.OpenAI | anthropic.Anthropic
+
+
 class _ClientRegistry:
-    """Thread-safe registry of OpenAI-compatible chat clients, one per provider.
+    """Thread-safe registry of chat clients, one per provider.
 
     Each step picks its client by its own ``*_PROVIDER``, so one process can
     run, say, OCR on Ollama and search on OpenAI at the same time.
     """
 
-    _PROVIDERS = ("openai", "ollama")
+    _PROVIDERS = ("openai", "ollama", "anthropic")
 
     def __init__(self) -> None:
-        self._clients: dict[str, openai.OpenAI | None] = {
+        self._clients: dict[str, _ChatClient | None] = {
             provider: None for provider in self._PROVIDERS
         }
 
-    def init(self, provider: str, client: openai.OpenAI | None) -> None:
+    def init(self, provider: str, client: _ChatClient | None) -> None:
         """Install (or clear, with ``None``) the client for *provider*."""
         if provider not in self._clients:
             raise ValueError(f"unknown provider: {provider!r}")
@@ -160,13 +181,14 @@ class _ClientRegistry:
     def is_ready(self, provider: str) -> bool:
         return self._clients.get(provider) is not None
 
-    def get(self, provider: str) -> openai.OpenAI:
+    def get(self, provider: str) -> _ChatClient:
         client = self._clients.get(provider)
         if client is None:
             raise RuntimeError(
                 f"{provider} chat client not initialised: its connection is not "
                 "configured (OPENAI_API_KEY for openai, OLLAMA_BASE_URL for "
-                "ollama) or setup_libraries() has not run for this provider"
+                "ollama, ANTHROPIC_API_KEY for anthropic) or setup_libraries() "
+                "has not run for this provider"
             )
         return client
 
@@ -176,7 +198,7 @@ _openai_holder = _ClientRegistry()
 
 def get_openai_client() -> openai.OpenAI:
     """Return the OpenAI chat client."""
-    return _openai_holder.get("openai")
+    return cast(openai.OpenAI, _openai_holder.get("openai"))
 
 
 def is_openai_client_ready() -> bool:
@@ -184,7 +206,17 @@ def is_openai_client_ready() -> bool:
     return _openai_holder.is_ready("openai")
 
 
-def set_chat_client(provider: str, client: openai.OpenAI | None) -> None:
+def get_anthropic_client() -> anthropic.Anthropic:
+    """Return the Anthropic chat client."""
+    return cast(anthropic.Anthropic, _openai_holder.get("anthropic"))
+
+
+def is_anthropic_client_ready() -> bool:
+    """Whether the Anthropic chat client is installed."""
+    return _openai_holder.is_ready("anthropic")
+
+
+def set_chat_client(provider: str, client: _ChatClient | None) -> None:
     """Install (``client``) or clear (``None``) the registry slot for *provider*."""
     _openai_holder.init(provider, client)
 
@@ -232,18 +264,28 @@ class OpenAIChatMixin:
         """The provider whose chat client this step uses; steps override it."""
         return "openai"
 
-    @retry(retryable_exceptions=RETRYABLE_OPENAI_EXCEPTIONS)
+    @retry(retryable_exceptions=RETRYABLE_PROVIDER_EXCEPTIONS)
     def _create_completion(self, **kwargs: object) -> ChatCompletion:
-        client = _openai_holder.get(self._provider)
+        """Send one OpenAI-shaped chat request to the step's provider."""
+        provider = self._provider
+        client = _openai_holder.get(provider)
         with llm_limiter.acquire():
+            if provider == "anthropic":
+                return create_chat_completion(
+                    cast(anthropic.Anthropic, client),
+                    **kwargs,  # type: ignore[arg-type]
+                )
             # create() is overloaded on `stream`, which **kwargs cannot satisfy.
             # Callers never pass stream=True, so the result is a ChatCompletion.
-            return client.chat.completions.create(**kwargs)  # type: ignore[call-overload]
+            return cast(openai.OpenAI, client).chat.completions.create(**kwargs)  # type: ignore[call-overload]
 
     def _create_with_compat(
-        self, params: dict[str, object], model: str
+        self, params: dict[str, object], model: str, cache_key: str | None = None
     ) -> ChatCompletion | None:
         """Send a chat completion, adapting to parameters *model* rejects.
+
+        *cache_key* is sent as ``prompt_cache_key`` on OpenAI steps only; the
+        provider is told apart by name because Ollama uses the OpenAI client.
 
         Parameters already cached as rejected for *model* are stripped up front.
         A 400 naming a strippable parameter strips it, caches it and retries the
@@ -258,7 +300,12 @@ class OpenAIChatMixin:
         returns or shutdown is requested. An ``insufficient_quota`` 429 is
         terminal even on flex: waiting cannot fix an empty account and would
         freeze the worker silently.
+
+        On Anthropic a refusal, an empty account or any other API error also
+        returns ``None``; no error is ever retried on another provider.
         """
+        if cache_key is not None and self._provider == "openai":
+            params = {**params, "prompt_cache_key": cache_key}
         params = self._pre_strip_known_rejected(params, model)
         strip_attempts = 0
         flex_wait = 1.0
@@ -315,6 +362,24 @@ class OpenAIChatMixin:
                 )
                 self._record_api_error()
                 return None
+            except ModelRefusal as refusal:
+                log.warning(
+                    "llm.model_refused",
+                    model=model,
+                    category=refusal.category or "unspecified",
+                )
+                self._increment_stat_if_declared("refusals")
+                return None
+            except anthropic.APIError as error:
+                if is_credit_exhausted(error):
+                    event = "llm.quota_exhausted"
+                elif isinstance(error, anthropic.BadRequestError):
+                    event = "llm.request_rejected"
+                else:
+                    event = "llm.model_failed"
+                log.warning(event, model=model, error=describe_error(error))
+                self._record_api_error()
+                return None
 
     def _pre_strip_known_rejected(
         self, params: dict[str, object], model: str
@@ -352,6 +417,7 @@ class OpenAIChatMixin:
         timeout: float | None = None,
         service_tier: str | None = None,
         usage_sink: list[LlmCallUsage] | None = None,
+        cache_key: str | None = None,
     ) -> str | None:
         """Run one chat completion, falling back through a chain of models.
 
@@ -365,6 +431,7 @@ class OpenAIChatMixin:
 
         Each successful call appends a :class:`LlmCallUsage` to *usage_sink*
         when given; usage fields the provider omits (e.g. Ollama) count as zero.
+        *cache_key* is passed to :meth:`_create_with_compat`.
         """
         models = unique_models([primary_model, *fallback_models])
         optional_params = self._optional_completion_params(
@@ -379,7 +446,7 @@ class OpenAIChatMixin:
                 "messages": messages,
                 **optional_params,
             }
-            completion = self._create_with_compat(params, model)
+            completion = self._create_with_compat(params, model, cache_key=cache_key)
             if completion is None:
                 log.warning(
                     "llm.fallback_model_failed", stage=log_event_prefix, model=model
@@ -388,6 +455,7 @@ class OpenAIChatMixin:
             if usage_sink is not None:
                 usage = getattr(completion, "usage", None)
                 details = getattr(usage, "completion_tokens_details", None)
+                prompt_details = getattr(usage, "prompt_tokens_details", None)
                 usage_sink.append(
                     LlmCallUsage(
                         model=model,
@@ -396,6 +464,10 @@ class OpenAIChatMixin:
                         completion=getattr(usage, "completion_tokens", 0) or 0,
                         reasoning=getattr(details, "reasoning_tokens", 0) or 0,
                         total=getattr(usage, "total_tokens", 0) or 0,
+                        cache_read=getattr(prompt_details, "cached_tokens", 0) or 0,
+                        # Set only by the Anthropic adapter.
+                        cache_write=getattr(usage, "cache_creation_input_tokens", 0)
+                        or 0,
                     )
                 )
             if not completion.choices:

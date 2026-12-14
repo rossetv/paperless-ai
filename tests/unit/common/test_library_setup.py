@@ -244,3 +244,56 @@ class TestTlsPolicy:
             False,
             False,
         ]
+
+
+class TestAnthropicProvider:
+    def _settings(self, *, step_provider: str, key: str = "sk-ant-x") -> MagicMock:
+        settings = _make_settings(api_key="", base_url=None)
+        settings.ANTHROPIC_API_KEY = key
+        settings.OCR_PROVIDER = "openai"
+        settings.CLASSIFY_PROVIDER = "openai"
+        settings.SEARCH_PLANNER_PROVIDER = "openai"
+        settings.SEARCH_JUDGE_PROVIDER = "openai"
+        settings.SEARCH_ANSWER_PROVIDER = step_provider
+        return settings
+
+    @patch("common.library_setup.build_anthropic_client")
+    @patch("common.library_setup.atexit.register")
+    def test_a_step_on_anthropic_builds_the_client_with_the_request_timeout(
+        self, mock_register, mock_build
+    ):
+        import common.llm as llm_mod
+
+        setup_libraries(self._settings(step_provider="anthropic"))
+
+        mock_build.assert_called_once_with("sk-ant-x", timeout=180)
+        assert llm_mod._openai_holder.get("anthropic") is mock_build.return_value
+
+    @patch("common.library_setup.build_anthropic_client")
+    @patch("common.library_setup.atexit.register")
+    def test_no_step_on_anthropic_builds_no_client_even_with_a_key(
+        self, mock_register, mock_build
+    ):
+        import common.llm as llm_mod
+
+        llm_mod._openai_holder.init("anthropic", MagicMock())
+        setup_libraries(self._settings(step_provider="openai"))
+
+        mock_build.assert_not_called()
+        assert not llm_mod._openai_holder.is_ready("anthropic")
+
+    @patch("common.library_setup.build_anthropic_client")
+    @patch("common.library_setup.atexit.register")
+    def test_hot_reload_closes_the_previous_anthropic_client(
+        self, mock_register, mock_build
+    ):
+        first, second = MagicMock(name="first"), MagicMock(name="second")
+        mock_build.side_effect = [first, second]
+        settings = self._settings(step_provider="anthropic")
+
+        setup_libraries(settings)
+        setup_libraries(settings)
+
+        first.close.assert_called_once()
+        second.close.assert_not_called()
+        assert library_setup._active_http_clients == [second]
