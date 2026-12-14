@@ -2,14 +2,13 @@
 
 import type { Cost, CostSummary, TokenUsage } from '../../../api/types';
 
-/** Compact a token count: 1234 → "1.2k", 980 → "980", 12000 → "12k". */
+/** Compact a token count: 980 → "980", 1234 → "1.2k", 21600 → "21.6k", 123400 → "123k". */
 export function compactTokens(total: number): string {
   if (total < 1000) {
     return String(total);
   }
-  const thousands = total / 1000;
-  const text =
-    thousands < 10 ? thousands.toFixed(1) : String(Math.round(thousands));
+  const oneDecimal = (total / 1000).toFixed(1);
+  const text = Number(oneDecimal) < 100 ? oneDecimal : String(Math.round(total / 1000));
   return `${text.replace(/\.0$/, '')}k`;
 }
 
@@ -66,7 +65,7 @@ export function formatCostLabel(
 }
 
 /**
- * The whole-query label (e.g. "29k tok · $0.07"), with the same cost rules as
+ * The whole-query label (e.g. "21.6k tok · $0.07"), with the same cost rules as
  * `formatCostLabel`, plus "· caching saved $0.0060" when caching saved money.
  * Undefined when no LLM call was made.
  */

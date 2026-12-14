@@ -163,6 +163,27 @@
   margin-right: calc(var(--spacing-7) + var(--spacing-10));
 }
 
+/* On a phone a chip beside the title squeezes it to a word per line, so the chip takes
+   its own line under the text instead, with the dot and chevron left on the first. */
+@media (width <= 699.98px) {
+  .row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: var(--spacing-4);
+  }
+
+  .cost-chip {
+    grid-row: 2;
+    grid-column: 2 / -1;
+    justify-self: start;
+    max-width: 100%;
+  }
+
+  .cost-chip-aligned {
+    margin-right: 0;
+  }
+}
+
 /* .stage-body already provides the left indent. */
 .verdicts {
   list-style: none;

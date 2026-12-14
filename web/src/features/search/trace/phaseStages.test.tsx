@@ -21,14 +21,17 @@ describe('compactTokens', () => {
     expect(compactTokens(980)).toBe('980');
   });
 
-  it('shows one decimal between 1k and 10k', () => {
+  it('shows one decimal below 100k, so a total and its phases read alike', () => {
     expect(compactTokens(1240)).toBe('1.2k');
     expect(compactTokens(1000)).toBe('1k');
+    expect(compactTokens(21600)).toBe('21.6k');
+    expect(compactTokens(12000)).toBe('12k');
+    expect(compactTokens(99940)).toBe('99.9k');
   });
 
-  it('rounds to whole thousands at and above 10k', () => {
-    expect(compactTokens(12000)).toBe('12k');
-    expect(compactTokens(12400)).toBe('12k');
+  it('rounds to whole thousands at and above 100k', () => {
+    expect(compactTokens(99960)).toBe('100k');
+    expect(compactTokens(123400)).toBe('123k');
   });
 });
 
@@ -982,10 +985,10 @@ describe('cache and model in the trace', () => {
       llm_calls: 3,
     };
     expect(formatSummaryCostLabel({ ...base, cache_saved_usd: 0.006 })).toBe(
-      '22k tok · $0.072 · caching saved $0.0060',
+      '21.6k tok · $0.072 · caching saved $0.0060',
     );
-    expect(formatSummaryCostLabel({ ...base, cache_saved_usd: 0 })).toBe('22k tok · $0.072');
-    expect(formatSummaryCostLabel(base)).toBe('22k tok · $0.072');
+    expect(formatSummaryCostLabel({ ...base, cache_saved_usd: 0 })).toBe('21.6k tok · $0.072');
+    expect(formatSummaryCostLabel(base)).toBe('21.6k tok · $0.072');
   });
 
   it('formats savings with four decimals under a dollar', () => {
