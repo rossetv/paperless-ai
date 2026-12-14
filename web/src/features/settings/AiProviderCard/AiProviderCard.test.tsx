@@ -57,6 +57,12 @@ describe('AiProviderCard', () => {
     expect(screen.getByText('Search answer').nextElementSibling).toHaveTextContent('Anthropic');
   });
 
+  it('says the switch is locked because the provider list failed to load', () => {
+    renderCard({ catalogue: undefined, catalogueFailed: true });
+    expect(screen.getByRole('radio', { name: 'OpenAI' })).toBeDisabled();
+    expect(screen.getByText(/provider list failed to load/)).toBeInTheDocument();
+  });
+
   it('locks Ollama until its URL is set', () => {
     renderCard({ ollamaAvailable: false });
     expect(screen.getByRole('radio', { name: 'Ollama' })).toBeDisabled();

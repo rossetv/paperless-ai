@@ -259,6 +259,7 @@ export function ConnectionsPanel({
         values={toStrings(values)}
         saved={saved}
         catalogue={catalogueQuery.data}
+        catalogueFailed={catalogueQuery.isError}
         ollamaAvailable={stringValue(values, 'OLLAMA_BASE_URL').trim().length > 0}
         onChangeMany={onChangeMany}
         onAddAnthropicKey={() => {

@@ -42,10 +42,12 @@ const DRAFT_EMPTY_CREDS: Record<string, string> = {
 const mockMutateAsync = vi.fn().mockResolvedValue({ ok: true, document_count: 42, detail: 'ok' });
 
 let savedItems: SettingItem[] | undefined;
+let catalogueFailed = false;
 
 vi.mock('../../../api/hooks/settings', () => ({
   useSettings: () => ({ data: savedItems === undefined ? undefined : { settings: savedItems } }),
-  useProviderCatalogue: () => ({ data: CATALOGUE }),
+  useProviderCatalogue: () =>
+    catalogueFailed ? { data: undefined, isError: true } : { data: CATALOGUE, isError: false },
   useTestConnection: () => ({
     mutateAsync: mockMutateAsync,
     isPending: false,
@@ -100,6 +102,7 @@ describe('ConnectionsPanel', () => {
   afterEach(() => {
     vi.clearAllMocks();
     savedItems = undefined;
+    catalogueFailed = false;
   });
 
   it('always shows Paperless-ngx card header', () => {
@@ -372,6 +375,13 @@ describe('ConnectionsPanel', () => {
         SEARCH_ANSWER_PROVIDER: 'openai',
         SEARCH_ANSWER_MODEL: 'gpt-6.1-terra',
       });
+    });
+
+    it('says why the switch is locked when the provider list failed to load', () => {
+      catalogueFailed = true;
+      renderPanel(SAVED_OPENAI);
+      expect(screen.getByRole('radio', { name: 'Anthropic' })).toBeDisabled();
+      expect(screen.getByText(/provider list failed to load/)).toBeInTheDocument();
     });
 
     it('reviews the unsaved switch against the saved settings', () => {
