@@ -338,11 +338,12 @@ class OpenAIChatMixin:
         call, so a caller can tell why a fallback chain came back empty.
         """
         outcomes: list[str] = []
+        outer = getattr(_call_outcomes, "current", None)
         _call_outcomes.current = outcomes
         try:
             yield outcomes
         finally:
-            _call_outcomes.current = None
+            _call_outcomes.current = outer
 
     @contextmanager
     def raise_if_provider_unavailable(self) -> Iterator[None]:

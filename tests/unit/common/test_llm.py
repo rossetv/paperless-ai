@@ -17,6 +17,7 @@ import pytest
 import structlog
 
 from common.llm import (
+    CALL_SUCCEEDED,
     LlmCallUsage,
     OpenAIChatMixin,
     ProviderUnavailable,
@@ -1017,3 +1018,16 @@ class TestRaiseIfProviderUnavailable:
         )
 
         self._run_chain(_StepClient("anthropic"), ["claude-haiku-5-5"])
+
+
+def test_a_nested_outcome_record_leaves_the_outer_one_recording(registry):
+    registry["openai"].chat.completions.create.return_value = _ok_completion()
+    step = _StepClient("openai")
+
+    with step.recorded_call_outcomes() as outer:
+        with step.recorded_call_outcomes() as inner:
+            step._create_with_compat({"model": "m", "messages": []}, "m")
+        step._create_with_compat({"model": "m", "messages": []}, "m")
+
+    assert inner == [CALL_SUCCEEDED]
+    assert outer == [CALL_SUCCEEDED]
