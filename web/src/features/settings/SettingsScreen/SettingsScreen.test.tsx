@@ -802,6 +802,17 @@ describe('SettingsScreen', () => {
     expect(screen.getByText('default')).toBeInTheDocument();
   });
 
+  it('shows a default badge on a saved key whose value is its default', async () => {
+    const body = toSettingsBody(SETTINGS);
+    body.settings = body.settings.map((item) =>
+      item.key === 'SEARCH_TOP_K' ? { ...item, value: '10', default_value: '10' } : item,
+    );
+    mockFetchSequence([{ status: 200, body }]);
+    renderScreen();
+    await screen.findByRole('heading', { level: 2, name: 'Search' });
+    expect(screen.getByText('default')).toBeInTheDocument();
+  });
+
   it('shows the rebuild warning in SaveBar when a reindex key is edited', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
@@ -1008,6 +1019,7 @@ describe('SettingsScreen', () => {
       const region = await openSearch({
         ...SETTINGS,
         SEARCH_ANSWER_PROVIDER: 'anthropic',
+        SEARCH_ANSWER_MODEL: 'claude-sonnet-5-5',
         SEARCH_ANSWER_REASONING_EFFORT: 'medium',
       });
       const claude = within(region).getByRole('radiogroup', { name: 'Answer reasoning effort' });
