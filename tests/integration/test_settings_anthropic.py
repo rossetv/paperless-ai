@@ -348,6 +348,6 @@ def test_saving_an_anthropic_step_with_no_key_saved_is_refused(admin_client) -> 
         "/api/settings", json={"changes": {"OCR_PROVIDER": "anthropic"}}
     )
     assert response.status_code == 400
-    assert "OCR_PROVIDER" in response.json()["detail"]
+    assert "for: OCR" in response.json()["detail"]
     assert "Anthropic API key" in response.json()["detail"]
     assert "OCR_PROVIDER" not in config_store.get_all(app_db)
