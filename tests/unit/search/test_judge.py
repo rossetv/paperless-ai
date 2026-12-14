@@ -441,7 +441,7 @@ class TestJudgePerProvider:
 
     def test_openai_gets_a_stable_cache_key(self) -> None:
         kwargs = _judge_call_kwargs("openai")
-        assert kwargs["prompt_cache_key"] == "search-judge"
+        assert kwargs["prompt_cache_key"] == "paperless-ai:search-judge"
 
     def test_ollama_gets_no_cache_key_effort_or_schema(self) -> None:
         kwargs = _judge_call_kwargs("ollama")

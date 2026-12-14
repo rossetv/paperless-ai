@@ -288,6 +288,7 @@ def test_each_refusal_fallback_attempt_is_recorded_at_its_own_model():
             total=63,
             cache_read=50,
             cache_write=0,
+            continues_request=True,
         ),
     ]
     assert sum(u.total for u in sink) == 175

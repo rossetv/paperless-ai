@@ -120,7 +120,8 @@ class _Telemetry:
         phase_local = True
         phase_saved: float | None = None
         for call in sink:
-            self._call_count += 1
+            if not call.continues_request:
+                self._call_count += 1
             call_tokens = TokenUsage(
                 call.prompt,
                 call.completion,

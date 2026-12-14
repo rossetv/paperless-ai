@@ -88,7 +88,8 @@ class RelevanceJudge(OpenAIChatMixin):
             asker: Sanitised display name of the requester, so the judge can
                 treat the asker's own documents as relevant to "my …" queries.
             today: ``YYYY-MM-DD``, so the judge can resolve relative dates.
-            usage_sink: Receives one :class:`~common.llm.LlmCallUsage` record.
+            usage_sink: Receives one :class:`~common.llm.LlmCallUsage` record per
+                attempt: a refusal fallback adds one for each model tried.
         """
         all_ids = frozenset(c.document_id for c in candidates)
         if not all_ids:

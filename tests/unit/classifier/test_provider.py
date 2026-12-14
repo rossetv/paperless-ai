@@ -595,7 +595,7 @@ class TestClassifyRequestPerProvider:
                 "json_schema": CLASSIFICATION_JSON_SCHEMA,
             },
             "service_tier": "default",
-            "prompt_cache_key": "classify",
+            "prompt_cache_key": "paperless-ai:classify",
         }
 
     def test_ollama_gets_no_cache_key_and_no_effort(self):

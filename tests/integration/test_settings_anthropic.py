@@ -298,6 +298,22 @@ def test_providers_lists_once_per_key_and_again_after_the_key_changes(
     assert len(fake.calls) == 2
 
 
+def test_a_failed_model_listing_is_not_retried_until_its_window_passes(
+    monkeypatch,
+) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(settings_routes.time, "monotonic", lambda: now[0])
+    fake = _FakeClient(error=RuntimeError("down"))
+    with _fake(fake):
+        assert settings_routes._listed_anthropic_models(_KEY) == []
+        now[0] += settings_routes._ANTHROPIC_LIST_FAILURE_TTL - 1
+        assert settings_routes._listed_anthropic_models(_KEY) == []
+        assert len(fake.calls) == 1
+        now[0] += 2
+        assert settings_routes._listed_anthropic_models(_KEY) == []
+    assert len(fake.calls) == 2
+
+
 def test_providers_refuses_a_member(admin_client) -> None:
     client, _ = admin_client
     client.post("/api/auth/logout")

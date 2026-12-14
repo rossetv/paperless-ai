@@ -221,8 +221,8 @@ def validate_change_set(
             f"for: {', '.join(openai_selected)}."
         )
 
-    # Unlike OpenAI's guard this looks at the resulting providers, so clearing
-    # the key while a step still uses Anthropic is refused too.
+    # This guard looks at the resulting providers and falls back to the stored
+    # key, so clearing the key while a step still uses Anthropic is refused.
     raw_anthropic_key = (
         changes.get("ANTHROPIC_API_KEY")
         or config_table.get("ANTHROPIC_API_KEY")

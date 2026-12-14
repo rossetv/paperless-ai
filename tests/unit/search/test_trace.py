@@ -299,3 +299,22 @@ def test_phase_detail_names_the_models_in_call_order():
     assert events[0].detail == {"kept": 1, "model": "gpt-5.4-mini"}
     assert events[1].detail == {"model": "gpt-5.4, gpt-5.4-mini"}
     assert events[2].detail == {"n": 3}
+
+
+def test_a_refusal_fallback_counts_as_one_llm_call_but_costs_both_attempts():
+    tele = _Telemetry(on_event=None)
+    first = _call("claude-sonnet-5-5", "anthropic", 1_000_000)
+    second = LlmCallUsage(
+        "claude-sonnet-5-5",
+        "anthropic",
+        1_000_000,
+        0,
+        0,
+        1_000_000,
+        continues_request=True,
+    )
+    _done(tele, "judge", [first, second])
+    cs = tele.cost_summary()
+    assert cs.llm_calls == 1
+    assert cs.tokens.prompt == 2_000_000
+    assert cs.usd == pytest.approx(4.0)  # sonnet 5.5 input is 2 per Mtok
