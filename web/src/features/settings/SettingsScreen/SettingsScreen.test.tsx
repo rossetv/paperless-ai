@@ -1096,7 +1096,7 @@ describe('SettingsScreen', () => {
       'SEARCH_ANSWER_PROVIDER',
     ];
 
-    it('shows unset steps on the provider the server resolves, and moves them all to OpenAI on save', async () => {
+    it("shows the server's resolved default for unset steps and moves them all to OpenAI on save", async () => {
       const unset = new Set(STEP_PROVIDER_KEYS);
       const defaultValues = Object.fromEntries(STEP_PROVIDER_KEYS.map((k) => [k, 'ollama']));
       await renderApi({ ...SETTINGS, LLM_PROVIDER: 'ollama' }, { defaultKeys: unset, defaultValues });
