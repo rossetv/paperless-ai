@@ -170,6 +170,14 @@ def _resolved_defaults(
     fails keeps its coded default.
     """
     merged = _merged_for_build(config_table=config_table, environ=environ)
+    # The parser coerces the legacy "minimal" effort to "none" with a warning;
+    # coerce it here so these extra builds do not repeat that warning.
+    merged = {
+        k: "none"
+        if k.endswith("_REASONING_EFFORT") and v.strip().lower() == "minimal"
+        else v
+        for k, v in merged.items()
+    }
     defaults: dict[str, str | None] = {}
     for key in _RESOLVED_DEFAULT_KEYS:
         without = {k: v for k, v in merged.items() if k != key}

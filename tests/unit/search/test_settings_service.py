@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+import structlog.testing
 
 from search.settings_service import (
     SettingView,
@@ -418,3 +419,17 @@ def test_validate_refuses_a_blank_key_even_with_one_in_the_environment() -> None
             config_table={"OCR_PROVIDER": "anthropic"},
             environ={**_SECRETS, "ANTHROPIC_API_KEY": "env-key"},
         )
+
+
+def test_view_does_not_repeat_the_legacy_effort_warning_for_its_default_builds() -> (
+    None
+):
+    with structlog.testing.capture_logs() as logs:
+        views = view_settings(
+            config_table={"CLASSIFY_REASONING_EFFORT": "minimal"}, environ={}
+        )
+    assert not [
+        e for e in logs if e["event"] == "config.reasoning_effort_minimal_coerced"
+    ]
+    by_key = {v.key: v for v in views}
+    assert by_key["CLASSIFY_REASONING_EFFORT"].effective_value == "minimal"
