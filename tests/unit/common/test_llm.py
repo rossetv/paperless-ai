@@ -30,6 +30,7 @@ from common.llm import (
     _openai_holder,
 )
 from common.model_compat import model_compat_cache
+from tests.helpers.llm import make_authentication_error
 
 
 class TestUniqueModels:
@@ -999,18 +1000,60 @@ class TestRaiseIfProviderUnavailable:
 
         self._run_chain(step, ["gpt-5.4", "gpt-5.4-mini"])
 
-    @pytest.mark.parametrize(
-        "error",
-        [
-            _anthropic_error(anthropic.BadRequestError, 400, "messages: required"),
-            _anthropic_error(anthropic.AuthenticationError, 401, "invalid key"),
-        ],
-        ids=["bad-request", "bad-key"],
-    )
-    def test_a_rejected_request_does_not_raise(self, registry, error):
-        registry["anthropic"].messages.create.side_effect = error
+    def test_a_rejected_request_does_not_raise(self, registry):
+        registry["anthropic"].messages.create.side_effect = _anthropic_error(
+            anthropic.BadRequestError, 400, "messages: required"
+        )
 
         self._run_chain(_StepClient("anthropic"), ["claude-haiku-5-5"])
+
+    @pytest.mark.parametrize(
+        ("provider", "error"),
+        [
+            ("openai", make_authentication_error()),
+            (
+                "anthropic",
+                _anthropic_error(
+                    anthropic.PermissionDeniedError,
+                    403,
+                    "SENTINEL",
+                    "permission_error",
+                ),
+            ),
+        ],
+        ids=["openai-401", "anthropic-403"],
+    )
+    def test_a_rejected_key_on_every_model_raises_with_a_fixed_reason(
+        self, registry, provider, error
+    ):
+        registry["openai"].chat.completions.create.side_effect = error
+        registry["anthropic"].messages.create.side_effect = error
+        registry["anthropic"].beta.messages.create.side_effect = error
+        step = _StepClient(provider)
+
+        with pytest.raises(ProviderUnavailable) as raised:
+            self._run_chain(step, ["claude-opus-5-5", "claude-haiku-5-5"])
+
+        assert raised.value.reason == "API key rejected"
+        assert "SENTINEL" not in str(raised.value)
+
+    def test_a_rejected_key_beside_an_outage_raises(self, registry):
+        down = openai.APIConnectionError(message="down", request=MagicMock())
+        registry["openai"].chat.completions.create.side_effect = [
+            make_authentication_error(),
+            *[down] * 3,
+        ]
+
+        with pytest.raises(ProviderUnavailable):
+            self._run_chain(_StepClient("openai"), ["gpt-5.4", "gpt-5.4-mini"])
+
+    def test_a_rejected_key_beside_a_rejected_request_does_not_raise(self, registry):
+        registry["anthropic"].messages.create.side_effect = [
+            _anthropic_error(anthropic.AuthenticationError, 401, "invalid key"),
+            _anthropic_error(anthropic.BadRequestError, 400, "messages: required"),
+        ]
+
+        self._run_chain(_StepClient("anthropic"), ["claude-haiku-5-5"] * 2)
 
     def test_a_refusal_does_not_raise(self, registry):
         registry["anthropic"].messages.create.return_value = _claude_message(

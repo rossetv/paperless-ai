@@ -1,4 +1,5 @@
-"""A classification provider that is down or out of credit leaves documents queued."""
+"""A classification provider that is down, out of credit or rejecting the key leaves
+documents queued."""
 
 from __future__ import annotations
 
@@ -105,14 +106,29 @@ def test_an_empty_account_leaves_the_document_queued_and_untouched(
     proc.paperless_client.update_document.assert_not_called()
 
 
-def test_a_bad_key_still_error_tags_the_document(clients):
-    _api_call(clients, "openai").side_effect = make_authentication_error()
-    proc = _processor("openai")
+@pytest.mark.parametrize(
+    ("provider", "error"),
+    [
+        ("openai", make_authentication_error()),
+        (
+            "anthropic",
+            _anthropic_error(
+                anthropic.PermissionDeniedError, 403, "denied", "permission_error"
+            ),
+        ),
+    ],
+    ids=["openai-401", "anthropic-403"],
+)
+def test_a_rejected_key_leaves_the_document_queued_and_untouched(
+    clients, provider, error
+):
+    _api_call(clients, provider).side_effect = error
+    proc = _processor(provider)
 
-    proc.process()
+    assert proc.process() is None
 
-    tags = proc.paperless_client.update_document_metadata.call_args.kwargs["tags"]
-    assert 552 in tags  # ERROR_TAG_ID
+    proc.paperless_client.update_document_metadata.assert_not_called()
+    proc.paperless_client.update_document.assert_not_called()
 
 
 def test_after_an_outage_the_queue_waits_for_the_next_poll(clients):
