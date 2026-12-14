@@ -54,6 +54,9 @@ class LlmCallUsage:
     total: int
     cache_read: int = 0
     cache_write: int = 0
+    # True on every record after the first of one request (a refusal fallback
+    # bills several attempts), so counting records without it counts requests.
+    continues_request: bool = False
 
 
 RETRYABLE_OPENAI_EXCEPTIONS = (
@@ -306,7 +309,7 @@ class OpenAIChatMixin:
         returns ``None``; no error is ever retried on another provider.
         """
         if cache_key is not None and self._provider == "openai":
-            params = {**params, "prompt_cache_key": cache_key}
+            params = {**params, "prompt_cache_key": f"paperless-ai:{cache_key}"}
         params = self._pre_strip_known_rejected(params, model)
         strip_attempts = 0
         flex_wait = 1.0
@@ -481,6 +484,7 @@ class OpenAIChatMixin:
                                 total=prompt + out,
                                 cache_read=attempt.get("cache_read", 0),
                                 cache_write=attempt.get("cache_write", 0),
+                                continues_request=index > 0,
                             )
                         )
                 else:

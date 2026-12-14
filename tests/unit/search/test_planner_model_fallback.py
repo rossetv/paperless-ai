@@ -320,7 +320,7 @@ class TestPlannerPerProvider:
         planner.plan("my boiler", asker="Ada", taxonomy_block=_TAXONOMY)
 
         kwargs = planner._create_completion.call_args.kwargs  # type: ignore[attr-defined]
-        assert kwargs["prompt_cache_key"] == "search-planner"
+        assert kwargs["prompt_cache_key"] == "paperless-ai:search-planner"
         user = kwargs["messages"][1]["content"]
         assert user == build_planner_user_message(
             query="my boiler",

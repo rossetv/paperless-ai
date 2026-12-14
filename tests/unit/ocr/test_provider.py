@@ -749,7 +749,7 @@ class TestOcrRequestPerProvider:
             "timeout": 180,
             "reasoning_effort": "low",
             "service_tier": "default",
-            "prompt_cache_key": "ocr",
+            "prompt_cache_key": "paperless-ai:ocr",
         }
 
     def test_ollama_gets_no_cache_key_and_no_effort(self):

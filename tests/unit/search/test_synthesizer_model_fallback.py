@@ -323,7 +323,7 @@ class TestSynthPerProvider:
 
     def test_openai_gets_a_stable_cache_key_and_the_timeout_cap(self) -> None:
         kwargs = _synth_call_kwargs("openai")
-        assert kwargs["prompt_cache_key"] == "search-answer"
+        assert kwargs["prompt_cache_key"] == "paperless-ai:search-answer"
         assert kwargs["timeout"] == 60
 
     def test_ollama_gets_no_cache_key_effort_schema_or_cap(self) -> None:

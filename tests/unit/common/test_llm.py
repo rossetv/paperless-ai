@@ -909,7 +909,7 @@ class TestPromptCacheKey:
 
     def test_an_openai_step_adds_only_the_cache_key(self, registry):
         _StepClient("openai")._create_with_compat(
-            dict(self._PARAMS), "m", cache_key="paperless-ai:ocr"
+            dict(self._PARAMS), "m", cache_key="ocr"
         )
 
         registry["openai"].chat.completions.create.assert_called_once_with(
@@ -918,7 +918,7 @@ class TestPromptCacheKey:
 
     def test_an_ollama_step_never_sends_the_cache_key(self, registry):
         _StepClient("ollama")._create_with_compat(
-            dict(self._PARAMS), "m", cache_key="paperless-ai:ocr"
+            dict(self._PARAMS), "m", cache_key="ocr"
         )
 
         registry["ollama"].chat.completions.create.assert_called_once_with(
@@ -930,7 +930,7 @@ class TestPromptCacheKey:
             "common.llm.create_chat_completion", return_value=_ok_completion()
         ) as create:
             _StepClient("anthropic")._create_with_compat(
-                dict(self._PARAMS), "m", cache_key="paperless-ai:ocr"
+                dict(self._PARAMS), "m", cache_key="ocr"
             )
 
         assert create.call_args.kwargs == self._PARAMS
@@ -943,9 +943,7 @@ class TestPromptCacheKey:
         ]
         step = _StepClient("openai")
 
-        response = step._create_with_compat(
-            dict(self._PARAMS), "m", cache_key="paperless-ai:ocr"
-        )
+        response = step._create_with_compat(dict(self._PARAMS), "m", cache_key="ocr")
 
         assert response is not None
         assert create.call_args.kwargs == self._PARAMS
@@ -957,7 +955,7 @@ class TestPromptCacheKey:
             messages=[],
             fallback_models=[],
             log_event_prefix="judge",
-            cache_key="paperless-ai:search-judge",
+            cache_key="search-judge",
         )
 
         kwargs = registry["openai"].chat.completions.create.call_args.kwargs
