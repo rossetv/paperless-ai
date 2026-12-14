@@ -83,7 +83,7 @@ export function formatSummaryCostLabel(
 
 /** "claude-sonnet-5-5" → "Claude Sonnet 5.5"; any other id is shown as given. */
 function modelName(id: string): string {
-  const m = /^claude-(opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
+  const m = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
   if (m === null) {
     return id;
   }

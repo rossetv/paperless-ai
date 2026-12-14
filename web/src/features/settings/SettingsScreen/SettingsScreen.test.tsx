@@ -758,27 +758,6 @@ describe('SettingsScreen', () => {
     ).toBeNull();
   });
 
-  it('locks the Ollama provider option until OLLAMA_BASE_URL is configured', async () => {
-    mockFetchSequence([
-      { status: 200, body: toSettingsBody({ ...SETTINGS, OLLAMA_BASE_URL: '' }) },
-    ]);
-    renderScreen();
-    const ocrRegion = await screen.findByRole('region', { name: 'OCR' });
-    const providerGroup = within(ocrRegion).getByRole('radiogroup', { name: 'Provider' });
-    const ollama = within(providerGroup).getByRole('radio', { name: 'Ollama' });
-    expect(ollama).toBeDisabled();
-    // OpenAI stays selectable — only the unconfigured provider is locked.
-    expect(within(providerGroup).getByRole('radio', { name: 'OpenAI' })).toBeEnabled();
-  });
-
-  it('unlocks the Ollama provider option once OLLAMA_BASE_URL is set', async () => {
-    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
-    renderScreen();
-    const ocrRegion = await screen.findByRole('region', { name: 'OCR' });
-    const providerGroup = within(ocrRegion).getByRole('radiogroup', { name: 'Provider' });
-    expect(within(providerGroup).getByRole('radio', { name: 'Ollama' })).toBeEnabled();
-  });
-
   it('shows a reindex pill on a re-index key', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
@@ -903,6 +882,53 @@ describe('SettingsScreen', () => {
       await renderApi(settings);
       return screen.getByRole('region', { name: 'Search' });
     }
+
+    it('locks the step provider switch and says why when the catalogue cannot load', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string) =>
+          Promise.resolve(
+            url.endsWith('/api/settings/providers')
+              ? mockResponse({ status: 500, body: { detail: 'boom' } })
+              : mockResponse({ status: 200, body: toSettingsBody(SETTINGS) }),
+          ),
+        ),
+      );
+      renderScreen('/settings', newClient());
+      const ocr = await screen.findByRole('region', { name: 'OCR' });
+      await waitFor(() =>
+        expect(within(ocr).getByText(/provider list failed to load/)).toBeInTheDocument(),
+      );
+      const anthropic = within(ocr).getByRole('radio', { name: 'Anthropic' });
+      expect(anthropic).toBeDisabled();
+      await userEvent.click(anthropic);
+      expect(screen.getByText(/^0 unsaved changes/)).toBeInTheDocument();
+    });
+
+    it('lets the step provider switch once the catalogue has loaded', async () => {
+      await renderApi();
+      const ocr = screen.getByRole('region', { name: 'OCR' });
+      const anthropic = within(ocr).getByRole('radio', { name: 'Anthropic' });
+      expect(anthropic).toBeEnabled();
+      await userEvent.click(anthropic);
+      expect(screen.getByText(/unsaved change/)).toBeInTheDocument();
+    });
+
+    it('locks the Ollama provider option until OLLAMA_BASE_URL is configured', async () => {
+      await renderApi({ ...SETTINGS, OLLAMA_BASE_URL: '' });
+      const ocrRegion = screen.getByRole('region', { name: 'OCR' });
+      const providerGroup = within(ocrRegion).getByRole('radiogroup', { name: 'Provider' });
+      expect(within(providerGroup).getByRole('radio', { name: 'Ollama' })).toBeDisabled();
+      // OpenAI stays selectable: only the unconfigured provider is locked.
+      expect(within(providerGroup).getByRole('radio', { name: 'OpenAI' })).toBeEnabled();
+    });
+
+    it('unlocks the Ollama provider option once OLLAMA_BASE_URL is set', async () => {
+      await renderApi();
+      const ocrRegion = screen.getByRole('region', { name: 'OCR' });
+      const providerGroup = within(ocrRegion).getByRole('radiogroup', { name: 'Provider' });
+      expect(within(providerGroup).getByRole('radio', { name: 'Ollama' })).toBeEnabled();
+    });
 
     const optionTexts = (select: HTMLElement): string[] =>
       within(select)

@@ -997,6 +997,7 @@ describe('cache and model in the trace', () => {
   it('names known Claude ids and passes other ids through', () => {
     expect(formatModelLabel('claude-sonnet-5-5')).toBe('Claude Sonnet 5.5');
     expect(formatModelLabel('claude-opus-5')).toBe('Claude Opus 5');
+    expect(formatModelLabel('claude-fable-5-2')).toBe('Claude Fable 5.2');
     expect(formatModelLabel('claude-haiku-4-5-20251001, gpt-5.4-mini')).toBe(
       'Claude Haiku 4.5, gpt-5.4-mini',
     );
