@@ -40,7 +40,7 @@ _STEP_LABELS = {
     "OCR_PROVIDER": "OCR",
     "CLASSIFY_PROVIDER": "Classification",
     "SEARCH_PLANNER_PROVIDER": "Search planner",
-    "SEARCH_JUDGE_PROVIDER": "Search judge",
+    "SEARCH_JUDGE_PROVIDER": "Relevance judge",
     "SEARCH_ANSWER_PROVIDER": "Search answer",
     "EMBEDDING_PROVIDER": "Embeddings",
 }

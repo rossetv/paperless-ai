@@ -116,7 +116,7 @@ def test_validate_rejects_selecting_ollama_without_a_base_url() -> None:
 
 
 def test_validate_names_the_offending_step_in_the_ollama_message() -> None:
-    with pytest.raises(ValueError, match="using Ollama for: Search judge"):
+    with pytest.raises(ValueError, match="using Ollama for: Relevance judge"):
         validate_change_set(
             changes={"SEARCH_JUDGE_PROVIDER": "ollama"},
             config_table={},
