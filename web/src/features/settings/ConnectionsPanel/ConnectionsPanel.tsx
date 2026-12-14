@@ -1,18 +1,25 @@
 /**
- * The Connections settings section, rendered as one accordion card per service.
+ * The Connections settings section: the AI provider switch on top, then one accordion card per
+ * service.
  *
  * A secret equal to the server mask ('********') has not been replaced by the user: it
  * counts as configured, but the probe omits it so the backend tests its stored value.
  */
 
 import React from 'react';
-import type { ConfigValue, SettingsDraft, SettingsSection as SectionModel } from '../fieldModel/types';
+import type {
+  ConfigValue,
+  SettingsDraft,
+  SettingsField,
+  SettingsSection as SectionModel,
+} from '../fieldModel/types';
+import { AiProviderCard } from '../AiProviderCard/AiProviderCard';
 import { ConnectionCard } from '../ConnectionCard/ConnectionCard';
 import type { StatusTone } from '../ConnectionCard/ConnectionCard';
 import { FieldRow } from '../SettingsSection/SettingsSection';
 import { SettingsBlock } from '../../../components/primitives/SettingsBlock/SettingsBlock';
 import { errorDetail } from '../../../api/client';
-import { useTestConnection } from '../../../api/hooks/settings';
+import { useProviderCatalogue, useSettings, useTestConnection } from '../../../api/hooks/settings';
 import { SECRET_MASK } from '../../../api/types/settings';
 
 export interface ConnectionsPanelProps {
@@ -20,13 +27,15 @@ export interface ConnectionsPanelProps {
   values: SettingsDraft;
   /** Same contract as SettingsSection. */
   onChange: (key: string, value: ConfigValue | null) => void;
+  /** Applies several changes at once, each serialised as the save payload would be. */
+  onChangeMany: (changes: Record<string, string>) => void;
   /** Keys that require a full re-index on change. */
   reindexKeys: ReadonlySet<string>;
   /** Keys currently on their coded default. */
   defaultKeys: ReadonlySet<string>;
 }
 
-type ServiceName = 'paperless' | 'openai' | 'ollama';
+type ServiceName = 'paperless' | 'openai' | 'anthropic' | 'ollama';
 
 interface ServiceStatus {
   tone: StatusTone;
@@ -42,14 +51,41 @@ interface CardDef {
   title: string;
 }
 
+const SERVICES: readonly ServiceName[] = ['paperless', 'openai', 'anthropic', 'ollama'];
+
+const EMBEDDINGS_HINT = 'Used for embeddings even when another provider runs the AI steps.';
+
 const CARD_DEFS: readonly CardDef[] = [
   { service: 'paperless', groupId: 'paperless', glyph: 'P', title: 'Paperless-ngx' },
   { service: 'openai', groupId: 'openai', glyph: 'AI', title: 'OpenAI' },
+  { service: 'anthropic', groupId: 'anthropic', glyph: 'An', title: 'Anthropic' },
   { service: 'ollama', groupId: 'ollama', glyph: 'Ll', title: 'Ollama' },
 ];
 
 function isMasked(v: string): boolean {
   return v === SECRET_MASK;
+}
+
+function stringValue(values: SettingsDraft, key: string): string {
+  const value = values[key];
+  return typeof value === 'string' ? value : '';
+}
+
+/** The draft as the strings the provider switch compares against; a list is comma-joined. */
+function toStrings(values: SettingsDraft): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(values)) {
+    out[key] = Array.isArray(value) ? value.join(',') : String(value);
+  }
+  return out;
+}
+
+/** The OpenAI key says it still serves embeddings once the AI steps move elsewhere. */
+function withConnectionHints(field: SettingsField, values: SettingsDraft): SettingsField {
+  if (field.key !== 'OPENAI_API_KEY') return field;
+  const embeddings = stringValue(values, 'EMBEDDING_PROVIDER') || stringValue(values, 'LLM_PROVIDER');
+  if (embeddings !== '' && embeddings !== 'openai') return field;
+  return { ...field, hint: `${field.hint} ${EMBEDDINGS_HINT}` };
 }
 
 function isConfigured(service: ServiceName, values: SettingsDraft): boolean {
@@ -58,11 +94,11 @@ function isConfigured(service: ServiceName, values: SettingsDraft): boolean {
       const url = values['PAPERLESS_URL'];
       return typeof url === 'string' && url.trim().length > 0;
     }
-    case 'openai': {
-      const key = values['OPENAI_API_KEY'];
+    case 'openai':
       // Masked value (still the server mask) counts as configured.
-      return typeof key === 'string' && key.trim().length > 0;
-    }
+      return stringValue(values, 'OPENAI_API_KEY').trim().length > 0;
+    case 'anthropic':
+      return stringValue(values, 'ANTHROPIC_API_KEY').trim().length > 0;
     case 'ollama': {
       const url = values['OLLAMA_BASE_URL'];
       return typeof url === 'string' && url.trim().length > 0;
@@ -78,14 +114,35 @@ export function ConnectionsPanel({
   section,
   values,
   onChange,
+  onChangeMany,
   reindexKeys,
   defaultKeys,
 }: ConnectionsPanelProps): React.ReactElement {
   const testMutation = useTestConnection();
+  const settingsQuery = useSettings();
+  const catalogueQuery = useProviderCatalogue();
+  const [anthropicOpen, setAnthropicOpen] = React.useState(false);
+  const [focusAnthropicKey, setFocusAnthropicKey] = React.useState(false);
+
+  const savedItems = settingsQuery.data?.settings;
+  const saved = React.useMemo(
+    () =>
+      savedItems === undefined
+        ? undefined
+        : Object.fromEntries(savedItems.map((item) => [item.key, item.value ?? item.default_value ?? ''])),
+    [savedItems],
+  );
+
+  React.useEffect(() => {
+    if (!focusAnthropicKey) return;
+    setFocusAnthropicKey(false);
+    document.getElementById('setting-ANTHROPIC_API_KEY')?.focus();
+  }, [focusAnthropicKey]);
 
   const [statuses, setStatuses] = React.useState<Record<ServiceName, ServiceStatus>>({
     paperless: { tone: 'untested', label: 'Untested' },
     openai: { tone: 'untested', label: 'Untested' },
+    anthropic: { tone: 'untested', label: 'Untested' },
     ollama: { tone: 'untested', label: 'Untested' },
   });
 
@@ -96,7 +153,8 @@ export function ConnectionsPanel({
   const buildProbeBody = (service: ServiceName) => {
     const paperlessUrl = typeof values['PAPERLESS_URL'] === 'string' ? values['PAPERLESS_URL'] : '';
     const paperlessToken = typeof values['PAPERLESS_TOKEN'] === 'string' ? values['PAPERLESS_TOKEN'] : '';
-    const openaiKey = typeof values['OPENAI_API_KEY'] === 'string' ? values['OPENAI_API_KEY'] : '';
+    const openaiKey = stringValue(values, 'OPENAI_API_KEY');
+    const anthropicKey = stringValue(values, 'ANTHROPIC_API_KEY');
     const ollamaUrl = typeof values['OLLAMA_BASE_URL'] === 'string' ? values['OLLAMA_BASE_URL'] : '';
     // The unsaved plaintext-HTTP toggle, so Test judges the URL as Save would.
     const allowInsecure = values['ALLOW_INSECURE_HTTP'];
@@ -118,6 +176,13 @@ export function ConnectionsPanel({
           paperless_url: '',
           paperless_token: '',
           ...(!isMasked(openaiKey) && openaiKey.length > 0 ? { openai_api_key: openaiKey } : {}),
+        };
+      case 'anthropic':
+        return {
+          service: 'anthropic' as const,
+          paperless_url: '',
+          paperless_token: '',
+          ...(!isMasked(anthropicKey) && anthropicKey.length > 0 ? { anthropic_api_key: anthropicKey } : {}),
         };
       case 'ollama':
         return {
@@ -156,10 +221,9 @@ export function ConnectionsPanel({
   }, [values]);
 
   React.useEffect(() => {
-    const services: ServiceName[] = ['paperless', 'openai', 'ollama'];
     const timers: ReturnType<typeof setTimeout>[] = [];
 
-    services.forEach((service, index) => {
+    SERVICES.forEach((service, index) => {
       if (!isConfigured(service, values)) {
         setStatus(service, { tone: 'off', label: 'Not configured' });
         return;
@@ -191,6 +255,17 @@ export function ConnectionsPanel({
       title={section.title}
       subtitle={section.subtitle}
     >
+      <AiProviderCard
+        values={toStrings(values)}
+        saved={saved}
+        catalogue={catalogueQuery.data}
+        ollamaAvailable={stringValue(values, 'OLLAMA_BASE_URL').trim().length > 0}
+        onChangeMany={onChangeMany}
+        onAddAnthropicKey={() => {
+          setAnthropicOpen(true);
+          setFocusAnthropicKey(true);
+        }}
+      />
       {CARD_DEFS.map((def) => {
         const group = groupById[def.groupId];
         if (group === undefined) return null;
@@ -202,11 +277,12 @@ export function ConnectionsPanel({
             {...(group.subtitle !== undefined ? { subtitle: group.subtitle } : {})}
             status={statuses[def.service]}
             onTest={() => { void probeService(def.service); }}
+            {...(def.service === 'anthropic' ? { open: anthropicOpen, onOpenChange: setAnthropicOpen } : {})}
           >
             {group.fields.map((field, index) => (
               <FieldRow
                 key={field.key}
-                field={field}
+                field={withConnectionHints(field, values)}
                 values={values}
                 reindexKeys={reindexKeys}
                 defaultKeys={defaultKeys}

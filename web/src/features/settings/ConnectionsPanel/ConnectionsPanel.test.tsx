@@ -5,10 +5,32 @@ import { ConnectionsPanel } from './ConnectionsPanel';
 import type { SettingsSection } from '../fieldModel/types';
 import { SETTINGS_SECTIONS } from '../fieldModel/sections';
 import { ApiError } from '../../../api/client';
+import type { SettingItem } from '../../../api/types';
+import { CATALOGUE, SAVED_OPENAI } from '../AiProviderCard/__fixtures__/catalogue';
 
-const CONNECTIONS_SECTION = SETTINGS_SECTIONS.find(
-  (s) => s.id === 'connections',
-)! as SettingsSection;
+const BASE_SECTION = SETTINGS_SECTIONS.find((s) => s.id === 'connections')! as SettingsSection;
+
+// The Anthropic key's field-model group, in case the shared model does not hold it yet.
+const ANTHROPIC_GROUP = {
+  id: 'anthropic',
+  title: 'Anthropic',
+  fields: [
+    {
+      key: 'ANTHROPIC_API_KEY',
+      label: 'Anthropic API key',
+      hint: 'From the Claude Console, under API keys.',
+      control: { kind: 'secret' as const },
+      secret: true,
+    },
+  ],
+};
+
+const CONNECTIONS_SECTION: SettingsSection = {
+  ...BASE_SECTION,
+  groups: BASE_SECTION.groups.some((g) => g.id === 'anthropic')
+    ? BASE_SECTION.groups
+    : [...BASE_SECTION.groups, ANTHROPIC_GROUP],
+};
 
 // Matches SECRET_MASK in settings_routes.py.
 const MASK = '********';
@@ -39,7 +61,11 @@ const DRAFT_EMPTY_CREDS: Record<string, string> = {
 
 const mockMutateAsync = vi.fn().mockResolvedValue({ ok: true, document_count: 42, detail: 'ok' });
 
+let savedItems: SettingItem[] | undefined;
+
 vi.mock('../../../api/hooks/settings', () => ({
+  useSettings: () => ({ data: savedItems === undefined ? undefined : { settings: savedItems } }),
+  useProviderCatalogue: () => ({ data: CATALOGUE }),
   useTestConnection: () => ({
     mutateAsync: mockMutateAsync,
     isPending: false,
@@ -57,21 +83,44 @@ function makeWrapper() {
   };
 }
 
-function renderPanel(draft: Record<string, string | boolean> = DRAFT_OPENAI) {
+function settingItems(values: Record<string, string>): SettingItem[] {
+  return Object.entries(values).map(([key, value]) => ({
+    key,
+    value,
+    source: 'database',
+    is_secret: key.endsWith('_KEY'),
+    requires_reindex: false,
+    default_value: null,
+  }));
+}
+
+function renderPanel(draft: Record<string, string | boolean | string[]> = DRAFT_OPENAI) {
+  const onChangeMany = vi.fn();
   render(
     <ConnectionsPanel
       section={CONNECTIONS_SECTION}
       values={draft}
       onChange={() => undefined}
+      onChangeMany={onChangeMany}
       reindexKeys={new Set()}
       defaultKeys={new Set()}
     />,
     { wrapper: makeWrapper() },
   );
+  return { onChangeMany };
+}
+
+function probesOf(service: string): Array<Record<string, unknown>> {
+  return (mockMutateAsync.mock.calls as unknown[][])
+    .map((args) => args[0] as Record<string, unknown>)
+    .filter((body) => body['service'] === service);
 }
 
 describe('ConnectionsPanel', () => {
-  afterEach(() => vi.clearAllMocks());
+  afterEach(() => {
+    vi.clearAllMocks();
+    savedItems = undefined;
+  });
 
   it('always shows Paperless-ngx card header', () => {
     renderPanel();
@@ -116,10 +165,11 @@ describe('ConnectionsPanel', () => {
     expect(screen.getByText('Server URL')).toBeVisible();
   });
 
-  it('does NOT render a provider segmented strip (it moved to AI providers)', () => {
+  it('holds one provider switch, the AI provider card, and no LLM_PROVIDER selector', () => {
     renderPanel();
     // The LLM_PROVIDER selector lives in the 'providers' section, not here.
-    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('radiogroup')).toHaveLength(1);
+    expect(screen.getByRole('radiogroup', { name: /^AI provider/ })).toBeInTheDocument();
   });
 
   it('shows err tone + detail label when probe resolves ok:false', async () => {
@@ -278,5 +328,96 @@ describe('ConnectionsPanel', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  describe('the Anthropic card', () => {
+    const ONLY_ANTHROPIC = { ...DRAFT_EMPTY_CREDS, ANTHROPIC_API_KEY: MASK };
+
+    it('reads "Not configured" and is never probed without a key', async () => {
+      mockMutateAsync.mockResolvedValue({ ok: true, document_count: 0, detail: 'ok' });
+      renderPanel({ ...DRAFT_EMPTY_CREDS, ANTHROPIC_API_KEY: '' });
+      await userEvent.click(screen.getByRole('button', { name: 'Test Anthropic' }));
+      expect(screen.getAllByText('Not configured')).toHaveLength(4);
+      expect(probesOf('anthropic')).toHaveLength(0);
+    });
+
+    it('tests a saved key without sending it, and shows Connected', async () => {
+      mockMutateAsync.mockResolvedValue({ ok: true, document_count: 0, detail: 'ok' });
+      renderPanel(ONLY_ANTHROPIC);
+      await waitFor(() => expect(screen.getByText('Connected')).toBeInTheDocument());
+      expect(probesOf('anthropic')[0]).not.toHaveProperty('anthropic_api_key');
+    });
+
+    it('tests a newly typed key by sending it', async () => {
+      mockMutateAsync.mockResolvedValue({ ok: true, document_count: 0, detail: 'ok' });
+      renderPanel({ ...ONLY_ANTHROPIC, ANTHROPIC_API_KEY: 'sk-ant-new' });
+      await waitFor(() => expect(probesOf('anthropic')).toHaveLength(1));
+      expect(probesOf('anthropic')[0]).toMatchObject({ anthropic_api_key: 'sk-ant-new' });
+    });
+
+    it('shows "Testing…" while a test runs, then the rejection in words', async () => {
+      let settle: (value: unknown) => void = () => undefined;
+      mockMutateAsync.mockImplementation(
+        () => new Promise((resolve) => {
+          settle = resolve;
+        }),
+      );
+      renderPanel(ONLY_ANTHROPIC);
+      await waitFor(() => expect(screen.getByText('Testing…')).toBeInTheDocument());
+      await act(async () => {
+        settle({ ok: false, document_count: 0, detail: 'Anthropic rejected the API key.' });
+      });
+      expect(screen.getByText('Anthropic rejected the API key.')).toBeInTheDocument();
+    });
+
+    it('"Add Anthropic key" opens the card and focuses the key field', async () => {
+      mockMutateAsync.mockResolvedValue({ ok: true, document_count: 0, detail: 'ok' });
+      renderPanel({ ...SAVED_OPENAI, OCR_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: '' });
+      expect(screen.getByRole('button', { name: /^Anthropic/ })).toHaveAttribute('aria-expanded', 'false');
+      await userEvent.click(screen.getByRole('button', { name: 'Add Anthropic key' }));
+      expect(screen.getByRole('button', { name: /^Anthropic/ })).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByLabelText('Anthropic API key')).toHaveFocus();
+    });
+  });
+
+  describe('the AI provider switch', () => {
+    it('sends the global change, comparing list models the way they are saved', async () => {
+      const { onChangeMany } = renderPanel({
+        ...SAVED_OPENAI,
+        OCR_MODELS: ['gpt-6-luna', 'gpt-6.1-terra'],
+        SEARCH_ANSWER_PROVIDER: 'anthropic',
+        SEARCH_ANSWER_MODEL: 'claude-opus-5-5',
+      });
+      await userEvent.click(screen.getByRole('radio', { name: 'OpenAI' }));
+      expect(onChangeMany).toHaveBeenCalledWith({
+        SEARCH_ANSWER_PROVIDER: 'openai',
+        SEARCH_ANSWER_MODEL: 'gpt-6.1-terra',
+      });
+    });
+
+    it('reviews the unsaved switch against the saved settings', () => {
+      savedItems = settingItems(SAVED_OPENAI);
+      renderPanel({ ...SAVED_OPENAI, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' });
+      const row = screen.getByRole('rowheader', { name: 'Search answer' }).closest('tr')!;
+      expect(row).toHaveTextContent('gpt-6.1-terra');
+      expect(row).toHaveTextContent('Claude Opus 5.5');
+    });
+
+    it('shows no review once the draft matches what is saved', () => {
+      savedItems = settingItems(SAVED_OPENAI);
+      renderPanel({ ...SAVED_OPENAI, OCR_MODELS: ['gpt-6-luna', 'gpt-6.1-terra'] });
+      expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    });
+  });
+
+  it('says the OpenAI key still serves embeddings when embeddings run on OpenAI', async () => {
+    renderPanel({ ...DRAFT_OPENAI, EMBEDDING_PROVIDER: 'openai' });
+    await userEvent.click(screen.getByRole('button', { name: /^OpenAI/ }));
+    expect(screen.getByText(/Used for embeddings even when another provider runs the AI steps/)).toBeVisible();
+  });
+
+  it('does not claim embeddings for the OpenAI key when they run on Ollama', async () => {
+    renderPanel({ ...DRAFT_OLLAMA, EMBEDDING_PROVIDER: 'ollama' });
+    await userEvent.click(screen.getByRole('button', { name: /^OpenAI/ }));
+    expect(screen.queryByText(/Used for embeddings/)).not.toBeInTheDocument();
   });
 });
