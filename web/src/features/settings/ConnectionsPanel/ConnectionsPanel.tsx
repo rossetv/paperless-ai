@@ -42,6 +42,12 @@ interface ServiceStatus {
   label: string;
 }
 
+/** A card's status and the card's field values it was found for. */
+interface Verdict {
+  status: ServiceStatus;
+  fields: string;
+}
+
 /** Static presentation for each connection card, in display order. */
 interface CardDef {
   service: ServiceName;
@@ -65,8 +71,18 @@ const CARD_DEFS: readonly CardDef[] = [
 const UNTESTED: ServiceStatus = { tone: 'untested', label: 'Untested' };
 const NOT_CONFIGURED: ServiceStatus = { tone: 'off', label: 'Not configured' };
 
-/** An untested card whose credential has been cleared says so rather than "Untested". */
-function shownStatus(service: ServiceName, status: ServiceStatus, values: SettingsDraft): ServiceStatus {
+/**
+ * A verdict holds only while the card's fields are as they were tested, so an edit reads
+ * untested and undoing it (Cancel, Discard) brings the verdict back. An untested card whose
+ * credential has been cleared says so rather than "Untested".
+ */
+function shownStatus(
+  service: ServiceName,
+  verdict: Verdict | undefined,
+  fields: string,
+  values: SettingsDraft,
+): ServiceStatus {
+  const status = verdict !== undefined && verdict.fields === fields ? verdict.status : UNTESTED;
   return status === UNTESTED && !isConfigured(service, values) ? NOT_CONFIGURED : status;
 }
 
@@ -147,32 +163,33 @@ export function ConnectionsPanel({
     document.getElementById('setting-ANTHROPIC_API_KEY')?.focus();
   }, [focusAnthropicKey]);
 
-  const [statuses, setStatuses] = React.useState<Record<ServiceName, ServiceStatus>>({
-    paperless: UNTESTED,
-    openai: UNTESTED,
-    anthropic: UNTESTED,
-    ollama: UNTESTED,
-  });
+  const groupById = React.useMemo(() => {
+    const map: Record<string, typeof section.groups[0]> = {};
+    for (const group of section.groups) {
+      map[group.id] = group;
+    }
+    return map;
+  }, [section]);
 
-  const setStatus = (service: ServiceName, status: ServiceStatus): void => {
-    setStatuses((prev) => ({ ...prev, [service]: status }));
+  const cardFields = (service: ServiceName): string => {
+    const groupId = CARD_DEFS.find((def) => def.service === service)?.groupId;
+    const fields = (groupId === undefined ? undefined : groupById[groupId]?.fields) ?? [];
+    return JSON.stringify(fields.map((field) => values[field.key] ?? null));
   };
 
-  // Bumped by each test and each edit of a card, so a test still running for the old values
-  // cannot put its verdict back over the edit.
+  const [verdicts, setVerdicts] = React.useState<Partial<Record<ServiceName, Verdict>>>({});
+
+  const setStatus = (service: ServiceName, status: ServiceStatus, fields: string): void => {
+    setVerdicts((prev) => ({ ...prev, [service]: { status, fields } }));
+  };
+
+  // Bumped by each test, so an older test still running cannot overwrite a newer one's verdict.
   const probeRuns = React.useRef<Record<ServiceName, number>>({
     paperless: 0,
     openai: 0,
     anthropic: 0,
     ollama: 0,
   });
-
-  /** An edited card's last verdict no longer holds: it reads untested until tested again. */
-  const onCardChange = (service: ServiceName, key: string, value: ConfigValue | null): void => {
-    probeRuns.current[service] += 1;
-    setStatus(service, UNTESTED);
-    onChange(key, value);
-  };
 
   const buildProbeBody = (service: ServiceName) => {
     const paperlessUrl = typeof values['PAPERLESS_URL'] === 'string' ? values['PAPERLESS_URL'] : '';
@@ -220,15 +237,16 @@ export function ConnectionsPanel({
   };
 
   const probeService = React.useCallback(async (service: ServiceName): Promise<void> => {
+    const fields = cardFields(service);
     if (!isConfigured(service, values)) {
-      setStatus(service, NOT_CONFIGURED);
+      setStatus(service, NOT_CONFIGURED, fields);
       return;
     }
     const run = ++probeRuns.current[service];
     const settle = (status: ServiceStatus): void => {
-      if (probeRuns.current[service] === run) setStatus(service, status);
+      if (probeRuns.current[service] === run) setStatus(service, status, fields);
     };
-    setStatus(service, { tone: 'untested', label: 'Testing…' });
+    setStatus(service, { tone: 'untested', label: 'Testing…' }, fields);
     try {
       const body = buildProbeBody(service);
       const result = await testMutation.mutateAsync(body);
@@ -253,7 +271,7 @@ export function ConnectionsPanel({
 
     SERVICES.forEach((service, index) => {
       if (!isConfigured(service, values)) {
-        setStatus(service, NOT_CONFIGURED);
+        setStatus(service, NOT_CONFIGURED, cardFields(service));
         return;
       }
       const timer = setTimeout(() => {
@@ -268,14 +286,6 @@ export function ConnectionsPanel({
   // Mount only.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const groupById = React.useMemo(() => {
-    const map: Record<string, typeof section.groups[0]> = {};
-    for (const group of section.groups) {
-      map[group.id] = group;
-    }
-    return map;
-  }, [section]);
 
   return (
     <SettingsBlock
@@ -304,7 +314,7 @@ export function ConnectionsPanel({
             glyph={def.glyph}
             title={def.title}
             {...(group.subtitle !== undefined ? { subtitle: group.subtitle } : {})}
-            status={shownStatus(def.service, statuses[def.service], values)}
+            status={shownStatus(def.service, verdicts[def.service], cardFields(def.service), values)}
             onTest={() => { void probeService(def.service); }}
             {...(def.service === 'anthropic' ? { open: anthropicOpen, onOpenChange: setAnthropicOpen } : {})}
           >
@@ -315,7 +325,7 @@ export function ConnectionsPanel({
                 values={values}
                 reindexKeys={reindexKeys}
                 defaultKeys={defaultKeys}
-                onChange={(key, value) => onCardChange(def.service, key, value)}
+                onChange={onChange}
                 last={index === group.fields.length - 1}
               />
             ))}
