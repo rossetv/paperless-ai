@@ -36,7 +36,7 @@ def _make_settings(**overrides):
         "LLM_PROVIDER": "openai",
         "REQUEST_TIMEOUT": 180,
         "CLASSIFY_MODELS": ["gpt-5.4-mini"],
-        "REFUSAL_MARK": "CHATGPT REFUSED TO TRANSCRIBE",
+        "REFUSAL_MARK": "MODEL REFUSED TO TRANSCRIBE",
     }
     defaults.update(overrides)
     return make_settings_obj(**defaults)

@@ -21,7 +21,7 @@ def _make_settings(**overrides):
         "PRE_TAG_ID": 443,
         "POST_TAG_ID": 444,
         "ERROR_TAG_ID": 552,
-        "REFUSAL_MARK": "CHATGPT REFUSED TO TRANSCRIBE",
+        "REFUSAL_MARK": "MODEL REFUSED TO TRANSCRIBE",
         "OCR_DPI": 72,
         "OCR_MAX_SIDE": 200,
         "PAGE_WORKERS": 1,
@@ -159,7 +159,7 @@ class TestOcrErrorPath:
 
         provider = make_mock_ocr_provider()
         provider.transcribe_image.return_value = PageResult(
-            "CHATGPT REFUSED TO TRANSCRIBE", ""
+            "MODEL REFUSED TO TRANSCRIBE", ""
         )
 
         processor = OcrProcessor(
