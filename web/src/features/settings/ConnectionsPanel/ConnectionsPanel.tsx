@@ -44,11 +44,14 @@ interface ServiceStatus {
   label: string;
 }
 
-/** A card's status and the card's field values it was found for. */
+/** A card's status for one set of its field values, and the test run that set it. */
 interface Verdict {
   status: ServiceStatus;
-  fields: string;
+  run: number;
 }
+
+/** A card's verdicts by the field values they were found for. */
+type Verdicts = Partial<Record<string, Verdict>>;
 
 /** Static presentation for each connection card, in display order. */
 interface CardDef {
@@ -74,17 +77,17 @@ const UNTESTED: ServiceStatus = { tone: 'untested', label: 'Untested' };
 const NOT_CONFIGURED: ServiceStatus = { tone: 'off', label: 'Not configured' };
 
 /**
- * A verdict holds only while the card's fields are as they were tested, so an edit reads
- * untested and undoing it (Cancel, Discard) brings the verdict back. An untested card whose
- * credential has been cleared says so rather than "Untested".
+ * Each set of field values keeps its own verdict, so an edit reads untested until it is tested,
+ * and undoing it (Cancel, Discard) brings back the stored value's verdict even after the edit
+ * was tested. An untested card whose credential has been cleared says so rather than "Untested".
  */
 function shownStatus(
   service: ServiceName,
-  verdict: Verdict | undefined,
+  verdicts: Verdicts | undefined,
   fields: string,
   values: SettingsDraft,
 ): ServiceStatus {
-  const status = verdict !== undefined && verdict.fields === fields ? verdict.status : UNTESTED;
+  const status = verdicts?.[fields]?.status ?? UNTESTED;
   return status === UNTESTED && !isConfigured(service, values) ? NOT_CONFIGURED : status;
 }
 
@@ -186,10 +189,19 @@ export function ConnectionsPanel({
     );
   };
 
-  const [verdicts, setVerdicts] = React.useState<Partial<Record<ServiceName, Verdict>>>({});
+  const [verdicts, setVerdicts] = React.useState<Partial<Record<ServiceName, Verdicts>>>({});
 
-  const setStatus = (service: ServiceName, status: ServiceStatus, fields: string): void => {
-    setVerdicts((prev) => ({ ...prev, [service]: { status, fields } }));
+  const setStatus = (service: ServiceName, status: ServiceStatus, fields: string, run = 0): void => {
+    setVerdicts((prev) => ({ ...prev, [service]: { ...prev[service], [fields]: { status, run } } }));
+  };
+
+  /** Settles a test's result, unless a newer test of the same values has started since. */
+  const settleStatus = (service: ServiceName, status: ServiceStatus, fields: string, run: number): void => {
+    setVerdicts((prev) =>
+      prev[service]?.[fields]?.run === run
+        ? { ...prev, [service]: { ...prev[service], [fields]: { status, run } } }
+        : prev,
+    );
   };
 
   // Bumped by each test, so an older test still running cannot overwrite a newer one's verdict.
@@ -253,9 +265,9 @@ export function ConnectionsPanel({
     }
     const run = ++probeRuns.current[service];
     const settle = (status: ServiceStatus): void => {
-      if (probeRuns.current[service] === run) setStatus(service, status, fields);
+      settleStatus(service, status, fields, run);
     };
-    setStatus(service, { tone: 'untested', label: 'Testing…' }, fields);
+    setStatus(service, { tone: 'untested', label: 'Testing…' }, fields, run);
     try {
       const body = buildProbeBody(service);
       const result = await testMutation.mutateAsync(body);
