@@ -2,9 +2,10 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { UseQueryResult, UseMutationResult } from '@tanstack/react-query';
-import { getSettings, updateSettings, testConnection } from '../client';
+import { getSettings, getProviderCatalogue, updateSettings, testConnection } from '../client';
 import type {
   SettingsResponse,
+  ProviderCatalogue,
   UpdateSettingsRequest,
   TestConnectionRequest,
   TestConnectionResponse,
@@ -16,6 +17,15 @@ export function useSettings(): UseQueryResult<SettingsResponse, Error> {
   return useQuery({
     queryKey: queryKeys.settings(),
     queryFn: getSettings,
+  });
+}
+
+/** Fetch the provider catalogue — GET /api/settings/providers. Static per release. */
+export function useProviderCatalogue(): UseQueryResult<ProviderCatalogue, Error> {
+  return useQuery({
+    queryKey: [...queryKeys.settings(), 'providers'],
+    queryFn: getProviderCatalogue,
+    staleTime: Infinity,
   });
 }
 

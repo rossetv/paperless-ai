@@ -35,6 +35,21 @@ _STEP_PROVIDER_KEYS = (
     "EMBEDDING_PROVIDER",
 )
 
+# Plain step names for provider guard messages, as the settings screen shows them.
+_STEP_LABELS = {
+    "OCR_PROVIDER": "OCR",
+    "CLASSIFY_PROVIDER": "Classification",
+    "SEARCH_PLANNER_PROVIDER": "Search planner",
+    "SEARCH_JUDGE_PROVIDER": "Relevance judge",
+    "SEARCH_ANSWER_PROVIDER": "Search answer",
+    "EMBEDDING_PROVIDER": "Embeddings",
+}
+
+
+def _step_names(keys: list[str]) -> str:
+    return ", ".join(_STEP_LABELS[k] for k in keys)
+
+
 # Coded defaults come from building Settings with placeholder secrets, so the
 # builder parses every other key's default without real credentials.
 _SENTINEL = "__defaults_probe__"
@@ -45,6 +60,17 @@ _defaults_instance = build_settings(
         "OPENAI_API_KEY": _SENTINEL,
     }
 )
+
+
+def _as_config_str(raw: object) -> str | None:
+    """Render a built setting value in config-table string form."""
+    if isinstance(raw, bool):
+        return "true" if raw else "false"
+    if isinstance(raw, list):
+        return ", ".join(str(item) for item in raw)
+    if raw is None:
+        return None
+    return str(raw)
 
 
 def _settings_to_str_map() -> dict[str, str | None]:
@@ -61,20 +87,33 @@ def _settings_to_str_map() -> dict[str, str | None]:
         if key in SECRET_KEYS:
             result[key] = None
             continue
-        raw = getattr(_defaults_instance, key)
-        if isinstance(raw, bool):
-            result[key] = "true" if raw else "false"
-        elif isinstance(raw, list):
-            result[key] = ", ".join(str(item) for item in raw)
-        elif raw is None:
-            result[key] = None
-        else:
-            result[key] = str(raw)
+        result[key] = _as_config_str(getattr(_defaults_instance, key))
     return result
 
 
 #: ``None`` for secret keys and optional keys whose default is ``None``.
 _CODED_DEFAULTS: dict[str, str | None] = _settings_to_str_map()
+
+# Step keys whose default depends on other settings: a provider falls back to
+# LLM_PROVIDER (the judge's to the planner's), and a model or effort to the
+# default of its step's resolved provider.
+_RESOLVED_DEFAULT_KEYS = (
+    "OCR_PROVIDER",
+    "CLASSIFY_PROVIDER",
+    "SEARCH_PLANNER_PROVIDER",
+    "SEARCH_JUDGE_PROVIDER",
+    "SEARCH_ANSWER_PROVIDER",
+    "OCR_MODELS",
+    "CLASSIFY_MODELS",
+    "SEARCH_PLANNER_MODEL",
+    "SEARCH_JUDGE_MODEL",
+    "SEARCH_ANSWER_MODEL",
+    "OCR_REASONING_EFFORT",
+    "CLASSIFY_REASONING_EFFORT",
+    "SEARCH_PLANNER_REASONING_EFFORT",
+    "SEARCH_JUDGE_REASONING_EFFORT",
+    "SEARCH_ANSWER_REASONING_EFFORT",
+)
 
 # Fills missing secrets when building Settings only to validate other keys:
 # an instance may not have its secrets configured yet.
@@ -98,6 +137,19 @@ def _merged_for_build(
     return merged
 
 
+def _layered(
+    key: str,
+    changes: Mapping[str, str],
+    config_table: Mapping[str, str],
+    environ: Mapping[str, str],
+) -> str:
+    """Return *key* from the first layer that holds it, else ``""``."""
+    for layer in (changes, config_table, environ):
+        if key in layer:
+            return layer[key]
+    return ""
+
+
 def _is_openai_embedding_model(model: str) -> bool:
     """Whether *model* names an OpenAI embedding model (``text-embedding-*``)."""
     return model.startswith("text-embedding-")
@@ -112,8 +164,8 @@ class SettingView:
             environment value (a blank one only for keys in
             ``BLANK_IS_A_VALUE``), else ``None`` when only the coded default
             applies.
-        default_value: The coded default as a string, or ``None`` for secrets
-            and keys whose default is ``None``.
+        default_value: The default as a string, or ``None`` for secrets and
+            keys whose default is ``None``.
     """
 
     key: str
@@ -123,12 +175,48 @@ class SettingView:
     default_value: str | None
 
 
+def _resolved_defaults(
+    *, config_table: Mapping[str, str], environ: Mapping[str, str]
+) -> dict[str, str | None]:
+    """Return what each step key would resolve to if it were unset now.
+
+    Each key is resolved by :func:`build_settings` itself on the current
+    settings minus that key, so the rules live in one place. A key whose build
+    fails keeps its coded default.
+    """
+    merged = _merged_for_build(config_table=config_table, environ=environ)
+    # The parser coerces the legacy "minimal" effort to "none" with a warning;
+    # coerce it here so these extra builds do not repeat that warning.
+    merged = {
+        k: "none"
+        if k.endswith("_REASONING_EFFORT") and v.strip().lower() == "minimal"
+        else v
+        for k, v in merged.items()
+    }
+    defaults: dict[str, str | None] = {}
+    for key in _RESOLVED_DEFAULT_KEYS:
+        without = {k: v for k, v in merged.items() if k != key}
+        try:
+            defaults[key] = _as_config_str(getattr(build_settings(without), key))
+        except ValueError:
+            defaults[key] = _CODED_DEFAULTS.get(key)
+    return defaults
+
+
 def view_settings(
     *,
     config_table: Mapping[str, str],
     environ: Mapping[str, str],
 ) -> list[SettingView]:
-    """Return one :class:`SettingView` per config key, in sorted key order."""
+    """Return one :class:`SettingView` per config key, in sorted key order.
+
+    A step's provider, model and effort report the default the server would
+    resolve now; every other key reports its coded default.
+    """
+    defaults = {
+        **_CODED_DEFAULTS,
+        **_resolved_defaults(config_table=config_table, environ=environ),
+    }
     views: list[SettingView] = []
     for key in sorted(CONFIG_KEYS):
         if key in config_table:
@@ -146,7 +234,7 @@ def view_settings(
                 effective_value=value,
                 source=source,
                 is_secret=key in SECRET_KEYS,
-                default_value=_CODED_DEFAULTS.get(key),
+                default_value=defaults.get(key),
             )
         )
     return views
@@ -176,6 +264,15 @@ def validate_change_set(
     merged = _merged_for_build(
         config_table=config_table, environ=environ, changes=changes
     )
+    # Read with the same precedence as the build, so a key saved or sent blank
+    # counts as missing rather than falling back to one further down.
+    raw_anthropic_key = _layered(
+        "ANTHROPIC_API_KEY", changes, config_table, environ
+    ).strip()
+    if not raw_anthropic_key:
+        # The build would refuse a step on Anthropic with its own message; the
+        # guard below says where to add the key instead.
+        merged["ANTHROPIC_API_KEY"] = _VALIDATION_SENTINEL
     after = build_settings(merged)
     # build_settings checks OLLAMA_BASE_URL only while a step uses Ollama;
     # check a saved one now, rather than when Ollama is later selected.
@@ -203,8 +300,8 @@ def validate_change_set(
     ollama_steps = [k for k in _STEP_PROVIDER_KEYS if getattr(after, k) == "ollama"]
     if ollama_steps and not raw_ollama_url:
         raise ValueError(
-            "Configure OLLAMA_BASE_URL under Connections before selecting Ollama "
-            f"for: {', '.join(ollama_steps)}."
+            "Configure OLLAMA_BASE_URL under Connections before using Ollama "
+            f"for: {_step_names(ollama_steps)}."
         )
     # The OpenAI guard fires only when the change set selects OpenAI, so an
     # unrelated save never has to re-supply the masked OPENAI_API_KEY.
@@ -217,8 +314,19 @@ def validate_change_set(
     openai_selected = [k for k in _STEP_PROVIDER_KEYS if changes.get(k) == "openai"]
     if openai_selected and not raw_openai_key:
         raise ValueError(
-            "Configure OPENAI_API_KEY under Connections before selecting OpenAI "
-            f"for: {', '.join(openai_selected)}."
+            "Configure OPENAI_API_KEY under Connections before using OpenAI "
+            f"for: {_step_names(openai_selected)}."
+        )
+
+    # This guard looks at the resulting providers, so clearing the key while a
+    # step still uses Anthropic is refused too.
+    anthropic_steps = [
+        k for k in _STEP_PROVIDER_KEYS if getattr(after, k) == "anthropic"
+    ]
+    if anthropic_steps and not raw_anthropic_key:
+        raise ValueError(
+            "Add your Anthropic API key under Connections before using "
+            f"Anthropic for: {_step_names(anthropic_steps)}."
         )
 
     changed: set[str] = set()

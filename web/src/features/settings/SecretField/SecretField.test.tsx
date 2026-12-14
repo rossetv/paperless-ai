@@ -91,4 +91,26 @@ describe('SecretField', () => {
     );
     expect(container.firstElementChild?.className).toContain('extra');
   });
+
+  it('with no stored secret offers a plain input and no Replace', async () => {
+    const onChange = vi.fn();
+    render(<SecretField id="tok" label="API token" maskedValue="" onChange={onChange} />);
+    expect(screen.queryByRole('button', { name: /replace|cancel/i })).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('API token'), 'sk');
+    expect(onChange).toHaveBeenLastCalledWith('sk');
+    expect(screen.getByLabelText('API token')).toHaveValue('sk');
+  });
+
+  it('returns to the locked mask when the screen discards a replacement', async () => {
+    const { rerender } = render(
+      <SecretField id="tok" label="API token" maskedValue={MASK} onChange={() => {}} />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: /replace/i }));
+    await userEvent.type(screen.getByLabelText('API token'), 'abc');
+    rerender(<SecretField id="tok" label="API token" maskedValue="abc" onChange={() => {}} />);
+    expect(screen.getByLabelText('API token')).toHaveValue('abc');
+    rerender(<SecretField id="tok" label="API token" maskedValue={MASK} onChange={() => {}} />);
+    expect(screen.getByLabelText('API token')).toHaveValue(MASK);
+    expect(screen.getByRole('button', { name: /replace/i })).toBeInTheDocument();
+  });
 });

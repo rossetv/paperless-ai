@@ -4,6 +4,11 @@ import { SettingsCard } from '../../../components/primitives/SettingsCard/Settin
 import { Row } from '../../../components/primitives/Row/Row';
 import { Disclosure } from '../../../components/primitives/Disclosure/Disclosure';
 import { FieldControl } from '../FieldControl/FieldControl';
+import { AnthropicModelField } from './AnthropicModelField';
+import { AnthropicModelListField } from './AnthropicModelListField';
+import type { ProviderCatalogue } from '../../../api/types';
+import { MODEL_KEY_BY_EFFORT_KEY, STEP_BY_PROVIDER_KEY } from '../providerSwitch';
+import { claudeEffortOptions } from '../fieldModel';
 import { cn } from '../../../lib/cn';
 import styles from './SettingsSection.module.css';
 import type {
@@ -28,6 +33,11 @@ function resolveControl(
     typeof selector === 'string' ? control.variants[selector] : undefined;
   return variant ?? control.fallback;
 }
+
+/** The providers' keys for the steps that carry models and effort along with a provider switch. */
+const STEP_PROVIDER_KEYS: ReadonlySet<string> = new Set(Object.keys(STEP_BY_PROVIDER_KEY));
+
+export const CATALOGUE_FAILED_HINT = 'The provider list failed to load, so the provider cannot be switched. Reload to try again.';
 
 /**
  * Grey out any segmented option whose `disabledWhenEmpty` key has no value.
@@ -59,12 +69,41 @@ function applySegmentedLocks(
 }
 
 /**
+ * A Claude step's effort offers only what its models can do. A saved "none" where no model can
+ * turn thinking off runs at Low with thinking on, so it shows as Low.
+ */
+function claudeEffort(
+  field: SettingsField,
+  control: ConcreteControl,
+  values: SettingsDraft,
+): { control: ConcreteControl; value: ConfigValue | undefined } {
+  const value = values[field.key];
+  const modelKey = MODEL_KEY_BY_EFFORT_KEY[field.key];
+  if (
+    modelKey === undefined ||
+    control.kind !== 'segmented' ||
+    field.control.kind !== 'conditional' ||
+    values[field.control.on] !== 'anthropic'
+  ) {
+    return { control, value };
+  }
+  const raw = values[modelKey];
+  const models = Array.isArray(raw) ? raw : typeof raw === 'string' && raw.trim() !== '' ? [raw] : [];
+  const options = claudeEffortOptions(models);
+  const thinkingOff = options.some((option) => option.value === 'none');
+  const showAsLow = !thinkingOff && typeof value === 'string' && value.toLowerCase() === 'none';
+  return { control: { ...control, options }, value: showAsLow ? 'low' : value };
+}
+
+/**
  * A field with `visibleWhen` shows only when the referenced key matches (e.g. no reasoning effort
  * on Ollama).
  */
 function isFieldVisible(field: SettingsField, values: SettingsDraft): boolean {
   if (field.visibleWhen === undefined) return true;
-  return values[field.visibleWhen.key] === field.visibleWhen.equals;
+  const { key, equals } = field.visibleWhen;
+  const current = values[key];
+  return typeof current === 'string' && (typeof equals === 'string' ? current === equals : equals.includes(current));
 }
 
 export interface SettingsSectionProps {
@@ -76,6 +115,10 @@ export interface SettingsSectionProps {
   defaultKeys?: ReadonlySet<string>;
   /** For a secret key the value is the new secret, or `null` when the user is not replacing it. */
   onChange: (key: string, value: ConfigValue | null) => void;
+  /** The provider catalogue, which lists the Claude models; absent until it loads. */
+  catalogue?: ProviderCatalogue;
+  /** The catalogue request failed; the step provider controls stay locked and say why. */
+  catalogueFailed?: boolean | undefined;
   /** Group id to a node rendered in that group's card-header actions slot. */
   groupActions?: Record<string, React.ReactNode>;
 }
@@ -92,6 +135,8 @@ export function FieldRow({
   reindexKeys,
   defaultKeys,
   onChange,
+  catalogue,
+  catalogueFailed = false,
   last,
 }: {
   field: SettingsField;
@@ -99,12 +144,29 @@ export function FieldRow({
   reindexKeys?: ReadonlySet<string>;
   defaultKeys?: ReadonlySet<string>;
   onChange: (key: string, value: ConfigValue | null) => void;
+  catalogue?: ProviderCatalogue | undefined;
+  catalogueFailed?: boolean | undefined;
   last: boolean;
 }): React.ReactElement {
-  const control = applySegmentedLocks(
-    resolveControl(field.control, values),
+  const effort = claudeEffort(
+    field,
+    applySegmentedLocks(resolveControl(field.control, values), values),
     values,
   );
+  let control = effort.control;
+  // A step's provider switch rewrites its models from the catalogue, so it waits for it.
+  const providerLocked =
+    catalogue === undefined && control.kind === 'segmented' && STEP_PROVIDER_KEYS.has(field.key);
+  if (providerLocked && control.kind === 'segmented') {
+    control = {
+      ...control,
+      options: control.options.map((option) => ({
+        ...option,
+        disabled: true,
+        title: catalogueFailed ? CATALOGUE_FAILED_HINT : 'Loading the provider list…',
+      })),
+    };
+  }
   const resolvedField =
     control === field.control ? field : { ...field, control };
 
@@ -123,7 +185,7 @@ export function FieldRow({
   return (
     <Row
       label={field.label}
-      hint={field.hint}
+      hint={providerLocked && catalogueFailed ? `${field.hint} ${CATALOGUE_FAILED_HINT}` : field.hint}
       env={field.key}
       {...(controlId !== undefined ? { controlId } : {})}
       className={cn(styles['field'])}
@@ -131,13 +193,35 @@ export function FieldRow({
       isDefault={isDefault}
       requiresReindex={requiresReindex}
     >
-      <FieldControl
-        field={resolvedField}
-        value={values[field.key]}
-        onChange={onChange}
-        {...(controlId !== undefined ? { controlId } : {})}
-        {...(reasoningValue !== undefined ? { reasoningValue } : {})}
-      />
+      {control.kind === 'anthropic-model' ? (
+        <AnthropicModelField
+          id={controlId ?? `setting-${field.key}`}
+          label={field.label}
+          value={typeof values[field.key] === 'string' ? String(values[field.key]) : ''}
+          models={catalogue?.providers.anthropic.models ?? []}
+          defaultModel={catalogue?.providers.anthropic.defaults[control.step].model}
+          onChange={(next) => onChange(field.key, next)}
+        />
+      ) : control.kind === 'list' &&
+        control.claudeModels !== undefined &&
+        values[control.claudeModels.providerKey] === 'anthropic' ? (
+        <AnthropicModelListField
+          id={controlId ?? `setting-${field.key}`}
+          label={field.label}
+          value={Array.isArray(values[field.key]) ? (values[field.key] as string[]) : []}
+          models={catalogue?.providers.anthropic.models ?? []}
+          defaultModel={catalogue?.providers.anthropic.defaults[control.claudeModels.step].models[0]}
+          onChange={(next) => onChange(field.key, next)}
+        />
+      ) : (
+        <FieldControl
+          field={resolvedField}
+          value={effort.value}
+          onChange={onChange}
+          {...(controlId !== undefined ? { controlId } : {})}
+          {...(reasoningValue !== undefined ? { reasoningValue } : {})}
+        />
+      )}
     </Row>
   );
 }
@@ -152,6 +236,8 @@ export function SettingsSection({
   reindexKeys,
   defaultKeys,
   onChange,
+  catalogue,
+  catalogueFailed,
   groupActions,
 }: SettingsSectionProps): React.ReactElement {
   return (
@@ -188,6 +274,8 @@ export function SettingsSection({
                 {...(reindexKeys !== undefined ? { reindexKeys } : {})}
                 {...(defaultKeys !== undefined ? { defaultKeys } : {})}
                 onChange={onChange}
+                catalogue={catalogue}
+                catalogueFailed={catalogueFailed}
                 last={index === primaryFields.length - 1 && !hasAdvanced}
               />
             ))}

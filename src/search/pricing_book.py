@@ -107,6 +107,8 @@ def price_book_from_cache(cached: CachedPriceBook) -> PriceBook:
         model: ModelPrice(
             input_per_mtok=price.input_per_mtok,
             output_per_mtok=price.output_per_mtok,
+            cache_read_per_mtok=price.cache_read_per_mtok,
+            cache_write_per_mtok=price.cache_write_per_mtok,
         )
         for model, price in cached.table.items()
     }
@@ -128,6 +130,8 @@ def to_cached_table(book: PriceBook) -> dict[str, CachedModelPrice]:
         model: CachedModelPrice(
             input_per_mtok=price.input_per_mtok,
             output_per_mtok=price.output_per_mtok,
+            cache_read_per_mtok=price.cache_read_per_mtok,
+            cache_write_per_mtok=price.cache_write_per_mtok,
         )
         for model, price in book.table.items()
     }
@@ -231,7 +235,22 @@ def _parse_model_price(model: str, entry: Any, url: str) -> ModelPrice:
     return ModelPrice(
         input_per_mtok=_parse_price_field(model, entry, "input_per_mtok", url),
         output_per_mtok=_parse_price_field(model, entry, "output_per_mtok", url),
+        cache_read_per_mtok=_parse_optional_price(
+            model, entry, "cache_read_per_mtok", url
+        ),
+        cache_write_per_mtok=_parse_optional_price(
+            model, entry, "cache_write_per_mtok", url
+        ),
     )
+
+
+def _parse_optional_price(
+    model: str, entry: dict[str, Any], field: str, url: str
+) -> float | None:
+    """Like :func:`_parse_price_field`, but an absent or null field is ``None``."""
+    if entry.get(field) is None:
+        return None
+    return _parse_price_field(model, entry, field, url)
 
 
 def _parse_price_field(

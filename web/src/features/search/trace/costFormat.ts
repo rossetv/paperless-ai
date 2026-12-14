@@ -2,14 +2,13 @@
 
 import type { Cost, CostSummary, TokenUsage } from '../../../api/types';
 
-/** Compact a token count: 1234 → "1.2k", 980 → "980", 12000 → "12k". */
+/** Compact a token count: 980 → "980", 1234 → "1.2k", 21600 → "21.6k", 123400 → "123k". */
 export function compactTokens(total: number): string {
   if (total < 1000) {
     return String(total);
   }
-  const thousands = total / 1000;
-  const text =
-    thousands < 10 ? thousands.toFixed(1) : String(Math.round(thousands));
+  const oneDecimal = (total / 1000).toFixed(1);
+  const text = Number(oneDecimal) < 100 ? oneDecimal : String(Math.round(total / 1000));
   return `${text.replace(/\.0$/, '')}k`;
 }
 
@@ -27,9 +26,33 @@ export function formatUsd(usd: number): string {
   return trimmed === '0' ? '<$0.0001' : `$${trimmed}`;
 }
 
+/** Dollars saved by caching: four decimals under a dollar ("$0.0060"), else two. */
+export function formatSavedUsd(usd: number): string {
+  if (usd >= 1) {
+    return `$${usd.toFixed(2)}`;
+  }
+  const fixed = usd.toFixed(4);
+  return fixed === '0.0000' ? '<$0.0001' : `$${fixed}`;
+}
+
+/** "4.6k tok", plus " · 3.1k from cache" only when some prompt tokens were cached. */
+function tokensText(tokens: TokenUsage): string {
+  const base = `${compactTokens(tokens.total)} tok`;
+  const cached = tokens.cached ?? 0;
+  return cached > 0 ? `${base} · ${compactTokens(cached)} from cache` : base;
+}
+
+function costText(usd: number | null | undefined, local: boolean): string {
+  if (local) {
+    return '$0';
+  }
+  return usd === null || usd === undefined ? '—' : formatUsd(usd);
+}
+
 /**
  * A compact "tokens · cost" label for an LLM phase, or undefined for a non-LLM
  * phase (which carries no tokens). Local provider → "$0"; unpriced usd → "—".
+ * Cached prompt tokens add "· N from cache" before the cost.
  */
 export function formatCostLabel(
   tokens: TokenUsage | null,
@@ -38,23 +61,13 @@ export function formatCostLabel(
   if (tokens === null) {
     return undefined;
   }
-  const tokensPart = `${compactTokens(tokens.total)} tok`;
-  let costPart: string;
-  if (cost === null) {
-    costPart = '—';
-  } else if (cost.local) {
-    costPart = '$0';
-  } else if (cost.usd === null) {
-    costPart = '—';
-  } else {
-    costPart = formatUsd(cost.usd);
-  }
-  return `${tokensPart} · ${costPart}`;
+  return `${tokensText(tokens)} · ${costText(cost?.usd, cost?.local ?? false)}`;
 }
 
 /**
- * The whole-query "tokens · cost" label (e.g. "29k tok · $0.07"), with the same
- * cost rules as `formatCostLabel`. Undefined when no LLM call was made.
+ * The whole-query label (e.g. "21.6k tok · $0.07"), with the same cost rules as
+ * `formatCostLabel`, plus "· caching saved $0.0060" when caching saved money.
+ * Undefined when no LLM call was made.
  */
 export function formatSummaryCostLabel(
   summary: CostSummary,
@@ -62,16 +75,27 @@ export function formatSummaryCostLabel(
   if (summary.tokens.total === 0 && summary.llm_calls === 0) {
     return undefined;
   }
-  const tokensPart = `${compactTokens(summary.tokens.total)} tok`;
-  let costPart: string;
-  if (summary.local) {
-    costPart = '$0';
-  } else if (summary.usd === null) {
-    costPart = '—';
-  } else {
-    costPart = formatUsd(summary.usd);
+  const label = `${compactTokens(summary.tokens.total)} tok · ${costText(summary.usd, summary.local)}`;
+  const saved = summary.cache_saved_usd ?? 0;
+  return saved > 0 ? `${label} · caching saved ${formatSavedUsd(saved)}` : label;
+}
+
+/** "claude-sonnet-5-5" → "Claude Sonnet 5.5"; any other id is shown as given. */
+function modelName(id: string): string {
+  const m = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
+  if (m === null) {
+    return id;
   }
-  return `${tokensPart} · ${costPart}`;
+  const family = (m[1] ?? '').replace(/^./, (c) => c.toUpperCase());
+  return `Claude ${family} ${m[2]}${m[3] !== undefined ? `.${m[3]}` : ''}`;
+}
+
+/** Friendly names for a phase's model id(s), joined by ", " as the server sends them. */
+export function formatModelLabel(models: string): string {
+  return models
+    .split(',')
+    .map((id) => modelName(id.trim()))
+    .join(', ');
 }
 
 /** 1 → "1st", 2 → "2nd", 11 → "11th", 21 → "21st". */

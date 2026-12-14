@@ -45,3 +45,24 @@ describe('document limit settings', () => {
     }
   });
 });
+
+describe('anthropic connection', () => {
+  it('lists the Anthropic key as a secret in its own connections group', () => {
+    const group = SETTINGS_SECTIONS.find((s) => s.id === 'connections')!.groups.find(
+      (g) => g.id === 'anthropic',
+    )!;
+    const field = group.fields.find((f) => f.key === 'ANTHROPIC_API_KEY')!;
+    expect(field.secret).toBe(true);
+    expect(field.control.kind).toBe('secret');
+  });
+});
+
+describe('Anthropic key hint', () => {
+  it('names both ways to turn on encryption', () => {
+    const connections = SETTINGS_SECTIONS.find((s) => s.id === 'connections')!;
+    const field = connections.groups
+      .flatMap((g) => g.fields)
+      .find((f) => f.key === 'ANTHROPIC_API_KEY')!;
+    expect(field.hint).toContain('APP_SECRET_KEY or APP_SECRET_KEY_FILE');
+  });
+});

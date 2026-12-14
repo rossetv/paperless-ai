@@ -6,8 +6,10 @@ import base64
 from io import BytesIO
 
 import structlog
+from openai.types.chat import ChatCompletion
 from PIL import Image
 
+from common.anthropic_chat import _base_id
 from common.config import Settings
 from common.content_checks import is_model_refusal
 from common.llm import OpenAIChatMixin, service_tier_params, unique_models
@@ -27,7 +29,7 @@ def is_blank(image: Image.Image, threshold: int = 5) -> bool:
 
 
 class OcrProvider(OpenAIChatMixin):
-    """OCR provider backed by the OpenAI (or Ollama-compatible) chat API.
+    """OCR provider backed by the OpenAI, Anthropic or Ollama chat API.
 
     Tries each model in ``settings.OCR_MODELS`` in order, falling back to the
     next model when the current one refuses or errors.
@@ -45,8 +47,8 @@ class OcrProvider(OpenAIChatMixin):
         return self.settings.OCR_PROVIDER
 
     def _reasoning_effort(self) -> str | None:
-        """The OpenAI ``reasoning_effort`` for OCR, or ``None`` for non-OpenAI."""
-        if self.settings.OCR_PROVIDER != "openai":
+        """The ``reasoning_effort`` for OCR, or ``None`` on Ollama."""
+        if self.settings.OCR_PROVIDER not in ("openai", "anthropic"):
             return None
         return self.settings.OCR_REASONING_EFFORT
 
@@ -108,7 +110,7 @@ class OcrProvider(OpenAIChatMixin):
                     )
                 )
 
-            response = self._create_with_compat(params, model)
+            response = self._create_with_compat(params, model, cache_key="ocr")
             if response is None:
                 # _create_with_compat already logged and counted the api_error.
                 continue
@@ -120,6 +122,15 @@ class OcrProvider(OpenAIChatMixin):
             message = response.choices[0].message
             if message is None or not isinstance(message.content, str | None):
                 log.warning("Model returned no usable message", model=model, **log_ctx)
+                continue
+
+            # On Claude, thinking can use the whole output budget and leave no
+            # text; other providers keep returning what they produced.
+            if (
+                self._provider == "anthropic"
+                and response.choices[0].finish_reason == "length"
+            ):
+                log.warning("Model output hit the token limit", model=model, **log_ctx)
                 continue
 
             text = (message.content or "").strip()
@@ -135,10 +146,17 @@ class OcrProvider(OpenAIChatMixin):
             if model != primary_model:
                 log.info("Fallback model succeeded", model=model, **log_ctx)
                 self._stats.inc("fallback_successes")
-            return PageResult(text=text, model=model)
+            return PageResult(text=text, model=self._answering_model(response, model))
 
         log.error("All models failed or refused to transcribe the page", **log_ctx)
         return PageResult(text=self.settings.REFUSAL_MARK, model="")
+
+    def _answering_model(self, response: ChatCompletion, requested: str) -> str:
+        """The model that answered; on Anthropic a refusal fallback may differ."""
+        answered = getattr(response, "model", None)
+        if self._provider == "anthropic" and isinstance(answered, str) and answered:
+            return _base_id(answered)
+        return requested
 
     def _encode_page(self, image: Image.Image) -> str:
         """Return the base64 PNG payload for *image*, capped at ``OCR_MAX_SIDE``.

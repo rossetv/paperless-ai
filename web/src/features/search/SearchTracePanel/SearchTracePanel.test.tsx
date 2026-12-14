@@ -193,4 +193,11 @@ describe('SearchTracePanel', () => {
       screen.queryByRole('button', { name: /view/i }),
     ).not.toBeInTheDocument();
   });
+
+  it('shows what caching saved from the cost summary', () => {
+    render(
+      <SearchTracePanel phases={PHASES} cost={{ ...COST, cache_saved_usd: 0.006 }} />,
+    );
+    expect(screen.getByText(/caching saved \$0\.0060/)).toBeInTheDocument();
+  });
 });

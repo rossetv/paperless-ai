@@ -101,6 +101,19 @@
   color: var(--colour-text-primary);
 }
 
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--spacing-6);
+}
+
+.model {
+  font-family: var(--font-text);
+  font-size: var(--font-size-caption);
+  color: var(--colour-text-tertiary);
+}
+
 .stage[data-state="done"] .label {
   color: var(--colour-text-tertiary);
 }
@@ -126,7 +139,6 @@
 /* Compact telemetry read-out on an LLM stage, on a soft secondary surface rather
    than a heavy dark pill. Mono keeps the digits tabular. */
 .cost-chip {
-  flex-shrink: 0;
   align-self: flex-start;
   padding: var(--spacing-2) var(--spacing-6);
   border-radius: var(--radius-micro);
@@ -135,7 +147,12 @@
   font-family: var(--font-mono);
   font-size: var(--font-size-micro);
   letter-spacing: var(--letter-spacing-micro);
-  white-space: nowrap;
+
+  /* Long cache/saving text wraps on a narrow screen instead of overflowing. */
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 60%;
+  overflow-wrap: anywhere;
 }
 
 /* In the folded trace, a stage with no expandable body (e.g. Synthesising) has
@@ -144,6 +161,27 @@
    (its width + the row gap) so every cost chip's right edge lines up. */
 .cost-chip-aligned {
   margin-right: calc(var(--spacing-7) + var(--spacing-10));
+}
+
+/* On a phone a chip beside the title squeezes it to a word per line, so the chip takes
+   its own line under the text instead, with the dot and chevron left on the first. */
+@media (width <= 699.98px) {
+  .row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: var(--spacing-4);
+  }
+
+  .cost-chip {
+    grid-row: 2;
+    grid-column: 2 / -1;
+    justify-self: start;
+    max-width: 100%;
+  }
+
+  .cost-chip-aligned {
+    margin-right: 0;
+  }
 }
 
 /* .stage-body already provides the left indent. */

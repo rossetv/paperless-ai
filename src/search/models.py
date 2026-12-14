@@ -126,12 +126,15 @@ class SourceDocument:
 class TokenUsage:
     """Token counts for one or more LLM calls. ``reasoning`` is a subset of
     ``completion`` (reasoning tokens bill as output); ``total`` == prompt +
-    completion (the API's ``total_tokens``)."""
+    completion (the API's ``total_tokens``). ``cached`` (read from the prompt
+    cache) and ``cache_write`` (written to it) are subsets of ``prompt``."""
 
     prompt: int
     completion: int
     reasoning: int
     total: int
+    cached: int = 0
+    cache_write: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +144,7 @@ class Cost:
 
     usd: float | None
     local: bool
+    saved_usd: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +186,7 @@ class CostSummary:
     llm_calls: int
     prices_as_of: str | None = None
     prices_source: str = ""
+    cache_saved_usd: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

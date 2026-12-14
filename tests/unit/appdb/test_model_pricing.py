@@ -88,6 +88,8 @@ class _UnbindablePrice:
 
     input_per_mtok = object()
     output_per_mtok = object()
+    cache_read_per_mtok = None
+    cache_write_per_mtok = None
 
 
 def test_failed_save_leaves_prior_cache_intact(conn: sqlite3.Connection) -> None:

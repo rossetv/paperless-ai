@@ -20,6 +20,10 @@ export interface ConnectionCardProps {
   onTest: () => void;
   /** Defaults to false (collapsed). */
   defaultOpen?: boolean;
+  /** Makes the card controlled: it is open exactly when this is true. */
+  open?: boolean;
+  /** Called with the wanted state when the header is pressed. */
+  onOpenChange?: (open: boolean) => void;
   children: React.ReactNode;
 }
 
@@ -37,11 +41,17 @@ export function ConnectionCard({
   status,
   onTest,
   defaultOpen = false,
+  open: controlledOpen,
+  onOpenChange,
   children,
 }: ConnectionCardProps): React.ReactElement {
-  const [open, setOpen] = React.useState(defaultOpen);
+  const [ownOpen, setOwnOpen] = React.useState(defaultOpen);
+  const open = controlledOpen ?? ownOpen;
 
-  const toggle = (): void => setOpen((prev) => !prev);
+  const toggle = (): void => {
+    setOwnOpen(!open);
+    onOpenChange?.(!open);
+  };
 
   return (
     <div className={styles['card']}>

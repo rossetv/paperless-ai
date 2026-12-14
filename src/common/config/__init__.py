@@ -15,7 +15,15 @@ from ._loader import (
     current_settings_with_version,
     load_settings,
 )
-from ._settings import Settings, build_settings, check_url_transport
+from ._settings import (
+    EffortDefaults,
+    ProviderDefaults,
+    Settings,
+    build_settings,
+    check_url_transport,
+    default_efforts_for,
+    default_models_for,
+)
 
 # Re-exported for tests that reset the hot-load cache between cases; private, so
 # absent from __all__. The redundant alias marks the re-export as intentional.
@@ -26,11 +34,15 @@ __all__ = [
     "CONFIG_KEYS",
     "REINDEX_KEYS",
     "SECRET_KEYS",
+    "EffortDefaults",
+    "ProviderDefaults",
     "Settings",
     "app_db_path_from_env",
     "build_settings",
     "check_url_transport",
     "current_settings",
     "current_settings_with_version",
+    "default_efforts_for",
+    "default_models_for",
     "load_settings",
 ]

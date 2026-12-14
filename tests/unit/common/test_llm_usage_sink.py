@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
+from openai.types.completion_usage import CompletionUsage, PromptTokensDetails
 
 from common.llm import LlmCallUsage, OpenAIChatMixin
 
@@ -15,7 +16,7 @@ class _Stub(OpenAIChatMixin):
         self._init_stats()
         self._completion = completion
 
-    def _create_with_compat(self, params, model):
+    def _create_with_compat(self, params, model, cache_key=None):
         return self._completion  # ignore fallback, return the scripted completion
 
 
@@ -53,6 +54,30 @@ def test_usage_sink_records_served_model_and_reasoning():
     ]
 
 
+class _AnthropicStub(_Stub):
+    _provider = "anthropic"
+
+
+@pytest.mark.parametrize(
+    ("stub_class", "expected"),
+    [(_AnthropicStub, "claude-opus-5"), (_Stub, "claude-fable-5-2")],
+)
+def test_usage_is_recorded_under_the_model_that_answered_only_for_anthropic(
+    stub_class, expected
+):
+    completion = _completion("ok", prompt=1, completion=2, reasoning=0, total=3)
+    completion.model = "claude-opus-5"
+    sink: list[LlmCallUsage] = []
+    stub_class(completion)._complete_with_model_fallback(
+        primary_model="claude-fable-5-2",
+        messages=[],
+        fallback_models=[],
+        log_event_prefix="x",
+        usage_sink=sink,
+    )
+    assert [u.model for u in sink] == [expected]
+
+
 def test_no_sink_means_no_capture_and_unchanged_return():
     stub = _Stub(_completion("ok", prompt=1, completion=2, reasoning=0, total=3))
     out = stub._complete_with_model_fallback(
@@ -88,7 +113,7 @@ class _PerModelStub(_Stub):
         super().__init__(None)
         self._by_model = by_model
 
-    def _create_with_compat(self, params, model):
+    def _create_with_compat(self, params, model, cache_key=None):
         return self._by_model[model]
 
 
@@ -178,3 +203,119 @@ def test_reply_without_usable_message_and_no_fallback_returns_none():
         log_event_prefix="x",
     )
     assert out is None
+
+
+def test_openai_cached_tokens_are_recorded_as_a_cache_read():
+    usage = CompletionUsage(
+        prompt_tokens=1000,
+        completion_tokens=50,
+        total_tokens=1050,
+        prompt_tokens_details=PromptTokensDetails(cached_tokens=768),
+    )
+    reply = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))], usage=usage
+    )
+    sink: list[LlmCallUsage] = []
+    _Stub(reply)._complete_with_model_fallback(
+        primary_model="gpt-5.4-mini",
+        messages=[],
+        fallback_models=[],
+        log_event_prefix="judge",
+        usage_sink=sink,
+    )
+    assert (sink[0].prompt, sink[0].cache_read, sink[0].cache_write) == (1000, 768, 0)
+
+
+def _anthropic_completion(model, attempts, *, reasoning=4):
+    completion = _completion("ok", prompt=0, completion=0, reasoning=reasoning, total=0)
+    completion.model = model
+    completion.usage.prompt_tokens = sum(a["prompt"] for a in attempts)
+    completion.usage.completion_tokens = sum(a["completion"] for a in attempts)
+    completion.usage.total_tokens = (
+        completion.usage.prompt_tokens + completion.usage.completion_tokens
+    )
+    completion.usage.attempts = attempts
+    return completion
+
+
+def _run(stub_class, completion):
+    sink: list[LlmCallUsage] = []
+    stub_class(completion)._complete_with_model_fallback(
+        primary_model="claude-fable-5-2",
+        messages=[],
+        fallback_models=[],
+        log_event_prefix="x",
+        usage_sink=sink,
+    )
+    return sink
+
+
+def test_each_refusal_fallback_attempt_is_recorded_at_its_own_model():
+    attempts = [
+        {
+            "model": "claude-fable-5-2",
+            "prompt": 105,
+            "completion": 7,
+            "cache_read": 0,
+            "cache_write": 5,
+        },
+        {
+            "model": "claude-sonnet-5-5-20260101",
+            "prompt": 60,
+            "completion": 3,
+            "cache_read": 50,
+            "cache_write": 0,
+        },
+    ]
+    sink = _run(_AnthropicStub, _anthropic_completion("claude-sonnet-5-5", attempts))
+    assert sink == [
+        LlmCallUsage(
+            model="claude-fable-5-2",
+            provider="anthropic",
+            prompt=105,
+            completion=7,
+            reasoning=0,
+            total=112,
+            cache_read=0,
+            cache_write=5,
+        ),
+        LlmCallUsage(
+            model="claude-sonnet-5-5",
+            provider="anthropic",
+            prompt=60,
+            completion=3,
+            reasoning=4,
+            total=63,
+            cache_read=50,
+            cache_write=0,
+            continues_request=True,
+        ),
+    ]
+    assert sum(u.total for u in sink) == 175
+
+
+def test_single_attempt_is_recorded_once_under_the_base_id():
+    attempts = [
+        {
+            "model": "claude-sonnet-5-5-20260101",
+            "prompt": 9,
+            "completion": 2,
+            "cache_read": 0,
+            "cache_write": 0,
+        }
+    ]
+    sink = _run(
+        _AnthropicStub, _anthropic_completion("claude-sonnet-5-5-20260101", attempts)
+    )
+    assert [(u.model, u.prompt, u.completion) for u in sink] == [
+        ("claude-sonnet-5-5", 9, 2)
+    ]
+
+
+def test_attempts_are_ignored_off_anthropic():
+    attempts = [
+        {"model": "a", "prompt": 1, "completion": 1, "cache_read": 0, "cache_write": 0},
+        {"model": "b", "prompt": 1, "completion": 1, "cache_read": 0, "cache_write": 0},
+    ]
+    sink = _run(_Stub, _anthropic_completion("gpt-5.4-mini-20260101", attempts))
+    assert [u.model for u in sink] == ["claude-fable-5-2"]

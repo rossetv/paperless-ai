@@ -155,11 +155,16 @@ def _require_at_least_one(
     return value
 
 
-def _resolve_llm_provider(source: Mapping[str, str]) -> Literal["openai", "ollama"]:
+_STEP_PROVIDER_CHOICES: tuple[str, ...] = ("openai", "ollama", "anthropic")
+
+
+def _resolve_llm_provider(
+    source: Mapping[str, str],
+) -> Literal["openai", "ollama", "anthropic"]:
     """Resolve and validate ``LLM_PROVIDER`` (defaults to ``openai``)."""
     provider = _get_str_env(source, "LLM_PROVIDER", "openai")
-    if provider not in ("openai", "ollama"):
-        raise ValueError("LLM_PROVIDER must be 'openai' or 'ollama'")
+    if provider not in _STEP_PROVIDER_CHOICES:
+        raise ValueError("LLM_PROVIDER must be 'openai', 'ollama' or 'anthropic'")
     # Validated above; mypy cannot narrow `str` to the Literal.
     return provider  # type: ignore[return-value]
 
@@ -176,6 +181,11 @@ def _resolve_embedding_provider(
     if raw is None or not raw.strip():
         return "openai"
     provider = raw.strip()
+    if provider == "anthropic":
+        raise ValueError(
+            "EMBEDDING_PROVIDER must be 'openai' or 'ollama': Anthropic offers "
+            "no embeddings model"
+        )
     if provider not in ("openai", "ollama"):
         raise ValueError("EMBEDDING_PROVIDER must be 'openai' or 'ollama'")
     # Validated above; mypy cannot narrow `str` to the Literal.
@@ -185,8 +195,8 @@ def _resolve_embedding_provider(
 def _resolve_step_provider(
     source: Mapping[str, str],
     key: str,
-    default: Literal["openai", "ollama"],
-) -> Literal["openai", "ollama"]:
+    default: Literal["openai", "ollama", "anthropic"],
+) -> Literal["openai", "ollama", "anthropic"]:
     """Resolve a per-step provider key (``OCR_PROVIDER``, ``CLASSIFY_PROVIDER``,
     ``SEARCH_PLANNER_PROVIDER`` / ``_JUDGE_`` / ``_ANSWER_``).
 
@@ -198,8 +208,8 @@ def _resolve_step_provider(
     if raw is None or not raw.strip():
         return default
     provider = raw.strip()
-    if provider not in ("openai", "ollama"):
-        raise ValueError(f"{key} must be 'openai' or 'ollama'")
+    if provider not in _STEP_PROVIDER_CHOICES:
+        raise ValueError(f"{key} must be 'openai', 'ollama' or 'anthropic'")
     # Validated above; mypy cannot narrow `str` to the Literal.
     return provider  # type: ignore[return-value]
 
@@ -241,8 +251,9 @@ def _resolve_ocr_image_detail(
 
 # What the live OpenAI API accepts (checked 2026-11-23 against gpt-6-luna,
 # gpt-6.1-terra and gpt-6.2-sol; gpt-6.2-sol alone rejects "none"). "minimal" no
-# longer exists and is coerced to "none" below. "max" is listed in the docs but rejected by the API, and the
-# compat layer would strip it so the model silently runs at its pricier default.
+# longer exists and is coerced to "none" below. "max" is listed in the docs but
+# rejected by the API, and the compat layer would strip it so the model silently
+# runs at its pricier default; only Claude has a "max" tier.
 # Verify against the live API before adding a value.
 _REASONING_EFFORT_CHOICES: frozenset[str] = frozenset(
     {"none", "low", "medium", "high", "xhigh"}
@@ -250,13 +261,18 @@ _REASONING_EFFORT_CHOICES: frozenset[str] = frozenset(
 
 
 def _resolve_reasoning_effort(
-    source: Mapping[str, str], var_name: str, default: str = "medium"
+    source: Mapping[str, str],
+    var_name: str,
+    default: str,
+    provider: str,
 ) -> str:
     """Resolve and validate a reasoning-effort knob, returning a normalised string.
 
-    Each step passes its own *default*. A model that rejects the parameter has
-    it stripped by the adaptive-compat layer rather than failing the call. An
-    unrecognised value raises rather than silently sending the wrong effort.
+    Each step passes its own *default* (its provider's) and its *provider*,
+    which decides whether ``max`` is accepted. A model that rejects the
+    parameter has it stripped by the adaptive-compat layer rather than failing
+    the call. An unrecognised value raises rather than silently sending the
+    wrong effort.
     """
     effort = _get_str_env(source, var_name, default).lower()
     if effort == "minimal":
@@ -268,39 +284,17 @@ def _resolve_reasoning_effort(
             coerced_to="none",
         )
         effort = "none"
-    if effort not in _REASONING_EFFORT_CHOICES:
-        raise ValueError(
-            f"{var_name} must be one of "
-            f"{sorted(_REASONING_EFFORT_CHOICES)}, got {effort!r}."
+    allowed = sorted(
+        _REASONING_EFFORT_CHOICES | ({"max"} if provider == "anthropic" else set())
+    )
+    if effort not in allowed:
+        hint = (
+            " ('max' is valid only when its provider is 'anthropic')"
+            if effort == "max"
+            else ""
         )
+        raise ValueError(f"{var_name} must be one of {allowed}, got {effort!r}{hint}.")
     return effort
-
-
-def _resolve_ocr_reasoning_effort(
-    source: Mapping[str, str],
-) -> Literal["none", "low", "medium", "high", "xhigh"]:
-    """Resolve and validate ``OCR_REASONING_EFFORT`` (defaults to ``none``).
-
-    Transcription is perception, not reasoning, and OCR is the highest-volume
-    call (one per page), so the default spends no reasoning tokens.
-    """
-    # Validated by the shared helper; mypy cannot narrow `str` to the Literal.
-    return _resolve_reasoning_effort(source, "OCR_REASONING_EFFORT", default="none")  # type: ignore[return-value]
-
-
-def _resolve_classify_reasoning_effort(source: Mapping[str, str]) -> str:
-    """Resolve and validate ``CLASSIFY_REASONING_EFFORT`` (defaults to ``low``).
-
-    Schema-constrained extraction needs little deliberation.
-    """
-    return _resolve_reasoning_effort(source, "CLASSIFY_REASONING_EFFORT", default="low")
-
-
-def _resolve_search_reasoning_effort(
-    source: Mapping[str, str], var_name: str, default: str = "medium"
-) -> str:
-    """Resolve and validate a search-stage reasoning-effort knob."""
-    return _resolve_reasoning_effort(source, var_name, default)
 
 
 def _resolve_chunk_overlap(source: Mapping[str, str], chunk_size: int) -> int:

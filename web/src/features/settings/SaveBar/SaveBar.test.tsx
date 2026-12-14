@@ -113,4 +113,41 @@ describe('SaveBar', () => {
     renderBar({ dirtyCount: 1, reindexPending: true });
     expect(screen.queryByText(/no restart/i)).toBeNull();
   });
+
+  /** Matches the one element reading exactly `text`, though the count and breakdown are separate spans. */
+  const wholeText = (text: string) => (_: string, el: Element | null) => el?.textContent === text;
+
+  it('itemises provider, model and effort changes after the count', () => {
+    renderBar({
+      dirtyCount: 10,
+      changedKeys: [
+        'OCR_PROVIDER',
+        'CLASSIFY_PROVIDER',
+        'SEARCH_PLANNER_PROVIDER',
+        'SEARCH_JUDGE_PROVIDER',
+        'SEARCH_ANSWER_PROVIDER',
+        'OCR_MODELS',
+        'CLASSIFY_MODELS',
+        'SEARCH_PLANNER_MODEL',
+        'SEARCH_JUDGE_MODEL',
+        'SEARCH_ANSWER_MODEL',
+      ],
+    });
+    expect(screen.getByText(wholeText('10 unsaved changes · 5 providers, 5 models'))).toBeInTheDocument();
+  });
+
+  it('adds efforts, keeps singular nouns right and does not itemise other changes', () => {
+    renderBar({
+      dirtyCount: 4,
+      changedKeys: ['OCR_PROVIDER', 'OCR_MODELS', 'OCR_REASONING_EFFORT', 'SEARCH_TOP_K'],
+    });
+    expect(
+      screen.getByText(wholeText('4 unsaved changes · 1 provider, 1 model, 1 effort')),
+    ).toBeInTheDocument();
+  });
+
+  it('shows only the count when no provider, model or effort changed', () => {
+    renderBar({ dirtyCount: 2, changedKeys: ['SEARCH_TOP_K', 'CHUNK_SIZE'] });
+    expect(screen.getByText('2 unsaved changes')).toBeInTheDocument();
+  });
 });

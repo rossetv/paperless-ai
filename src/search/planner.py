@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from datetime import date
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
@@ -30,6 +30,8 @@ from search.prompts import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from common.config import Settings
     from common.llm import LlmCallUsage
     from search.models import RetrievalSpec
@@ -76,12 +78,15 @@ class QueryPlanner(OpenAIChatMixin):
             usage_sink: Optional list that receives this call's token usage.
         """
         today = date.today().isoformat()
-        messages = [
+        messages: list[dict[str, Any]] = [
             {"role": "system", "content": PLANNER_SYSTEM_PROMPT},
             {
                 "role": "user",
-                "content": build_planner_user_message(
-                    query=query, today=today, asker=asker, taxonomy_block=taxonomy_block
+                "content": self._user_content(
+                    taxonomy_block,
+                    lambda block: build_planner_user_message(
+                        query=query, today=today, asker=asker, taxonomy_block=block
+                    ),
                 ),
             },
         ]
@@ -106,27 +111,52 @@ class QueryPlanner(OpenAIChatMixin):
         found (*prior_findings*), and asks for different specs.
         """
         today = date.today().isoformat()
-        messages = [
+        messages: list[dict[str, Any]] = [
             {"role": "system", "content": PLANNER_SYSTEM_PROMPT},
             {
                 "role": "user",
-                "content": build_replan_user_message(
-                    query=query,
-                    today=today,
-                    hint=hint,
-                    prior_specs=prior_specs,
-                    prior_findings=prior_findings,
-                    asker=asker,
-                    taxonomy_block=taxonomy_block,
+                "content": self._user_content(
+                    taxonomy_block,
+                    lambda block: build_replan_user_message(
+                        query=query,
+                        today=today,
+                        hint=hint,
+                        prior_specs=prior_specs,
+                        prior_findings=prior_findings,
+                        asker=asker,
+                        taxonomy_block=block,
+                    ),
                 ),
             },
         ]
         return self._complete_and_parse(query, messages, usage_sink)
 
+    def _user_content(
+        self, taxonomy_block: str, build: Callable[[str], str]
+    ) -> str | list[dict[str, Any]]:
+        """Build the user turn; on Claude the taxonomy leads as a cached part.
+
+        OpenAI and Ollama get the single string they always have. Claude gets
+        the same words with the taxonomy first as its own part, ending at a
+        cache breakpoint, and the date, asker and question after it.
+        """
+        if self._provider != "anthropic" or not taxonomy_block:
+            return build(taxonomy_block)
+        return [
+            {
+                "type": "text",
+                # The separator lives in the cached part so the parts join to
+                # exactly the string OpenAI gets.
+                "text": f"{taxonomy_block}\n\n",
+                "cache_control": {"type": "ephemeral"},
+            },
+            {"type": "text", "text": build("")},
+        ]
+
     def _complete_and_parse(
         self,
         query: str,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         usage_sink: list[LlmCallUsage] | None,
     ) -> RetrievalPlan | ClarifyNeeded:
         """Run the model-fallback completion and parse it, shared by plan/replan."""
@@ -143,10 +173,10 @@ class QueryPlanner(OpenAIChatMixin):
                 else ()
             ),
             log_event_prefix="planner",
-            # reasoning_effort is OpenAI-only; omit it for a non-OpenAI planner.
+            # reasoning_effort is for OpenAI and Claude; omit it for Ollama.
             reasoning_effort=(
                 self.settings.SEARCH_PLANNER_REASONING_EFFORT
-                if self.settings.SEARCH_PLANNER_PROVIDER == "openai"
+                if self.settings.SEARCH_PLANNER_PROVIDER in ("openai", "anthropic")
                 else None
             ),
             response_format=_planner_response_format(self.settings),
@@ -157,6 +187,7 @@ class QueryPlanner(OpenAIChatMixin):
                 "default" if self.settings.SEARCH_PLANNER_PROVIDER == "openai" else None
             ),
             usage_sink=usage_sink,
+            cache_key="search-planner",
         )
         if raw_content is None:
             return self._fallback_plan(

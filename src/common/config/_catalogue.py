@@ -12,7 +12,9 @@ BOOTSTRAP_KEYS: frozenset[str] = frozenset(
 # Masked by GET /api/settings unless explicitly revealed, and encrypted at rest
 # by appdb.config when APP_SECRET_KEY (or APP_SECRET_KEY_FILE) is set; otherwise
 # stored in clear. appdb.config.SECRET_KEYS mirrors this set.
-SECRET_KEYS: frozenset[str] = frozenset({"OPENAI_API_KEY", "PAPERLESS_TOKEN"})
+SECRET_KEYS: frozenset[str] = frozenset(
+    {"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "PAPERLESS_TOKEN"}
+)
 
 # Every key the config table may hold; PUT /api/settings rejects any other. The
 # BOOTSTRAP_KEYS and the fixed REFUSAL_MARK constant are deliberately absent.
@@ -30,6 +32,7 @@ CONFIG_KEYS: frozenset[str] = frozenset(
         "SEARCH_ANSWER_PROVIDER",
         "OLLAMA_BASE_URL",
         "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
         "OPENAI_FLEX_TIER",
         "OCR_MODELS",
         "CLASSIFY_MODELS",

@@ -28,9 +28,10 @@ const VARIANT_ICON: Record<ToastVariant, React.ReactElement> = {
 };
 
 /**
- * Transient notification toast, fixed at the bottom centre above the save bar
- * and the mobile tab bar. Auto-dismisses after `dismissAfterMs` when both that
- * and `onDismiss` are provided; the countdown pauses while hovered or focused.
+ * Transient notification toast, fixed at the bottom centre above the save bar,
+ * and at the top on a phone so it never covers the save bar. Auto-dismisses
+ * after `dismissAfterMs` when both that and `onDismiss` are provided; the
+ * countdown pauses while hovered or focused.
  */
 export function Toast({
   message,

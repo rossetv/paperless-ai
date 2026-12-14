@@ -31,7 +31,20 @@ export const DirtyOne: Story = {
 
 export const DirtyMany: Story = {
   args: {
-    dirtyCount: 5,
+    dirtyCount: 11,
+    changedKeys: [
+      'OCR_PROVIDER',
+      'CLASSIFY_PROVIDER',
+      'SEARCH_PLANNER_PROVIDER',
+      'SEARCH_JUDGE_PROVIDER',
+      'SEARCH_ANSWER_PROVIDER',
+      'OCR_MODELS',
+      'CLASSIFY_MODELS',
+      'SEARCH_PLANNER_MODEL',
+      'SEARCH_JUDGE_MODEL',
+      'SEARCH_ANSWER_MODEL',
+      'OCR_REASONING_EFFORT',
+    ],
     isPending: false,
     onDiscard: () => {},
     onSave: () => {},

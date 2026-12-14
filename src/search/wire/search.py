@@ -159,6 +159,8 @@ class TokenUsageResponse(BaseModel):
     completion: int
     reasoning: int
     total: int
+    cached: int = 0
+    cache_write: int = 0
 
 
 class CostResponse(BaseModel):
@@ -170,6 +172,7 @@ class CostResponse(BaseModel):
 
     usd: float | None
     local: bool
+    saved_usd: float | None = None
 
 
 class PhaseRecordResponse(BaseModel):
@@ -207,6 +210,7 @@ class CostSummaryResponse(BaseModel):
     llm_calls: int
     prices_as_of: str | None = None
     prices_source: str = ""
+    cache_saved_usd: float | None = None
 
 
 class SearchResponse(BaseModel):
@@ -265,6 +269,8 @@ def _to_token_usage(usage: TokenUsage | None) -> TokenUsageResponse | None:
         completion=usage.completion,
         reasoning=usage.reasoning,
         total=usage.total,
+        cached=usage.cached,
+        cache_write=usage.cache_write,
     )
 
 
@@ -272,7 +278,7 @@ def _to_cost(cost: Cost | None) -> CostResponse | None:
     """Map a :class:`~search.models.Cost` to the wire shape."""
     if cost is None:
         return None
-    return CostResponse(usd=cost.usd, local=cost.local)
+    return CostResponse(usd=cost.usd, local=cost.local, saved_usd=cost.saved_usd)
 
 
 def _to_phase_record(record: PhaseRecord) -> PhaseRecordResponse:
@@ -334,12 +340,15 @@ def to_search_response(result: SearchResult) -> SearchResponse:
             completion=cost_summary.tokens.completion,
             reasoning=cost_summary.tokens.reasoning,
             total=cost_summary.tokens.total,
+            cached=cost_summary.tokens.cached,
+            cache_write=cost_summary.tokens.cache_write,
         ),
         usd=cost_summary.usd,
         local=cost_summary.local,
         llm_calls=cost_summary.llm_calls,
         prices_as_of=cost_summary.prices_as_of,
         prices_source=cost_summary.prices_source,
+        cache_saved_usd=cost_summary.cache_saved_usd,
     )
     return SearchResponse(
         answer=result.answer,

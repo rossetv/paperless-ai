@@ -19,10 +19,12 @@ log = structlog.get_logger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class CachedModelPrice:
-    """One model's USD list price per million input and output tokens."""
+    """One model's USD list price per million tokens; ``None`` cache = unknown."""
 
     input_per_mtok: float
     output_per_mtok: float
+    cache_read_per_mtok: float | None = None
+    cache_write_per_mtok: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +51,8 @@ def load_cached_prices(conn: sqlite3.Connection) -> CachedPriceBook | None:
     on every row.
     """
     rows = conn.execute(
-        "SELECT model, input_per_mtok, output_per_mtok, as_of, source, fetched_at "
+        "SELECT model, input_per_mtok, output_per_mtok, cache_read_per_mtok, "
+        "cache_write_per_mtok, as_of, source, fetched_at "
         "FROM model_pricing "
         "ORDER BY model"
     ).fetchall()
@@ -59,6 +62,8 @@ def load_cached_prices(conn: sqlite3.Connection) -> CachedPriceBook | None:
         row["model"]: CachedModelPrice(
             input_per_mtok=row["input_per_mtok"],
             output_per_mtok=row["output_per_mtok"],
+            cache_read_per_mtok=row["cache_read_per_mtok"],
+            cache_write_per_mtok=row["cache_write_per_mtok"],
         )
         for row in rows
     }
@@ -88,13 +93,16 @@ def save_cached_prices(
         conn.execute("DELETE FROM model_pricing")
         conn.executemany(
             "INSERT INTO model_pricing "
-            "(model, input_per_mtok, output_per_mtok, as_of, source, fetched_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "(model, input_per_mtok, output_per_mtok, cache_read_per_mtok, "
+            "cache_write_per_mtok, as_of, source, fetched_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     model,
                     price.input_per_mtok,
                     price.output_per_mtok,
+                    price.cache_read_per_mtok,
+                    price.cache_write_per_mtok,
                     as_of,
                     source,
                     fetched_at,

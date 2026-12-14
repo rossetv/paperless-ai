@@ -152,6 +152,13 @@ def _migrate_v9(conn: sqlite3.Connection) -> None:
     _apply_schema_string(conn, SCHEMA_V9)
 
 
+def _migrate_v10(conn: sqlite3.Connection) -> None:
+    """Apply the v10 schema: cache price columns on model_pricing."""
+    from appdb.schema import SCHEMA_V10  # noqa: PLC0415
+
+    _apply_schema_string(conn, SCHEMA_V10)
+
+
 # (schema_version, migration) pairs in strictly ascending order; the runner
 # relies on it.
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
@@ -164,6 +171,7 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (7, _migrate_v7),
     (8, _migrate_v8),
     (9, _migrate_v9),
+    (10, _migrate_v10),
 ]
 
 

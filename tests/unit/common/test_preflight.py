@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import anthropic
+import httpx2
 import openai
 import pytest
 import structlog
@@ -177,3 +179,45 @@ def test_llm_unreachable_log_names_the_error_without_its_message():
     unreachable = [e for e in captured if "not reachable" in e["event"]]
     assert unreachable[0]["error"] == "APIConnectionError"
     assert "SENTINEL" not in repr(captured)
+
+
+class TestAnthropicCheck:
+    def _run(self, anthropic_client, *, ready=True):
+        settings = make_settings_obj(PRE_TAG_ID=None, POST_TAG_ID=None)
+        paperless = MagicMock()
+        paperless.list_tags.return_value = []
+        with (
+            _patch_openai_client(MagicMock()),
+            patch(f"{MODULE}.is_anthropic_client_ready", return_value=ready),
+            patch(f"{MODULE}.get_anthropic_client", return_value=anthropic_client),
+            structlog.testing.capture_logs() as captured,
+        ):
+            run_preflight_checks(settings, paperless)
+        return captured
+
+    def test_a_rejected_key_warns_without_its_message_and_does_not_stop_startup(
+        self,
+    ):
+        anthropic_client = MagicMock()
+        anthropic_client.models.list.side_effect = anthropic.AuthenticationError(
+            "SENTINEL",
+            response=httpx2.Response(
+                401, request=httpx2.Request("GET", "https://api.anthropic.com/")
+            ),
+            body=None,
+        )
+
+        captured = self._run(anthropic_client)
+
+        unreachable = [
+            e for e in captured if "Anthropic API is not reachable" in e["event"]
+        ]
+        assert "AuthenticationError" in unreachable[0]["error"]
+        assert "SENTINEL" not in repr(captured)
+
+    def test_no_step_on_anthropic_means_no_anthropic_call(self):
+        anthropic_client = MagicMock()
+
+        self._run(anthropic_client, ready=False)
+
+        anthropic_client.models.list.assert_not_called()

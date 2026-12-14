@@ -5,6 +5,7 @@
 
 .summary {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-6);
 }
@@ -17,5 +18,5 @@
   color: var(--colour-text-tertiary);
   font-family: var(--font-mono);
   font-size: var(--font-size-nano);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }

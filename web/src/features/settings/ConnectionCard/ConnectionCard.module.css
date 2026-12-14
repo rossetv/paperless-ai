@@ -95,7 +95,7 @@
 }
 
 .pill-label {
-  max-width: 22ch;
+  max-width: 32ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
