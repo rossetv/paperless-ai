@@ -47,9 +47,11 @@ export interface TestConnectionRequest {
   /** The live form token; an empty string means "probe with the stored token". */
   paperless_token: string;
   /** The service to probe; omitted means Paperless. */
-  service?: 'paperless' | 'openai' | 'ollama';
+  service?: 'paperless' | 'openai' | 'anthropic' | 'ollama';
   /** Sent only for `service === 'openai'` when the user has replaced the masked key. */
   openai_api_key?: string;
+  /** Sent only for `service === 'anthropic'` when the user has replaced the masked key. */
+  anthropic_api_key?: string;
   /** Sent only for `service === 'ollama'` when the URL is not masked. */
   ollama_base_url?: string;
   /** The live ALLOW_INSECURE_HTTP toggle; omitted means "use the stored value". */
@@ -64,4 +66,46 @@ export interface TestConnectionResponse {
   ok: boolean;
   document_count: number;
   detail: string;
+}
+
+/** An LLM provider a pipeline step can run on. */
+export type LlmProvider = 'openai' | 'anthropic' | 'ollama';
+
+/** Default models and reasoning effort for the list-valued steps (OCR, classify). */
+export interface ListStepDefaults {
+  models: string[];
+  effort: string;
+}
+
+/** Default model and reasoning effort for the single-model steps (search). */
+export interface SingleStepDefaults {
+  model: string;
+  effort: string;
+}
+
+/** One model in a provider's catalogue; prices are USD per million tokens, null when unpriced. */
+export interface ProviderModel {
+  id: string;
+  label: string;
+  input_per_mtok: number | null;
+  output_per_mtok: number | null;
+  cache_read_per_mtok: number | null;
+  current: boolean;
+}
+
+/** One provider's per-step defaults and model list. */
+export interface ProviderCatalogueEntry {
+  defaults: {
+    ocr: ListStepDefaults;
+    classify: ListStepDefaults;
+    planner: SingleStepDefaults;
+    judge: SingleStepDefaults;
+    answer: SingleStepDefaults;
+  };
+  models: ProviderModel[];
+}
+
+/** Response body for GET /api/settings/providers. */
+export interface ProviderCatalogue {
+  providers: Record<LlmProvider, ProviderCatalogueEntry>;
 }

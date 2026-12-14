@@ -1,7 +1,8 @@
-"""OpenAI-compatible classification provider with model fallback.
+"""Classification provider with model fallback.
 
-It always requests temperature and (on OpenAI) a ``json_schema`` response
-format; :class:`~common.llm.OpenAIChatMixin` strips whatever a model rejects.
+It always requests temperature and (on OpenAI and Anthropic) a ``json_schema``
+response format; :class:`~common.llm.OpenAIChatMixin` strips whatever a model
+rejects.
 """
 
 from __future__ import annotations
@@ -10,6 +11,9 @@ import json
 
 import structlog
 
+from openai.types.chat import ChatCompletion
+
+from common.anthropic_chat import _base_id
 from common.config import Settings
 from common.llm import OpenAIChatMixin, service_tier_params, unique_models
 from common.prompt_fences import build_data_fence
@@ -27,7 +31,7 @@ log = structlog.get_logger(__name__)
 
 
 class ClassificationProvider(OpenAIChatMixin):
-    """Classifies document text using OpenAI-compatible chat completions."""
+    """Classifies document text using OpenAI, Anthropic or Ollama chat completions."""
 
     # reasoning_effort strips are deliberately not counted.
     _STAT_KEYS = (
@@ -63,8 +67,8 @@ class ClassificationProvider(OpenAIChatMixin):
             log.warning("classification.empty_content")
             return None, ""
 
-        user_content = self._build_user_message(text, taxonomy, truncation_note)
-        messages = [
+        user_content = self._user_content(text, taxonomy, truncation_note)
+        messages: list[dict[str, object]] = [
             {"role": "system", "content": CLASSIFICATION_PROMPT},
             {"role": "user", "content": user_content},
         ]
@@ -74,7 +78,7 @@ class ClassificationProvider(OpenAIChatMixin):
 
         for model in models_to_try:
             params = self._build_params(model, messages)
-            response = self._create_with_compat(params, model)
+            response = self._create_with_compat(params, model, cache_key="classify")
             if response is None:
                 continue
 
@@ -92,7 +96,7 @@ class ClassificationProvider(OpenAIChatMixin):
                 result = parse_classification_response(content)
                 if model != primary_model:
                     self._stats.inc("fallback_successes")
-                return result, model
+                return result, self._answering_model(response, model)
             except (json.JSONDecodeError, ValueError) as error:
                 log.warning(
                     "classification.response_invalid",
@@ -105,29 +109,65 @@ class ClassificationProvider(OpenAIChatMixin):
         log.error("classification.all_models_failed")
         return None, ""
 
+    def _user_content(
+        self,
+        text: str,
+        taxonomy: TaxonomyContext,
+        truncation_note: str | None,
+    ) -> str | list[dict[str, object]]:
+        """The user message: one string, or on Anthropic two parts.
+
+        Anthropic caches up to the breakpoint on the first part, so the stable
+        guidance and taxonomy are their own part; the two parts concatenate to
+        exactly the string the other providers get.
+        """
+        if self.settings.CLASSIFY_PROVIDER != "anthropic":
+            return self._build_user_message(text, taxonomy, truncation_note)
+        stable, per_document = self._build_user_parts(text, taxonomy, truncation_note)
+        return [
+            {"type": "text", "text": stable, "cache_control": {"type": "ephemeral"}},
+            {"type": "text", "text": per_document},
+        ]
+
     def _build_user_message(
         self,
         text: str,
         taxonomy: TaxonomyContext,
         truncation_note: str | None,
     ) -> str:
-        # Stable prefix: byte-identical for every document in a batch, so
-        # OpenAI's prompt cache can key on it. Nothing per-document goes here.
-        parts: list[str] = [
-            self._tag_limit_guidance(),
-            self._taxonomy_block(taxonomy),
-        ]
+        return "".join(self._build_user_parts(text, taxonomy, truncation_note))
 
-        # Per-document suffix. The transcription goes last, inside a fresh nonce
-        # fence so untrusted text cannot forge the boundary or pass as an
-        # instruction; the nonce is made after the content exists, so the
-        # content cannot contain it.
+    def _build_user_parts(
+        self,
+        text: str,
+        taxonomy: TaxonomyContext,
+        truncation_note: str | None,
+    ) -> tuple[str, str]:
+        """Return the stable prefix and the per-document suffix of the message.
+
+        The prefix is byte-identical for every document in a batch, so a prompt
+        cache can key on it; nothing per-document goes there. The suffix starts
+        with the separator, so the two concatenate to the whole message.
+        """
+        stable = f"{self._tag_limit_guidance()}\n\n{self._taxonomy_block(taxonomy)}"
+
+        # The transcription goes last, inside a fresh nonce fence so untrusted
+        # text cannot forge the boundary or pass as an instruction; the nonce is
+        # made after the content exists, so the content cannot contain it.
+        per_document: list[str] = []
         if truncation_note:
-            parts.append(truncation_note)
+            per_document.append(truncation_note)
         fence = build_data_fence(label=DOCUMENT_FENCE_LABEL)
-        parts.append(fence.wrap(text))
+        per_document.append(fence.wrap(text))
 
-        return "\n\n".join(parts)
+        return stable, "\n\n" + "\n\n".join(per_document)
+
+    def _answering_model(self, response: ChatCompletion, requested: str) -> str:
+        """The model that answered; on Anthropic a refusal fallback may differ."""
+        answered = getattr(response, "model", None)
+        if self._provider == "anthropic" and isinstance(answered, str) and answered:
+            return _base_id(answered)
+        return requested
 
     def _tag_limit_guidance(self) -> str:
         """Return the stable tag-count instruction for the cacheable prefix."""
@@ -168,13 +208,14 @@ class ClassificationProvider(OpenAIChatMixin):
         )
 
     def _build_params(
-        self, model: str, messages: list[dict[str, str]]
+        self, model: str, messages: list[dict[str, object]]
     ) -> dict[str, object]:
         """Build the chat-completion params, always requesting temperature.
 
-        ``reasoning_effort``, ``response_format`` and ``service_tier`` are
-        OpenAI-only, so they are omitted for other providers rather than costing
-        a rejected round-trip for the compat layer to discover.
+        ``reasoning_effort`` and ``response_format`` go to OpenAI and Anthropic
+        (the latter's adapter translates them); ``service_tier`` is OpenAI-only.
+        Ollama gets none of them, rather than costing a rejected round-trip for
+        the compat layer to discover.
         """
         params: dict[str, object] = {
             "model": model,
@@ -182,12 +223,13 @@ class ClassificationProvider(OpenAIChatMixin):
             "timeout": self.settings.REQUEST_TIMEOUT,
             "temperature": DEFAULT_CLASSIFY_TEMPERATURE,
         }
-        if self.settings.CLASSIFY_PROVIDER == "openai":
+        if self.settings.CLASSIFY_PROVIDER in ("openai", "anthropic"):
             params["reasoning_effort"] = self.settings.CLASSIFY_REASONING_EFFORT
             params["response_format"] = {
                 "type": "json_schema",
                 "json_schema": CLASSIFICATION_JSON_SCHEMA,
             }
+        if self.settings.CLASSIFY_PROVIDER == "openai":
             params.update(
                 service_tier_params(
                     flex_enabled=self.settings.OPENAI_FLEX_TIER,

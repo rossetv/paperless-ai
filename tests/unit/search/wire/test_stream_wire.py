@@ -49,8 +49,10 @@ def test_phase_done_line_serialises_tokens_and_cost() -> None:
         "completion": 2,
         "reasoning": 0,
         "total": 3,
+        "cached": 0,
+        "cache_write": 0,
     }
-    assert obj["cost"] == {"usd": 0.01, "local": False}
+    assert obj["cost"] == {"usd": 0.01, "local": False, "saved_usd": None}
     assert obj["ms"] == 50
 
 
@@ -93,3 +95,34 @@ def test_error_line() -> None:
         "kind": "budget",
         "message": "limit breached",
     }
+
+
+def test_phase_done_line_carries_cache_tokens_and_saving() -> None:
+    rec = PhaseRecord(
+        phase="judge",
+        label="Judging relevance",
+        detail={},
+        tokens=TokenUsage(
+            prompt=10, completion=2, reasoning=0, total=12, cached=6, cache_write=3
+        ),
+        cost=Cost(usd=0.01, local=False, saved_usd=0.004),
+        ms=5,
+    )
+    obj = json.loads(event_line(rec, seq=1))
+    assert obj["tokens"]["cached"] == 6
+    assert obj["tokens"]["cache_write"] == 3
+    assert obj["cost"]["saved_usd"] == 0.004
+
+
+def test_phase_done_line_without_cache_has_zero_tokens_and_null_saving() -> None:
+    rec = PhaseRecord(
+        phase="judge",
+        label="Judging relevance",
+        detail={},
+        tokens=TokenUsage(prompt=1, completion=2, reasoning=0, total=3),
+        cost=Cost(usd=0.01, local=False),
+        ms=5,
+    )
+    obj = json.loads(event_line(rec, seq=1))
+    assert obj["tokens"]["cached"] == 0 and obj["tokens"]["cache_write"] == 0
+    assert obj["cost"]["saved_usd"] is None

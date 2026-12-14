@@ -7,7 +7,10 @@ export interface SecretFieldProps {
   /** The settings Row associates its label via htmlFor. */
   id: string;
   label: string;
-  /** The server-provided MASK of the stored secret — never the real value. */
+  /**
+   * The field's value on the screen: the server's MASK of a stored secret (never the real value),
+   * empty when none is stored, or what has been typed since.
+   */
   maskedValue: string;
   /**
    * Receives the new secret being typed, or `null` when the user is not changing this key
@@ -20,10 +23,14 @@ export interface SecretFieldProps {
 /**
  * The control for a secret configuration key.
  *
- * The backend only ever sends a mask, so the field starts locked on it and reports `null`.
+ * The backend only ever sends a mask, so a stored secret starts locked on it and reports `null`.
  * "Replace" switches to an empty input whose keystrokes are reported as the new secret;
  * "Cancel" restores the mask and reports `null` again. An untouched field therefore never
  * reports a string, which lets the screen omit an unchanged secret from the save payload.
+ * With no secret stored there is nothing to replace: the field is a plain input.
+ *
+ * A value from the screen other than the one last reported (a Discard, or a save) starts the
+ * field over from that value.
  */
 export function SecretField({
   id,
@@ -35,25 +42,46 @@ export function SecretField({
   const [replacing, setReplacing] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [draft, setDraft] = useState('');
+  const [stored, setStored] = useState(maskedValue !== '');
+  const [shown, setShown] = useState(maskedValue);
+  const [reported, setReported] = useState<string | null>(null);
+
+  if (maskedValue !== shown) {
+    setShown(maskedValue);
+    if (maskedValue !== reported) {
+      setReplacing(false);
+      setRevealed(false);
+      setDraft('');
+      setStored(maskedValue !== '');
+      setReported(null);
+    }
+  }
+
+  const report = (value: string | null): void => {
+    setReported(value);
+    onChange(value);
+  };
 
   const startReplace = (): void => {
     setReplacing(true);
     setRevealed(false);
     setDraft('');
-    onChange('');
+    report('');
   };
 
   const cancelReplace = (): void => {
     setReplacing(false);
     setRevealed(false);
     setDraft('');
-    onChange(null);
+    report(null);
   };
 
   const handleType = (value: string): void => {
     setDraft(value);
-    onChange(value);
+    report(value);
   };
+
+  const editing = replacing || !stored;
 
   return (
     <div className={cn(styles['field'], className)}>
@@ -62,12 +90,12 @@ export function SecretField({
         label={label}
         mono
         className={styles['input']!}
-        value={replacing ? draft : maskedValue}
-        readOnly={!replacing}
-        type={replacing && !revealed ? 'password' : 'text'}
+        value={editing ? draft : maskedValue}
+        readOnly={!editing}
+        type={editing && !revealed ? 'password' : 'text'}
         onChange={handleType}
         suffix={
-          replacing ? (
+          editing ? (
             <button
               type="button"
               className={styles['reveal']}
@@ -79,7 +107,7 @@ export function SecretField({
           ) : undefined
         }
       />
-      {replacing ? (
+      {!stored ? null : replacing ? (
         <button
           type="button"
           className={styles['btn-ghost']}

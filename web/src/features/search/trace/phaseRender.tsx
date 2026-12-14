@@ -9,7 +9,7 @@ import type {
   PipelineStage,
   PipelineStageState,
 } from '../../../components/primitives/PipelineStages/PipelineStages';
-import { formatCostLabel, ordinal } from './costFormat';
+import { formatCostLabel, formatModelLabel, ordinal } from './costFormat';
 import {
   bool,
   fieldNum,
@@ -842,6 +842,7 @@ export function phaseToStages(
     const state: PipelineStageState = 'done';
     const detailNode = phaseDetailNode(record);
     const summary = phaseSummary(record);
+    const model = str(record.detail, 'model');
     const body = phaseBodyNode(record, planSpecs);
     const costLabel = formatCostLabel(record.tokens, record.cost);
     const verdicts = verdictsOf(record);
@@ -853,6 +854,7 @@ export function phaseToStages(
       ...(body !== null ? { body } : {}),
       ...(detailNode !== null ? { detailNode } : {}),
       ...(costLabel !== undefined ? { costLabel } : {}),
+      ...(model !== null && model !== '' ? { model: formatModelLabel(model) } : {}),
       ...(verdicts !== undefined ? { verdicts } : {}),
     };
   });

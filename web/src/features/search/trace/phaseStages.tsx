@@ -5,6 +5,8 @@ export {
   formatUsd,
   formatCostLabel,
   formatSummaryCostLabel,
+  formatSavedUsd,
+  formatModelLabel,
   ordinal,
   formatElapsed,
 } from './costFormat';

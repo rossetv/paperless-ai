@@ -49,3 +49,11 @@ export const StatusOff: Story = {
 export const StatusUntested: Story = {
   args: { status: { tone: 'untested', label: 'Untested' } },
 };
+
+export const AnthropicRejectedKey: Story = {
+  args: {
+    status: { tone: 'err', label: 'Anthropic rejected the API key.' },
+    glyph: 'An',
+    title: 'Anthropic',
+  },
+};

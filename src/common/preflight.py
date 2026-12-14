@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import anthropic
 import structlog
 from openai import APIError as OpenAIAPIError
 
 from .config import Settings
-from .llm import get_openai_client, is_openai_client_ready
+from .llm import (
+    get_anthropic_client,
+    get_openai_client,
+    is_anthropic_client_ready,
+    is_openai_client_ready,
+)
 from .paperless import PAPERLESS_CALL_EXCEPTIONS, PaperlessClient
 from .redaction import describe_error
 
@@ -22,6 +28,7 @@ def run_preflight_checks(settings: Settings, client: PaperlessClient) -> None:
     _check_paperless_reachable(settings, client)
     _check_tag_ids_exist(settings, client)
     _check_llm_reachable()
+    _check_anthropic_reachable()
 
 
 def _check_paperless_reachable(settings: Settings, client: PaperlessClient) -> None:
@@ -83,6 +90,25 @@ def _check_llm_reachable() -> None:
     except (OpenAIAPIError, OSError) as exc:
         log.warning(
             "Preflight: LLM provider is not reachable; "
+            "the daemon will retry when processing documents",
+            error=describe_error(exc),
+        )
+
+
+def _check_anthropic_reachable() -> None:
+    """Best-effort check of the Anthropic key, when a step runs on anthropic.
+
+    The client is built only for a step on anthropic, so a missing client means
+    no step needs the check.
+    """
+    if not is_anthropic_client_ready():
+        return
+    try:
+        get_anthropic_client().models.list(limit=1)
+        log.info("Preflight: Anthropic API is reachable")
+    except (anthropic.APIError, OSError) as exc:
+        log.warning(
+            "Preflight: Anthropic API is not reachable; "
             "the daemon will retry when processing documents",
             error=describe_error(exc),
         )

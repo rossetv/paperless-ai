@@ -81,10 +81,11 @@ class TestConnectionRequest(BaseModel):
 
     __test__ = False  # not a pytest class, despite the name
 
-    service: Literal["paperless", "openai", "ollama"] = "paperless"
+    service: Literal["paperless", "openai", "anthropic", "ollama"] = "paperless"
     paperless_url: str = Field(default="", max_length=MAX_PAPERLESS_URL_LENGTH)
     paperless_token: str = Field(default="", max_length=MAX_SETTINGS_VALUE_LENGTH)
     openai_api_key: str = Field(default="", max_length=MAX_SETTINGS_VALUE_LENGTH)
+    anthropic_api_key: str = Field(default="", max_length=MAX_SETTINGS_VALUE_LENGTH)
     ollama_base_url: str = Field(default="", max_length=MAX_PAPERLESS_URL_LENGTH)
     # The unsaved ALLOW_INSECURE_HTTP toggle, so the probe judges a URL the way
     # saving the same form would; None keeps the stored value.
@@ -140,3 +141,55 @@ class TestConnectionResponse(BaseModel):
     ok: bool
     document_count: int
     detail: str
+
+
+class StepModelsResponse(BaseModel):
+    """A step that falls back through a list of models (OCR, classification)."""
+
+    models: list[str]
+    effort: str
+
+
+class StepModelResponse(BaseModel):
+    """A step that uses one model (the search planner, judge and answer)."""
+
+    model: str
+    effort: str
+
+
+class ProviderStepDefaults(BaseModel):
+    """The model and effort a step gets when it is switched to a provider."""
+
+    ocr: StepModelsResponse
+    classify: StepModelsResponse
+    planner: StepModelResponse
+    judge: StepModelResponse
+    answer: StepModelResponse
+
+
+class ProviderModelResponse(BaseModel):
+    """One model a provider offers, with its list prices in USD per 1M tokens.
+
+    A price is ``None`` when the price book does not know the model. ``current``
+    marks the provider's present generation, as opposed to older listed models.
+    """
+
+    id: str
+    label: str
+    input_per_mtok: float | None
+    output_per_mtok: float | None
+    cache_read_per_mtok: float | None
+    current: bool
+
+
+class ProviderCatalogueResponse(BaseModel):
+    """One provider's step defaults and selectable models."""
+
+    defaults: ProviderStepDefaults
+    models: list[ProviderModelResponse]
+
+
+class ProvidersResponse(BaseModel):
+    """Body of ``GET /api/settings/providers``, keyed by provider name."""
+
+    providers: dict[str, ProviderCatalogueResponse]

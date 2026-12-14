@@ -6,7 +6,11 @@ These build a bare QueryPlanner and assign ``_create_completion`` a
 
 from __future__ import annotations
 
+from datetime import date
 from unittest.mock import MagicMock
+
+from common.anthropic_chat import ModelRefusal
+from search.prompts import PLANNER_JSON_SCHEMA, build_planner_user_message
 
 from search.models import EMPTY_FILTER_CANDIDATES, RetrievalPlan
 from search.planner import QueryPlanner
@@ -302,3 +306,124 @@ class TestPlannerReadsClassifyModels:
         assert "gpt-5.4-mini" not in models_called
         # A degraded plan (no specs) is acceptable; the point is no GPT call.
         assert isinstance(plan, RetrievalPlan)
+
+
+_TAXONOMY = 'Existing tags (prefer these when possible):\n["Tax", "Warranty"]'
+
+
+class TestPlannerPerProvider:
+    """What each provider is sent: cache key, effort, schema and the user turn."""
+
+    def test_openai_gets_cache_key_and_the_single_string_turn(self) -> None:
+        settings = make_search_settings(SEARCH_PLANNER_PROVIDER="openai")
+        planner = build_planner(settings, planner_response_json())
+        planner.plan("my boiler", asker="Ada", taxonomy_block=_TAXONOMY)
+
+        kwargs = planner._create_completion.call_args.kwargs  # type: ignore[attr-defined]
+        assert kwargs["prompt_cache_key"] == "paperless-ai:search-planner"
+        user = kwargs["messages"][1]["content"]
+        assert user == build_planner_user_message(
+            query="my boiler",
+            today=date.today().isoformat(),
+            asker="Ada",
+            taxonomy_block=_TAXONOMY,
+        )
+
+    def test_ollama_gets_no_cache_key_and_the_single_string_turn(self) -> None:
+        settings = make_search_settings(
+            SEARCH_PLANNER_PROVIDER="ollama", SEARCH_PLANNER_MODEL="gemma3:12b"
+        )
+        planner = build_planner(settings, planner_response_json())
+        planner.plan("my boiler", taxonomy_block=_TAXONOMY)
+
+        kwargs = planner._create_completion.call_args.kwargs  # type: ignore[attr-defined]
+        assert "prompt_cache_key" not in kwargs
+        assert "reasoning_effort" not in kwargs
+        assert isinstance(kwargs["messages"][1]["content"], str)
+
+    def test_claude_gets_effort_schema_and_no_openai_only_params(self) -> None:
+        settings = make_search_settings(
+            SEARCH_PLANNER_PROVIDER="anthropic",
+            SEARCH_PLANNER_MODEL="claude-sonnet-5-5",
+            SEARCH_PLANNER_REASONING_EFFORT="medium",
+        )
+        planner = build_planner(settings, planner_response_json())
+        planner.plan("my boiler")
+
+        kwargs = planner._create_completion.call_args.kwargs  # type: ignore[attr-defined]
+        assert kwargs["reasoning_effort"] == "medium"
+        assert kwargs["response_format"] == {
+            "type": "json_schema",
+            "json_schema": PLANNER_JSON_SCHEMA,
+        }
+        assert "prompt_cache_key" not in kwargs
+        assert "service_tier" not in kwargs
+
+    def test_claude_sends_the_taxonomy_first_as_a_cached_part(self) -> None:
+        settings = make_search_settings(SEARCH_PLANNER_PROVIDER="anthropic")
+        planner = build_planner(settings, planner_response_json())
+        planner.plan("my boiler", asker="Ada", taxonomy_block=_TAXONOMY)
+
+        user = planner._create_completion.call_args.kwargs["messages"][1]["content"]  # type: ignore[attr-defined]
+        today = date.today().isoformat()
+        assert user[0] == {
+            "type": "text",
+            "text": f"{_TAXONOMY}\n\n",
+            "cache_control": {"type": "ephemeral"},
+        }
+        assert len(user) == 2
+        assert "cache_control" not in user[1]
+        assert user[1]["text"] == build_planner_user_message(
+            query="my boiler", today=today, asker="Ada"
+        )
+        # Same words as the OpenAI turn, split at the taxonomy.
+        assert "".join(part["text"] for part in user) == build_planner_user_message(
+            query="my boiler", today=today, asker="Ada", taxonomy_block=_TAXONOMY
+        )
+
+    def test_claude_replan_sends_the_taxonomy_first_as_a_cached_part(self) -> None:
+        settings = make_search_settings(SEARCH_PLANNER_PROVIDER="anthropic")
+        planner = build_planner(settings, planner_response_json())
+        planner.replan(
+            "my boiler",
+            hint="no date found",
+            prior_specs=(),
+            prior_findings=("Boiler manual",),
+            taxonomy_block=_TAXONOMY,
+        )
+
+        user = planner._create_completion.call_args.kwargs["messages"][1]["content"]  # type: ignore[attr-defined]
+        assert user[0]["text"] == f"{_TAXONOMY}\n\n"
+        assert user[0]["cache_control"] == {"type": "ephemeral"}
+        assert "RE-PLAN" in user[1]["text"]
+        assert "no date found" in user[1]["text"]
+
+    def test_claude_without_a_taxonomy_sends_a_plain_string(self) -> None:
+        # An empty text block would be rejected by Anthropic.
+        settings = make_search_settings(SEARCH_PLANNER_PROVIDER="anthropic")
+        planner = build_planner(settings, planner_response_json())
+        planner.plan("my boiler")
+
+        user = planner._create_completion.call_args.kwargs["messages"][1]["content"]  # type: ignore[attr-defined]
+        assert isinstance(user, str)
+
+
+class TestPlannerRefusal:
+    """A refusal from every model falls back to the broad plan, never an empty one."""
+
+    def test_refusal_by_every_model_degrades_to_the_fallback_plan(self) -> None:
+        settings = make_search_settings(
+            SEARCH_PLANNER_PROVIDER="anthropic",
+            SEARCH_PLANNER_MODEL="claude-sonnet-5-5",
+            CLASSIFY_PROVIDER="anthropic",
+            CLASSIFY_MODELS=["claude-haiku-5-5"],
+        )
+        planner = QueryPlanner(settings)
+        planner._create_completion = MagicMock(  # type: ignore[method-assign]
+            side_effect=ModelRefusal("claude", "cyber")
+        )
+
+        plan = planner.plan("a refused question")
+
+        assert planner._create_completion.call_count == 2  # type: ignore[attr-defined]
+        _assert_is_fallback_plan(plan, "a refused question")

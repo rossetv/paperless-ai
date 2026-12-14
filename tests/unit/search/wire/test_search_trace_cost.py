@@ -108,3 +108,41 @@ def test_default_result_carries_an_empty_trace_and_zero_cost() -> None:
     assert resp.trace.phases == []
     assert resp.cost.tokens.total == 0
     assert resp.cost.llm_calls == 0
+
+
+def test_cache_tokens_and_savings_cross_the_wire() -> None:
+    trace = SearchTrace(
+        phases=(
+            PhaseRecord(
+                phase="judge",
+                label="Judging",
+                detail={},
+                tokens=TokenUsage(10, 4, 0, 14, cached=6, cache_write=2),
+                cost=Cost(usd=0.01, local=False, saved_usd=0.003),
+                ms=1,
+            ),
+        )
+    )
+    cost = CostSummary(
+        tokens=TokenUsage(10, 4, 0, 14, cached=6, cache_write=2),
+        usd=0.01,
+        local=False,
+        llm_calls=1,
+        cache_saved_usd=0.003,
+    )
+    stats = SearchStats(
+        llm_calls=1, latency_ms=1, refined=False, trace=trace, cost=cost
+    )
+    resp = to_search_response(make_search_result(stats=stats))
+    phase = resp.trace.phases[0]
+    assert phase.tokens.cached == 6 and phase.tokens.cache_write == 2
+    assert phase.cost.saved_usd == 0.003
+    assert resp.cost.tokens.cached == 6 and resp.cost.tokens.cache_write == 2
+    assert resp.cost.cache_saved_usd == 0.003
+
+
+def test_a_result_without_cache_serialises_zero_and_null() -> None:
+    resp = to_search_response(_result_with_trace())  # type: ignore[arg-type]
+    assert resp.cost.tokens.cached == 0 and resp.cost.tokens.cache_write == 0
+    assert resp.cost.cache_saved_usd is None
+    assert resp.trace.phases[0].cost.saved_usd is None

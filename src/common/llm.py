@@ -1,6 +1,7 @@
 """Shared LLM helpers: retried chat completion, model dedup, thread-safe stats.
 
-``_openai_holder`` holds one chat client per provider; it is filled by
+``_openai_holder`` holds one chat client per provider (OpenAI SDK clients for
+openai and ollama, an Anthropic client for anthropic); it is filled by
 :func:`common.library_setup.setup_libraries` during daemon bootstrap, and using
 a slot before then raises ``RuntimeError``.
 """
@@ -10,13 +11,23 @@ from __future__ import annotations
 import json
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import cast
 
+import anthropic
 import openai
 import structlog
 from openai.types.chat import ChatCompletion
 
+from .anthropic_chat import (
+    RETRYABLE_ANTHROPIC_EXCEPTIONS,
+    ModelRefusal,
+    _base_id,
+    create_chat_completion,
+    is_credit_exhausted,
+)
 from .concurrency import llm_limiter
 from .model_compat import model_compat_cache
 from .redaction import describe_error
@@ -32,6 +43,8 @@ class LlmCallUsage:
 
     ``provider`` is the registry key of the endpoint that served the call, so
     search telemetry can price each step even when steps use different providers.
+    ``cache_read`` and ``cache_write`` are the parts of ``prompt`` read from and
+    written to the provider's prompt cache.
     """
 
     model: str
@@ -40,6 +53,11 @@ class LlmCallUsage:
     completion: int
     reasoning: int
     total: int
+    cache_read: int = 0
+    cache_write: int = 0
+    # True on every record after the first of one request (a refusal fallback
+    # bills several attempts), so counting records without it counts requests.
+    continues_request: bool = False
 
 
 RETRYABLE_OPENAI_EXCEPTIONS = (
@@ -47,6 +65,10 @@ RETRYABLE_OPENAI_EXCEPTIONS = (
     openai.APITimeoutError,
     openai.RateLimitError,
     openai.InternalServerError,
+)
+
+RETRYABLE_PROVIDER_EXCEPTIONS: tuple[type[Exception], ...] = (
+    RETRYABLE_OPENAI_EXCEPTIONS + RETRYABLE_ANTHROPIC_EXCEPTIONS
 )
 
 # ``(param_key, error_message_substring, stat_key)``: a 400 whose lower-cased
@@ -67,6 +89,7 @@ _STRIPPABLE_PARAMS: tuple[tuple[str, str, str], ...] = (
     ("reasoning_effort", "reasoning_effort", "reasoning_effort_retries"),
     ("verbosity", "verbosity", "verbosity_retries"),
     ("service_tier", "service_tier", "service_tier_retries"),
+    ("prompt_cache_key", "prompt_cache_key", "prompt_cache_key_retries"),
 )
 
 # Param -> stat key. Several rows may share a param_key; the first one wins.
@@ -74,6 +97,72 @@ _PARAM_TO_STAT: dict[str, str] = {}
 for _param, _matcher, _stat in _STRIPPABLE_PARAMS:
     _PARAM_TO_STAT.setdefault(_param, _stat)
 del _param, _matcher, _stat
+
+# How one _create_with_compat call ended, as recorded by
+# OpenAIChatMixin.recorded_call_outcomes.
+CALL_SUCCEEDED = "succeeded"
+CALL_REFUSED = "refused"
+CALL_OUT_OF_CREDIT = "out_of_credit"
+CALL_KEY_REJECTED = "key_rejected"
+CALL_UNREACHABLE = "unreachable"
+CALL_FAILED = "failed"
+
+_call_outcomes = threading.local()
+
+
+class ProviderUnavailable(Exception):
+    """Every model a step tried failed because its provider was down, out of
+    credit or rejecting the API key.
+
+    The fault is the provider account's, not the input's, so a worker leaves
+    the document queued for a later poll. *reason* is plain words for the log.
+    """
+
+    def __init__(self, provider: str, reason: str) -> None:
+        super().__init__(f"{provider}: {reason}")
+        self.provider = provider
+        self.reason = reason
+
+
+def _outage_outcome(error: Exception) -> str:
+    """``CALL_UNREACHABLE`` for an error that says the provider is down,
+    ``CALL_KEY_REJECTED`` for a 401 or 403, else ``CALL_FAILED``.
+
+    Only reached once the retries are spent: a connection failure or timeout,
+    or a 408, 429 or 5xx (Anthropic's 529 included).
+    """
+    if isinstance(error, openai.APIConnectionError | anthropic.APIConnectionError):
+        return CALL_UNREACHABLE
+    status = getattr(error, "status_code", None)
+    if status in (401, 403):
+        return CALL_KEY_REJECTED
+    if isinstance(status, int) and (status in (408, 429) or status >= 500):
+        return CALL_UNREACHABLE
+    return CALL_FAILED
+
+
+class OutagePause:
+    """Holds a daemon's new documents back for a while after a provider outage.
+
+    Shared by a daemon's worker threads, so the deadline takes a lock.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._until = 0.0
+
+    def start(self, seconds: float) -> bool:
+        """Hold documents back for *seconds*; ``False`` if a pause was already on."""
+        with self._lock:
+            now = time.monotonic()
+            was_active = now < self._until
+            self._until = max(self._until, now + seconds)
+            return not was_active
+
+    def active(self) -> bool:
+        with self._lock:
+            return time.monotonic() < self._until
+
 
 # Flex requests routinely run longer than standard-tier ones — OpenAI's own
 # default timeout for them is 10 minutes — so flex calls floor their per-call
@@ -137,21 +226,24 @@ def _strippable_param_for_error(error: openai.BadRequestError) -> str | None:
     return None
 
 
+_ChatClient = openai.OpenAI | anthropic.Anthropic
+
+
 class _ClientRegistry:
-    """Thread-safe registry of OpenAI-compatible chat clients, one per provider.
+    """Thread-safe registry of chat clients, one per provider.
 
     Each step picks its client by its own ``*_PROVIDER``, so one process can
     run, say, OCR on Ollama and search on OpenAI at the same time.
     """
 
-    _PROVIDERS = ("openai", "ollama")
+    _PROVIDERS = ("openai", "ollama", "anthropic")
 
     def __init__(self) -> None:
-        self._clients: dict[str, openai.OpenAI | None] = {
+        self._clients: dict[str, _ChatClient | None] = {
             provider: None for provider in self._PROVIDERS
         }
 
-    def init(self, provider: str, client: openai.OpenAI | None) -> None:
+    def init(self, provider: str, client: _ChatClient | None) -> None:
         """Install (or clear, with ``None``) the client for *provider*."""
         if provider not in self._clients:
             raise ValueError(f"unknown provider: {provider!r}")
@@ -160,13 +252,14 @@ class _ClientRegistry:
     def is_ready(self, provider: str) -> bool:
         return self._clients.get(provider) is not None
 
-    def get(self, provider: str) -> openai.OpenAI:
+    def get(self, provider: str) -> _ChatClient:
         client = self._clients.get(provider)
         if client is None:
             raise RuntimeError(
                 f"{provider} chat client not initialised: its connection is not "
                 "configured (OPENAI_API_KEY for openai, OLLAMA_BASE_URL for "
-                "ollama) or setup_libraries() has not run for this provider"
+                "ollama, ANTHROPIC_API_KEY for anthropic) or setup_libraries() "
+                "has not run for this provider"
             )
         return client
 
@@ -176,7 +269,7 @@ _openai_holder = _ClientRegistry()
 
 def get_openai_client() -> openai.OpenAI:
     """Return the OpenAI chat client."""
-    return _openai_holder.get("openai")
+    return cast(openai.OpenAI, _openai_holder.get("openai"))
 
 
 def is_openai_client_ready() -> bool:
@@ -184,7 +277,17 @@ def is_openai_client_ready() -> bool:
     return _openai_holder.is_ready("openai")
 
 
-def set_chat_client(provider: str, client: openai.OpenAI | None) -> None:
+def get_anthropic_client() -> anthropic.Anthropic:
+    """Return the Anthropic chat client."""
+    return cast(anthropic.Anthropic, _openai_holder.get("anthropic"))
+
+
+def is_anthropic_client_ready() -> bool:
+    """Whether the Anthropic chat client is installed."""
+    return _openai_holder.is_ready("anthropic")
+
+
+def set_chat_client(provider: str, client: _ChatClient | None) -> None:
     """Install (``client``) or clear (``None``) the registry slot for *provider*."""
     _openai_holder.init(provider, client)
 
@@ -232,18 +335,83 @@ class OpenAIChatMixin:
         """The provider whose chat client this step uses; steps override it."""
         return "openai"
 
-    @retry(retryable_exceptions=RETRYABLE_OPENAI_EXCEPTIONS)
-    def _create_completion(self, **kwargs: object) -> ChatCompletion:
-        client = _openai_holder.get(self._provider)
-        with llm_limiter.acquire():
-            # create() is overloaded on `stream`, which **kwargs cannot satisfy.
-            # Callers never pass stream=True, so the result is a ChatCompletion.
-            return client.chat.completions.create(**kwargs)  # type: ignore[call-overload]
+    @contextmanager
+    def recorded_call_outcomes(self) -> Iterator[list[str]]:
+        """Collect how each chat call this thread makes inside the block ended.
+
+        The list fills with one ``CALL_*`` value per :meth:`_create_with_compat`
+        call, so a caller can tell why a fallback chain came back empty.
+        """
+        outcomes: list[str] = []
+        outer = getattr(_call_outcomes, "current", None)
+        _call_outcomes.current = outcomes
+        try:
+            yield outcomes
+        finally:
+            _call_outcomes.current = outer
+
+    @contextmanager
+    def raise_if_provider_unavailable(self) -> Iterator[None]:
+        """Raise :class:`ProviderUnavailable` when every chat call in the block
+        failed because the provider was down, out of credit or rejected the key.
+
+        A refusal, a rejected request or any reply, even an unusable one, among
+        the calls means the provider was up and took the key, and nothing is
+        raised.
+        """
+        with self.recorded_call_outcomes() as outcomes:
+            yield
+        if not outcomes or any(
+            outcome not in (CALL_KEY_REJECTED, CALL_OUT_OF_CREDIT, CALL_UNREACHABLE)
+            for outcome in outcomes
+        ):
+            return
+        if CALL_KEY_REJECTED in outcomes:
+            reason = "API key rejected"
+        elif CALL_OUT_OF_CREDIT in outcomes:
+            reason = "out of credit or quota"
+        else:
+            reason = "unreachable or overloaded"
+        raise ProviderUnavailable(self._provider, reason)
 
     def _create_with_compat(
-        self, params: dict[str, object], model: str
+        self, params: dict[str, object], model: str, cache_key: str | None = None
     ) -> ChatCompletion | None:
         """Send a chat completion, adapting to parameters *model* rejects.
+
+        See :meth:`_send_with_compat`; this records how the call ended for
+        :meth:`recorded_call_outcomes`.
+        """
+        completion, outcome = self._send_with_compat(params, model, cache_key)
+        current = getattr(_call_outcomes, "current", None)
+        if current is not None:
+            current.append(outcome)
+        return completion
+
+    @retry(retryable_exceptions=RETRYABLE_PROVIDER_EXCEPTIONS)
+    def _create_completion(self, **kwargs: object) -> ChatCompletion:
+        """Send one OpenAI-shaped chat request to the step's provider."""
+        provider = self._provider
+        client = _openai_holder.get(provider)
+        with llm_limiter.acquire():
+            if provider == "anthropic":
+                return create_chat_completion(
+                    cast(anthropic.Anthropic, client),
+                    **kwargs,  # type: ignore[arg-type]
+                )
+            # create() is overloaded on `stream`, which **kwargs cannot satisfy.
+            # Callers never pass stream=True, so the result is a ChatCompletion.
+            return cast(openai.OpenAI, client).chat.completions.create(**kwargs)  # type: ignore[call-overload]
+
+    def _send_with_compat(
+        self, params: dict[str, object], model: str, cache_key: str | None
+    ) -> tuple[ChatCompletion | None, str]:
+        """Send a chat completion, adapting to parameters *model* rejects.
+
+        Returns the completion, or ``None``, with a ``CALL_*`` value saying how
+        the call ended. *cache_key* is sent as ``prompt_cache_key`` on OpenAI
+        steps only; the provider is told apart by name because Ollama uses the
+        OpenAI client.
 
         Parameters already cached as rejected for *model* are stripped up front.
         A 400 naming a strippable parameter strips it, caches it and retries the
@@ -258,27 +426,32 @@ class OpenAIChatMixin:
         returns or shutdown is requested. An ``insufficient_quota`` 429 is
         terminal even on flex: waiting cannot fix an empty account and would
         freeze the worker silently.
+
+        On Anthropic a refusal, an empty account or any other API error also
+        returns ``None``; no error is ever retried on another provider.
         """
+        if cache_key is not None and self._provider == "openai":
+            params = {**params, "prompt_cache_key": f"paperless-ai:{cache_key}"}
         params = self._pre_strip_known_rejected(params, model)
         strip_attempts = 0
         flex_wait = 1.0
         while True:
             try:
                 self._record_attempt()
-                return self._create_completion(**params)
+                return self._create_completion(**params), CALL_SUCCEEDED
             except openai.BadRequestError as error:
                 strip_attempts += 1
                 if strip_attempts > len(_STRIPPABLE_PARAMS):
                     log.warning("llm.request_rejected_after_strips", model=model)
                     self._record_api_error()
-                    return None
+                    return None, CALL_FAILED
                 stripped_params = self._strip_rejected_param(error, params, model)
                 if stripped_params is None:
                     log.warning(
                         "llm.request_rejected", model=model, error=describe_error(error)
                     )
                     self._record_api_error()
-                    return None
+                    return None, CALL_FAILED
                 params = stripped_params
             # RateLimitError subclasses APIError, so it must be caught first.
             except openai.RateLimitError as error:
@@ -289,13 +462,13 @@ class OpenAIChatMixin:
                         "llm.quota_exhausted", model=model, error=describe_error(error)
                     )
                     self._record_api_error()
-                    return None
+                    return None, CALL_OUT_OF_CREDIT
                 if params.get("service_tier") != "flex":
                     log.warning(
                         "llm.model_failed", model=model, error=describe_error(error)
                     )
                     self._record_api_error()
-                    return None
+                    return None, CALL_UNREACHABLE
                 # Flex capacity shortage: unbilled and transient, so wait it out
                 # rather than fail the model or error-tag the document.
                 log.warning(
@@ -307,14 +480,35 @@ class OpenAIChatMixin:
                 if not _wait_for_flex_capacity(flex_wait):
                     log.warning("llm.flex_wait_aborted_by_shutdown", model=model)
                     self._record_api_error()
-                    return None
+                    return None, CALL_FAILED
                 flex_wait = min(flex_wait * 2, _FLEX_BACKOFF_CAP_SECONDS)
             except openai.APIError as error:
                 log.warning(
                     "llm.model_failed", model=model, error=describe_error(error)
                 )
                 self._record_api_error()
-                return None
+                return None, _outage_outcome(error)
+            except ModelRefusal as refusal:
+                log.warning(
+                    "llm.model_refused",
+                    model=model,
+                    category=refusal.category or "unspecified",
+                )
+                self._increment_stat_if_declared("refusals")
+                return None, CALL_REFUSED
+            except anthropic.APIError as error:
+                if is_credit_exhausted(error):
+                    event = "llm.quota_exhausted"
+                    outcome = CALL_OUT_OF_CREDIT
+                elif isinstance(error, anthropic.BadRequestError):
+                    event = "llm.request_rejected"
+                    outcome = CALL_FAILED
+                else:
+                    event = "llm.model_failed"
+                    outcome = _outage_outcome(error)
+                log.warning(event, model=model, error=describe_error(error))
+                self._record_api_error()
+                return None, outcome
 
     def _pre_strip_known_rejected(
         self, params: dict[str, object], model: str
@@ -352,6 +546,7 @@ class OpenAIChatMixin:
         timeout: float | None = None,
         service_tier: str | None = None,
         usage_sink: list[LlmCallUsage] | None = None,
+        cache_key: str | None = None,
     ) -> str | None:
         """Run one chat completion, falling back through a chain of models.
 
@@ -365,6 +560,7 @@ class OpenAIChatMixin:
 
         Each successful call appends a :class:`LlmCallUsage` to *usage_sink*
         when given; usage fields the provider omits (e.g. Ollama) count as zero.
+        *cache_key* is passed to :meth:`_create_with_compat`.
         """
         models = unique_models([primary_model, *fallback_models])
         optional_params = self._optional_completion_params(
@@ -379,7 +575,7 @@ class OpenAIChatMixin:
                 "messages": messages,
                 **optional_params,
             }
-            completion = self._create_with_compat(params, model)
+            completion = self._create_with_compat(params, model, cache_key=cache_key)
             if completion is None:
                 log.warning(
                     "llm.fallback_model_failed", stage=log_event_prefix, model=model
@@ -388,16 +584,56 @@ class OpenAIChatMixin:
             if usage_sink is not None:
                 usage = getattr(completion, "usage", None)
                 details = getattr(usage, "completion_tokens_details", None)
-                usage_sink.append(
-                    LlmCallUsage(
-                        model=model,
-                        provider=self._provider,
-                        prompt=getattr(usage, "prompt_tokens", 0) or 0,
-                        completion=getattr(usage, "completion_tokens", 0) or 0,
-                        reasoning=getattr(details, "reasoning_tokens", 0) or 0,
-                        total=getattr(usage, "total_tokens", 0) or 0,
+                prompt_details = getattr(usage, "prompt_tokens_details", None)
+                reasoning = getattr(details, "reasoning_tokens", 0) or 0
+                # Anthropic's refusal fallback can answer with another model and
+                # bills each attempt at its own rates; OpenAI ids are dated and
+                # would miss the price table, so only Anthropic is trusted.
+                attempts = getattr(usage, "attempts", None)
+                if self._provider == "anthropic" and isinstance(attempts, list):
+                    attempts = [a for a in attempts if isinstance(a, dict)]
+                else:
+                    attempts = []
+                if len(attempts) > 1:
+                    for index, attempt in enumerate(attempts):
+                        last = index == len(attempts) - 1
+                        prompt = attempt.get("prompt", 0)
+                        out = attempt.get("completion", 0)
+                        usage_sink.append(
+                            LlmCallUsage(
+                                model=_base_id(attempt.get("model") or model),
+                                provider=self._provider,
+                                prompt=prompt,
+                                completion=out,
+                                reasoning=reasoning if last else 0,
+                                total=prompt + out,
+                                cache_read=attempt.get("cache_read", 0),
+                                cache_write=attempt.get("cache_write", 0),
+                                continues_request=index > 0,
+                            )
+                        )
+                else:
+                    answered = getattr(completion, "model", None)
+                    if self._provider != "anthropic" or not (
+                        isinstance(answered, str) and answered
+                    ):
+                        answered = model
+                    else:
+                        answered = _base_id(answered)
+                    usage_sink.append(
+                        LlmCallUsage(
+                            model=answered,
+                            provider=self._provider,
+                            prompt=getattr(usage, "prompt_tokens", 0) or 0,
+                            completion=getattr(usage, "completion_tokens", 0) or 0,
+                            reasoning=reasoning,
+                            total=getattr(usage, "total_tokens", 0) or 0,
+                            cache_read=getattr(prompt_details, "cached_tokens", 0) or 0,
+                            # Set only by the Anthropic adapter.
+                            cache_write=getattr(usage, "cache_creation_input_tokens", 0)
+                            or 0,
+                        )
                     )
-                )
             if not completion.choices:
                 log.warning("llm.empty_choices", stage=log_event_prefix, model=model)
                 continue

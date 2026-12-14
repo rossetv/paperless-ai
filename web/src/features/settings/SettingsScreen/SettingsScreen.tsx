@@ -3,7 +3,7 @@ import { useBlocker, useLocation } from 'react-router-dom';
 import { SettingsLayout } from '../../../components/layout/SettingsLayout/SettingsLayout';
 import { Spinner } from '../../../components/primitives/Spinner/Spinner';
 import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
-import { useSettings, useUpdateSettings } from '../../../api/hooks';
+import { useProviderCatalogue, useSettings, useUpdateSettings } from '../../../api/hooks';
 import { errorDetail } from '../../../api/client';
 import type { SettingItem } from '../../../api/types';
 import type { ConfigValue, SettingsDraft } from '../fieldModel';
@@ -14,6 +14,7 @@ import {
   serialiseValue,
 } from '../fieldModel';
 import { useUnsavedSettings } from '../useUnsavedSettings';
+import { STEP_BY_PROVIDER_KEY, applyStepProvider } from '../providerSwitch';
 import { SettingsSection } from '../SettingsSection/SettingsSection';
 import { ConnectionsPanel } from '../ConnectionsPanel/ConnectionsPanel';
 import { readStickyOffset } from '../../../components/layout/SettingsSideNav/SettingsSideNav';
@@ -40,12 +41,38 @@ function toDraft(items: SettingItem[]): SettingsDraft {
   return draft;
 }
 
+const JUDGE_KEYS = [
+  'SEARCH_JUDGE_PROVIDER',
+  'SEARCH_JUDGE_MODEL',
+  'SEARCH_JUDGE_REASONING_EFFORT',
+] as const;
+
 function reindexKeySet(items: SettingItem[]): Set<string> {
   return new Set(items.filter((i) => i.requires_reindex).map((i) => i.key));
 }
 
-function defaultKeySet(items: SettingItem[]): Set<string> {
+/** Keys with no value of their own: the server resolves them. */
+function unsetKeySet(items: SettingItem[]): Set<string> {
   return new Set(items.filter((i) => i.source === 'default').map((i) => i.key));
+}
+
+/**
+ * Keys whose shown value, saved or not, is their default. A key with no default of its own to
+ * compare against counts while it stays unset and untouched.
+ */
+function defaultKeySet(items: SettingItem[], draft: SettingsDraft, baseline: SettingsDraft): Set<string> {
+  const keys = new Set<string>();
+  for (const item of items) {
+    const field = fieldByKey(item.key);
+    const shown = draft[item.key];
+    if (field === undefined || shown === undefined) continue;
+    const isDefault =
+      item.default_value !== null
+        ? serialiseValue(shown) === serialiseValue(parseValue(field, item.default_value))
+        : item.source === 'default' && serialiseValue(shown) === serialiseValue(baseline[item.key] ?? '');
+    if (isDefault) keys.add(item.key);
+  }
+  return keys;
 }
 
 /**
@@ -59,15 +86,20 @@ function SettingsContent({
 }): React.ReactElement {
   const baseline = React.useMemo(() => toDraft(items), [items]);
   const reindexKeys = React.useMemo(() => reindexKeySet(items), [items]);
-  const defaultKeys = React.useMemo(() => defaultKeySet(items), [items]);
-  const { draft, setValue, changedKeys, isDirty, changedValues, discard } =
+  const unsetKeys = React.useMemo(() => unsetKeySet(items), [items]);
+  const { draft, setValue, setValues, changedKeys, isDirty, changedValues, discard } =
     useUnsavedSettings(baseline);
+  const defaultKeys = React.useMemo(() => defaultKeySet(items, draft, baseline), [items, draft, baseline]);
+  const catalogueQuery = useProviderCatalogue();
+  const catalogue = catalogueQuery.data;
   const save = useUpdateSettings();
   // A re-index-forcing save (embedding model / chunking) shows a toast: the whole library is
   // being re-embedded server-side.
   const [reindexNotice, setReindexNotice] = React.useState(false);
   const [savedNotice, setSavedNotice] = React.useState(false);
   const [saveError, setSaveError] = React.useState<string | null>(null);
+  // The server sends a saved secret back masked; the connection cards need to know what it holds.
+  const [savedSecrets, setSavedSecrets] = React.useState<Record<string, string>>({});
   const screenRef = React.useRef<HTMLDivElement>(null);
   const barRef = React.useRef<HTMLDivElement>(null);
   // The last settings control the person focused, where focus returns after a save.
@@ -140,10 +172,32 @@ function SettingsContent({
       nextLocation.pathname !== '/login',
   );
 
+  /** Apply wire-string changes (as the provider switch builds them) to the draft at once. */
+  const handleChangeMany = (changes: Record<string, string>): void => {
+    const typed: SettingsDraft = {};
+    for (const [key, raw] of Object.entries(changes)) {
+      const field = fieldByKey(key);
+      if (field) typed[key] = parseValue(field, raw);
+    }
+    setValues(typed);
+  };
+
   const handleChange = (key: string, value: ConfigValue | null): void => {
     // `null` is an untouched secret: restore the baseline (the server mask) so the key counts as
     // unchanged. The baseline is undefined for a key the server never sent, hence the ''.
     const base = baseline[key];
+    const step = STEP_BY_PROVIDER_KEY[key];
+    // A step's provider brings its models and effort along: the old provider's would not run.
+    if (step !== undefined && typeof value === 'string') {
+      // Without the catalogue the new provider's models are unknown, so the switch waits.
+      if (catalogue === undefined) return;
+      const current: Record<string, string> = {};
+      for (const [k, v] of Object.entries(draft)) current[k] = serialiseValue(v);
+      if (value === 'openai' || value === 'anthropic' || value === 'ollama') {
+        handleChangeMany(applyStepProvider(current, step, value, catalogue));
+        return;
+      }
+    }
     setValue(key, value === null ? (base ?? '') : value);
   };
 
@@ -153,6 +207,16 @@ function SettingsContent({
     for (const [key, value] of Object.entries(changedValues())) {
       changes[key] = serialiseValue(value);
     }
+    // An unset judge follows the planner's provider on the server, so a planner change would
+    // move it unseen; pin the judge to what the screen shows.
+    if ('SEARCH_PLANNER_PROVIDER' in changes && unsetKeys.has('SEARCH_JUDGE_PROVIDER')) {
+      for (const key of JUDGE_KEYS) {
+        const value = draft[key];
+        if (!(key in changes) && unsetKeys.has(key) && value !== undefined) {
+          changes[key] = serialiseValue(value);
+        }
+      }
+    }
     const fromKeyboard = keyboardRef.current;
     setSaveError(null);
     setSavedNotice(false);
@@ -161,6 +225,8 @@ function SettingsContent({
       { changes },
       {
         onSuccess: (data) => {
+          const secrets = Object.entries(changes).filter(([key]) => fieldByKey(key)?.secret === true);
+          if (secrets.length > 0) setSavedSecrets((prev) => ({ ...prev, ...Object.fromEntries(secrets) }));
           if (data.reindex_triggered) {
             setReindexNotice(true);
           } else {
@@ -202,8 +268,10 @@ function SettingsContent({
                 section={section}
                 values={draft}
                 onChange={handleChange}
+                onChangeMany={handleChangeMany}
                 reindexKeys={reindexKeys}
                 defaultKeys={defaultKeys}
+                savedSecrets={savedSecrets}
               />
             ) : (
               <SettingsSection
@@ -213,6 +281,8 @@ function SettingsContent({
                 reindexKeys={reindexKeys}
                 defaultKeys={defaultKeys}
                 onChange={handleChange}
+                {...(catalogue !== undefined ? { catalogue } : {})}
+                catalogueFailed={catalogueQuery.isError}
               />
             ),
           )}
@@ -221,6 +291,7 @@ function SettingsContent({
       <div ref={barRef} style={{ display: 'contents' }}>
         <SaveBar
           dirtyCount={changedKeys.length}
+          changedKeys={changedKeys}
           isPending={save.isPending}
           onDiscard={discard}
           onSave={handleSave}

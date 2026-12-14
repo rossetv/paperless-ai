@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+import structlog.testing
 
 from search.settings_service import (
     SettingView,
@@ -103,7 +104,10 @@ def test_validate_accepts_a_good_change_set() -> None:
 def test_validate_rejects_selecting_ollama_without_a_base_url() -> None:
     """A step may not select Ollama unless OLLAMA_BASE_URL is configured — the
     backstop for the UI's disabled Ollama option."""
-    with pytest.raises(ValueError, match="OLLAMA_BASE_URL"):
+    with pytest.raises(
+        ValueError,
+        match="OLLAMA_BASE_URL under Connections before using Ollama for: OCR\\.",
+    ):
         validate_change_set(
             changes={"OCR_PROVIDER": "ollama"},
             config_table={},
@@ -112,7 +116,7 @@ def test_validate_rejects_selecting_ollama_without_a_base_url() -> None:
 
 
 def test_validate_names_the_offending_step_in_the_ollama_message() -> None:
-    with pytest.raises(ValueError, match="SEARCH_JUDGE_PROVIDER"):
+    with pytest.raises(ValueError, match="using Ollama for: Relevance judge"):
         validate_change_set(
             changes={"SEARCH_JUDGE_PROVIDER": "ollama"},
             config_table={},
@@ -166,7 +170,10 @@ def test_validate_accepts_a_plaintext_public_url_with_the_override() -> None:
 def test_validate_rejects_selecting_openai_without_an_api_key() -> None:
     """The mirror guard fires when a step is actively switched TO OpenAI with no
     key configured anywhere."""
-    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
+    with pytest.raises(
+        ValueError,
+        match="OPENAI_API_KEY under Connections before using OpenAI for: OCR\\.",
+    ):
         validate_change_set(
             changes={"OCR_PROVIDER": "openai"},
             config_table={},
@@ -300,3 +307,134 @@ def test_view_keeps_a_blank_environment_value_where_blank_is_a_value() -> None:
 
     assert view["OCR_REFUSAL_MARKERS"].effective_value == ""
     assert view["OCR_REFUSAL_MARKERS"].source == "environment"
+
+
+def test_validate_refuses_anthropic_without_a_key_and_names_the_steps() -> None:
+    with pytest.raises(ValueError, match="Anthropic API key under Connections") as exc:
+        validate_change_set(
+            changes={
+                "OCR_PROVIDER": "anthropic",
+                "SEARCH_ANSWER_PROVIDER": "anthropic",
+            },
+            config_table={},
+            environ=_SECRETS,
+        )
+    assert str(exc.value).endswith("before using Anthropic for: OCR, Search answer.")
+
+
+def test_validate_accepts_anthropic_with_a_key_in_the_same_save() -> None:
+    changed = validate_change_set(
+        changes={"OCR_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "sk-ant-x"},
+        config_table={},
+        environ=_SECRETS,
+    )
+    assert changed == {"OCR_PROVIDER", "ANTHROPIC_API_KEY"}
+
+
+def test_validate_accepts_anthropic_with_a_saved_key() -> None:
+    changed = validate_change_set(
+        changes={"CLASSIFY_PROVIDER": "anthropic"},
+        config_table={"ANTHROPIC_API_KEY": "sk-ant-x"},
+        environ=_SECRETS,
+    )
+    assert changed == {"CLASSIFY_PROVIDER"}
+
+
+def test_validate_refuses_dropping_the_key_while_a_step_uses_anthropic() -> None:
+    with pytest.raises(ValueError, match=r"Anthropic for: OCR\."):
+        validate_change_set(
+            changes={"ANTHROPIC_API_KEY": ""},
+            config_table={"OCR_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k"},
+            environ=_SECRETS,
+        )
+
+
+def test_validate_refuses_anthropic_embeddings() -> None:
+    with pytest.raises(ValueError, match="EMBEDDING_PROVIDER"):
+        validate_change_set(
+            changes={
+                "EMBEDDING_PROVIDER": "anthropic",
+                "ANTHROPIC_API_KEY": "sk-ant-x",
+            },
+            config_table={},
+            environ=_SECRETS,
+        )
+
+
+def test_validate_refuses_max_effort_on_a_step_that_is_not_anthropic() -> None:
+    with pytest.raises(ValueError, match="'max' is valid only when its provider"):
+        validate_change_set(
+            changes={"SEARCH_ANSWER_REASONING_EFFORT": "max"},
+            config_table={},
+            environ=_SECRETS,
+        )
+
+
+def test_validate_accepts_max_effort_on_an_anthropic_step() -> None:
+    changed = validate_change_set(
+        changes={
+            "SEARCH_ANSWER_PROVIDER": "anthropic",
+            "ANTHROPIC_API_KEY": "sk-ant-x",
+            "SEARCH_ANSWER_REASONING_EFFORT": "max",
+        },
+        config_table={},
+        environ=_SECRETS,
+    )
+    assert "SEARCH_ANSWER_REASONING_EFFORT" in changed
+
+
+def test_view_reports_step_defaults_as_the_server_resolves_them() -> None:
+    views = view_settings(
+        config_table={
+            "SEARCH_PLANNER_PROVIDER": "anthropic",
+            "ANTHROPIC_API_KEY": "sk-ant-x",
+        },
+        environ={
+            **_SECRETS,
+            "LLM_PROVIDER": "ollama",
+            "OLLAMA_BASE_URL": "http://localhost:11434",
+        },
+    )
+    default = {v.key: v.default_value for v in views}
+    for key in ("OCR_PROVIDER", "CLASSIFY_PROVIDER", "SEARCH_ANSWER_PROVIDER"):
+        assert default[key] == "ollama"
+    assert default["OCR_MODELS"] == "gemma3:27b, gemma3:12b"
+    assert default["SEARCH_ANSWER_MODEL"] == "gemma3:27b"
+    # An unset judge follows the planner's provider, not LLM_PROVIDER.
+    assert default["SEARCH_JUDGE_PROVIDER"] == "anthropic"
+    assert default["SEARCH_JUDGE_MODEL"] == "claude-sonnet-5-5"
+    assert default["SEARCH_JUDGE_REASONING_EFFORT"] == "none"
+    # A saved planner model does not change the default of the model key itself.
+    assert default["SEARCH_PLANNER_MODEL"] == "claude-sonnet-5-5"
+
+
+def test_validate_refuses_clearing_the_key_with_the_connections_message() -> None:
+    with pytest.raises(ValueError, match="Anthropic API key under Connections"):
+        validate_change_set(
+            changes={"ANTHROPIC_API_KEY": ""},
+            config_table={"OCR_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k"},
+            environ=_SECRETS,
+        )
+
+
+def test_validate_refuses_a_blank_key_even_with_one_in_the_environment() -> None:
+    with pytest.raises(ValueError, match="Anthropic API key under Connections"):
+        validate_change_set(
+            changes={"ANTHROPIC_API_KEY": "  "},
+            config_table={"OCR_PROVIDER": "anthropic"},
+            environ={**_SECRETS, "ANTHROPIC_API_KEY": "env-key"},
+        )
+
+
+def test_view_does_not_repeat_the_legacy_effort_warning_for_its_default_builds() -> (
+    None
+):
+    with structlog.testing.capture_logs() as logs:
+        views = view_settings(
+            config_table={"CLASSIFY_REASONING_EFFORT": "minimal"}, environ={}
+        )
+    assert not [
+        e for e in logs if e["event"] == "config.reasoning_effort_minimal_coerced"
+    ]
+    by_key = {v.key: v for v in views}
+    assert by_key["CLASSIFY_REASONING_EFFORT"].effective_value == "minimal"

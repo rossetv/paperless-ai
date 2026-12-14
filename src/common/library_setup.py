@@ -1,7 +1,7 @@
 """One-shot third-party library configuration (OpenAI SDK, Pillow, httpx2).
 
 Builds the per-provider chat clients in :mod:`common.llm`; embeddings build
-their own. Safe to re-run on every config hot-reload: previous httpx2 clients are
+their own. Safe to re-run on every config hot-reload: previous clients are
 closed and one ``atexit`` hook is rewired, so nothing accumulates.
 """
 
@@ -12,10 +12,12 @@ import ssl
 import threading
 from typing import TYPE_CHECKING
 
+import anthropic
 import httpx2
 import openai
 from PIL import Image
 
+from .anthropic_chat import build_anthropic_client
 from .llm import set_chat_client
 from .tls import openai_ssl_context, self_hosted_ssl_context
 
@@ -31,8 +33,9 @@ if TYPE_CHECKING:
 _MAX_IMAGE_PIXELS = 250_000_000
 
 
-# The currently active httpx2 clients, one per built provider slot.
-_active_http_clients: list[httpx2.Client] = []
+# The clients to close on reload and at exit: the httpx2 client of each OpenAI
+# SDK slot, and the Anthropic client itself (closing it closes its httpx2 client).
+_active_http_clients: list[httpx2.Client | anthropic.Anthropic] = []
 _atexit_registered = False
 # Serialises the close-then-replace pair so two concurrent re-init calls cannot
 # lose a close. Process startup is single-threaded; this matters only on the
@@ -41,6 +44,14 @@ _setup_lock = threading.Lock()
 
 # Ollama ignores the API key, but the SDK requires a non-empty string.
 _OLLAMA_PLACEHOLDER_API_KEY = "dummy"
+
+_STEP_PROVIDER_SETTINGS = (
+    "OCR_PROVIDER",
+    "CLASSIFY_PROVIDER",
+    "SEARCH_PLANNER_PROVIDER",
+    "SEARCH_JUDGE_PROVIDER",
+    "SEARCH_ANSWER_PROVIDER",
+)
 
 
 def _close_active_http_clients() -> None:
@@ -77,8 +88,9 @@ def _build_provider_client(
 def setup_libraries(settings: Settings) -> None:
     """Configure Pillow and build the per-provider chat client registry.
 
-    The OpenAI client is built when ``OPENAI_API_KEY`` is set and the Ollama
-    client when ``OLLAMA_BASE_URL`` is set; a slot without its connection is
+    The OpenAI client is built when ``OPENAI_API_KEY`` is set, the Ollama
+    client when ``OLLAMA_BASE_URL`` is set, and the Anthropic client when a
+    step runs on anthropic and ``ANTHROPIC_API_KEY`` is set; any other slot is
     cleared.
     """
     Image.MAX_IMAGE_PIXELS = _MAX_IMAGE_PIXELS
@@ -91,7 +103,7 @@ def setup_libraries(settings: Settings) -> None:
             atexit.register(_close_active_http_clients)
             _atexit_registered = True
 
-        new_http_clients: list[httpx2.Client] = []
+        new_http_clients: list[httpx2.Client | anthropic.Anthropic] = []
 
         if settings.OPENAI_API_KEY:
             client, http_client = _build_provider_client(
@@ -118,5 +130,17 @@ def setup_libraries(settings: Settings) -> None:
             new_http_clients.append(http_client)
         else:
             set_chat_client("ollama", None)
+
+        uses_anthropic = any(
+            getattr(settings, key) == "anthropic" for key in _STEP_PROVIDER_SETTINGS
+        )
+        if uses_anthropic and settings.ANTHROPIC_API_KEY:
+            anthropic_client = build_anthropic_client(
+                settings.ANTHROPIC_API_KEY, timeout=settings.REQUEST_TIMEOUT
+            )
+            set_chat_client("anthropic", anthropic_client)
+            new_http_clients.append(anthropic_client)
+        else:
+            set_chat_client("anthropic", None)
 
         _active_http_clients = new_http_clients

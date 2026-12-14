@@ -11,7 +11,7 @@
 
 </div>
 
-An add-on for [Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx). It runs as containers beside your Paperless and writes everything it learns back into it. It works with OpenAI, or entirely on your own machine with Ollama.
+An add-on for [Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx). It runs as containers beside your Paperless and writes everything it learns back into it. It works with OpenAI or Anthropic (Claude), or entirely on your own machine with Ollama.
 
 ## What's inside
 
@@ -28,7 +28,7 @@ OCR and the classifier on their own already file your documents in Paperless. Ad
 
 ## Get started
 
-You need Paperless-ngx, its API token (*Settings → Users & Groups → API Token*) and an OpenAI API key.
+You need Paperless-ngx, its API token (*Settings → Users & Groups → API Token*) and an OpenAI API key. To use Claude instead, see [Use Claude](#use-claude).
 
 **1. Create three tags in Paperless**: *needs OCR*, *OCR done* and *failed*. Their numeric IDs are listed at `http://your-paperless:8000/api/tags/`.
 
@@ -44,6 +44,7 @@ x-paperless-ai: &paperless-ai
     PAPERLESS_URL: http://paperless:8000
     PAPERLESS_TOKEN: ${PAPERLESS_TOKEN}
     OPENAI_API_KEY: ${OPENAI_API_KEY}
+    # ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}   # optional, to use Claude
     PRE_TAG_ID: "443"      # needs OCR
     POST_TAG_ID: "444"     # OCR done
     ERROR_TAG_ID: "552"    # failed
@@ -84,11 +85,17 @@ docker compose logs search | grep "SETUP TOKEN"
 
 ## Settings
 
-Everything is set in the web UI under **Settings**, and takes effect within seconds, without a restart. The values in `docker-compose.yml` only fill in the first start. Every setting is listed in [docs/configuration.md](docs/configuration.md). To keep the stored Paperless and OpenAI tokens encrypted in `app.db`, see [encrypting secrets at rest](docs/configuration.md#encrypting-secrets-at-rest).
+Everything is set in the web UI under **Settings**, and takes effect within seconds, without a restart. The values in `docker-compose.yml` only fill in the first start. Every setting is listed in [docs/configuration.md](docs/configuration.md). To keep the stored Paperless, OpenAI and Anthropic tokens encrypted in `app.db`, see [encrypting secrets at rest](docs/configuration.md#encrypting-secrets-at-rest).
 
 ## Reach it over HTTPS
 
 The search server speaks plain HTTP on port 8080, which is fine on `localhost`. From any other machine, passwords, API keys and answers would cross the network unencrypted, so put it behind a reverse proxy that adds HTTPS, or give it a certificate to serve HTTPS itself. [docs/tls.md](docs/tls.md) has recipes for nginx, Caddy and Traefik, with post-quantum key exchange.
+
+## Use Claude
+
+Paste your key (from the Claude Console, under *API keys*) into the Anthropic card under **Settings → Connections**, or set `ANTHROPIC_API_KEY` on the container, which fills it in on first start. Then pick **Anthropic** in **Settings → Connections → AI provider**. The switch moves OCR, classification and the three search steps together and resets their models and efforts to Claude's defaults; nothing changes until you save. Any step can still be set to another provider in its own section.
+
+Embeddings stay on OpenAI or Ollama, so keep an `OPENAI_API_KEY` (or point embeddings at Ollama). The container needs outbound HTTPS to `api.anthropic.com:443`. There is no automatic fallback between providers. Settings are in [docs/configuration.md](docs/configuration.md#ai-provider-and-models).
 
 ## Run it locally with Ollama
 

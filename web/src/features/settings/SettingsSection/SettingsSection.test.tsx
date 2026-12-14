@@ -1,7 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SettingsSection } from './SettingsSection';
-import type { SettingsSection as SectionModel } from '../fieldModel';
+import { CATALOGUE } from '../AiProviderCard/__fixtures__/catalogue';
+import { effortControl } from '../fieldModel';
+import type { SettingsDraft, SettingsSection as SectionModel } from '../fieldModel';
 
 const SECTION: SectionModel = {
   id: 'demo',
@@ -399,5 +401,178 @@ describe('SettingsSection', () => {
       const control = screen.getByRole('textbox', { name: 'Embedding model' });
       expect(control).toHaveValue('nomic-embed-text');
     });
+  });
+});
+
+describe('SettingsSection model lists on a provider', () => {
+  const MODEL_SECTION: SectionModel = {
+    id: 'ocr',
+    title: 'OCR',
+    subtitle: 'ocr',
+    groups: [
+      {
+        id: 'model',
+        title: 'Model',
+        fields: [
+          {
+            key: 'OCR_MODELS',
+            label: 'Model fallback chain',
+            hint: 'ids',
+            control: { kind: 'list', claudeModels: { providerKey: 'OCR_PROVIDER', step: 'ocr' } },
+          },
+        ],
+      },
+    ],
+  };
+
+  function renderModels(provider: string, onChange = vi.fn()) {
+    render(
+      <SettingsSection
+        section={MODEL_SECTION}
+        values={{ OCR_PROVIDER: provider, OCR_MODELS: ['claude-sonnet-5-5'] }}
+        catalogue={CATALOGUE}
+        onChange={onChange}
+      />,
+    );
+    return onChange;
+  }
+
+  it('on Anthropic offers the priced catalogue models with the default marked, minus those already listed', () => {
+    renderModels('anthropic');
+    const pick = screen.getByRole('combobox', { name: 'Model fallback chain: add a Claude model' });
+    expect(within(pick).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Add a Claude model…',
+      'Opus 5.5 · $4/$20',
+      'Claude 3 Old',
+    ]);
+  });
+
+  it('on Anthropic choosing a model adds nothing until Add is pressed, and then adds once', async () => {
+    const onChange = renderModels('anthropic');
+    const pick = screen.getByRole('combobox', { name: 'Model fallback chain: add a Claude model' });
+    const add = screen.getByRole('button', { name: 'Model fallback chain: add the chosen Claude model' });
+    expect(add).toBeDisabled();
+    await userEvent.selectOptions(pick, 'claude-opus-5-5');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(add).toBeEnabled();
+    await userEvent.click(add);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith('OCR_MODELS', ['claude-sonnet-5-5', 'claude-opus-5-5']);
+    expect(pick).toHaveValue('');
+    expect(add).toBeDisabled();
+  });
+
+  it('on Anthropic keeps focus on the model dropdown after Add', async () => {
+    renderModels('anthropic');
+    const pick = screen.getByRole('combobox', { name: 'Model fallback chain: add a Claude model' });
+    await userEvent.selectOptions(pick, 'claude-opus-5-5');
+    await userEvent.click(screen.getByRole('button', { name: 'Model fallback chain: add the chosen Claude model' }));
+    expect(pick).toHaveFocus();
+  });
+
+  it('on Anthropic still adds a typed id', async () => {
+    const onChange = renderModels('anthropic');
+    await userEvent.type(screen.getByRole('textbox', { name: 'Model fallback chain' }), 'claude-x');
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(onChange).toHaveBeenCalledWith('OCR_MODELS', ['claude-sonnet-5-5', 'claude-x']);
+  });
+
+  it('on Anthropic names each listed model, and shows a typed id as typed', () => {
+    render(
+      <SettingsSection
+        section={MODEL_SECTION}
+        values={{ OCR_PROVIDER: 'anthropic', OCR_MODELS: ['claude-sonnet-5-5', 'my-model'] }}
+        catalogue={CATALOGUE}
+        onChange={vi.fn()}
+      />,
+    );
+    const items = within(screen.getByRole('list', { name: 'Model fallback chain items' })).getAllByRole('listitem');
+    expect(items[0]).toHaveTextContent('Claude Sonnet 5.5');
+    expect(within(items[0]!).getByText('Claude Sonnet 5.5')).toHaveAttribute('title', 'claude-sonnet-5-5');
+    expect(items[1]).toHaveTextContent('my-model');
+  });
+
+  it.each(['openai', 'ollama'])('on %s offers only the typed list', (provider) => {
+    renderModels(provider);
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Model fallback chain' })).toBeInTheDocument();
+  });
+});
+
+describe('SettingsSection Claude effort', () => {
+  const EFFORT_SECTION: SectionModel = {
+    id: 'steps',
+    title: 'Steps',
+    subtitle: 'steps',
+    groups: [
+      {
+        id: 'effort',
+        title: 'Effort',
+        fields: [
+          {
+            key: 'SEARCH_JUDGE_REASONING_EFFORT',
+            label: 'Judge reasoning effort',
+            hint: '',
+            control: effortControl('SEARCH_JUDGE_PROVIDER'),
+          },
+          {
+            key: 'OCR_REASONING_EFFORT',
+            label: 'OCR reasoning effort',
+            hint: '',
+            control: effortControl('OCR_PROVIDER'),
+          },
+        ],
+      },
+    ],
+  };
+
+  function effortOptions(values: SettingsDraft, label: string): HTMLElement[] {
+    render(
+      <SettingsSection
+        section={EFFORT_SECTION}
+        values={{ SEARCH_JUDGE_PROVIDER: 'anthropic', OCR_PROVIDER: 'anthropic', ...values }}
+        onChange={vi.fn()}
+      />,
+    );
+    return within(screen.getByRole('radiogroup', { name: label })).getAllByRole('radio');
+  }
+
+  it('offers thinking off on a model that can turn it off', () => {
+    const options = effortOptions(
+      { SEARCH_JUDGE_MODEL: 'claude-sonnet-5-5', SEARCH_JUDGE_REASONING_EFFORT: 'none' },
+      'Judge reasoning effort',
+    );
+    expect(options.map((o) => o.textContent)).toEqual([
+      'Low, thinking off', 'Low', 'Medium', 'High', 'Extra high', 'Max',
+    ]);
+    expect(options[0]).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('offers only the five levels on a model that cannot turn thinking off, showing a saved thinking off as Low', () => {
+    const options = effortOptions(
+      { SEARCH_JUDGE_MODEL: 'claude-opus-5-5', SEARCH_JUDGE_REASONING_EFFORT: 'none' },
+      'Judge reasoning effort',
+    );
+    expect(options.map((o) => o.textContent)).toEqual(['Low', 'Medium', 'High', 'Extra high', 'Max']);
+    expect(options[0]).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it.each([
+    [['claude-haiku-5-5-20260101', 'claude-sonnet-5'], 'Low, thinking off'],
+    [['claude-sonnet-5-5', 'claude-opus-5-5'], 'Low, thinking off where supported'],
+    [['claude-opus-5-5'], 'Low'],
+    [[], 'Low'],
+  ])('a model list %j offers %s as its lowest effort', (models, lowest) => {
+    const options = effortOptions({ OCR_MODELS: models, OCR_REASONING_EFFORT: 'low' }, 'OCR reasoning effort');
+    expect(options[0]).toHaveTextContent(new RegExp(`^${lowest}$`));
+  });
+
+  it('shows a saved thinking off as such on a chain where only some models can turn it off', () => {
+    const options = effortOptions(
+      { OCR_MODELS: ['claude-sonnet-5-5', 'claude-opus-5-5'], OCR_REASONING_EFFORT: 'none' },
+      'OCR reasoning effort',
+    );
+    expect(options[0]).toHaveTextContent('Low, thinking off where supported');
+    expect(options[0]).toHaveAttribute('aria-checked', 'true');
   });
 });

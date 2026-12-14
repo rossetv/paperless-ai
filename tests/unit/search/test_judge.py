@@ -5,9 +5,11 @@ from __future__ import annotations
 import pytest
 from unittest.mock import MagicMock
 
+from common.anthropic_chat import ModelRefusal
 from search.judge import RelevanceJudge
 from search.models import DocVerdict, JudgeCandidate, JudgeVerdict
 from search.prompts import (
+    JUDGE_JSON_SCHEMA,
     JUDGE_SYSTEM_PROMPT,
     _judge_response_format,
     build_judge_user_message,
@@ -420,3 +422,54 @@ def test_judge_message_unchanged_when_no_asker_or_today() -> None:
     # The nonce makes the full messages differ, but everything before the fence
     # must be the same (control plane is identical).
     assert user_with.split("<<<DATA")[0] == user_without.split("<<<DATA")[0]
+
+
+def _judge_call_kwargs(provider: str, **overrides: object) -> dict[str, object]:
+    settings = make_search_settings(SEARCH_JUDGE_PROVIDER=provider, **overrides)
+    judge = RelevanceJudge(settings)
+    judge._create_completion = MagicMock(  # type: ignore[method-assign]
+        return_value=make_chat_completion(
+            '{"verdicts": [{"document_id": 1, "keep": true, "reason": ""}]}'
+        )
+    )
+    judge.judge("warranty?", [JudgeCandidate(1, "boiler warranty")])
+    return judge._create_completion.call_args.kwargs  # type: ignore[attr-defined]
+
+
+class TestJudgePerProvider:
+    """What each provider is sent: cache key, effort and schema."""
+
+    def test_openai_gets_a_stable_cache_key(self) -> None:
+        kwargs = _judge_call_kwargs("openai")
+        assert kwargs["prompt_cache_key"] == "paperless-ai:search-judge"
+
+    def test_ollama_gets_no_cache_key_effort_or_schema(self) -> None:
+        kwargs = _judge_call_kwargs("ollama")
+        assert "prompt_cache_key" not in kwargs
+        assert "reasoning_effort" not in kwargs
+        assert "response_format" not in kwargs
+
+    def test_claude_gets_effort_and_the_json_schema_but_no_openai_params(self) -> None:
+        kwargs = _judge_call_kwargs("anthropic", SEARCH_JUDGE_REASONING_EFFORT="none")
+        assert kwargs["reasoning_effort"] == "none"
+        assert kwargs["response_format"] == {
+            "type": "json_schema",
+            "json_schema": JUDGE_JSON_SCHEMA,
+        }
+        assert "prompt_cache_key" not in kwargs
+        assert "service_tier" not in kwargs
+
+
+def test_judge_fails_open_degraded_when_every_model_refuses() -> None:
+    settings = make_search_settings(
+        SEARCH_JUDGE_PROVIDER="anthropic", CLASSIFY_PROVIDER="anthropic"
+    )
+    judge = RelevanceJudge(settings)
+    judge._create_completion = MagicMock(  # type: ignore[method-assign]
+        side_effect=ModelRefusal("claude", None)
+    )
+
+    verdict = judge.judge("warranty?", [JudgeCandidate(1, "boiler warranty")])
+
+    assert verdict.degraded is True
+    assert [v.document_id for v in verdict.verdicts] == [1]

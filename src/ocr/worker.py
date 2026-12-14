@@ -14,7 +14,7 @@ from appdb.connection import connect as connect_app_db
 from appdb.document_attempts import clear_attempts, forget_attempt, record_attempt
 from common.claims import claim_processing_tag
 from common.config import Settings
-from common.llm import RETRYABLE_OPENAI_EXCEPTIONS
+from common.llm import RETRYABLE_PROVIDER_EXCEPTIONS, OutagePause, ProviderUnavailable
 from common.paperless import (
     PAPERLESS_CALL_EXCEPTIONS,
     DocumentTooLargeError,
@@ -42,6 +42,10 @@ log = structlog.get_logger(__name__)
 # error-tagged on the next start instead of being tried again.
 MAX_OCR_ATTEMPTS = 3
 
+# Set when the OCR provider is down or out of credit, so the rest of the queue
+# waits for the next poll instead of each document finding that out again.
+_outage_pause = OutagePause()
+
 
 def _is_outage(exc: BaseException) -> bool:
     """True when *exc* says Paperless or the model API is unreachable or failing,
@@ -52,7 +56,7 @@ def _is_outage(exc: BaseException) -> bool:
     return isinstance(
         exc,
         (httpx.TransportError, ConnectionError, TimeoutError)
-        + RETRYABLE_OPENAI_EXCEPTIONS,
+        + RETRYABLE_PROVIDER_EXCEPTIONS,
     )
 
 
@@ -84,6 +88,11 @@ class OcrProcessor:
         Returns ``SAVED``, ``QUARANTINED`` on a permanent Paperless rejection,
         or ``None`` when no transcription was saved.
         """
+        if _outage_pause.active():
+            log.info(
+                "OCR provider unavailable; leaving document queued", doc_id=self.doc_id
+            )
+            return None
         log.info("Processing document", doc_id=self.doc_id)
         self.ocr_provider.reset_stats()
         start_time = dt.datetime.now()
@@ -179,6 +188,22 @@ class OcrProcessor:
                 )
                 self._finalise_with_error(content=full_text)
                 return WriteBackOutcome.QUARANTINED
+        except ProviderUnavailable as exc:
+            self._not_the_documents_fault = True
+            if _outage_pause.start(self.settings.POLL_INTERVAL):
+                log.warning(
+                    "OCR provider unavailable; leaving documents queued until the "
+                    "next poll",
+                    provider=exc.provider,
+                    reason=exc.reason,
+                    doc_id=self.doc_id,
+                )
+            else:
+                log.info(
+                    "OCR provider unavailable; leaving document queued",
+                    doc_id=self.doc_id,
+                )
+            return None
         except DocumentTooLargeError as exc:
             log.error(
                 "Document is larger than the download limit; marking error",
@@ -392,6 +417,10 @@ class OcrProcessor:
                 index = future_to_index[future]
                 try:
                     results[index] = future.result()
+                except ProviderUnavailable:
+                    for pending in future_to_index:
+                        pending.cancel()
+                    raise
                 except Exception:
                     # One page's failure becomes an error-marked page so the
                     # rest still assemble.
@@ -410,9 +439,10 @@ class OcrProcessor:
         """
         image = pages.load_page(index)
         try:
-            return self.ocr_provider.transcribe_image(
-                image, doc_id=self.doc_id, page_num=index + 1
-            )
+            with self.ocr_provider.raise_if_provider_unavailable():
+                return self.ocr_provider.transcribe_image(
+                    image, doc_id=self.doc_id, page_num=index + 1
+                )
         finally:
             try:
                 image.close()

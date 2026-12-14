@@ -88,7 +88,8 @@ class RelevanceJudge(OpenAIChatMixin):
             asker: Sanitised display name of the requester, so the judge can
                 treat the asker's own documents as relevant to "my …" queries.
             today: ``YYYY-MM-DD``, so the judge can resolve relative dates.
-            usage_sink: Receives one :class:`~common.llm.LlmCallUsage` record.
+            usage_sink: Receives one :class:`~common.llm.LlmCallUsage` record per
+                attempt: a refusal fallback adds one for each model tried.
         """
         all_ids = frozenset(c.document_id for c in candidates)
         if not all_ids:
@@ -122,10 +123,10 @@ class RelevanceJudge(OpenAIChatMixin):
                 else ()
             ),
             log_event_prefix="judge",
-            # reasoning_effort is OpenAI-only; omit it for a non-OpenAI judge.
+            # reasoning_effort is for OpenAI and Claude; omit it for Ollama.
             reasoning_effort=(
                 self.settings.SEARCH_JUDGE_REASONING_EFFORT
-                if self.settings.SEARCH_JUDGE_PROVIDER == "openai"
+                if self.settings.SEARCH_JUDGE_PROVIDER in ("openai", "anthropic")
                 else None
             ),
             response_format=_judge_response_format(self.settings),
@@ -135,6 +136,7 @@ class RelevanceJudge(OpenAIChatMixin):
                 "default" if self.settings.SEARCH_JUDGE_PROVIDER == "openai" else None
             ),
             usage_sink=usage_sink,
+            cache_key="search-judge",
         )
         if raw_content is None:
             return self._fail_open(

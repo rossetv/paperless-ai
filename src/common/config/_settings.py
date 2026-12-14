@@ -25,16 +25,14 @@ from ._parsers import (
     _get_str_env,
     _require_at_least_one,
     _resolve_chunk_overlap,
-    _resolve_classify_reasoning_effort,
     _resolve_embedding_provider,
     _resolve_llm_provider,
     _resolve_log_format,
     _resolve_ocr_image_detail,
-    _resolve_ocr_reasoning_effort,
     _resolve_pricing_refresh_url,
     _resolve_relevance_tiers,
     _resolve_search_max_refinements,
-    _resolve_search_reasoning_effort,
+    _resolve_reasoning_effort,
     _resolve_search_tls_files,
     _resolve_self_hosted_tls_min_version,
     _resolve_server_port,
@@ -67,7 +65,7 @@ _DEFAULT_SEARCH_KEY_DAILY_TOKEN_QUOTA = 1_000_000
 
 
 @dataclass(frozen=True, slots=True)
-class _ProviderDefaults:
+class ProviderDefaults:
     """The model defaults for one provider; each step uses its own provider's."""
 
     ocr_models: list[str]
@@ -77,25 +75,62 @@ class _ProviderDefaults:
     judge_model: str
 
 
-def _default_models_for(provider: Literal["openai", "ollama"]) -> _ProviderDefaults:
+@dataclass(frozen=True, slots=True)
+class EffortDefaults:
+    """The reasoning-effort defaults for one provider, one per step."""
+
+    ocr: str
+    classify: str
+    planner: str
+    judge: str
+    answer: str
+
+
+def default_models_for(
+    provider: Literal["openai", "ollama", "anthropic"],
+) -> ProviderDefaults:
     """Return the model defaults for a step whose provider is *provider*.
 
     Fresh lists per call, so no two ``Settings`` share a mutable default.
     """
     if provider == "ollama":
-        return _ProviderDefaults(
+        return ProviderDefaults(
             ocr_models=["gemma3:27b", "gemma3:12b"],
             classify_models=["gemma3:27b", "gemma3:12b"],
             planner_model="gemma3:12b",
             answer_model="gemma3:27b",
             judge_model="gemma3:12b",
         )
-    return _ProviderDefaults(
+    if provider == "anthropic":
+        return ProviderDefaults(
+            ocr_models=["claude-sonnet-5-5"],
+            classify_models=["claude-sonnet-5-5"],
+            planner_model="claude-sonnet-5-5",
+            answer_model="claude-opus-5-5",
+            judge_model="claude-sonnet-5-5",
+        )
+    return ProviderDefaults(
         ocr_models=["gpt-6-luna", "gpt-6.1-terra"],
         classify_models=["gpt-6-luna", "gpt-6.1-terra"],
         planner_model="gpt-6.1-terra",
         answer_model="gpt-6.1-terra",
         judge_model="gpt-6-luna",
+    )
+
+
+def default_efforts_for(
+    provider: Literal["openai", "ollama", "anthropic"],
+) -> EffortDefaults:
+    """Return the reasoning-effort defaults for a step whose provider is *provider*.
+
+    OCR is perception, not reasoning, and the highest-volume call (one per
+    page), so it spends no reasoning tokens; schema-constrained classification
+    needs little deliberation; the judge only gates relevance. Every provider
+    shares these today; on Claude, ``none`` means low effort with thinking off.
+    """
+    del provider
+    return EffortDefaults(
+        ocr="none", classify="low", planner="medium", judge="none", answer="medium"
     )
 
 
@@ -120,19 +155,21 @@ class Settings:
     When on, a refused URL is accepted with a warning.
     """
 
-    LLM_PROVIDER: Literal["openai", "ollama"]
+    LLM_PROVIDER: Literal["openai", "ollama", "anthropic"]
     OLLAMA_BASE_URL: str | None
     # Required whenever any step uses OpenAI. A fully-local deployment carries
     # "" rather than None, so no call site needs a None-guard.
     OPENAI_API_KEY: str
+    # Required whenever any step uses Anthropic; "" otherwise.
+    ANTHROPIC_API_KEY: str
 
     # Per-step providers; each defaults to LLM_PROVIDER (the judge to the
     # planner). common.llm routes each step to its provider's client.
-    OCR_PROVIDER: Literal["openai", "ollama"]
-    CLASSIFY_PROVIDER: Literal["openai", "ollama"]
-    SEARCH_PLANNER_PROVIDER: Literal["openai", "ollama"]
-    SEARCH_JUDGE_PROVIDER: Literal["openai", "ollama"]
-    SEARCH_ANSWER_PROVIDER: Literal["openai", "ollama"]
+    OCR_PROVIDER: Literal["openai", "ollama", "anthropic"]
+    CLASSIFY_PROVIDER: Literal["openai", "ollama", "anthropic"]
+    SEARCH_PLANNER_PROVIDER: Literal["openai", "ollama", "anthropic"]
+    SEARCH_JUDGE_PROVIDER: Literal["openai", "ollama", "anthropic"]
+    SEARCH_ANSWER_PROVIDER: Literal["openai", "ollama", "anthropic"]
 
     OCR_MODELS: list[str]
     CLASSIFY_MODELS: list[str]
@@ -202,7 +239,7 @@ class Settings:
     A larger download is stopped part-way and the document flagged with the error tag.
     """
     OCR_IMAGE_DETAIL: Literal["low", "high", "auto"]
-    OCR_REASONING_EFFORT: Literal["none", "low", "medium", "high", "xhigh"]
+    OCR_REASONING_EFFORT: Literal["none", "low", "medium", "high", "xhigh", "max"]
     PAGE_WORKERS: int
     DOCUMENT_WORKERS: int
 
@@ -482,8 +519,8 @@ class Settings:
     def __repr__(self) -> str:
         """Return a repr with every secret value masked.
 
-        The dataclass default would leak ``OPENAI_API_KEY`` and
-        ``PAPERLESS_TOKEN`` into any log line a Settings lands in. The mask
+        The dataclass default would leak ``OPENAI_API_KEY``,
+        ``ANTHROPIC_API_KEY`` and ``PAPERLESS_TOKEN`` into any log line a Settings lands in. The mask
         matches the one the Settings API uses.
         """
         parts = []
@@ -593,11 +630,52 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
         else None
     )
 
-    default_ocr_models = _default_models_for(ocr_provider).ocr_models
-    default_classify_models = _default_models_for(classify_provider).classify_models
-    default_planner_model = _default_models_for(planner_provider).planner_model
-    default_answer_model = _default_models_for(answer_provider).answer_model
-    default_judge_model = _default_models_for(judge_provider).judge_model
+    default_ocr_models = default_models_for(ocr_provider).ocr_models
+    default_classify_models = default_models_for(classify_provider).classify_models
+    default_planner_model = default_models_for(planner_provider).planner_model
+    default_answer_model = default_models_for(answer_provider).answer_model
+    default_judge_model = default_models_for(judge_provider).judge_model
+
+    def effort(var_name: str, provider: str, default: str) -> str:
+        return _resolve_reasoning_effort(source, var_name, default, provider)
+
+    ocr_effort = effort(
+        "OCR_REASONING_EFFORT", ocr_provider, default_efforts_for(ocr_provider).ocr
+    )
+    classify_effort = effort(
+        "CLASSIFY_REASONING_EFFORT",
+        classify_provider,
+        default_efforts_for(classify_provider).classify,
+    )
+    planner_effort = effort(
+        "SEARCH_PLANNER_REASONING_EFFORT",
+        planner_provider,
+        default_efforts_for(planner_provider).planner,
+    )
+    judge_effort = effort(
+        "SEARCH_JUDGE_REASONING_EFFORT",
+        judge_provider,
+        default_efforts_for(judge_provider).judge,
+    )
+    answer_effort = effort(
+        "SEARCH_ANSWER_REASONING_EFFORT",
+        answer_provider,
+        default_efforts_for(answer_provider).answer,
+    )
+
+    step_providers = {
+        "OCR_PROVIDER": ocr_provider,
+        "CLASSIFY_PROVIDER": classify_provider,
+        "SEARCH_PLANNER_PROVIDER": planner_provider,
+        "SEARCH_JUDGE_PROVIDER": judge_provider,
+        "SEARCH_ANSWER_PROVIDER": answer_provider,
+    }
+    anthropic_steps = [k for k, v in step_providers.items() if v == "anthropic"]
+    if anthropic_steps and not source.get("ANTHROPIC_API_KEY", "").strip():
+        raise ValueError(
+            "Required environment variable 'ANTHROPIC_API_KEY' is not set "
+            f"(needed by {', '.join(anthropic_steps)})."
+        )
 
     # Legacy AI_MODELS: explicit new key > AI_MODELS > provider default.
     legacy_models = _get_csv_env(source, "AI_MODELS", [], require_non_empty=False)
@@ -662,6 +740,7 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
             )
             else source.get("OPENAI_API_KEY", "").strip()
         ),
+        ANTHROPIC_API_KEY=source.get("ANTHROPIC_API_KEY", "").strip(),
         OCR_PROVIDER=ocr_provider,
         CLASSIFY_PROVIDER=classify_provider,
         SEARCH_PLANNER_PROVIDER=planner_provider,
@@ -735,7 +814,7 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
         OCR_MAX_PAGES=max(0, _get_int_env(source, "OCR_MAX_PAGES", 0)),
         MAX_DOCUMENT_MB=max(0, _get_int_env(source, "MAX_DOCUMENT_MB", 0)),
         OCR_IMAGE_DETAIL=_resolve_ocr_image_detail(source),
-        OCR_REASONING_EFFORT=_resolve_ocr_reasoning_effort(source),
+        OCR_REASONING_EFFORT=ocr_effort,  # type: ignore[arg-type]
         PAGE_WORKERS=max(1, _get_int_env(source, "PAGE_WORKERS", 8)),
         DOCUMENT_WORKERS=max(1, _get_int_env(source, "DOCUMENT_WORKERS", 4)),
         LOG_LEVEL=_get_str_env(source, "LOG_LEVEL", "INFO").upper(),
@@ -759,7 +838,7 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
         CLASSIFY_HEADERLESS_CHAR_LIMIT=max(
             0, _get_int_env(source, "CLASSIFY_HEADERLESS_CHAR_LIMIT", 15000)
         ),
-        CLASSIFY_REASONING_EFFORT=_resolve_classify_reasoning_effort(source),
+        CLASSIFY_REASONING_EFFORT=classify_effort,
         INDEX_DB_PATH=_get_str_env(source, "INDEX_DB_PATH", _DEFAULT_INDEX_DB_PATH),
         APP_DB_PATH=_get_str_env(source, "APP_DB_PATH", _DEFAULT_APP_DB_PATH),
         EMBEDDING_PROVIDER=embedding_provider,
@@ -821,12 +900,8 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
                 _DEFAULT_SEARCH_KEY_DAILY_TOKEN_QUOTA,
             ),
         ),
-        SEARCH_PLANNER_REASONING_EFFORT=_resolve_search_reasoning_effort(
-            source, "SEARCH_PLANNER_REASONING_EFFORT"
-        ),
-        SEARCH_ANSWER_REASONING_EFFORT=_resolve_search_reasoning_effort(
-            source, "SEARCH_ANSWER_REASONING_EFFORT"
-        ),
+        SEARCH_PLANNER_REASONING_EFFORT=planner_effort,
+        SEARCH_ANSWER_REASONING_EFFORT=answer_effort,
         # 0 disables the result cache entirely (the kill-switch); negative clamps.
         SEARCH_CACHE_TTL_SECONDS=max(
             0, _get_int_env(source, "SEARCH_CACHE_TTL_SECONDS", 14400)
@@ -839,9 +914,7 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
         SEARCH_JUDGE_MODEL=_get_str_env(
             source, "SEARCH_JUDGE_MODEL", default_judge_model
         ),
-        SEARCH_JUDGE_REASONING_EFFORT=_resolve_search_reasoning_effort(
-            source, "SEARCH_JUDGE_REASONING_EFFORT", default="none"
-        ),
+        SEARCH_JUDGE_REASONING_EFFORT=judge_effort,
         SEARCH_GATE_ADEQUACY=_get_bool_env(source, "SEARCH_GATE_ADEQUACY", True),
         SEARCH_GATE_RELEVANCE=_get_bool_env(source, "SEARCH_GATE_RELEVANCE", True),
         # A negative floor rejects nothing, same as 0.0, so clamp rather than

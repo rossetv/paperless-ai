@@ -139,26 +139,26 @@ JUDGE_JSON_SCHEMA: dict[str, object] = {
 
 
 def _planner_response_format(settings: Settings) -> dict[str, object] | None:
-    """Return the planner ``response_format`` for OpenAI, else ``None``.
+    """Return the planner ``response_format`` for OpenAI and Claude, else ``None``.
 
-    Strict ``json_schema`` is OpenAI-only; on Ollama the planner relies on the
+    ``json_schema`` is not sent to Ollama, where the planner relies on the
     prompt instruction plus ``extract_json_object``.
     """
-    if settings.SEARCH_PLANNER_PROVIDER != "openai":
+    if settings.SEARCH_PLANNER_PROVIDER not in ("openai", "anthropic"):
         return None
     return {"type": "json_schema", "json_schema": PLANNER_JSON_SCHEMA}
 
 
 def _synthesiser_response_format(settings: Settings) -> dict[str, object] | None:
-    """Return the synthesiser ``response_format`` for OpenAI, else ``None``."""
-    if settings.SEARCH_ANSWER_PROVIDER != "openai":
+    """Return the synthesiser ``response_format`` for OpenAI and Claude, else ``None``."""
+    if settings.SEARCH_ANSWER_PROVIDER not in ("openai", "anthropic"):
         return None
     return {"type": "json_schema", "json_schema": SYNTHESISER_JSON_SCHEMA}
 
 
 def _judge_response_format(settings: Settings) -> dict[str, object] | None:
-    """Return the judge ``response_format`` for OpenAI, else ``None``."""
-    if settings.SEARCH_JUDGE_PROVIDER != "openai":
+    """Return the judge ``response_format`` for OpenAI and Claude, else ``None``."""
+    if settings.SEARCH_JUDGE_PROVIDER not in ("openai", "anthropic"):
         return None
     return {"type": "json_schema", "json_schema": JUDGE_JSON_SCHEMA}
 
