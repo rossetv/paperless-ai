@@ -210,6 +210,16 @@ class TestIsCacheable:
         )
         assert is_cacheable(result) is False
 
+    def test_a_refused_answer_is_not_cacheable(self) -> None:
+        # Otherwise the same question gets the refusal from the cache for the
+        # whole TTL, even once another model or rewording would answer it.
+        from search.synthesizer import _REFUSED_FINAL_ANSWER
+
+        result = make_search_result(
+            answer=_REFUSED_FINAL_ANSWER, sources=(make_source_document(),)
+        )
+        assert is_cacheable(result) is False
+
 
 class TestTraceCostRoundTrip:
     """A populated trace + cost summary survives the cache byte-for-byte, and a
