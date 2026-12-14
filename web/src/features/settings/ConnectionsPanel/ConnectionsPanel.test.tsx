@@ -10,27 +10,7 @@ import { CATALOGUE, SAVED_OPENAI } from '../AiProviderCard/__fixtures__/catalogu
 
 const BASE_SECTION = SETTINGS_SECTIONS.find((s) => s.id === 'connections')! as SettingsSection;
 
-// The Anthropic key's field-model group, in case the shared model does not hold it yet.
-const ANTHROPIC_GROUP = {
-  id: 'anthropic',
-  title: 'Anthropic',
-  fields: [
-    {
-      key: 'ANTHROPIC_API_KEY',
-      label: 'Anthropic API key',
-      hint: 'From the Claude Console, under API keys.',
-      control: { kind: 'secret' as const },
-      secret: true,
-    },
-  ],
-};
-
-const CONNECTIONS_SECTION: SettingsSection = {
-  ...BASE_SECTION,
-  groups: BASE_SECTION.groups.some((g) => g.id === 'anthropic')
-    ? BASE_SECTION.groups
-    : [...BASE_SECTION.groups, ANTHROPIC_GROUP],
-};
+const CONNECTIONS_SECTION = BASE_SECTION;
 
 // Matches SECRET_MASK in settings_routes.py.
 const MASK = '********';

@@ -113,8 +113,22 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
           {
             key: 'OPENAI_FLEX_TIER',
             label: 'Flex processing',
-            hint: 'OpenAI steps only; no effect on Anthropic steps. Run OCR and classification on the ~50%-cheaper Flex tier. Slower; waits out capacity shortages. Search always uses the standard tier.',
+            hint: 'Applies to OpenAI steps only. Run OCR and classification on the ~50%-cheaper Flex tier. Slower; waits out capacity shortages. Search always uses the standard tier.',
             control: { kind: 'toggle' },
+          },
+        ],
+      },
+      {
+        id: 'anthropic',
+        title: 'Anthropic',
+        subtitle: "Anthropic's hosted Claude API.",
+        fields: [
+          {
+            key: 'ANTHROPIC_API_KEY',
+            label: 'Anthropic API key',
+            hint: 'From the Claude Console, under API keys. Required whenever Anthropic handles a step.',
+            control: { kind: 'secret' },
+            secret: true,
           },
         ],
       },

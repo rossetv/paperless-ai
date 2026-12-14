@@ -45,3 +45,14 @@ describe('document limit settings', () => {
     }
   });
 });
+
+describe('anthropic connection', () => {
+  it('lists the Anthropic key as a secret in its own connections group', () => {
+    const group = SETTINGS_SECTIONS.find((s) => s.id === 'connections')!.groups.find(
+      (g) => g.id === 'anthropic',
+    )!;
+    const field = group.fields.find((f) => f.key === 'ANTHROPIC_API_KEY')!;
+    expect(field.secret).toBe(true);
+    expect(field.control.kind).toBe('secret');
+  });
+});
