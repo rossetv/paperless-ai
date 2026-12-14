@@ -13,6 +13,8 @@ function valuesEqual(a: ConfigValue, b: ConfigValue): boolean {
 export interface UnsavedSettings {
   draft: SettingsDraft;
   setValue: (key: string, value: ConfigValue) => void;
+  /** Set several keys in one update, so no render sees a half-applied change. */
+  setValues: (values: SettingsDraft) => void;
   changedKeys: string[];
   isDirty: boolean;
   /** A fresh object holding only the changed keys. */
@@ -41,6 +43,10 @@ export function useUnsavedSettings(baseline: SettingsDraft): UnsavedSettings {
     setDraft((current) => ({ ...current, [key]: value }));
   };
 
+  const setValues = (values: SettingsDraft): void => {
+    setDraft((current) => ({ ...current, ...values }));
+  };
+
   const changedKeys = Object.keys(draft).filter((key) => {
     const draftVal = draft[key];
     const baseVal = baseline[key];
@@ -66,6 +72,7 @@ export function useUnsavedSettings(baseline: SettingsDraft): UnsavedSettings {
   return {
     draft,
     setValue,
+    setValues,
     changedKeys,
     isDirty: changedKeys.length > 0,
     changedValues,

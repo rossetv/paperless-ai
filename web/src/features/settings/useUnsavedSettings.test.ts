@@ -80,4 +80,11 @@ describe('useUnsavedSettings', () => {
     act(() => result.current.setValue('OCR_INCLUDE_PAGE_MODELS', true));
     expect(result.current.changedKeys).toHaveLength(2);
   });
+
+  it('applies several keys in one update and tracks each as changed', () => {
+    const { result } = renderHook(() => useUnsavedSettings(BASELINE));
+    act(() => result.current.setValues({ SEARCH_TOP_K: 25, AI_MODELS: ['c'] }));
+    expect(result.current.draft['SEARCH_TOP_K']).toBe(25);
+    expect(result.current.changedKeys).toEqual(['SEARCH_TOP_K', 'AI_MODELS']);
+  });
 });

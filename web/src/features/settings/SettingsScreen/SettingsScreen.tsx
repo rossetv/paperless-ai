@@ -3,7 +3,7 @@ import { useBlocker, useLocation } from 'react-router-dom';
 import { SettingsLayout } from '../../../components/layout/SettingsLayout/SettingsLayout';
 import { Spinner } from '../../../components/primitives/Spinner/Spinner';
 import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
-import { useSettings, useUpdateSettings } from '../../../api/hooks';
+import { useProviderCatalogue, useSettings, useUpdateSettings } from '../../../api/hooks';
 import { errorDetail } from '../../../api/client';
 import type { SettingItem } from '../../../api/types';
 import type { ConfigValue, SettingsDraft } from '../fieldModel';
@@ -14,6 +14,8 @@ import {
   serialiseValue,
 } from '../fieldModel';
 import { useUnsavedSettings } from '../useUnsavedSettings';
+import { applyStepProvider } from '../providerSwitch';
+import type { Step } from '../providerSwitch';
 import { SettingsSection } from '../SettingsSection/SettingsSection';
 import { ConnectionsPanel } from '../ConnectionsPanel/ConnectionsPanel';
 import { readStickyOffset } from '../../../components/layout/SettingsSideNav/SettingsSideNav';
@@ -40,6 +42,15 @@ function toDraft(items: SettingItem[]): SettingsDraft {
   return draft;
 }
 
+/** The step each provider key belongs to; embeddings are not a step and never reset. */
+const STEP_BY_PROVIDER_KEY: Readonly<Record<string, Step>> = {
+  OCR_PROVIDER: 'ocr',
+  CLASSIFY_PROVIDER: 'classify',
+  SEARCH_PLANNER_PROVIDER: 'planner',
+  SEARCH_JUDGE_PROVIDER: 'judge',
+  SEARCH_ANSWER_PROVIDER: 'answer',
+};
+
 function reindexKeySet(items: SettingItem[]): Set<string> {
   return new Set(items.filter((i) => i.requires_reindex).map((i) => i.key));
 }
@@ -60,8 +71,9 @@ function SettingsContent({
   const baseline = React.useMemo(() => toDraft(items), [items]);
   const reindexKeys = React.useMemo(() => reindexKeySet(items), [items]);
   const defaultKeys = React.useMemo(() => defaultKeySet(items), [items]);
-  const { draft, setValue, changedKeys, isDirty, changedValues, discard } =
+  const { draft, setValue, setValues, changedKeys, isDirty, changedValues, discard } =
     useUnsavedSettings(baseline);
+  const catalogue = useProviderCatalogue().data;
   const save = useUpdateSettings();
   // A re-index-forcing save (embedding model / chunking) shows a toast: the whole library is
   // being re-embedded server-side.
@@ -140,10 +152,30 @@ function SettingsContent({
       nextLocation.pathname !== '/login',
   );
 
+  /** Apply wire-string changes (as the provider switch builds them) to the draft at once. */
+  const handleChangeMany = (changes: Record<string, string>): void => {
+    const typed: SettingsDraft = {};
+    for (const [key, raw] of Object.entries(changes)) {
+      const field = fieldByKey(key);
+      if (field) typed[key] = parseValue(field, raw);
+    }
+    setValues(typed);
+  };
+
   const handleChange = (key: string, value: ConfigValue | null): void => {
     // `null` is an untouched secret: restore the baseline (the server mask) so the key counts as
     // unchanged. The baseline is undefined for a key the server never sent, hence the ''.
     const base = baseline[key];
+    const step = STEP_BY_PROVIDER_KEY[key];
+    // A step's provider brings its models and effort along: the old provider's would not run.
+    if (step !== undefined && typeof value === 'string' && catalogue !== undefined) {
+      const current: Record<string, string> = {};
+      for (const [k, v] of Object.entries(draft)) current[k] = serialiseValue(v);
+      if (value === 'openai' || value === 'anthropic' || value === 'ollama') {
+        handleChangeMany(applyStepProvider(current, step, value, catalogue));
+        return;
+      }
+    }
     setValue(key, value === null ? (base ?? '') : value);
   };
 
@@ -202,6 +234,7 @@ function SettingsContent({
                 section={section}
                 values={draft}
                 onChange={handleChange}
+                onChangeMany={handleChangeMany}
                 reindexKeys={reindexKeys}
                 defaultKeys={defaultKeys}
               />
@@ -213,6 +246,7 @@ function SettingsContent({
                 reindexKeys={reindexKeys}
                 defaultKeys={defaultKeys}
                 onChange={handleChange}
+                {...(catalogue !== undefined ? { catalogue } : {})}
               />
             ),
           )}
@@ -221,6 +255,7 @@ function SettingsContent({
       <div ref={barRef} style={{ display: 'contents' }}>
         <SaveBar
           dirtyCount={changedKeys.length}
+          changedKeys={changedKeys}
           isPending={save.isPending}
           onDiscard={discard}
           onSave={handleSave}
