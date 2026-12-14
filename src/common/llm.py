@@ -456,9 +456,17 @@ class OpenAIChatMixin:
                 usage = getattr(completion, "usage", None)
                 details = getattr(usage, "completion_tokens_details", None)
                 prompt_details = getattr(usage, "prompt_tokens_details", None)
+                # Anthropic's refusal fallback can answer with another model, and
+                # the summed tokens are priced at that one. OpenAI ids are dated
+                # and would miss the price table, so only Anthropic is trusted.
+                answered = getattr(completion, "model", None)
+                if self._provider != "anthropic" or not (
+                    isinstance(answered, str) and answered
+                ):
+                    answered = model
                 usage_sink.append(
                     LlmCallUsage(
-                        model=model,
+                        model=answered,
                         provider=self._provider,
                         prompt=getattr(usage, "prompt_tokens", 0) or 0,
                         completion=getattr(usage, "completion_tokens", 0) or 0,

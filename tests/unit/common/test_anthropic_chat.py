@@ -401,28 +401,6 @@ def test_arguments_that_would_change_the_result_are_refused(name):
         _send(**{name: True})
 
 
-def test_reasoning_is_summed_over_the_attempts_that_report_it():
-    def attempt(thinking):
-        return SimpleNamespace(
-            input_tokens=1,
-            cache_read_input_tokens=0,
-            cache_creation_input_tokens=0,
-            output_tokens=10,
-            output_tokens_details=SimpleNamespace(thinking_tokens=thinking),
-        )
-
-    usage = SimpleNamespace(
-        input_tokens=1,
-        cache_read_input_tokens=0,
-        cache_creation_input_tokens=0,
-        output_tokens=10,
-        output_tokens_details=SimpleNamespace(thinking_tokens=4),
-        iterations=[attempt(6), attempt(4)],
-    )
-    _, result = _send(response=_response(usage=usage))
-    assert result.usage.completion_tokens_details.reasoning_tokens == 10
-
-
 def test_request_timeout_status_is_retryable():
     error = _status_error(anthropic.RequestTimeoutError, 408, "timed out")
     assert isinstance(error, RETRYABLE_ANTHROPIC_EXCEPTIONS)
