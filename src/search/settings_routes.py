@@ -2,7 +2,9 @@
 
 - ``GET  /api/settings``                 — every config key and its state.
 - ``PUT  /api/settings``                 — apply configuration changes.
-- ``POST /api/settings/test-connection`` — probe Paperless, OpenAI or Ollama.
+- ``POST /api/settings/test-connection`` — probe Paperless, OpenAI, Anthropic
+  or Ollama.
+- ``GET  /api/settings/providers``       — each provider's defaults and models.
 
 Saving bumps ``config_version``, so every process hot-loads the change.
 Secret values are masked unless the caller passes ``?reveal=true``; the mask
@@ -13,10 +15,15 @@ this router only ever sees plaintext.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
+import threading
+import time
+from typing import Literal
 
+import anthropic
 import httpx
 import httpx2
 import openai
@@ -27,17 +34,23 @@ from pydantic import ValidationError
 
 from appdb import config as config_store
 from appdb.connection import transaction
+from common.anthropic_chat import build_anthropic_client
 from common.config import (
     REINDEX_KEYS,
     SECRET_KEYS,
     Settings,
     build_settings,
     check_url_transport,
+    default_efforts_for,
+    default_models_for,
 )
 from common.paperless import PaperlessClient
+from common.redaction import describe_error
 from common.tls import openai_ssl_context, self_hosted_ssl_context
 from search.deps import get_app_db, require_admin
 from search.index_sentinel import request_index_rebuild
+from search.pricing import ModelPrice
+from search.pricing_book import get_current_price_book
 from search.sessions import CurrentUser
 from search.settings_service import (
     reindex_required,
@@ -51,8 +64,37 @@ from search.wire import (
     TestConnectionResponse,
     UpdateSettingsRequest,
 )
+from search.wire.settings import (
+    ProviderCatalogueResponse,
+    ProviderModelResponse,
+    ProvidersResponse,
+    ProviderStepDefaults,
+    StepModelResponse,
+    StepModelsResponse,
+)
 
 log = structlog.get_logger(__name__)
+
+# Bounds the Anthropic key check and model listing, so a hung endpoint cannot
+# pin a threadpool worker.
+_ANTHROPIC_PROBE_TIMEOUT = 10.0
+
+# How long the models an Anthropic key can list are kept, and how long a failed
+# listing is remembered so a bad key does not cost a request per page load.
+_ANTHROPIC_LIST_TTL = 600.0
+_ANTHROPIC_LIST_FAILURE_TTL = 60.0
+
+# The current generation, newest tier first; the rest of the catalogue is
+# whatever else the saved key can list.
+_ANTHROPIC_CURRENT_MODELS = (
+    ("claude-fable-5-2", "Claude Fable 5.2"),
+    ("claude-opus-5-5", "Claude Opus 5.5"),
+    ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+    ("claude-haiku-5-5", "Claude Haiku 5.5"),
+)
+
+# Cheapest first, as the Settings screen has always offered them.
+_OPENAI_MODELS = ("gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol")
 
 # The placeholder shown instead of a secret value when it is not revealed.
 # A fixed non-empty string so the UI can tell "set but hidden" from "unset".
@@ -148,6 +190,13 @@ def build_settings_router(settings: Settings) -> APIRouter:
     ) -> TestConnectionResponse:
         """Probe the service named in the request with the given credentials."""
         return _test_connection(body, app_db)
+
+    @router.get("/api/settings/providers", dependencies=[Depends(require_admin)])
+    def get_providers(
+        app_db: sqlite3.Connection = Depends(get_app_db),
+    ) -> ProvidersResponse:
+        """Return each provider's step defaults and the models it offers."""
+        return _providers(app_db)
 
     return router
 
@@ -319,6 +368,37 @@ def _probe_ollama(probe_settings: Settings) -> None:
         client.get(models_url, timeout=10).raise_for_status()
 
 
+def _probe_anthropic(api_key: str) -> None:
+    """Check the Anthropic key by listing one model, the cheapest call.
+
+    Raises an :exc:`anthropic.APIError` subclass on failure.
+    """
+    client = build_anthropic_client(api_key, timeout=_ANTHROPIC_PROBE_TIMEOUT)
+    try:
+        client.models.list(limit=1)
+    finally:
+        client.close()
+
+
+def _describe_probe_failure(exc: Exception, service: str) -> str:
+    """Say in plain words why a probe of *service* failed, without the SDK text.
+
+    A provider's own error message can echo the key it was sent, so only the
+    error's class and status ever leave the server.
+    """
+    if isinstance(exc, openai.AuthenticationError | anthropic.AuthenticationError):
+        return f"{service} rejected the API key."
+    if isinstance(
+        exc,
+        openai.APIConnectionError
+        | anthropic.APIConnectionError
+        | httpx.TransportError
+        | OSError,
+    ):
+        return f"Could not reach {service}."
+    return describe_error(exc)
+
+
 def _test_connection(
     body: TestConnectionRequest, app_db: sqlite3.Connection
 ) -> TestConnectionResponse:
@@ -337,6 +417,8 @@ def _test_connection(
         merged["PAPERLESS_TOKEN"] = body.paperless_token
     if body.openai_api_key:
         merged["OPENAI_API_KEY"] = body.openai_api_key
+    if body.anthropic_api_key:
+        merged["ANTHROPIC_API_KEY"] = body.anthropic_api_key
     if body.ollama_base_url:
         merged["OLLAMA_BASE_URL"] = body.ollama_base_url
     if body.allow_insecure_http is not None:
@@ -351,6 +433,13 @@ def _test_connection(
     # values by LLM_PROVIDER (OLLAMA_BASE_URL is None when it is openai).
     if body.service == "openai":
         effective_key = merged.get("OPENAI_API_KEY", "")
+        if not effective_key or effective_key == _SENTINEL:
+            return TestConnectionResponse(
+                ok=False, document_count=0, detail="Not configured"
+            )
+
+    if body.service == "anthropic":
+        effective_key = merged.get("ANTHROPIC_API_KEY", "")
         if not effective_key or effective_key == _SENTINEL:
             return TestConnectionResponse(
                 ok=False, document_count=0, detail="Not configured"
@@ -378,16 +467,35 @@ def _test_connection(
         try:
             _probe_openai(probe_settings)
         except Exception as exc:
-            return TestConnectionResponse(ok=False, document_count=0, detail=str(exc))
+            return TestConnectionResponse(
+                ok=False,
+                document_count=0,
+                detail=_describe_probe_failure(exc, "OpenAI"),
+            )
         return TestConnectionResponse(
             ok=True, document_count=0, detail="Connected to OpenAI successfully."
         )
+
+    if body.service == "anthropic":
+        try:
+            _probe_anthropic(probe_settings.ANTHROPIC_API_KEY)
+        except Exception as exc:
+            return TestConnectionResponse(
+                ok=False,
+                document_count=0,
+                detail=_describe_probe_failure(exc, "Anthropic"),
+            )
+        return TestConnectionResponse(ok=True, document_count=0, detail="Connected")
 
     if body.service == "ollama":
         try:
             _probe_ollama(probe_settings)
         except Exception as exc:
-            return TestConnectionResponse(ok=False, document_count=0, detail=str(exc))
+            return TestConnectionResponse(
+                ok=False,
+                document_count=0,
+                detail=_describe_probe_failure(exc, "Ollama"),
+            )
         return TestConnectionResponse(
             ok=True, document_count=0, detail="Connected to Ollama successfully."
         )
@@ -405,7 +513,7 @@ def _test_connection(
         return TestConnectionResponse(
             ok=False,
             document_count=0,
-            detail=f"Could not reach Paperless: {exc}",
+            detail=f"Could not reach Paperless: {describe_error(exc)}",
         )
     finally:
         client.close()
@@ -414,4 +522,117 @@ def _test_connection(
         ok=True,
         document_count=count,
         detail="Connected to Paperless successfully.",
+    )
+
+
+# (key fingerprint, expiry on the monotonic clock, listed (id, label) pairs).
+# Only a hash of the key is kept, so a changed key invalidates the entry.
+_anthropic_list_cache: tuple[str, float, list[tuple[str, str]]] | None = None
+_anthropic_list_lock = threading.Lock()
+
+
+def _list_anthropic_models(api_key: str) -> list[tuple[str, str]]:
+    """Return ``(id, display name)`` for the models *api_key* can list."""
+    client = build_anthropic_client(api_key, timeout=_ANTHROPIC_PROBE_TIMEOUT)
+    try:
+        page = client.models.list(limit=100)
+        return [(model.id, model.display_name or model.id) for model in page.data]
+    finally:
+        client.close()
+
+
+def _listed_anthropic_models(api_key: str) -> list[tuple[str, str]]:
+    """Return the models *api_key* lists, cached; empty with no key or on failure."""
+    global _anthropic_list_cache  # noqa: PLW0603
+    if not api_key:
+        return []
+    fingerprint = hashlib.sha256(api_key.encode()).hexdigest()
+    with _anthropic_list_lock:
+        cached = _anthropic_list_cache
+        if cached and cached[0] == fingerprint and time.monotonic() < cached[1]:
+            return cached[2]
+        try:
+            listed = _list_anthropic_models(api_key)
+            ttl = _ANTHROPIC_LIST_TTL
+        except Exception as exc:
+            log.warning(
+                "search.settings_anthropic_models_unavailable",
+                error=describe_error(exc),
+            )
+            listed = []
+            ttl = _ANTHROPIC_LIST_FAILURE_TTL
+        _anthropic_list_cache = (fingerprint, time.monotonic() + ttl, listed)
+        return listed
+
+
+def _model_entry(
+    model_id: str,
+    label: str,
+    prices: dict[str, ModelPrice],
+    *,
+    current: bool,
+) -> ProviderModelResponse:
+    price = prices.get(model_id)
+    return ProviderModelResponse(
+        id=model_id,
+        label=label,
+        input_per_mtok=price.input_per_mtok if price else None,
+        output_per_mtok=price.output_per_mtok if price else None,
+        cache_read_per_mtok=price.cache_read_per_mtok if price else None,
+        current=current,
+    )
+
+
+def _provider_defaults(
+    provider: Literal["openai", "anthropic", "ollama"],
+) -> ProviderStepDefaults:
+    models = default_models_for(provider)
+    efforts = default_efforts_for(provider)
+    return ProviderStepDefaults(
+        ocr=StepModelsResponse(models=models.ocr_models, effort=efforts.ocr),
+        classify=StepModelsResponse(
+            models=models.classify_models, effort=efforts.classify
+        ),
+        planner=StepModelResponse(model=models.planner_model, effort=efforts.planner),
+        judge=StepModelResponse(model=models.judge_model, effort=efforts.judge),
+        answer=StepModelResponse(model=models.answer_model, effort=efforts.answer),
+    )
+
+
+def _providers(app_db: sqlite3.Connection) -> ProvidersResponse:
+    """Build each provider's defaults and models from the code and the saved key."""
+    prices = get_current_price_book().effective_table()
+    config_table = config_store.get_all(app_db)
+    anthropic_key = (
+        config_table.get("ANTHROPIC_API_KEY")
+        or os.environ.get("ANTHROPIC_API_KEY")
+        or ""
+    ).strip()
+
+    anthropic_models = [
+        _model_entry(model_id, label, prices, current=True)
+        for model_id, label in _ANTHROPIC_CURRENT_MODELS
+    ]
+    current_ids = {model_id for model_id, _ in _ANTHROPIC_CURRENT_MODELS}
+    anthropic_models += [
+        _model_entry(model_id, label, prices, current=False)
+        for model_id, label in _listed_anthropic_models(anthropic_key)
+        if model_id not in current_ids
+    ]
+    return ProvidersResponse(
+        providers={
+            "openai": ProviderCatalogueResponse(
+                defaults=_provider_defaults("openai"),
+                models=[
+                    _model_entry(model_id, model_id, prices, current=True)
+                    for model_id in _OPENAI_MODELS
+                ],
+            ),
+            "anthropic": ProviderCatalogueResponse(
+                defaults=_provider_defaults("anthropic"), models=anthropic_models
+            ),
+            "ollama": ProviderCatalogueResponse(
+                defaults=_provider_defaults("ollama"), models=[]
+            ),
+        }
     )
