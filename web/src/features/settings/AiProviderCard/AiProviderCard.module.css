@@ -138,6 +138,26 @@
   padding: var(--spacing-6) var(--spacing-10) var(--spacing-13);
 }
 
+/* On a wide screen the table's rules and text line up with the header's content on both
+   sides: the outer cells drop their side padding so the text starts where the rules do. */
+@media (width >= 700px) {
+  .preview {
+    padding-inline: var(--spacing-14);
+  }
+
+  .table tr > :first-child {
+    padding-left: 0;
+  }
+
+  .table tr > :last-child {
+    padding-right: 0;
+  }
+
+  .preview .footnote {
+    padding-inline: 0;
+  }
+}
+
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -235,6 +255,7 @@
   .table td::before {
     content: attr(data-label);
     flex: 0 0 12ch;
+    white-space: nowrap;
     font-weight: var(--font-weight-caption);
     color: var(--colour-text-tertiary);
   }
