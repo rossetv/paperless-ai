@@ -341,3 +341,34 @@ def test_reset_current_price_book_restores_the_seed() -> None:
     reset_current_price_book()
     assert get_current_price_book().source == BUNDLED_SOURCE
     assert get_current_price_book().table == MODEL_PRICES
+
+
+def test_payload_without_cache_prices_parses_with_them_unknown() -> None:
+    with respx.mock:
+        respx.get(_URL).mock(return_value=httpx.Response(200, json=_valid_payload()))
+        book = refresh_price_book(_URL)
+    assert book.table["gpt-5.5"].cache_read_per_mtok is None
+    assert book.table["gpt-5.5"].cache_write_per_mtok is None
+
+
+def test_payload_cache_prices_are_parsed_and_survive_the_cache_mapping() -> None:
+    payload = _valid_payload()
+    payload["models"]["gpt-5.5"].update(cache_read_per_mtok=0.6, cache_write_per_mtok=7)
+    with respx.mock:
+        respx.get(_URL).mock(return_value=httpx.Response(200, json=payload))
+        book = refresh_price_book(_URL)
+    assert book.table["gpt-5.5"].cache_read_per_mtok == 0.6
+    assert book.table["gpt-5.5"].cache_write_per_mtok == 7.0
+    cached = CachedPriceBook(
+        table=to_cached_table(book), as_of="a", source="s", fetched_at="f"
+    )
+    assert price_book_from_cache(cached).table == book.table
+
+
+def test_payload_with_a_negative_cache_price_is_rejected() -> None:
+    payload = _valid_payload()
+    payload["models"]["gpt-5.5"]["cache_read_per_mtok"] = -1
+    with respx.mock:
+        respx.get(_URL).mock(return_value=httpx.Response(200, json=payload))
+        with pytest.raises(PricingRefreshError):
+            refresh_price_book(_URL)

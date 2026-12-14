@@ -54,6 +54,8 @@ def test_model_pricing_table_has_the_expected_columns(conn) -> None:
         "model",
         "input_per_mtok",
         "output_per_mtok",
+        "cache_read_per_mtok",
+        "cache_write_per_mtok",
         "as_of",
         "source",
         "fetched_at",

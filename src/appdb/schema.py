@@ -6,7 +6,7 @@ import sqlite3
 
 from appdb.migrations import run_migrations
 
-SCHEMA_VERSION: int = 9
+SCHEMA_VERSION: int = 10
 
 # v1: users and sessions. role and status are CHECK-constrained so a bad write
 # fails at the database. sessions.token_hash is the SHA-256 hex of the cookie
@@ -177,6 +177,14 @@ CREATE TABLE IF NOT EXISTS document_attempts (
     attempts   INTEGER NOT NULL,
     updated_at TEXT NOT NULL
 );
+"""
+
+
+# v10: cache read/write prices on model_pricing; NULL means unknown. ALTER
+# statements are not idempotent, so the migration runs them once.
+SCHEMA_V10: str = """
+ALTER TABLE model_pricing ADD COLUMN cache_read_per_mtok REAL;
+ALTER TABLE model_pricing ADD COLUMN cache_write_per_mtok REAL;
 """
 
 
