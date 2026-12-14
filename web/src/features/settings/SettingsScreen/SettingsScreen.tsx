@@ -51,8 +51,18 @@ function reindexKeySet(items: SettingItem[]): Set<string> {
   return new Set(items.filter((i) => i.requires_reindex).map((i) => i.key));
 }
 
-function defaultKeySet(items: SettingItem[]): Set<string> {
+/** Keys with no value of their own: the server resolves them. */
+function unsetKeySet(items: SettingItem[]): Set<string> {
   return new Set(items.filter((i) => i.source === 'default').map((i) => i.key));
+}
+
+/** Keys that hold their default, whether unset or set to it (as a provider switch can). */
+function defaultKeySet(items: SettingItem[]): Set<string> {
+  return new Set(
+    items
+      .filter((i) => i.source === 'default' || (i.value !== null && i.value === i.default_value))
+      .map((i) => i.key),
+  );
 }
 
 /**
@@ -66,6 +76,7 @@ function SettingsContent({
 }): React.ReactElement {
   const baseline = React.useMemo(() => toDraft(items), [items]);
   const reindexKeys = React.useMemo(() => reindexKeySet(items), [items]);
+  const unsetKeys = React.useMemo(() => unsetKeySet(items), [items]);
   const defaultKeys = React.useMemo(() => defaultKeySet(items), [items]);
   const { draft, setValue, setValues, changedKeys, isDirty, changedValues, discard } =
     useUnsavedSettings(baseline);
@@ -186,10 +197,10 @@ function SettingsContent({
     }
     // An unset judge follows the planner's provider on the server, so a planner change would
     // move it unseen; pin the judge to what the screen shows.
-    if ('SEARCH_PLANNER_PROVIDER' in changes && defaultKeys.has('SEARCH_JUDGE_PROVIDER')) {
+    if ('SEARCH_PLANNER_PROVIDER' in changes && unsetKeys.has('SEARCH_JUDGE_PROVIDER')) {
       for (const key of JUDGE_KEYS) {
         const value = draft[key];
-        if (!(key in changes) && defaultKeys.has(key) && value !== undefined) {
+        if (!(key in changes) && unsetKeys.has(key) && value !== undefined) {
           changes[key] = serialiseValue(value);
         }
       }
