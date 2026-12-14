@@ -23,6 +23,8 @@ def _tokens_dict(tokens: TokenUsage | None) -> dict[str, int] | None:
         "completion": tokens.completion,
         "reasoning": tokens.reasoning,
         "total": tokens.total,
+        "cached": tokens.cached,
+        "cache_write": tokens.cache_write,
     }
 
 
@@ -30,7 +32,7 @@ def _cost_dict(cost: Cost | None) -> dict[str, object] | None:
     """Serialise a phase's cost, or ``None`` for a non-LLM phase."""
     if cost is None:
         return None
-    return {"usd": cost.usd, "local": cost.local}
+    return {"usd": cost.usd, "local": cost.local, "saved_usd": cost.saved_usd}
 
 
 def event_line(event: PhaseEvent, seq: int) -> str:

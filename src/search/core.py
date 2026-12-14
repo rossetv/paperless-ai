@@ -1415,8 +1415,11 @@ def _cost_dict(cs: CostSummary) -> dict[str, object]:
             "completion": cs.tokens.completion,
             "reasoning": cs.tokens.reasoning,
             "total": cs.tokens.total,
+            "cached": cs.tokens.cached,
+            "cache_write": cs.tokens.cache_write,
         },
         "usd": cs.usd,
+        "cache_saved_usd": cs.cache_saved_usd,
         "local": cs.local,
         "llm_calls": cs.llm_calls,
     }
