@@ -1,3 +1,4 @@
+import React from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -90,6 +91,24 @@ function renderPanel(draft: Record<string, string | boolean | string[]> = DRAFT_
     { wrapper: makeWrapper() },
   );
   return { onChangeMany };
+}
+
+/** The panel over a draft that takes its own edits, as the settings screen does. */
+function renderEditablePanel(initial: Record<string, string>) {
+  function Harness() {
+    const [draft, setDraft] = React.useState<Record<string, string>>(initial);
+    return (
+      <ConnectionsPanel
+        section={CONNECTIONS_SECTION}
+        values={draft}
+        onChange={(key, value) => setDraft((prev) => ({ ...prev, [key]: String(value ?? '') }))}
+        onChangeMany={() => undefined}
+        reindexKeys={new Set()}
+        defaultKeys={new Set()}
+      />
+    );
+  }
+  render(<Harness />, { wrapper: makeWrapper() });
 }
 
 function probesOf(service: string): Array<Record<string, unknown>> {
@@ -359,6 +378,51 @@ describe('ConnectionsPanel', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Add Anthropic key' }));
       expect(screen.getByRole('button', { name: /^Anthropic/ })).toHaveAttribute('aria-expanded', 'true');
       expect(screen.getByLabelText('Anthropic API key')).toHaveFocus();
+    });
+  });
+
+  describe('after a key is edited', () => {
+    it.each([
+      ['OpenAI', { ...DRAFT_EMPTY_CREDS, OPENAI_API_KEY: 'sk-old' }],
+      ['Anthropic', { ...DRAFT_EMPTY_CREDS, ANTHROPIC_API_KEY: 'sk-ant-old' }],
+    ])('the %s card drops the old verdict and reads Untested', async (service, draft) => {
+      mockMutateAsync.mockResolvedValue({ ok: false, document_count: 0, detail: 'The key was rejected.' });
+      renderEditablePanel(draft);
+      await waitFor(() => expect(screen.getByText('The key was rejected.')).toBeInTheDocument());
+      await userEvent.click(screen.getByRole('button', { name: new RegExp(`^${service}`) }));
+      await userEvent.click(screen.getByRole('button', { name: 'Replace' }));
+      await userEvent.type(screen.getByLabelText(`${service} API key`), 'sk-new');
+      expect(screen.queryByText('The key was rejected.')).not.toBeInTheDocument();
+      expect(screen.getByText('Untested')).toBeInTheDocument();
+    });
+
+    it('a cleared key reads Not configured', async () => {
+      mockMutateAsync.mockResolvedValue({ ok: false, document_count: 0, detail: 'The key was rejected.' });
+      renderEditablePanel({ ...DRAFT_EMPTY_CREDS, ANTHROPIC_API_KEY: 'sk-ant-old' });
+      await waitFor(() => expect(screen.getByText('The key was rejected.')).toBeInTheDocument());
+      await userEvent.click(screen.getByRole('button', { name: /^Anthropic/ }));
+      await userEvent.click(screen.getByRole('button', { name: 'Replace' }));
+      expect(screen.queryByText('The key was rejected.')).not.toBeInTheDocument();
+      expect(screen.getAllByText('Not configured')).toHaveLength(4);
+    });
+
+    it('a test still running for the old key does not overwrite the reset', async () => {
+      let settle: (value: unknown) => void = () => undefined;
+      mockMutateAsync.mockImplementation(
+        () => new Promise((resolve) => {
+          settle = resolve;
+        }),
+      );
+      renderEditablePanel({ ...DRAFT_EMPTY_CREDS, ANTHROPIC_API_KEY: 'sk-ant-old' });
+      await waitFor(() => expect(screen.getByText('Testing…')).toBeInTheDocument());
+      await userEvent.click(screen.getByRole('button', { name: /^Anthropic/ }));
+      await userEvent.click(screen.getByRole('button', { name: 'Replace' }));
+      await userEvent.type(screen.getByLabelText('Anthropic API key'), 'sk-ant-new');
+      await act(async () => {
+        settle({ ok: false, document_count: 0, detail: 'The key was rejected.' });
+      });
+      expect(screen.queryByText('The key was rejected.')).not.toBeInTheDocument();
+      expect(screen.getByText('Untested')).toBeInTheDocument();
     });
   });
 
