@@ -32,12 +32,15 @@ export function SettingsListField({
   className,
 }: SettingsListFieldProps): React.ReactElement {
   const [draft, setDraft] = React.useState('');
+  const inputRef = React.useRef<HTMLInputElement>(null);
 
   function addItem(): void {
     const trimmed = draft.trim();
     if (trimmed === '' || disabled) return;
     onChange([...value, trimmed]);
     setDraft('');
+    // Add disables itself once the draft is empty; without this, focus would fall to the page.
+    inputRef.current?.focus();
   }
 
   function removeItem(index: number): void {
@@ -108,6 +111,7 @@ export function SettingsListField({
       )}
       <div className={styles['add-row']}>
         <input
+          ref={inputRef}
           id={id}
           type="text"
           aria-label={label}

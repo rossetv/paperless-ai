@@ -13,6 +13,13 @@ function renderField(props: Partial<Parameters<typeof SettingsListField>[0]> = {
 }
 
 describe('SettingsListField', () => {
+  it('keeps focus in the add input after Add is clicked', async () => {
+    renderField();
+    await userEvent.type(screen.getByLabelText('Model list'), 'gpt-x');
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(screen.getByLabelText('Model list')).toHaveFocus();
+  });
+
   it('renders an add input labelled by the label prop', () => {
     renderField();
     expect(screen.getByLabelText('Model list')).toBeInTheDocument();

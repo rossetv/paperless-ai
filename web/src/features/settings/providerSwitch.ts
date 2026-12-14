@@ -132,3 +132,8 @@ export function summariseChanges(changedKeys: readonly string[]): ChangeCounts {
 export const STEP_BY_PROVIDER_KEY: Readonly<Record<string, Step>> = Object.fromEntries(
   STEPS.map((step) => [STEP_KEYS[step].provider, step]),
 );
+
+/** The model settings key of each step's effort key. */
+export const MODEL_KEY_BY_EFFORT_KEY: Readonly<Record<string, string>> = Object.fromEntries(
+  STEPS.map((step) => [STEP_KEYS[step].effort, STEP_KEYS[step].model]),
+);

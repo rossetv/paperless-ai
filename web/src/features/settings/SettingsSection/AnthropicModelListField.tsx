@@ -60,6 +60,10 @@ export function AnthropicModelListField({
             onClick={() => {
               onChange([...value, pending]);
               setPicked(ADD);
+              // Add disables itself once nothing is chosen; without this, focus would fall to the
+              // page. The dropdown goes away once every model is listed, so then the typing box.
+              const rest = options.length > 1 ? `${id}-pick` : id;
+              document.getElementById(rest)?.focus();
             }}
           >
             Add

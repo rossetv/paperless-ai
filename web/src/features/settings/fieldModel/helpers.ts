@@ -29,6 +29,27 @@ export function effortControl(providerKey: string): ConditionalControl {
   };
 }
 
+/** Claude families that can turn thinking off, as `_THINKING_OFF` in common/anthropic_chat.py. */
+const THINKING_OFF_FAMILIES: ReadonlySet<string> = new Set([
+  'claude-sonnet-5-5',
+  'claude-sonnet-5',
+  'claude-haiku-5-5',
+]);
+
+function canTurnThinkingOff(model: string): boolean {
+  return THINKING_OFF_FAMILIES.has(model.trim().replace(/-\d{8}$/, ''));
+}
+
+/**
+ * Claude's effort options for a step running `models`. Thinking off is offered only when every
+ * model can turn it off: the others run "none" at Low with thinking on.
+ */
+export function claudeEffortOptions(models: readonly string[]): typeof CLAUDE_EFFORT_OPTIONS {
+  return models.length > 0 && models.every(canTurnThinkingOff)
+    ? CLAUDE_EFFORT_OPTIONS
+    : CLAUDE_EFFORT_OPTIONS.filter((option) => option.value !== 'none');
+}
+
 /**
  * The provider, model and reasoning-effort rows for one Search sub-step (Planner / Judge /
  * Answer). Each sub-step picks its provider and model independently, e.g. a local judge with a
