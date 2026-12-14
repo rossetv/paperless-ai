@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-# Per attempt: a hung hosted call is retried while the person is still waiting.
+# Per OpenAI attempt: a hung call is retried while the person is still waiting.
 _ANSWER_TIMEOUT_SECONDS = 60
 
 _CITATION_PATTERN = re.compile(r"-?[0-9]+")
@@ -157,10 +157,13 @@ class Synthesizer(OpenAIChatMixin):
             service_tier=(
                 "default" if self.settings.SEARCH_ANSWER_PROVIDER == "openai" else None
             ),
-            # Local models can legitimately need the full REQUEST_TIMEOUT.
+            # Claude thinking over a large context and local models can
+            # legitimately need the full REQUEST_TIMEOUT.
             timeout=(
                 min(self.settings.REQUEST_TIMEOUT, _ANSWER_TIMEOUT_SECONDS)
-                if self.settings.SEARCH_ANSWER_PROVIDER in ("openai", "anthropic")
+                if self.settings.SEARCH_ANSWER_PROVIDER == "openai"
+                else self.settings.REQUEST_TIMEOUT
+                if self.settings.SEARCH_ANSWER_PROVIDER == "anthropic"
                 else None
             ),
             usage_sink=usage_sink,

@@ -336,14 +336,14 @@ class TestSynthPerProvider:
         ):
             assert name not in kwargs
 
-    def test_claude_gets_effort_schema_and_the_timeout_cap(self) -> None:
+    def test_claude_gets_effort_schema_and_the_full_request_timeout(self) -> None:
         kwargs = _synth_call_kwargs("anthropic", SEARCH_ANSWER_REASONING_EFFORT="high")
         assert kwargs["reasoning_effort"] == "high"
         assert kwargs["response_format"] == {
             "type": "json_schema",
             "json_schema": SYNTHESISER_JSON_SCHEMA,
         }
-        assert kwargs["timeout"] == 60
+        assert kwargs["timeout"] == 300
         assert "prompt_cache_key" not in kwargs
         assert "service_tier" not in kwargs
 
