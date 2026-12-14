@@ -1,0 +1,194 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="790" viewBox="0 0 830 790" role="img" aria-label="How each AI step reaches Claude through the new Anthropic adapter, or OpenAI as before, and how a document stays queued when every model fails">
+<style>.rest{opacity:1}
+:root{--page:#ffffff;--box:#ffffff;--box2:#f6f8fa;--border:#d1d9e0;--text:#1f2328;--quiet:#59636e;--line:#6e7781;--blue:#0969da;--tint:#ddf4ff;--fail:#cf222e}
+@media (prefers-color-scheme: dark){:root{--page:#0d1117;--box:#0d1117;--box2:#151b23;--border:#3d444d;--text:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--blue:#4493f8;--tint:#121d2f;--fail:#f85149}}
+text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}
+.mono{font-family:ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.tx{fill:var(--text)}.q{fill:var(--quiet)}.bl{fill:var(--blue)}.red{fill:var(--fail)}
+.bg{fill:var(--page)}
+.box{stroke-width:1.25}.box.new{fill:var(--tint);stroke:var(--blue)}.box.changed{fill:var(--box);stroke:var(--blue)}.box.old{fill:var(--box2);stroke:var(--border)}
+.pill{stroke:var(--blue);stroke-width:1}.failpill{stroke:var(--fail);fill:var(--page)}.pill.new{fill:var(--tint)}.pill.changed{fill:var(--box)}
+.arrow line,.arrow polyline{fill:none;stroke:var(--line);stroke-width:1.25;stroke-linecap:round;stroke-linejoin:round}
+.dash line{stroke-dasharray:5 4}
+.lit{fill:none;stroke:var(--blue);stroke-width:2.5;opacity:0}.lit.fail{stroke:var(--fail)}
+.dot{fill:var(--blue);opacity:0}.dot.redfill{fill:var(--fail)}
+.story,.oops{opacity:0}
+.rest{animation-name:hide}
+@keyframes hide{0%,100%{opacity:0}}
+.lit,.dot,.story,.oops,.rest,.a-step-queue>*{animation-duration:20s;animation-iteration-count:infinite;animation-timing-function:linear}
+@keyframes d1{0%,3.1900000000000004%{opacity:0;transform:translate(216px,391.5px)}3.2%{opacity:1;transform:translate(216px,391.5px)}6.5%{opacity:1;transform:translate(317px,391.5px)}7.2%,100%{opacity:0;transform:translate(317px,391.5px)}}.d1{animation-name:d1}@keyframes d2{0%,6.99%{opacity:0;transform:translate(513px,407.5px)}7%{opacity:1;transform:translate(513px,407.5px)}10.3%{opacity:1;transform:translate(614px,407.5px)}11%,100%{opacity:0;transform:translate(614px,407.5px)}}.d2{animation-name:d2}@keyframes d3{0%,10.790000000000001%{opacity:0;transform:translate(698px,343px)}10.8%{opacity:1;transform:translate(698px,343px)}14%{opacity:1;transform:translate(698px,208px)}14.8%,100%{opacity:0;transform:translate(698px,208px)}}.d3{animation-name:d3}@keyframes d4{0%,14.49%{opacity:0;transform:translate(726px,208px)}14.5%{opacity:1;transform:translate(726px,208px)}17.8%{opacity:1;transform:translate(726px,343px)}18.5%,100%{opacity:0;transform:translate(726px,343px)}}.d4{animation-name:d4}@keyframes d5{0%,18.29%{opacity:0;transform:translate(712px,540px)}18.3%{opacity:1;transform:translate(712px,540px)}21.5%{opacity:1;transform:translate(712px,641px)}22.3%,100%{opacity:0;transform:translate(712px,641px)}}.d5{animation-name:d5}@keyframes d6{0%,28.189999999999998%{opacity:0;transform:translate(513px,407.5px)}28.2%{opacity:1;transform:translate(513px,407.5px)}31.5%{opacity:1;transform:translate(614px,407.5px)}32.3%,100%{opacity:0;transform:translate(614px,407.5px)}}.d6{animation-name:d6}@keyframes d7{0%,31.99%{opacity:0;transform:translate(698px,343px)}32%{opacity:1;transform:translate(698px,343px)}35.3%{opacity:1;transform:translate(698px,208px)}36%,100%{opacity:0;transform:translate(698px,208px)}}.d7{animation-name:d7}@keyframes d8{0%,35.79%{opacity:0;transform:translate(726px,208px)}35.8%{opacity:1;transform:translate(726px,208px)}39%{opacity:1;transform:translate(726px,343px)}39.8%,100%{opacity:0;transform:translate(726px,343px)}}.d8{animation-name:d8}@keyframes d9{0%,39.49%{opacity:0;transform:translate(712px,540px)}39.5%{opacity:1;transform:translate(712px,540px)}42.7%{opacity:1;transform:translate(712px,641px)}43.5%,100%{opacity:0;transform:translate(712px,641px)}}.d9{animation-name:d9}@keyframes d10{0%,53.29%{opacity:0;transform:translate(216px,391.5px)}53.3%{opacity:1;transform:translate(216px,391.5px)}56.5%{opacity:1;transform:translate(317px,391.5px)}57.3%,100%{opacity:0;transform:translate(317px,391.5px)}}.d10{animation-name:d10}@keyframes d11{0%,56.99%{opacity:0;transform:translate(415px,472px)}57%{opacity:1;transform:translate(415px,472px)}60.3%{opacity:1;transform:translate(415px,641px)}61%,100%{opacity:0;transform:translate(415px,641px)}}.d11{animation-name:d11}@keyframes d12{0%,60.79%{opacity:0;transform:translate(513px,697px)}60.8%{opacity:1;transform:translate(513px,697px)}64%{opacity:1;transform:translate(614px,697px)}64.8%,100%{opacity:0;transform:translate(614px,697px)}}.d12{animation-name:d12}@keyframes d13{0%,78.28999999999999%{opacity:0;transform:translate(216px,391.5px)}78.3%{opacity:1;transform:translate(216px,391.5px)}81.5%{opacity:1;transform:translate(317px,391.5px)}82.2%,100%{opacity:0;transform:translate(317px,391.5px)}}.d13{animation-name:d13}@keyframes d14{0%,81.99%{opacity:0;transform:translate(513px,407.5px)}82%{opacity:1;transform:translate(513px,407.5px)}85.2%{opacity:1;transform:translate(614px,407.5px)}86%,100%{opacity:0;transform:translate(614px,407.5px)}}.d14{animation-name:d14}@keyframes d15{0%,85.78999999999999%{opacity:0;transform:translate(698px,343px)}85.8%{opacity:1;transform:translate(698px,343px)}89%{opacity:1;transform:translate(698px,208px)}89.7%,100%{opacity:0;transform:translate(698px,208px)}}.d15{animation-name:d15}@keyframes d16{0%,93.49%{opacity:0;transform:translate(317px,423.5px)}93.5%{opacity:1;transform:translate(317px,423.5px)}96.7%{opacity:1;transform:translate(216px,423.5px)}97.5%,100%{opacity:0;transform:translate(216px,423.5px)}}.d16{animation-name:d16}@keyframes oops{0%,89.49%{opacity:0}89.5%,99%{opacity:1}99.8%,100%{opacity:0}}.oops{animation-name:oops}@keyframes sq{0%,93.49%{stroke:var(--line)}93.5%,99%{stroke:var(--fail)}99.8%,100%{stroke:var(--line)}}.a-step-queue>*{animation-name:sq}@keyframes lit-queue{0%{opacity:0}1.5%{opacity:0}2.5%{opacity:1}23.3%{opacity:1}24%{opacity:0}51.5%{opacity:0}52.5%{opacity:1}73.3%{opacity:1}74%{opacity:0}76.5%{opacity:0}77.5%{opacity:1}96%{opacity:1}96.7%{opacity:0}100%{opacity:0}}.lit-queue{animation-name:lit-queue}@keyframes lit-step{0%{opacity:0}6.5%{opacity:0}7.5%{opacity:1}23.3%{opacity:1}24%{opacity:0}26.5%{opacity:0}27.5%{opacity:1}48.3%{opacity:1}49%{opacity:0}56.5%{opacity:0}57.5%{opacity:1}73.3%{opacity:1}74%{opacity:0}81.5%{opacity:0}82.5%{opacity:1}91.8%{opacity:1}92.5%{opacity:0}100%{opacity:0}}.lit-step{animation-name:lit-step}@keyframes lit-adapter{0%{opacity:0}10.3%{opacity:0}11.3%{opacity:1}23.3%{opacity:1}24%{opacity:0}17.8%{opacity:0}18.8%{opacity:1}23.3%{opacity:1}24%{opacity:0}31.5%{opacity:0}32.5%{opacity:1}48.3%{opacity:1}49%{opacity:0}39%{opacity:0}40%{opacity:1}48.3%{opacity:1}49%{opacity:0}85.2%{opacity:0}86.2%{opacity:1}90.3%{opacity:1}91%{opacity:0}100%{opacity:0}}.lit-adapter{animation-name:lit-adapter}@keyframes lit-claude{0%{opacity:0}14%{opacity:0}15%{opacity:1}23.3%{opacity:1}24%{opacity:0}35.3%{opacity:0}36.3%{opacity:1}48.3%{opacity:1}49%{opacity:0}100%{opacity:0}}.lit-claude{animation-name:lit-claude}@keyframes lit-usage{0%{opacity:0}21.5%{opacity:0}22.5%{opacity:1}23.3%{opacity:1}24%{opacity:0}42.7%{opacity:0}43.7%{opacity:1}48.3%{opacity:1}49%{opacity:0}64%{opacity:0}65%{opacity:1}73.3%{opacity:1}74%{opacity:0}100%{opacity:0}}.lit-usage{animation-name:lit-usage}@keyframes lit-openai{0%{opacity:0}60.3%{opacity:0}61.3%{opacity:1}73.3%{opacity:1}74%{opacity:0}100%{opacity:0}}.lit-openai{animation-name:lit-openai}@keyframes fail-claude{0%{opacity:0}89.5%{opacity:0}90.5%{opacity:1}98.3%{opacity:1}99%{opacity:0}100%{opacity:0}}.fail-claude{animation-name:fail-claude}@keyframes fail-adapter{0%{opacity:0}91%{opacity:0}92%{opacity:1}98.3%{opacity:1}99%{opacity:0}100%{opacity:0}}.fail-adapter{animation-name:fail-adapter}@keyframes fail-step{0%{opacity:0}92.5%{opacity:0}93.5%{opacity:1}98.3%{opacity:1}99%{opacity:0}100%{opacity:0}}.fail-step{animation-name:fail-step}@keyframes fail-queue{0%{opacity:0}96.7%{opacity:0}97.7%{opacity:1}98.3%{opacity:1}99%{opacity:0}100%{opacity:0}}.fail-queue{animation-name:fail-queue}@keyframes st0{0%,0%{opacity:0}0.8%,24.3%{opacity:1}25%,100%{opacity:0}}.st0{animation-name:st0}@keyframes st1{0%,25%{opacity:0}25.8%,49.3%{opacity:1}50%,100%{opacity:0}}.st1{animation-name:st1}@keyframes st2{0%,50%{opacity:0}50.8%,74.3%{opacity:1}75%,100%{opacity:0}}.st2{animation-name:st2}@keyframes st3{0%,75%{opacity:0}75.8%,99.3%{opacity:1}100%,100%{opacity:0}}.st3{animation-name:st3}
+@media (prefers-reduced-motion: reduce){.lit,.dot,.story,.oops,.rest,.a-step-queue>*{animation:none}}
+</style>
+<rect class="bg" x="0" y="0" width="830" height="790"/>
+<text x="20" y="38" class="tx" font-size="18" font-weight="600" textLength="438.2">How each AI step reaches Claude, OpenAI or neither</text>
+<text x="20" y="62" class="q rest" font-size="13" textLength="730.9">Four stories play in turn: a document on Claude, a search on Claude, the same as before on OpenAI, Claude out of credit.</text>
+<text x="20" y="62" class="bl story st0" font-size="13" font-weight="600" textLength="498">1 · A document on Claude: the next document reads its instructions from cache</text>
+<text x="20" y="62" class="bl story st1" font-size="13" font-weight="600" textLength="550.5">2 · A search on Claude: planner, judge and answer; the trace shows what caching saved</text>
+<text x="20" y="62" class="bl story st2" font-size="13" font-weight="600" textLength="482.9">3 · Same as before on OpenAI: the step’s request goes out with its cache key</text>
+<text x="20" y="62" class="bl story st3" font-size="13" font-weight="600" textLength="518.4">4 · Claude out of credit: the document stays queued, untouched; no call to OpenAI</text>
+<g class="arrow a-screen-server"><line x1="216" y1="169" x2="317" y2="169"/><polyline points="311,163 317,169 311,175"/></g>
+<text x="266.5" y="101" class="q" font-size="12" text-anchor="middle" textLength="64.4">each step’s</text>
+<text x="266.5" y="116" class="q" font-size="12" text-anchor="middle" textLength="49.6">provider,</text>
+<text x="266.5" y="131" class="q" font-size="12" text-anchor="middle" textLength="59.2">model and</text>
+<text x="266.5" y="146" class="q" font-size="12" text-anchor="middle" textLength="59.3">effort, and</text>
+<text x="266.5" y="161" class="q" font-size="12" text-anchor="middle" textLength="47.2">the keys</text>
+<g class="arrow a-claude-server"><line x1="614" y1="152" x2="513" y2="152"/><polyline points="519,146 513,152 519,158"/></g>
+<text x="563.5" y="114" class="q" font-size="12" text-anchor="middle" textLength="61.1">the Claude</text>
+<text x="563.5" y="129" class="q" font-size="12" text-anchor="middle" textLength="62.7">models the</text>
+<text x="563.5" y="144" class="q" font-size="12" text-anchor="middle" textLength="66.7">key can use</text>
+<g class="arrow a-server-step"><line x1="415" y1="259" x2="415" y2="343"/><polyline points="409,337 415,343 421,337"/></g>
+<text x="425" y="297.5" class="q" font-size="12" textLength="153.9">each step’s saved provider,</text>
+<text x="425" y="312.5" class="q" font-size="12" textLength="93.9">model and effort</text>
+<g class="arrow a-queue-step"><line x1="216" y1="391.5" x2="317" y2="391.5"/><polyline points="311,385.5 317,391.5 311,397.5"/></g>
+<text x="266.5" y="368.5" class="q" font-size="12" text-anchor="middle" textLength="24.3">next</text>
+<text x="266.5" y="383.5" class="q" font-size="12" text-anchor="middle" textLength="56.8">document</text>
+<g class="arrow dash a-step-queue"><line x1="317" y1="423.5" x2="216" y2="423.5"/><polyline points="222,417.5 216,423.5 222,429.5"/></g>
+<text x="266.5" y="441.5" class="q" font-size="12" text-anchor="middle" textLength="69.2">every model</text>
+<text x="266.5" y="456.5" class="q" font-size="12" text-anchor="middle" textLength="45.3">failed: it</text>
+<text x="266.5" y="471.5" class="q" font-size="12" text-anchor="middle" textLength="75.4">stays queued</text>
+<g class="arrow a-step-adapter"><line x1="513" y1="407.5" x2="614" y2="407.5"/><polyline points="608,401.5 614,407.5 608,413.5"/></g>
+<text x="563.5" y="369.5" class="q" font-size="12" text-anchor="middle" textLength="52.1">a step on</text>
+<text x="563.5" y="384.5" class="q" font-size="12" text-anchor="middle" textLength="75.4">Anthropic: its</text>
+<text x="563.5" y="399.5" class="q" font-size="12" text-anchor="middle" textLength="43">request</text>
+<g class="arrow a-adapter-claude"><line x1="698" y1="343" x2="698" y2="208"/><polyline points="692,214 698,208 704,214"/></g>
+<g class="arrow a-claude-adapter"><line x1="726" y1="208" x2="726" y2="343"/><polyline points="720,337 726,343 732,337"/></g>
+<text x="690" y="272" class="q" font-size="12" text-anchor="end" textLength="56.9">Messages</text>
+<text x="690" y="287" class="q" font-size="12" text-anchor="end" textLength="43">request</text>
+<text x="734" y="264.5" class="q" font-size="12" textLength="57.9">reply, with</text>
+<text x="734" y="279.5" class="q" font-size="12" textLength="67.4">tokens from</text>
+<text x="734" y="294.5" class="q" font-size="12" textLength="34">cache</text>
+<g class="arrow a-step-openai"><line x1="415" y1="472" x2="415" y2="641"/><polyline points="409,635 415,641 421,635"/></g>
+<text x="425" y="553" class="q" font-size="12" textLength="156">a step on OpenAI: the same</text>
+<text x="425" y="568" class="q" font-size="12" textLength="147.1">request plus its cache key</text>
+<g class="arrow a-adapter-usage"><line x1="712" y1="540" x2="712" y2="641"/><polyline points="706,635 712,641 718,635"/></g>
+<text x="722" y="579.5" class="q" font-size="12" textLength="78.6">tokens, cache</text>
+<text x="722" y="594.5" class="q" font-size="12" textLength="49.6">read and</text>
+<text x="722" y="609.5" class="q" font-size="12" textLength="28">write</text>
+<g class="arrow a-embed-openai"><line x1="216" y1="680" x2="317" y2="680"/><polyline points="311,674 317,680 311,686"/></g>
+<text x="266.5" y="642" class="q" font-size="12" text-anchor="middle" textLength="36.3">text to</text>
+<text x="266.5" y="657" class="q" font-size="12" text-anchor="middle" textLength="57.5">embed, or</text>
+<text x="266.5" y="672" class="q" font-size="12" text-anchor="middle" textLength="53.7">to Ollama</text>
+<g class="arrow a-openai-usage"><line x1="513" y1="697" x2="614" y2="697"/><polyline points="608,691 614,697 608,703"/></g>
+<text x="563.5" y="674" class="q" font-size="12" text-anchor="middle" textLength="68.3">tokens, with</text>
+<text x="563.5" y="689" class="q" font-size="12" text-anchor="middle" textLength="71.9">cached ones</text>
+<rect class="lit lit-screen" x="16" y="92" width="204" height="154" rx="11"/>
+<rect class="lit fail fail-screen" x="16" y="92" width="204" height="154" rx="11"/>
+<rect class="box changed" x="20" y="96" width="196" height="146" rx="8"/>
+<text x="32" y="122" class="tx" font-size="14" font-weight="600" textLength="105.8">Settings screen</text>
+<text x="32" y="144" class="q" font-size="12" textLength="144.1">An AI provider switch and</text>
+<text x="32" y="161" class="q" font-size="12" textLength="133.9">overrides for each step.</text>
+<text x="32" y="178" class="q" font-size="12" textLength="154.2">Saves each step’s provider,</text>
+<text x="32" y="195" class="q" font-size="12" textLength="116">model and effort. An</text>
+<text x="32" y="212" class="q" font-size="12" textLength="105.8">Anthropic key field</text>
+<text x="32" y="229" class="q" font-size="12" textLength="54.5">with Test.</text>
+<rect class="pill changed" x="139" y="86" width="65" height="20" rx="10"/>
+<text x="171.5" y="100" class="bl" font-size="12" font-weight="600" text-anchor="middle" textLength="51">changed</text>
+<rect class="lit lit-server" x="313" y="92" width="204" height="171" rx="11"/>
+<rect class="lit fail fail-server" x="313" y="92" width="204" height="171" rx="11"/>
+<rect class="box changed" x="317" y="96" width="196" height="163" rx="8"/>
+<text x="329" y="122" class="tx" font-size="14" font-weight="600" textLength="102.9">Settings server</text>
+<text x="329" y="144" class="q" font-size="12" textLength="98.3">Stores both keys,</text>
+<text x="329" y="161" class="q" font-size="12" textLength="146.5">encrypted when the app’s</text>
+<text x="329" y="178" class="q" font-size="12" textLength="154">secret key is set. Refuses a</text>
+<text x="329" y="195" class="q" font-size="12" textLength="135.3">save that puts a step on</text>
+<text x="329" y="212" class="q" font-size="12" textLength="136">Anthropic without a key.</text>
+<text x="329" y="229" class="q" font-size="12" textLength="135.5">Lists the Claude models</text>
+<text x="329" y="246" class="q" font-size="12" textLength="91.9">the key can use.</text>
+<rect class="pill changed" x="436" y="86" width="65" height="20" rx="10"/>
+<text x="468.5" y="100" class="bl" font-size="12" font-weight="600" text-anchor="middle" textLength="51">changed</text>
+<rect class="lit lit-claude" x="610" y="92" width="204" height="120" rx="11"/>
+<rect class="lit fail fail-claude" x="610" y="92" width="204" height="120" rx="11"/>
+<rect class="box new" x="614" y="96" width="196" height="112" rx="8"/>
+<text x="626" y="122" class="tx" font-size="14" font-weight="600" textLength="73.7">Claude API</text>
+<text x="626" y="144" class="q" font-size="12" textLength="106.3">Anthropic’s hosted</text>
+<text x="626" y="161" class="q" font-size="12" textLength="149.5">Messages API, outside the</text>
+<text x="626" y="178" class="q" font-size="12" textLength="123.4">app. Reached only for</text>
+<text x="626" y="195" class="q" font-size="12" textLength="128.5">steps set to Anthropic.</text>
+<rect class="pill new" x="759.8" y="86" width="38.2" height="20" rx="10"/>
+<text x="778.9" y="100" class="bl" font-size="12" font-weight="600" text-anchor="middle" textLength="24.2">new</text>
+<rect class="lit lit-queue" x="16" y="339" width="204" height="222" rx="11"/>
+<rect class="lit fail fail-queue" x="16" y="339" width="204" height="222" rx="11"/>
+<rect class="box changed" x="20" y="343" width="196" height="214" rx="8"/>
+<text x="32" y="369" class="tx" font-size="14" font-weight="600" textLength="114.9">Document queue</text>
+<text x="32" y="391" class="q" font-size="12" textLength="143.1">When every model a step</text>
+<text x="32" y="408" class="q" font-size="12" textLength="147.8">tries is down, out of credit</text>
+<text x="32" y="425" class="q" font-size="12" textLength="122.3">or rejects the key, the</text>
+<text x="32" y="442" class="q" font-size="12" textLength="135.6">document stays queued</text>
+<text x="32" y="459" class="q" font-size="12" textLength="125.3">and untouched, and is</text>
+<text x="32" y="476" class="q" font-size="12" textLength="145.9">retried on a later poll. The</text>
+<text x="32" y="493" class="q" font-size="12" textLength="108.6">worker pauses new</text>
+<text x="32" y="510" class="q" font-size="12" textLength="133.9">documents until then. It</text>
+<text x="32" y="527" class="q" font-size="12" textLength="103.3">never falls back to</text>
+<text x="32" y="544" class="q" font-size="12" textLength="96.6">another provider.</text>
+<rect class="pill changed" x="139" y="333" width="65" height="20" rx="10"/>
+<text x="171.5" y="347" class="bl" font-size="12" font-weight="600" text-anchor="middle" textLength="51">changed</text>
+<rect class="lit lit-step" x="313" y="339" width="204" height="137" rx="11"/>
+<rect class="lit fail fail-step" x="313" y="339" width="204" height="137" rx="11"/>
+<rect class="box changed" x="317" y="343" width="196" height="129" rx="8"/>
+<text x="329" y="369" class="tx" font-size="14" font-weight="600" textLength="83.6">Each AI step</text>
+<text x="329" y="391" class="q" font-size="12" textLength="151.3">OCR, classification, search</text>
+<text x="329" y="408" class="q" font-size="12" textLength="137.9">planner, relevance judge</text>
+<text x="329" y="425" class="q" font-size="12" textLength="139.6">and search answer. Each</text>
+<text x="329" y="442" class="q" font-size="12" textLength="83.5">one goes to its</text>
+<text x="329" y="459" class="q" font-size="12" textLength="76.2">own provider.</text>
+<rect class="pill changed" x="436" y="333" width="65" height="20" rx="10"/>
+<text x="468.5" y="347" class="bl" font-size="12" font-weight="600" text-anchor="middle" textLength="51">changed</text>
+<rect class="lit lit-adapter" x="610" y="339" width="204" height="205" rx="11"/>
+<rect class="lit fail fail-adapter" x="610" y="339" width="204" height="205" rx="11"/>
+<rect class="box new" x="614" y="343" width="196" height="197" rx="8"/>
+<text x="626" y="369" class="tx" font-size="14" font-weight="600" textLength="122.5">Anthropic adapter</text>
+<text x="626" y="391" class="q" font-size="12" textLength="136.9">Turns the step’s request</text>
+<text x="626" y="408" class="q" font-size="12" textLength="134.4">into a Claude Messages</text>
+<text x="626" y="425" class="q" font-size="12" textLength="141">request: instructions and</text>
+<text x="626" y="442" class="q" font-size="12" textLength="119.5">taxonomy marked for</text>
+<text x="626" y="459" class="q" font-size="12" textLength="148.6">caching, effort, structured</text>
+<text x="626" y="476" class="q" font-size="12" textLength="107.8">JSON output, page</text>
+<text x="626" y="493" class="q" font-size="12" textLength="154.7">images. On a refusal it tries</text>
+<text x="626" y="510" class="q" font-size="12" textLength="130.5">the next Claude model,</text>
+<text x="626" y="527" class="q" font-size="12" textLength="131.4">never another provider.</text>
+<rect class="pill new" x="759.8" y="333" width="38.2" height="20" rx="10"/>
+<text x="778.9" y="347" class="bl" font-size="12" font-weight="600" text-anchor="middle" textLength="24.2">new</text>
+<rect class="lit lit-embed" x="16" y="637" width="204" height="86" rx="11"/>
+<rect class="lit fail fail-embed" x="16" y="637" width="204" height="86" rx="11"/>
+<rect class="box old" x="20" y="641" width="196" height="78" rx="8"/>
+<text x="32" y="667" class="tx" font-size="14" font-weight="600" textLength="84">Embeddings</text>
+<text x="32" y="689" class="q" font-size="12" textLength="148.5">Stay on OpenAI or Ollama.</text>
+<text x="32" y="706" class="q" font-size="12" textLength="141.7">Nothing is re-embedded.</text>
+<rect class="lit lit-openai" x="313" y="637" width="204" height="120" rx="11"/>
+<rect class="lit fail fail-openai" x="313" y="637" width="204" height="120" rx="11"/>
+<rect class="box old" x="317" y="641" width="196" height="112" rx="8"/>
+<text x="329" y="667" class="tx" font-size="14" font-weight="600" textLength="50">OpenAI</text>
+<text x="329" y="689" class="q" font-size="12" textLength="144.2">Gets the same request as</text>
+<text x="329" y="706" class="q" font-size="12" textLength="152.4">before, plus a stable cache</text>
+<text x="329" y="723" class="q" font-size="12" textLength="131.1">key for each step, such</text>
+<text x="329" y="740" class="q" font-size="12" textLength="144.7">as “paperless-ai:classify”.</text>
+<rect class="lit lit-usage" x="610" y="637" width="204" height="137" rx="11"/>
+<rect class="lit fail fail-usage" x="610" y="637" width="204" height="137" rx="11"/>
+<rect class="box changed" x="614" y="641" width="196" height="129" rx="8"/>
+<text x="626" y="667" class="tx" font-size="14" font-weight="600" textLength="104.3">Usage and cost</text>
+<text x="626" y="689" class="q" font-size="12" textLength="145.7">Records tokens read from</text>
+<text x="626" y="706" class="q" font-size="12" textLength="143.7">and written to cache, and</text>
+<text x="626" y="723" class="q" font-size="12" textLength="129.6">prices them. Feeds the</text>
+<text x="626" y="740" class="q" font-size="12" textLength="79.5">search trace’s</text>
+<text x="626" y="757" class="q" font-size="12" textLength="92.4">“caching saved”.</text>
+<rect class="pill changed" x="733" y="631" width="65" height="20" rx="10"/>
+<text x="765.5" y="645" class="bl" font-size="12" font-weight="600" text-anchor="middle" textLength="51">changed</text>
+<g class="oops"><rect class="pill failpill" x="626" y="86" width="86.4" height="20" rx="10"/>
+<text x="669.2" y="100" class="red" font-size="12" font-weight="600" text-anchor="middle" textLength="72.4">out of credit</text></g>
+<circle class="dot d1" r="4.5" cx="0" cy="0"/>
+<circle class="dot d2" r="4.5" cx="0" cy="0"/>
+<circle class="dot d3" r="4.5" cx="0" cy="0"/>
+<circle class="dot d4" r="4.5" cx="0" cy="0"/>
+<circle class="dot d5" r="4.5" cx="0" cy="0"/>
+<circle class="dot d6" r="4.5" cx="0" cy="0"/>
+<circle class="dot d7" r="4.5" cx="0" cy="0"/>
+<circle class="dot d8" r="4.5" cx="0" cy="0"/>
+<circle class="dot d9" r="4.5" cx="0" cy="0"/>
+<circle class="dot d10" r="4.5" cx="0" cy="0"/>
+<circle class="dot d11" r="4.5" cx="0" cy="0"/>
+<circle class="dot d12" r="4.5" cx="0" cy="0"/>
+<circle class="dot d13" r="4.5" cx="0" cy="0"/>
+<circle class="dot d14" r="4.5" cx="0" cy="0"/>
+<circle class="dot d15" r="4.5" cx="0" cy="0"/>
+<circle class="dot redfill d16" r="4.5" cx="0" cy="0"/>
+</svg>
