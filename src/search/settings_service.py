@@ -47,6 +47,17 @@ _defaults_instance = build_settings(
 )
 
 
+def _as_config_str(raw: object) -> str | None:
+    """Render a built setting value in config-table string form."""
+    if isinstance(raw, bool):
+        return "true" if raw else "false"
+    if isinstance(raw, list):
+        return ", ".join(str(item) for item in raw)
+    if raw is None:
+        return None
+    return str(raw)
+
+
 def _settings_to_str_map() -> dict[str, str | None]:
     """Map each config key to its coded default in config-table string form.
 
@@ -61,20 +72,33 @@ def _settings_to_str_map() -> dict[str, str | None]:
         if key in SECRET_KEYS:
             result[key] = None
             continue
-        raw = getattr(_defaults_instance, key)
-        if isinstance(raw, bool):
-            result[key] = "true" if raw else "false"
-        elif isinstance(raw, list):
-            result[key] = ", ".join(str(item) for item in raw)
-        elif raw is None:
-            result[key] = None
-        else:
-            result[key] = str(raw)
+        result[key] = _as_config_str(getattr(_defaults_instance, key))
     return result
 
 
 #: ``None`` for secret keys and optional keys whose default is ``None``.
 _CODED_DEFAULTS: dict[str, str | None] = _settings_to_str_map()
+
+# Step keys whose default depends on other settings: a provider falls back to
+# LLM_PROVIDER (the judge's to the planner's), and a model or effort to the
+# default of its step's resolved provider.
+_RESOLVED_DEFAULT_KEYS = (
+    "OCR_PROVIDER",
+    "CLASSIFY_PROVIDER",
+    "SEARCH_PLANNER_PROVIDER",
+    "SEARCH_JUDGE_PROVIDER",
+    "SEARCH_ANSWER_PROVIDER",
+    "OCR_MODELS",
+    "CLASSIFY_MODELS",
+    "SEARCH_PLANNER_MODEL",
+    "SEARCH_JUDGE_MODEL",
+    "SEARCH_ANSWER_MODEL",
+    "OCR_REASONING_EFFORT",
+    "CLASSIFY_REASONING_EFFORT",
+    "SEARCH_PLANNER_REASONING_EFFORT",
+    "SEARCH_JUDGE_REASONING_EFFORT",
+    "SEARCH_ANSWER_REASONING_EFFORT",
+)
 
 # Fills missing secrets when building Settings only to validate other keys:
 # an instance may not have its secrets configured yet.
@@ -112,8 +136,8 @@ class SettingView:
             environment value (a blank one only for keys in
             ``BLANK_IS_A_VALUE``), else ``None`` when only the coded default
             applies.
-        default_value: The coded default as a string, or ``None`` for secrets
-            and keys whose default is ``None``.
+        default_value: The default as a string, or ``None`` for secrets and
+            keys whose default is ``None``.
     """
 
     key: str
@@ -123,12 +147,40 @@ class SettingView:
     default_value: str | None
 
 
+def _resolved_defaults(
+    *, config_table: Mapping[str, str], environ: Mapping[str, str]
+) -> dict[str, str | None]:
+    """Return what each step key would resolve to if it were unset now.
+
+    Each key is resolved by :func:`build_settings` itself on the current
+    settings minus that key, so the rules live in one place. A key whose build
+    fails keeps its coded default.
+    """
+    merged = _merged_for_build(config_table=config_table, environ=environ)
+    defaults: dict[str, str | None] = {}
+    for key in _RESOLVED_DEFAULT_KEYS:
+        without = {k: v for k, v in merged.items() if k != key}
+        try:
+            defaults[key] = _as_config_str(getattr(build_settings(without), key))
+        except ValueError:
+            defaults[key] = _CODED_DEFAULTS.get(key)
+    return defaults
+
+
 def view_settings(
     *,
     config_table: Mapping[str, str],
     environ: Mapping[str, str],
 ) -> list[SettingView]:
-    """Return one :class:`SettingView` per config key, in sorted key order."""
+    """Return one :class:`SettingView` per config key, in sorted key order.
+
+    A step's provider, model and effort report the default the server would
+    resolve now; every other key reports its coded default.
+    """
+    defaults = {
+        **_CODED_DEFAULTS,
+        **_resolved_defaults(config_table=config_table, environ=environ),
+    }
     views: list[SettingView] = []
     for key in sorted(CONFIG_KEYS):
         if key in config_table:
@@ -146,7 +198,7 @@ def view_settings(
                 effective_value=value,
                 source=source,
                 is_secret=key in SECRET_KEYS,
-                default_value=_CODED_DEFAULTS.get(key),
+                default_value=defaults.get(key),
             )
         )
     return views
