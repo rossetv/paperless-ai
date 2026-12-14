@@ -321,15 +321,14 @@ def _to_usage(usage: Any) -> CompletionUsage:
 
     Top-level usage covers only the attempt that produced the message, so when
     a fallback ran, ``iterations`` (one entry per attempt) is summed instead.
+    Reasoning covers the final attempt only.
     """
     iterations = getattr(usage, "iterations", None) or [usage]
     fresh = sum(getattr(i, "input_tokens", 0) or 0 for i in iterations)
     read = sum(getattr(i, "cache_read_input_tokens", 0) or 0 for i in iterations)
     write = sum(getattr(i, "cache_creation_input_tokens", 0) or 0 for i in iterations)
     output = sum(getattr(i, "output_tokens", 0) or 0 for i in iterations)
-    reasoning = sum(_thinking_tokens(i) for i in iterations)
-    if not reasoning:
-        reasoning = _thinking_tokens(usage)
+    reasoning = _thinking_tokens(usage)
     prompt = fresh + read + write
     # model_validate keeps the extra cache_creation_input_tokens field, which
     # OpenAI's usage model allows but does not declare.

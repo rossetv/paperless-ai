@@ -54,6 +54,30 @@ def test_usage_sink_records_served_model_and_reasoning():
     ]
 
 
+class _AnthropicStub(_Stub):
+    _provider = "anthropic"
+
+
+@pytest.mark.parametrize(
+    ("stub_class", "expected"),
+    [(_AnthropicStub, "claude-opus-5"), (_Stub, "claude-fable-5-2")],
+)
+def test_usage_is_recorded_under_the_model_that_answered_only_for_anthropic(
+    stub_class, expected
+):
+    completion = _completion("ok", prompt=1, completion=2, reasoning=0, total=3)
+    completion.model = "claude-opus-5"
+    sink: list[LlmCallUsage] = []
+    stub_class(completion)._complete_with_model_fallback(
+        primary_model="claude-fable-5-2",
+        messages=[],
+        fallback_models=[],
+        log_event_prefix="x",
+        usage_sink=sink,
+    )
+    assert [u.model for u in sink] == [expected]
+
+
 def test_no_sink_means_no_capture_and_unchanged_return():
     stub = _Stub(_completion("ok", prompt=1, completion=2, reasoning=0, total=3))
     out = stub._complete_with_model_fallback(
