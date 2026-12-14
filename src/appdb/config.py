@@ -39,7 +39,9 @@ BLANK_IS_A_VALUE: frozenset[str] = frozenset(
 # Keys encrypted at rest when a key is configured. Mirrors
 # common.config.SECRET_KEYS, which appdb cannot import (common depends on appdb,
 # not the reverse); a test keeps the two in step.
-SECRET_KEYS: frozenset[str] = frozenset({"OPENAI_API_KEY", "PAPERLESS_TOKEN"})
+SECRET_KEYS: frozenset[str] = frozenset(
+    {"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "PAPERLESS_TOKEN"}
+)
 
 
 class _KeyLoader:
