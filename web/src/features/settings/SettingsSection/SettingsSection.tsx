@@ -4,6 +4,8 @@ import { SettingsCard } from '../../../components/primitives/SettingsCard/Settin
 import { Row } from '../../../components/primitives/Row/Row';
 import { Disclosure } from '../../../components/primitives/Disclosure/Disclosure';
 import { FieldControl } from '../FieldControl/FieldControl';
+import { AnthropicModelField } from './AnthropicModelField';
+import type { ProviderCatalogue } from '../../../api/types';
 import { cn } from '../../../lib/cn';
 import styles from './SettingsSection.module.css';
 import type {
@@ -64,7 +66,9 @@ function applySegmentedLocks(
  */
 function isFieldVisible(field: SettingsField, values: SettingsDraft): boolean {
   if (field.visibleWhen === undefined) return true;
-  return values[field.visibleWhen.key] === field.visibleWhen.equals;
+  const { key, equals } = field.visibleWhen;
+  const current = values[key];
+  return typeof current === 'string' && (typeof equals === 'string' ? current === equals : equals.includes(current));
 }
 
 export interface SettingsSectionProps {
@@ -76,6 +80,8 @@ export interface SettingsSectionProps {
   defaultKeys?: ReadonlySet<string>;
   /** For a secret key the value is the new secret, or `null` when the user is not replacing it. */
   onChange: (key: string, value: ConfigValue | null) => void;
+  /** The provider catalogue, which lists the Claude models; absent until it loads. */
+  catalogue?: ProviderCatalogue;
   /** Group id to a node rendered in that group's card-header actions slot. */
   groupActions?: Record<string, React.ReactNode>;
 }
@@ -92,6 +98,7 @@ export function FieldRow({
   reindexKeys,
   defaultKeys,
   onChange,
+  catalogue,
   last,
 }: {
   field: SettingsField;
@@ -99,6 +106,7 @@ export function FieldRow({
   reindexKeys?: ReadonlySet<string>;
   defaultKeys?: ReadonlySet<string>;
   onChange: (key: string, value: ConfigValue | null) => void;
+  catalogue?: ProviderCatalogue | undefined;
   last: boolean;
 }): React.ReactElement {
   const control = applySegmentedLocks(
@@ -131,13 +139,24 @@ export function FieldRow({
       isDefault={isDefault}
       requiresReindex={requiresReindex}
     >
-      <FieldControl
-        field={resolvedField}
-        value={values[field.key]}
-        onChange={onChange}
-        {...(controlId !== undefined ? { controlId } : {})}
-        {...(reasoningValue !== undefined ? { reasoningValue } : {})}
-      />
+      {control.kind === 'anthropic-model' ? (
+        <AnthropicModelField
+          id={controlId ?? `setting-${field.key}`}
+          label={field.label}
+          value={typeof values[field.key] === 'string' ? String(values[field.key]) : ''}
+          models={catalogue?.providers.anthropic.models ?? []}
+          defaultModel={catalogue?.providers.anthropic.defaults[control.step].model}
+          onChange={(next) => onChange(field.key, next)}
+        />
+      ) : (
+        <FieldControl
+          field={resolvedField}
+          value={values[field.key]}
+          onChange={onChange}
+          {...(controlId !== undefined ? { controlId } : {})}
+          {...(reasoningValue !== undefined ? { reasoningValue } : {})}
+        />
+      )}
     </Row>
   );
 }
@@ -152,6 +171,7 @@ export function SettingsSection({
   reindexKeys,
   defaultKeys,
   onChange,
+  catalogue,
   groupActions,
 }: SettingsSectionProps): React.ReactElement {
   return (
@@ -188,6 +208,7 @@ export function SettingsSection({
                 {...(reindexKeys !== undefined ? { reindexKeys } : {})}
                 {...(defaultKeys !== undefined ? { defaultKeys } : {})}
                 onChange={onChange}
+                catalogue={catalogue}
                 last={index === primaryFields.length - 1 && !hasAdvanced}
               />
             ))}

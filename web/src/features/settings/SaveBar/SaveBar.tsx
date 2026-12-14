@@ -1,11 +1,17 @@
 import React, { useRef, useEffect } from 'react';
 import { cn } from '../../../lib/cn';
+import { summariseChanges } from '../providerSwitch';
 import { Button } from '../../../components/primitives/Button/Button';
 import styles from './SaveBar.module.css';
 
 export interface SaveBarProps {
   /** Number of fields with unsaved changes. Hidden when this is zero. */
   dirtyCount: number;
+  /**
+   * The changed keys. When some are providers, models or efforts the message itemises them
+   * after the count; other changes are only counted.
+   */
+  changedKeys?: readonly string[];
   isPending: boolean;
   onDiscard: () => void;
   onSave: () => void;
@@ -14,6 +20,22 @@ export interface SaveBarProps {
    * warning that saving will re-embed the whole library.
    */
   reindexPending?: boolean;
+}
+
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+/** "5 providers, 5 models" for the changes that switch provider, or '' when none do. */
+function breakdown(changedKeys: readonly string[]): string {
+  const { providers, models, efforts } = summariseChanges(changedKeys);
+  return [
+    providers > 0 ? plural(providers, 'provider') : '',
+    models > 0 ? plural(models, 'model') : '',
+    efforts > 0 ? plural(efforts, 'effort') : '',
+  ]
+    .filter((part) => part !== '')
+    .join(', ');
 }
 
 /**
@@ -25,12 +47,14 @@ export interface SaveBarProps {
  */
 export function SaveBar({
   dirtyCount,
+  changedKeys = [],
   isPending,
   onDiscard,
   onSave,
   reindexPending = false,
 }: SaveBarProps): React.ReactElement {
   const isHidden = dirtyCount === 0;
+  const detail = breakdown(changedKeys);
   const barRef = useRef<HTMLDivElement>(null);
 
   // `inert` is not in stable @types/react; setting it imperatively avoids an `any` cast and the
@@ -58,7 +82,8 @@ export function SaveBar({
         <div className={styles['inner']}>
           <span className={styles['dot']} aria-hidden="true" />
           <span className={styles['message']}>
-            {dirtyCount} unsaved {dirtyCount === 1 ? 'change' : 'changes'}
+            {plural(dirtyCount, 'unsaved change')}
+            {detail !== '' && ` · ${detail}`}
           </span>
           <span className={cn(styles['caption'], reindexPending && styles['caption-reindex'])}>
             {reindexPending

@@ -58,6 +58,15 @@ export interface ListControl {
   kind: 'list';
 }
 
+/**
+ * A dropdown over the provider catalogue's Claude models, plus a way to type any other model id.
+ * `step` picks which default the dropdown marks. Until the catalogue loads it is a plain text box.
+ */
+export interface AnthropicModelControl {
+  kind: 'anthropic-model';
+  step: 'planner' | 'judge' | 'answer';
+}
+
 /** Every control kind except the conditional wrapper. */
 export type ConcreteControl =
   | NumberControl
@@ -66,7 +75,8 @@ export type ConcreteControl =
   | ToggleControl
   | SegmentedControl
   | SelectControl
-  | ListControl;
+  | ListControl
+  | AnthropicModelControl;
 
 /**
  * A control whose concrete kind depends on another field's draft value: the `variants` entry for
@@ -94,10 +104,10 @@ export interface SettingsField {
    */
   secret?: boolean;
   /**
-   * Render only when another field's draft value matches, e.g. reasoning effort is OpenAI-only:
-   * `{ key: 'OCR_PROVIDER', equals: 'openai' }`.
+   * Render only when another field's draft value matches (or is one of the listed values), e.g.
+   * reasoning effort is hidden on Ollama: `{ key: 'OCR_PROVIDER', equals: ['openai', 'anthropic'] }`.
    */
-  visibleWhen?: { key: string; equals: string };
+  visibleWhen?: { key: string; equals: string | readonly string[] };
 }
 
 /** A sub-card group, rendered as a `SettingsCard` inside its section's `SettingsBlock`. */

@@ -129,14 +129,16 @@ function mockResponse(r: { status: number; body: unknown }): object {
 }
 
 function mockFetchSequence(responses: { status: number; body: unknown }[]): void {
-  const fn = vi.fn();
-  for (const r of responses) {
-    fn.mockResolvedValueOnce(mockResponse(r));
-  }
+  const queue = [...responses];
   const last = responses.at(-1);
-  if (last !== undefined) {
-    fn.mockResolvedValue(mockResponse(last));
-  }
+  // The provider catalogue is fetched beside the settings; it must not use up a queued response.
+  const fn = vi.fn((url: string) => {
+    if (url.endsWith('/api/settings/providers')) {
+      return Promise.resolve(mockResponse({ status: 404, body: null }));
+    }
+    const next = queue.shift() ?? last;
+    return Promise.resolve(next === undefined ? undefined : mockResponse(next));
+  });
   vi.stubGlobal('fetch', fn);
 }
 
@@ -160,7 +162,8 @@ function renderScreen(path = '/settings', client = newClient()) {
 
 function newClient(): QueryClient {
   return new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    // Never stale: a second reader of the settings mounting must not refetch and use up a queued response.
+    defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
   });
 }
 
@@ -832,5 +835,229 @@ describe('SettingsScreen', () => {
     const saveBar = document.querySelector('[aria-live="polite"]') as HTMLElement;
     expect(saveBar).not.toBeNull();
     expect(saveBar.textContent).toMatch(/no restart/i);
+  });
+
+  describe('anthropic provider', () => {
+    const CATALOGUE_MODELS = [
+      { id: 'claude-opus-4-1', label: 'Claude Opus 4.1', in: 15, out: 75, current: false },
+      { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', in: 8, out: 40, current: true },
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', in: 4, out: 20, current: true },
+      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', in: 2, out: 10, current: true },
+      { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', in: 0.1, out: 0.5, current: true },
+    ].map((m) => ({
+      id: m.id,
+      label: m.label,
+      input_per_mtok: m.in,
+      output_per_mtok: m.out,
+      cache_read_per_mtok: null,
+      current: m.current,
+    }));
+
+    function defaults(tag: string, model: string, effort: string) {
+      return {
+        ocr: { models: [model], effort },
+        classify: { models: [model], effort },
+        planner: { model, effort },
+        judge: { model, effort },
+        answer: { model, effort },
+      };
+    }
+
+    const CATALOGUE = {
+      providers: {
+        openai: { defaults: defaults('o', 'gpt-6-luna', 'low'), models: [] },
+        anthropic: {
+          defaults: {
+            ...defaults('a', 'claude-sonnet-5-5', 'none'),
+            answer: { model: 'claude-opus-5-5', effort: 'medium' },
+          },
+          models: CATALOGUE_MODELS,
+        },
+        ollama: { defaults: defaults('l', 'gemma3:12b', 'none'), models: [] },
+      },
+    };
+
+    /** Serves settings and the catalogue by URL, and a plain echo for a save. */
+    function mockApi(settings: Record<string, unknown> = SETTINGS): void {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string) => {
+          const body = url.endsWith('/api/settings/providers')
+            ? CATALOGUE
+            : toSettingsBody(settings);
+          return Promise.resolve(mockResponse({ status: 200, body }));
+        }),
+      );
+    }
+
+    /** Renders the screen and waits for settings and the catalogue to land. */
+    async function renderApi(settings: Record<string, unknown> = SETTINGS): Promise<void> {
+      mockApi(settings);
+      const client = newClient();
+      renderScreen('/settings', client);
+      await screen.findByRole('region', { name: 'Search' });
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+    }
+
+    async function openSearch(settings?: Record<string, unknown>) {
+      await renderApi(settings);
+      return screen.getByRole('region', { name: 'Search' });
+    }
+
+    const optionTexts = (select: HTMLElement): string[] =>
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent ?? '');
+
+    it('lists Claude models current first with prices, the default marked, then older, then Other', async () => {
+      const region = await openSearch({
+        ...SETTINGS,
+        SEARCH_ANSWER_PROVIDER: 'anthropic',
+        SEARCH_ANSWER_MODEL: 'claude-opus-5-5',
+        SEARCH_ANSWER_REASONING_EFFORT: 'medium',
+      });
+      const select = await within(region).findByRole('combobox', { name: 'Answer model' });
+      await waitFor(() => expect(optionTexts(select)).toHaveLength(6));
+      expect(optionTexts(select)).toEqual([
+        'Claude Fable 5.2 · $8 / $40',
+        'Claude Opus 5.5 · $4 / $20 · default',
+        'Claude Sonnet 5.5 · $2 / $10',
+        'Claude Haiku 5.5 · $0.10 / $0.50',
+        'Claude Opus 4.1 · $15 / $75',
+        'Other model ID…',
+      ]);
+      expect(select).toHaveValue('claude-opus-5-5');
+    });
+
+    it('lets the owner type any model id under Other model ID', async () => {
+      const region = await openSearch({
+        ...SETTINGS,
+        SEARCH_ANSWER_PROVIDER: 'anthropic',
+        SEARCH_ANSWER_MODEL: 'claude-opus-5-5',
+      });
+      const select = await within(region).findByRole('combobox', { name: 'Answer model' });
+      await waitFor(() => expect(optionTexts(select)).toHaveLength(6));
+      expect(within(region).queryByRole('textbox', { name: 'Answer model ID' })).toBeNull();
+      await userEvent.selectOptions(select, 'Other model ID…');
+      const box = within(region).getByRole('textbox', { name: 'Answer model ID' });
+      await userEvent.clear(box);
+      await userEvent.type(box, 'claude-next-9');
+      expect(screen.getByText(/1 unsaved change/)).toBeInTheDocument();
+      expect(box).toHaveValue('claude-next-9');
+    });
+
+    it('shows a stored id the catalogue does not list under Other with its id', async () => {
+      const region = await openSearch({
+        ...SETTINGS,
+        SEARCH_ANSWER_PROVIDER: 'anthropic',
+        SEARCH_ANSWER_MODEL: 'claude-private-1',
+      });
+      const box = await within(region).findByRole('textbox', { name: 'Answer model ID' });
+      expect(box).toHaveValue('claude-private-1');
+      expect(screen.getByText(/unsaved change/).closest('[inert]')).not.toBeNull();
+    });
+
+    it('offers Claude effort levels on an Anthropic step and OpenAI levels on OpenAI', async () => {
+      const region = await openSearch({
+        ...SETTINGS,
+        SEARCH_ANSWER_PROVIDER: 'anthropic',
+        SEARCH_ANSWER_REASONING_EFFORT: 'medium',
+      });
+      const claude = within(region).getByRole('radiogroup', { name: 'Answer reasoning effort' });
+      expect(within(claude).getAllByRole('radio').map((r) => r.textContent)).toEqual([
+        'Low, thinking off',
+        'Low',
+        'Medium',
+        'High',
+        'Extra high',
+        'Max',
+      ]);
+      const openai = within(region).getByRole('radiogroup', { name: 'Planner reasoning effort' });
+      expect(within(openai).getAllByRole('radio').map((r) => r.textContent)).toEqual([
+        'None',
+        'Low',
+        'Medium',
+        'High',
+        'XHigh',
+      ]);
+    });
+
+    it('switching a step to Anthropic resets its model and effort and itemises the save bar', async () => {
+      const region = await openSearch();
+      const group = within(region).getByRole('radiogroup', { name: 'Planner provider' });
+      await userEvent.click(within(group).getByRole('radio', { name: 'Anthropic' }));
+      expect(
+        await screen.findByText('3 unsaved changes · 1 provider, 1 model, 1 effort'),
+      ).toBeInTheDocument();
+      expect(within(region).getByRole('combobox', { name: 'Planner model' })).toHaveValue(
+        'claude-sonnet-5-5',
+      );
+      const effort = within(region).getByRole('radiogroup', { name: 'Planner reasoning effort' });
+      expect(within(effort).getByRole('radio', { name: 'Low, thinking off' })).toBeChecked();
+    });
+
+    it('switching an OCR step to Anthropic replaces its model list with the Claude default', async () => {
+      await renderApi();
+      const ocr = screen.getByRole('region', { name: 'OCR' });
+      await userEvent.click(
+        within(within(ocr).getByRole('radiogroup', { name: 'Provider' })).getByRole('radio', {
+          name: 'Anthropic',
+        }),
+      );
+      const list = await within(ocr).findByRole('list', { name: 'Model fallback chain items' });
+      expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+        expect.stringContaining('claude-sonnet-5-5'),
+      ]);
+      expect(within(list).queryByText('gpt-5.4-mini')).toBeNull();
+    });
+
+    it('switching a step to Ollama sets the Ollama default model and hides effort', async () => {
+      const region = await openSearch();
+      await within(region).findByRole('combobox', { name: 'Judge model' });
+      await userEvent.click(
+        within(within(region).getByRole('radiogroup', { name: 'Judge provider' })).getByRole(
+          'radio',
+          { name: 'Ollama' },
+        ),
+      );
+      expect(await within(region).findByRole('textbox', { name: 'Judge model' })).toHaveValue(
+        'gemma3:12b',
+      );
+      expect(within(region).queryByRole('radiogroup', { name: 'Judge reasoning effort' })).toBeNull();
+    });
+
+    it('switching to Anthropic and back to a step already on its defaults leaves nothing unsaved', async () => {
+      const region = await openSearch({
+        ...SETTINGS,
+        SEARCH_PLANNER_MODEL: 'gpt-6-luna',
+        SEARCH_PLANNER_REASONING_EFFORT: 'low',
+      });
+      const group = within(region).getByRole('radiogroup', { name: 'Planner provider' });
+      await userEvent.click(within(group).getByRole('radio', { name: 'Anthropic' }));
+      await screen.findByText(/3 unsaved changes/);
+      await userEvent.click(within(group).getByRole('radio', { name: 'OpenAI' }));
+      await waitFor(() =>
+        expect(screen.getByText(/unsaved change/).closest('[inert]')).not.toBeNull(),
+      );
+    });
+
+    it('never offers Anthropic for embeddings, and a step switch leaves them alone', async () => {
+      await renderApi();
+      const indexing = screen.getByRole('region', { name: 'Indexing' });
+      const group = within(indexing).getByRole('radiogroup', { name: 'Provider' });
+      expect(within(group).getAllByRole('radio').map((r) => r.textContent)).toEqual([
+        'OpenAI',
+        'Ollama',
+      ]);
+      const ocr = screen.getByRole('region', { name: 'OCR' });
+      await userEvent.click(
+        within(within(ocr).getByRole('radiogroup', { name: 'Provider' })).getByRole('radio', {
+          name: 'Anthropic',
+        }),
+      );
+      await screen.findByText(/unsaved change/);
+      expect(within(group).getByRole('radio', { name: 'OpenAI' })).toBeChecked();
+      expect(screen.getByText(/unsaved changes · 1 provider, 1 model, 1 effort/)).toBeInTheDocument();
+    });
   });
 });

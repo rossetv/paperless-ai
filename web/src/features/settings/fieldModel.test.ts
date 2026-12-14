@@ -7,6 +7,8 @@ import {
   fieldByKey,
   parseValue,
   serialiseValue,
+  CLAUDE_EFFORT_OPTIONS,
+  PROVIDER_OPTIONS,
 } from './fieldModel';
 
 describe('settings field model', () => {
@@ -212,13 +214,13 @@ describe('settings field model', () => {
         expect(model.control.fallback.kind).toBe('text');
       }
 
-      // Reasoning effort is OpenAI-only.
+      // Reasoning effort shows on OpenAI and Anthropic, not Ollama.
       const reasoning = models.fields.find(
         (f) => f.key === `SEARCH_${stage}_REASONING_EFFORT`,
       )!;
       expect(reasoning.visibleWhen).toEqual({
         key: `SEARCH_${stage}_PROVIDER`,
-        equals: 'openai',
+        equals: ['openai', 'anthropic'],
       });
     }
   });
@@ -253,7 +255,7 @@ describe('settings field model', () => {
       expect(field.label).toBe('Provider');
       expect(field.control.kind).toBe('segmented');
       if (field.control.kind === 'segmented') {
-        expect(field.control.options.map((o) => o.value)).toEqual(['openai', 'ollama']);
+        expect(field.control.options.map((o) => o.value)).toEqual(['openai', 'anthropic', 'ollama']);
       }
     }
   });
@@ -268,11 +270,14 @@ describe('settings field model', () => {
     }
   });
 
-  it('hides a step reasoning-effort row when that step is not on OpenAI', () => {
+  it('hides a step reasoning-effort row when that step is on Ollama', () => {
     const reasoning = SETTINGS_SECTIONS.find((s) => s.id === 'ocr')!
       .groups.find((g) => g.id === 'model')!
       .fields.find((f) => f.key === 'OCR_REASONING_EFFORT')!;
-    expect(reasoning.visibleWhen).toEqual({ key: 'OCR_PROVIDER', equals: 'openai' });
+    expect(reasoning.visibleWhen).toEqual({
+      key: 'OCR_PROVIDER',
+      equals: ['openai', 'anthropic'],
+    });
   });
 
   it('co-locates EMBEDDING_PROVIDER first in the indexing/embeddings group', () => {
@@ -355,5 +360,90 @@ describe('settings field model', () => {
     const connections = SETTINGS_SECTIONS.find((s) => s.id === 'connections');
     const paperless = connections?.groups.find((g) => g.id === 'paperless');
     expect(paperless?.fields.map((f) => f.key)).toContain('ALLOW_INSECURE_HTTP');
+  });
+
+  describe('anthropic provider', () => {
+    const stepProviderKeys = [
+      'OCR_PROVIDER',
+      'CLASSIFY_PROVIDER',
+      'SEARCH_PLANNER_PROVIDER',
+      'SEARCH_JUDGE_PROVIDER',
+      'SEARCH_ANSWER_PROVIDER',
+    ];
+
+    test('every AI step offers OpenAI, Anthropic and Ollama, Ollama locked on its URL', () => {
+      for (const key of stepProviderKeys) {
+        const control = fieldByKey(key)!.control;
+        expect(control.kind).toBe('segmented');
+        if (control.kind !== 'segmented') continue;
+        expect(control.options.map((o) => [o.value, o.label])).toEqual([
+          ['openai', 'OpenAI'],
+          ['anthropic', 'Anthropic'],
+          ['ollama', 'Ollama'],
+        ]);
+        expect(control.options.find((o) => o.value === 'anthropic')!.disabledWhenEmpty).toBeUndefined();
+        expect(control.options.find((o) => o.value === 'ollama')!.disabledWhenEmpty).toBe(
+          'OLLAMA_BASE_URL',
+        );
+      }
+      expect(PROVIDER_OPTIONS).toHaveLength(3);
+    });
+
+    test('embeddings never offer Anthropic', () => {
+      const control = fieldByKey('EMBEDDING_PROVIDER')!.control;
+      expect(control.kind).toBe('segmented');
+      if (control.kind === 'segmented') {
+        expect(control.options.map((o) => o.value)).toEqual(['openai', 'ollama']);
+      }
+    });
+
+    test('Claude effort levels run from thinking off to max', () => {
+      expect(CLAUDE_EFFORT_OPTIONS.map((o) => [o.value, o.label])).toEqual([
+        ['none', 'Low, thinking off'],
+        ['low', 'Low'],
+        ['medium', 'Medium'],
+        ['high', 'High'],
+        ['xhigh', 'Extra high'],
+        ['max', 'Max'],
+      ]);
+    });
+
+    test('each step shows OpenAI effort tiers on OpenAI and Claude tiers on Anthropic', () => {
+      for (const key of [
+        'OCR_REASONING_EFFORT',
+        'CLASSIFY_REASONING_EFFORT',
+        'SEARCH_PLANNER_REASONING_EFFORT',
+        'SEARCH_JUDGE_REASONING_EFFORT',
+        'SEARCH_ANSWER_REASONING_EFFORT',
+      ]) {
+        const control = fieldByKey(key)!.control;
+        expect(control.kind).toBe('conditional');
+        if (control.kind !== 'conditional') continue;
+        const openai = control.variants['openai'];
+        const anthropic = control.variants['anthropic'];
+        expect(openai?.kind === 'segmented' && openai.options).toEqual(REASONING_EFFORT_OPTIONS);
+        expect(anthropic?.kind === 'segmented' && anthropic.options).toEqual(
+          CLAUDE_EFFORT_OPTIONS,
+        );
+      }
+    });
+
+    test('search steps pick a Claude model from the catalogue on Anthropic', () => {
+      for (const [stage, step] of [
+        ['PLANNER', 'planner'],
+        ['JUDGE', 'judge'],
+        ['ANSWER', 'answer'],
+      ] as const) {
+        const control = fieldByKey(`SEARCH_${stage}_MODEL`)!.control;
+        expect(control.kind === 'conditional' && control.variants['anthropic']).toEqual({
+          kind: 'anthropic-model',
+          step,
+        });
+      }
+    });
+
+    test('the Flex switch says it applies to OpenAI steps only', () => {
+      expect(fieldByKey('OPENAI_FLEX_TIER')!.hint).toMatch(/OpenAI steps only/);
+    });
   });
 });

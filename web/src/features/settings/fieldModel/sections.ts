@@ -4,7 +4,7 @@
  */
 
 import type { SettingsSection } from './types';
-import { searchStageFields } from './helpers';
+import { effortControl, effortVisibleWhen, searchStageFields } from './helpers';
 
 /**
  * Model choices for the planner/answer/judge selects, cheapest first.
@@ -27,16 +27,37 @@ export const REASONING_EFFORT_OPTIONS = [
   { value: 'xhigh', label: 'XHigh' },
 ];
 
+/** Claude effort levels. "none" runs with thinking off, which only some models allow. */
+export const CLAUDE_EFFORT_OPTIONS = [
+  { value: 'none', label: 'Low, thinking off' },
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
+  { value: 'xhigh', label: 'Extra high' },
+  { value: 'max', label: 'Max' },
+];
+
+/** The providers whose steps take a reasoning effort; Ollama has none. */
+export const EFFORT_VISIBLE_ON = ['openai', 'anthropic'];
+
+export const EFFORT_HINT =
+  'Higher tiers think longer and cost more. Not available on Ollama.';
+
 /**
- * The per-step provider toggle, so each pipeline step picks OpenAI or Ollama independently.
- * Ollama is locked until `OLLAMA_BASE_URL` is configured.
+ * The per-step provider toggle, so each pipeline step picks OpenAI, Anthropic or Ollama
+ * independently. Ollama is locked until `OLLAMA_BASE_URL` is configured.
  */
 export const PROVIDER_OPTIONS = [
   { value: 'openai', label: 'OpenAI' },
+  { value: 'anthropic', label: 'Anthropic' },
   { value: 'ollama', label: 'Ollama', disabledWhenEmpty: 'OLLAMA_BASE_URL' },
 ];
 
-const PROVIDER_HINT = 'Where this step runs. Ollama needs its URL under Connections.';
+/** Embeddings run on OpenAI or Ollama only; Anthropic has no embeddings API. */
+export const EMBEDDING_PROVIDER_OPTIONS = PROVIDER_OPTIONS.filter((o) => o.value !== 'anthropic');
+
+const PROVIDER_HINT =
+  'Where this step runs. Changing it resets the step to that provider\'s recommended models and effort. Ollama needs its URL under Connections.';
 
 /** The settings sections in pipeline order; ids match the SettingsSideNav items. */
 export const SETTINGS_SECTIONS: SettingsSection[] = [
@@ -92,7 +113,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
           {
             key: 'OPENAI_FLEX_TIER',
             label: 'Flex processing',
-            hint: 'Run OCR and classification on the ~50%-cheaper Flex tier. Slower; waits out capacity shortages. Search always uses the standard tier.',
+            hint: 'OpenAI steps only; no effect on Anthropic steps. Run OCR and classification on the ~50%-cheaper Flex tier. Slower; waits out capacity shortages. Search always uses the standard tier.',
             control: { kind: 'toggle' },
           },
         ],
@@ -132,15 +153,15 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
           {
             key: 'OCR_MODELS',
             label: 'Model fallback chain',
-            hint: 'Comma-separated identifiers tried in order until one accepts the request.',
+            hint: 'Model ids tried in order until one accepts the request. OpenAI, Claude or Ollama ids, matching the provider.',
             control: { kind: 'list' },
           },
           {
             key: 'OCR_REASONING_EFFORT',
             label: 'Reasoning effort',
-            hint: 'Higher tiers spend more reasoning tokens. OpenAI only.',
-            control: { kind: 'segmented', options: REASONING_EFFORT_OPTIONS },
-            visibleWhen: { key: 'OCR_PROVIDER', equals: 'openai' },
+            hint: EFFORT_HINT,
+            control: effortControl('OCR_PROVIDER'),
+            visibleWhen: effortVisibleWhen('OCR_PROVIDER'),
           },
         ],
       },
@@ -236,15 +257,15 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
           {
             key: 'CLASSIFY_MODELS',
             label: 'Model fallback chain',
-            hint: 'Comma-separated identifiers tried in order until one accepts the request.',
+            hint: 'Model ids tried in order until one accepts the request. OpenAI, Claude or Ollama ids, matching the provider.',
             control: { kind: 'list' },
           },
           {
             key: 'CLASSIFY_REASONING_EFFORT',
             label: 'Reasoning effort',
-            hint: 'Higher tiers spend more reasoning tokens. OpenAI only.',
-            control: { kind: 'segmented', options: REASONING_EFFORT_OPTIONS },
-            visibleWhen: { key: 'CLASSIFY_PROVIDER', equals: 'openai' },
+            hint: EFFORT_HINT,
+            control: effortControl('CLASSIFY_PROVIDER'),
+            visibleWhen: effortVisibleWhen('CLASSIFY_PROVIDER'),
           },
         ],
       },
@@ -327,8 +348,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
           {
             key: 'EMBEDDING_PROVIDER',
             label: 'Provider',
-            hint: PROVIDER_HINT,
-            control: { kind: 'segmented', options: PROVIDER_OPTIONS },
+            hint: 'Where embeddings run. Ollama needs its URL under Connections.',
+            control: { kind: 'segmented', options: EMBEDDING_PROVIDER_OPTIONS },
           },
           {
             key: 'EMBEDDING_MODEL',
@@ -413,18 +434,21 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
         fields: [
           ...searchStageFields({
             key: 'PLANNER',
+            step: 'planner',
             label: 'Planner',
             hint: 'Cheap model for structured query extraction.',
             ollamaPlaceholder: 'gemma3:12b',
           }),
           ...searchStageFields({
             key: 'JUDGE',
+            step: 'judge',
             label: 'Judge',
             hint: 'Screens retrieved documents. Defaults to the planner.',
             ollamaPlaceholder: 'gemma3:12b',
           }),
           ...searchStageFields({
             key: 'ANSWER',
+            step: 'answer',
             label: 'Answer',
             hint: 'Stronger model for the user-facing synthesis.',
             ollamaPlaceholder: 'gemma3:27b',

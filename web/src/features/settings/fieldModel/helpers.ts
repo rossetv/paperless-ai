@@ -2,11 +2,32 @@
 
 import type { ConditionalControl, ConfigValue, SettingsField } from './types';
 import {
+  CLAUDE_EFFORT_OPTIONS,
+  EFFORT_HINT,
+  EFFORT_VISIBLE_ON,
   MODEL_OPTIONS,
   PROVIDER_OPTIONS,
   REASONING_EFFORT_OPTIONS,
   SETTINGS_SECTIONS,
 } from './sections';
+
+/** Reasoning effort is hidden on Ollama, which has none. */
+export function effortVisibleWhen(providerKey: string): NonNullable<SettingsField['visibleWhen']> {
+  return { key: providerKey, equals: EFFORT_VISIBLE_ON };
+}
+
+/** The effort control of a step: OpenAI's tiers or Claude's, by the step's provider. */
+export function effortControl(providerKey: string): ConditionalControl {
+  return {
+    kind: 'conditional',
+    on: providerKey,
+    variants: {
+      openai: { kind: 'segmented', options: REASONING_EFFORT_OPTIONS },
+      anthropic: { kind: 'segmented', options: CLAUDE_EFFORT_OPTIONS },
+    },
+    fallback: { kind: 'segmented', options: REASONING_EFFORT_OPTIONS },
+  };
+}
 
 /**
  * The provider, model and reasoning-effort rows for one Search sub-step (Planner / Judge /
@@ -15,6 +36,7 @@ import {
  */
 export function searchStageFields(stage: {
   key: 'PLANNER' | 'JUDGE' | 'ANSWER';
+  step: 'planner' | 'judge' | 'answer';
   label: string;
   hint: string;
   ollamaPlaceholder: string;
@@ -30,20 +52,23 @@ export function searchStageFields(stage: {
     {
       key: `SEARCH_${stage.key}_MODEL`,
       label: `${stage.label} model`,
-      hint: 'OpenAI: pick a model. Ollama: type a pulled model.',
+      hint: 'OpenAI: pick a model. Anthropic: pick a Claude model or type any id. Ollama: type a pulled model.',
       control: {
         kind: 'conditional',
         on: provider,
-        variants: { openai: { kind: 'select', options: MODEL_OPTIONS } },
+        variants: {
+          openai: { kind: 'select', options: MODEL_OPTIONS },
+          anthropic: { kind: 'anthropic-model', step: stage.step },
+        },
         fallback: { kind: 'text', mono: true, placeholder: stage.ollamaPlaceholder },
       },
     },
     {
       key: `SEARCH_${stage.key}_REASONING_EFFORT`,
       label: `${stage.label} reasoning effort`,
-      hint: 'Higher tiers spend more reasoning tokens. OpenAI only.',
-      control: { kind: 'segmented', options: REASONING_EFFORT_OPTIONS },
-      visibleWhen: { key: provider, equals: 'openai' },
+      hint: EFFORT_HINT,
+      control: effortControl(provider),
+      visibleWhen: effortVisibleWhen(provider),
     },
   ];
 }
@@ -134,6 +159,8 @@ export function parseValue(field: SettingsField, raw: string | null): ConfigValu
 const STRING_CONTROL_KINDS: ReadonlySet<string> = new Set([
   'text',
   'select',
+  'segmented',
+  'anthropic-model',
   'secret',
 ]);
 
