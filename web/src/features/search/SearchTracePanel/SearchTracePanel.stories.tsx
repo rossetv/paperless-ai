@@ -40,7 +40,7 @@ const anthropicPhases: PhaseRecord[] = [
   {
     phase: 'synthesise',
     label: 'Synthesising the answer',
-    detail: { model: 'claude-opus-5-1' },
+    detail: { model: 'claude-opus-5-5' },
     tokens: { prompt: 7000, completion: 800, reasoning: 0, total: 7800 },
     cost: { usd: 0.039, local: false },
     ms: 4800,
