@@ -1,4 +1,5 @@
-"""An OCR provider that is down or out of credit leaves documents queued, untouched."""
+"""An OCR provider that is down, out of credit or rejecting the key leaves documents
+queued, untouched."""
 
 from __future__ import annotations
 
@@ -136,20 +137,25 @@ def test_an_unavailable_provider_leaves_the_document_queued_and_untouched(
             "anthropic",
             _anthropic_error(anthropic.AuthenticationError, 401, "invalid x-api-key"),
         ),
+        (
+            "anthropic",
+            _anthropic_error(
+                anthropic.PermissionDeniedError, 403, "denied", "permission_error"
+            ),
+        ),
         ("openai", make_authentication_error()),
     ],
-    ids=["anthropic", "openai"],
+    ids=["anthropic-401", "anthropic-403", "openai-401"],
 )
-def test_a_bad_key_still_error_tags_the_document(clients, provider, error):
+def test_a_rejected_key_leaves_the_document_queued_and_untouched(
+    clients, provider, error
+):
     _api_call(clients, provider).side_effect = error
     proc = _processor(provider)
 
-    proc.process()
+    assert proc.process() is None
 
-    proc.paperless_client.update_document.assert_called_once()
-    _, content, tags = proc.paperless_client.update_document.call_args.args
-    assert 552 in tags  # ERROR_TAG_ID
-    assert "CHATGPT REFUSED TO TRANSCRIBE" in content
+    _assert_untouched(proc)
 
 
 def test_after_an_outage_the_queue_waits_for_the_next_poll(clients):

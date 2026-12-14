@@ -103,6 +103,7 @@ del _param, _matcher, _stat
 CALL_SUCCEEDED = "succeeded"
 CALL_REFUSED = "refused"
 CALL_OUT_OF_CREDIT = "out_of_credit"
+CALL_KEY_REJECTED = "key_rejected"
 CALL_UNREACHABLE = "unreachable"
 CALL_FAILED = "failed"
 
@@ -110,20 +111,22 @@ _call_outcomes = threading.local()
 
 
 class ProviderUnavailable(Exception):
-    """Every model a step tried failed because its provider was down or out of credit.
+    """Every model a step tried failed because its provider was down, out of
+    credit or rejecting the API key.
 
-    The fault is the provider's, not the input's, so a worker leaves the
-    document queued for a later poll. *reason* is plain words for the log.
+    The fault is the provider account's, not the input's, so a worker leaves
+    the document queued for a later poll. *reason* is plain words for the log.
     """
 
     def __init__(self, provider: str, reason: str) -> None:
-        super().__init__(f"{provider} is {reason}")
+        super().__init__(f"{provider}: {reason}")
         self.provider = provider
         self.reason = reason
 
 
 def _outage_outcome(error: Exception) -> str:
-    """``CALL_UNREACHABLE`` for an error that says the provider is down, else ``CALL_FAILED``.
+    """``CALL_UNREACHABLE`` for an error that says the provider is down,
+    ``CALL_KEY_REJECTED`` for a 401 or 403, else ``CALL_FAILED``.
 
     Only reached once the retries are spent: a connection failure or timeout,
     or a 408, 429 or 5xx (Anthropic's 529 included).
@@ -131,6 +134,8 @@ def _outage_outcome(error: Exception) -> str:
     if isinstance(error, openai.APIConnectionError | anthropic.APIConnectionError):
         return CALL_UNREACHABLE
     status = getattr(error, "status_code", None)
+    if status in (401, 403):
+        return CALL_KEY_REJECTED
     if isinstance(status, int) and (status in (408, 429) or status >= 500):
         return CALL_UNREACHABLE
     return CALL_FAILED
@@ -348,23 +353,25 @@ class OpenAIChatMixin:
     @contextmanager
     def raise_if_provider_unavailable(self) -> Iterator[None]:
         """Raise :class:`ProviderUnavailable` when every chat call in the block
-        failed because the provider was down or out of credit.
+        failed because the provider was down, out of credit or rejected the key.
 
         A refusal, a rejected request or any reply, even an unusable one, among
-        the calls means the provider was up, and nothing is raised.
+        the calls means the provider was up and took the key, and nothing is
+        raised.
         """
         with self.recorded_call_outcomes() as outcomes:
             yield
         if not outcomes or any(
-            outcome not in (CALL_OUT_OF_CREDIT, CALL_UNREACHABLE)
+            outcome not in (CALL_KEY_REJECTED, CALL_OUT_OF_CREDIT, CALL_UNREACHABLE)
             for outcome in outcomes
         ):
             return
-        reason = (
-            "out of credit or quota"
-            if CALL_OUT_OF_CREDIT in outcomes
-            else "unreachable or overloaded"
-        )
+        if CALL_KEY_REJECTED in outcomes:
+            reason = "API key rejected"
+        elif CALL_OUT_OF_CREDIT in outcomes:
+            reason = "out of credit or quota"
+        else:
+            reason = "unreachable or overloaded"
         raise ProviderUnavailable(self._provider, reason)
 
     def _create_with_compat(
