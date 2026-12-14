@@ -296,7 +296,7 @@ class TestEmbeddingProvider:
 class TestValidation:
     def test_invalid_provider_raises(self, mocker):
         with pytest.raises(ValueError, match="LLM_PROVIDER must be"):
-            _build(mocker, {**_MINIMAL_ENV, "LLM_PROVIDER": "anthropic"})
+            _build(mocker, {**_MINIMAL_ENV, "LLM_PROVIDER": "gemini"})
 
     def test_invalid_log_format_raises(self, mocker):
         with pytest.raises(ValueError, match="LOG_FORMAT must be"):
@@ -754,10 +754,12 @@ def test_bootstrap_keys_are_the_database_paths_and_tls_files() -> None:
     )
 
 
-def test_secret_keys_cover_the_two_secrets() -> None:
+def test_secret_keys_cover_the_three_secrets() -> None:
     from common.config import SECRET_KEYS
 
-    assert SECRET_KEYS == frozenset({"OPENAI_API_KEY", "PAPERLESS_TOKEN"})
+    assert SECRET_KEYS == frozenset(
+        {"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "PAPERLESS_TOKEN"}
+    )
 
 
 def test_ocr_detail_and_reasoning_are_config_keys_only() -> None:
@@ -790,10 +792,10 @@ def test_identity_aware_is_config_only() -> None:
     assert "SEARCH_IDENTITY_AWARE" not in REINDEX_KEYS
 
 
-def test_config_keys_has_ninety_four_entries() -> None:
+def test_config_keys_has_ninety_five_entries() -> None:
     from common.config import CONFIG_KEYS
 
-    assert len(CONFIG_KEYS) == 94
+    assert len(CONFIG_KEYS) == 95
     assert "ALLOW_INSECURE_HTTP" in CONFIG_KEYS
     assert "OPENAI_FLEX_TIER" in CONFIG_KEYS
     assert "PRICING_REFRESH_URL" in CONFIG_KEYS
