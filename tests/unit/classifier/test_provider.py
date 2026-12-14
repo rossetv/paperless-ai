@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from unittest.mock import MagicMock
 
 import pytest
 import structlog.testing
 
 from classifier.prompts import (
+    CLASSIFICATION_JSON_SCHEMA,
     CLASSIFICATION_PROMPT,
     DOCUMENT_FENCE_LABEL,
     TAXONOMY_DATA_NOTE,
@@ -526,3 +528,165 @@ class TestClassifierProviderReadsClassifyModels:
         result, model = provider.classify_text("some text", _EMPTY_TAXONOMY)
 
         assert model == "classify-only-model"
+
+
+_NONCE = re.compile(r"[0-9a-f]{32}")
+_TAXONOMY = TaxonomyContext(
+    correspondents=["Acme"], document_types=["Invoice"], tags=["bills"]
+)
+
+
+def _sent_kwargs(provider_name: str, note: str | None = None, **overrides) -> dict:
+    provider = make_provider(
+        **{
+            "CLASSIFY_PROVIDER": provider_name,
+            "CLASSIFY_MODELS": ["model-a"],
+            "CLASSIFY_REASONING_EFFORT": "low",
+            "OPENAI_FLEX_TIER": False,
+            "REQUEST_TIMEOUT": 180,
+            **overrides,
+        }
+    )
+    provider._create_completion = MagicMock(
+        return_value=make_completion_response(valid_classification_json())
+    )
+    provider.classify_text("the document", _TAXONOMY, truncation_note=note)
+    return provider._create_completion.call_args.kwargs
+
+
+def _expected_user_message(note: str | None = None) -> str:
+    prefix = (
+        "Tag limit: return no more than 5 optional tags. Required tags (year, "
+        "country, model, error) are added automatically.\n\n"
+        f"{TAXONOMY_DATA_NOTE}\n\n"
+        "Existing correspondents (prefer these when possible):\n"
+        '["Acme"]\n\n'
+        "Existing document types (prefer these when possible):\n"
+        '["Invoice"]\n\n'
+        "Existing tags (prefer these when possible):\n"
+        '["bills"]'
+        "\n\nNote: each list above shows only the 40 most-used names — "
+        "the archive may contain more. If the right one is not shown, give "
+        "the correct name anyway; it will be reused or created."
+    )
+    middle = f"\n\n{note}" if note else ""
+    fence = f"<<<{DOCUMENT_FENCE_LABEL} NONCE>>>\nthe document\n<<<END {DOCUMENT_FENCE_LABEL} NONCE>>>"
+    return f"{prefix}{middle}\n\n{fence}"
+
+
+class TestClassifyRequestPerProvider:
+    def test_openai_request_is_unchanged_apart_from_the_cache_key(self):
+        kwargs = _sent_kwargs("openai", note="Truncated.")
+
+        content = kwargs["messages"][1]["content"]
+        assert isinstance(content, str)
+        assert _NONCE.sub("NONCE", content) == _expected_user_message("Truncated.")
+        assert kwargs == {
+            "model": "model-a",
+            "messages": [
+                {"role": "system", "content": CLASSIFICATION_PROMPT},
+                {"role": "user", "content": content},
+            ],
+            "timeout": 180,
+            "temperature": 0.2,
+            "reasoning_effort": "low",
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": CLASSIFICATION_JSON_SCHEMA,
+            },
+            "service_tier": "default",
+            "prompt_cache_key": "classify",
+        }
+
+    def test_ollama_gets_no_cache_key_and_no_effort(self):
+        kwargs = _sent_kwargs("ollama")
+
+        assert isinstance(kwargs["messages"][1]["content"], str)
+        assert "prompt_cache_key" not in kwargs
+        assert "reasoning_effort" not in kwargs
+
+    def test_anthropic_splits_the_user_message_at_the_cache_breakpoint(self):
+        kwargs = _sent_kwargs("anthropic", note="Truncated.")
+
+        first, second = kwargs["messages"][1]["content"]
+        assert first["cache_control"] == {"type": "ephemeral"}
+        assert "cache_control" not in second
+        assert "the document" not in first["text"]
+        assert "the document" in second["text"]
+        joined = _NONCE.sub("NONCE", first["text"] + second["text"])
+        assert joined == _expected_user_message("Truncated.")
+
+    def test_anthropic_gets_effort_and_schema_but_no_openai_only_params(self):
+        kwargs = _sent_kwargs("anthropic", CLASSIFY_REASONING_EFFORT="max")
+
+        assert kwargs["reasoning_effort"] == "max"
+        assert kwargs["response_format"]["type"] == "json_schema"
+        assert "service_tier" not in kwargs
+        assert "prompt_cache_key" not in kwargs
+
+    def test_anthropic_first_part_is_identical_across_documents(self):
+        first_run = _sent_kwargs("anthropic")["messages"][1]["content"][0]
+        second_run = _sent_kwargs("anthropic")["messages"][1]["content"][0]
+
+        assert first_run == second_run
+
+
+class TestClassifyAnsweringModel:
+    def test_anthropic_returns_the_model_that_answered(self):
+        provider = make_provider(
+            CLASSIFY_PROVIDER="anthropic", CLASSIFY_MODELS=["claude-sonnet-5-5"]
+        )
+        response = make_completion_response(valid_classification_json())
+        response.model = "claude-opus-5-5-20260101"
+        provider._create_completion = MagicMock(return_value=response)
+
+        _, model = provider.classify_text("text", _EMPTY_TAXONOMY)
+
+        assert model == "claude-opus-5-5"
+
+    def test_openai_returns_the_requested_model(self):
+        provider = make_provider(CLASSIFY_MODELS=["gpt-5.4-mini"])
+        response = make_completion_response(valid_classification_json())
+        response.model = "gpt-5.4-mini-2026-03-01"
+        provider._create_completion = MagicMock(return_value=response)
+
+        _, model = provider.classify_text("text", _EMPTY_TAXONOMY)
+
+        assert model == "gpt-5.4-mini"
+
+    def test_refusal_by_every_model_returns_no_result(self):
+        from common.anthropic_chat import ModelRefusal
+
+        provider = make_provider(
+            CLASSIFY_PROVIDER="anthropic",
+            CLASSIFY_MODELS=["claude-sonnet-5-5", "claude-opus-5-5"],
+        )
+        provider._create_completion = MagicMock(
+            side_effect=[
+                ModelRefusal("claude-sonnet-5-5", "cyber"),
+                ModelRefusal("claude-opus-5-5", None),
+            ]
+        )
+
+        result, model = provider.classify_text("text", _EMPTY_TAXONOMY)
+
+        assert (result, model) == (None, "")
+        assert provider.get_stats()["attempts"] == 2
+
+    def test_refusal_moves_on_to_the_next_model(self):
+        from common.anthropic_chat import ModelRefusal
+
+        provider = make_provider(
+            CLASSIFY_PROVIDER="anthropic",
+            CLASSIFY_MODELS=["claude-sonnet-5-5", "claude-opus-5-5"],
+        )
+        answer = make_completion_response(valid_classification_json())
+        answer.model = "claude-opus-5-5"
+        provider._create_completion = MagicMock(
+            side_effect=[ModelRefusal("claude-sonnet-5-5", "cyber"), answer]
+        )
+
+        result, model = provider.classify_text("text", _EMPTY_TAXONOMY)
+
+        assert result is not None
+        assert model == "claude-opus-5-5"
