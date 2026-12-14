@@ -69,8 +69,8 @@ function applySegmentedLocks(
 }
 
 /**
- * A Claude step's effort offers only what its models can do. A saved "none" on a model that
- * cannot turn thinking off runs at Low with thinking on, so it shows as Low.
+ * A Claude step's effort offers only what its models can do. A saved "none" where no model can
+ * turn thinking off runs at Low with thinking on, so it shows as Low.
  */
 function claudeEffort(
   field: SettingsField,

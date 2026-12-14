@@ -477,6 +477,21 @@ describe('SettingsSection model lists on a provider', () => {
     expect(onChange).toHaveBeenCalledWith('OCR_MODELS', ['claude-sonnet-5-5', 'claude-x']);
   });
 
+  it('on Anthropic names each listed model, and shows a typed id as typed', () => {
+    render(
+      <SettingsSection
+        section={MODEL_SECTION}
+        values={{ OCR_PROVIDER: 'anthropic', OCR_MODELS: ['claude-sonnet-5-5', 'my-model'] }}
+        catalogue={CATALOGUE}
+        onChange={vi.fn()}
+      />,
+    );
+    const items = within(screen.getByRole('list', { name: 'Model fallback chain items' })).getAllByRole('listitem');
+    expect(items[0]).toHaveTextContent('Claude Sonnet 5.5');
+    expect(within(items[0]!).getByText('Claude Sonnet 5.5')).toHaveAttribute('title', 'claude-sonnet-5-5');
+    expect(items[1]).toHaveTextContent('my-model');
+  });
+
   it.each(['openai', 'ollama'])('on %s offers only the typed list', (provider) => {
     renderModels(provider);
     expect(screen.queryByRole('combobox')).toBeNull();
@@ -543,11 +558,21 @@ describe('SettingsSection Claude effort', () => {
   });
 
   it.each([
-    [['claude-haiku-5-5-20260101', 'claude-sonnet-5'], true],
-    [['claude-sonnet-5-5', 'claude-opus-5-5'], false],
-    [[], false],
-  ])('a model list %j offers thinking off: %s', (models, offered) => {
+    [['claude-haiku-5-5-20260101', 'claude-sonnet-5'], 'Low, thinking off'],
+    [['claude-sonnet-5-5', 'claude-opus-5-5'], 'Low, thinking off where supported'],
+    [['claude-opus-5-5'], 'Low'],
+    [[], 'Low'],
+  ])('a model list %j offers %s as its lowest effort', (models, lowest) => {
     const options = effortOptions({ OCR_MODELS: models, OCR_REASONING_EFFORT: 'low' }, 'OCR reasoning effort');
-    expect(options.some((o) => o.textContent === 'Low, thinking off')).toBe(offered);
+    expect(options[0]).toHaveTextContent(new RegExp(`^${lowest}$`));
+  });
+
+  it('shows a saved thinking off as such on a chain where only some models can turn it off', () => {
+    const options = effortOptions(
+      { OCR_MODELS: ['claude-sonnet-5-5', 'claude-opus-5-5'], OCR_REASONING_EFFORT: 'none' },
+      'OCR reasoning effort',
+    );
+    expect(options[0]).toHaveTextContent('Low, thinking off where supported');
+    expect(options[0]).toHaveAttribute('aria-checked', 'true');
   });
 });

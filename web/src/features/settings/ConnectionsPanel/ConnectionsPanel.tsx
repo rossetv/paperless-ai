@@ -33,6 +33,8 @@ export interface ConnectionsPanelProps {
   reindexKeys: ReadonlySet<string>;
   /** Keys currently on their coded default. */
   defaultKeys: ReadonlySet<string>;
+  /** Each secret saved in this visit, by key: what the server's mask now stands for. */
+  savedSecrets?: Readonly<Record<string, string>>;
 }
 
 type ServiceName = 'paperless' | 'openai' | 'anthropic' | 'ollama';
@@ -141,6 +143,7 @@ export function ConnectionsPanel({
   onChangeMany,
   reindexKeys,
   defaultKeys,
+  savedSecrets = {},
 }: ConnectionsPanelProps): React.ReactElement {
   const testMutation = useTestConnection();
   const settingsQuery = useSettings();
@@ -174,7 +177,13 @@ export function ConnectionsPanel({
   const cardFields = (service: ServiceName): string => {
     const groupId = CARD_DEFS.find((def) => def.service === service)?.groupId;
     const fields = (groupId === undefined ? undefined : groupById[groupId]?.fields) ?? [];
-    return JSON.stringify(fields.map((field) => values[field.key] ?? null));
+    // A saved secret comes back masked; read as what was saved, a key tested and then saved keeps its verdict.
+    return JSON.stringify(
+      fields.map((field) => {
+        const value = values[field.key] ?? null;
+        return value === SECRET_MASK ? (savedSecrets[field.key] ?? value) : value;
+      }),
+    );
   };
 
   const [verdicts, setVerdicts] = React.useState<Partial<Record<ServiceName, Verdict>>>({});

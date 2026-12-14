@@ -692,6 +692,36 @@ describe('SettingsScreen', () => {
     expect(screen.getByRole('button', { name: 'Test Ollama' })).toBeInTheDocument();
   });
 
+  it('keeps a key Connected after saving the value it was tested on', async () => {
+    let saved = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url.endsWith('/api/settings/providers')) {
+          return Promise.resolve(mockResponse({ status: 404, body: null }));
+        }
+        if (url.endsWith('/api/settings/test-connection')) {
+          return Promise.resolve(mockResponse({ status: 200, body: { ok: true } }));
+        }
+        if (init?.method === 'PUT') saved = true;
+        const settings = saved ? { ...SETTINGS, ANTHROPIC_API_KEY: '********' } : SETTINGS;
+        return Promise.resolve(mockResponse({ status: 200, body: toSettingsBody(settings) }));
+      }),
+    );
+    renderScreen();
+    await screen.findByRole('button', { name: 'Test Anthropic' });
+    const card = screen.getByRole('button', { name: 'Test Anthropic' }).parentElement!;
+    await userEvent.click(within(card).getByRole('button', { expanded: false }));
+    await userEvent.type(screen.getByLabelText('Anthropic API key'), 'sk-ant-new');
+    await userEvent.click(screen.getByRole('button', { name: 'Test Anthropic' }));
+    await waitFor(() => expect(within(card).getByRole('status')).toHaveTextContent('Connected'));
+
+    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => expect(screen.getByLabelText('Anthropic API key')).toHaveValue('********'));
+    expect(within(card).getByRole('status')).toHaveTextContent('Connected');
+  });
+
   it('co-locates a Provider radiogroup on each pipeline step (no separate AI providers section)', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
@@ -810,6 +840,37 @@ describe('SettingsScreen', () => {
     mockFetchSequence([{ status: 200, body }]);
     renderScreen();
     await screen.findByRole('heading', { level: 2, name: 'Search' });
+    expect(screen.getByText('default')).toBeInTheDocument();
+  });
+
+  it('tags the value shown as default, saved or not', async () => {
+    mockFetchSequence([
+      {
+        status: 200,
+        body: toSettingsBody(SETTINGS, {
+          defaultKeys: new Set(['SEARCH_TOP_K']),
+          defaultValues: { SEARCH_TOP_K: '10' },
+        }),
+      },
+    ]);
+    renderScreen();
+    await screen.findByRole('spinbutton', { name: 'Top K' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    expect(screen.queryByText('default')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Decrease Top K' }));
+    expect(screen.getByText('default')).toBeInTheDocument();
+  });
+
+  it('tags an unsaved value equal to the default as default', async () => {
+    const body = toSettingsBody(SETTINGS);
+    body.settings = body.settings.map((item) =>
+      item.key === 'SEARCH_TOP_K' ? { ...item, value: '11', default_value: '10' } : item,
+    );
+    mockFetchSequence([{ status: 200, body }]);
+    renderScreen();
+    await screen.findByRole('spinbutton', { name: 'Top K' });
+    expect(screen.queryByText('default')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Decrease Top K' }));
     expect(screen.getByText('default')).toBeInTheDocument();
   });
 
@@ -942,7 +1003,7 @@ describe('SettingsScreen', () => {
       expect(screen.queryByText(/^0 unsaved changes/)).toBeNull();
       const list = await within(ocr).findByRole('list', { name: 'Model fallback chain items' });
       expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-        expect.stringContaining('claude-sonnet-5-5'),
+        expect.stringContaining('Claude Sonnet 5.5'),
       ]);
     });
 
@@ -1065,7 +1126,7 @@ describe('SettingsScreen', () => {
       );
       const list = await within(ocr).findByRole('list', { name: 'Model fallback chain items' });
       expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-        expect.stringContaining('claude-sonnet-5-5'),
+        expect.stringContaining('Claude Sonnet 5.5'),
       ]);
       expect(within(list).queryByText('gpt-5.4-mini')).toBeNull();
     });

@@ -74,6 +74,7 @@ export function AnthropicModelListField({
         id={id}
         label={label}
         value={value}
+        itemLabel={(item) => models.find((m) => m.id === item)?.label ?? item}
         placeholder="Or type any model ID…"
         onChange={onChange}
       />
