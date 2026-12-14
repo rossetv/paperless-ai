@@ -10,6 +10,7 @@ dependencies = [
     "httpx~=0.28",
     "httpx2~=2.18",
     "openai~=3.66",
+    "anthropic~=2.20",
     "Pillow~=13.0",
     "structlog~=26.1",
     "sqlite-vec~=0.1",
