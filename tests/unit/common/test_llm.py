@@ -7,13 +7,17 @@ from __future__ import annotations
 
 import itertools
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import anthropic
+import httpx2
 import openai
 import pytest
 import structlog
 
 from common.llm import (
+    LlmCallUsage,
     OpenAIChatMixin,
     _STRIPPABLE_PARAMS,
     _strippable_param_for_error,
@@ -293,7 +297,7 @@ class TestStrippableParamForError:
         error = _bad_request("messages: array too long")
         assert _strippable_param_for_error(error) is None
 
-    def test_registry_param_keys_are_the_seven_documented(self):
+    def test_registry_param_keys_are_the_eight_documented(self):
         keys = {param_key for param_key, _, _ in _STRIPPABLE_PARAMS}
         assert keys == {
             "temperature",
@@ -303,6 +307,7 @@ class TestStrippableParamForError:
             "reasoning_effort",
             "verbosity",
             "service_tier",
+            "prompt_cache_key",
         }
 
 
@@ -683,3 +688,277 @@ class TestProviderErrorLogging:
         assert logged
         assert type(error).__name__ in logged[0]["error"]
         assert "SENTINEL" not in repr(captured)
+
+
+def _anthropic_error(cls, status, message, error_type="invalid_request_error"):
+    response = httpx2.Response(
+        status, request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    )
+    body = {"type": "error", "error": {"type": error_type, "message": message}}
+    return cls(message, response=response, body=body)
+
+
+def _claude_message(text="from claude", *, stop_reason="end_turn", category=None):
+    return SimpleNamespace(
+        id="msg_1",
+        model="claude-haiku-5-5",
+        content=[SimpleNamespace(type="text", text=text)],
+        stop_reason=stop_reason,
+        stop_details=SimpleNamespace(category=category),
+        usage=SimpleNamespace(
+            input_tokens=10,
+            cache_read_input_tokens=200,
+            cache_creation_input_tokens=30,
+            output_tokens=40,
+            output_tokens_details=None,
+            iterations=None,
+        ),
+    )
+
+
+class _StepClient(OpenAIChatMixin):
+    """A step whose provider and stats are set per test."""
+
+    _STAT_KEYS = ("attempts", "refusals", "api_errors", "prompt_cache_key_retries")
+
+    def __init__(self, provider: str):
+        self.settings = MagicMock()
+        self.settings.MAX_RETRIES = 2
+        self.settings.MAX_RETRY_BACKOFF_SECONDS = 0
+        self._step_provider = provider
+        self._init_stats()
+
+    @property
+    def _provider(self) -> str:
+        return self._step_provider
+
+
+@pytest.fixture()
+def registry():
+    """Install fake clients for every provider; restore the registry afterwards."""
+    orig = dict(_openai_holder._clients)
+    clients = {
+        "openai": MagicMock(name="openai_client"),
+        "ollama": MagicMock(name="ollama_client"),
+        "anthropic": MagicMock(name="anthropic_client"),
+    }
+    for provider, client in clients.items():
+        _openai_holder.init(provider, client)
+    clients["openai"].chat.completions.create.return_value = _ok_completion()
+    clients["ollama"].chat.completions.create.return_value = _ok_completion()
+    clients["anthropic"].messages.create.return_value = _claude_message()
+    model_compat_cache.reset()
+    with patch("common.retry._sleep_backoff"), patch("common.llm.llm_limiter"):
+        yield clients
+    model_compat_cache.reset()
+    _openai_holder._clients = dict(orig)
+
+
+class TestAnthropicSteps:
+    """A step on anthropic goes to the Claude client and never to another provider."""
+
+    def test_an_anthropic_step_is_answered_by_claude_with_cache_usage(self, registry):
+        sink: list[LlmCallUsage] = []
+        out = _StepClient("anthropic")._complete_with_model_fallback(
+            primary_model="claude-haiku-5-5",
+            messages=[{"role": "user", "content": "hi"}],
+            fallback_models=[],
+            log_event_prefix="judge",
+            usage_sink=sink,
+        )
+
+        assert out == "from claude"
+        registry["openai"].chat.completions.create.assert_not_called()
+        registry["ollama"].chat.completions.create.assert_not_called()
+        assert sink == [
+            LlmCallUsage(
+                model="claude-haiku-5-5",
+                provider="anthropic",
+                prompt=240,
+                completion=40,
+                reasoning=0,
+                total=280,
+                cache_read=200,
+                cache_write=30,
+            )
+        ]
+
+    def test_an_outage_is_retried_on_claude_and_never_sent_elsewhere(self, registry):
+        registry["anthropic"].messages.create.side_effect = [
+            _anthropic_error(anthropic.OverloadedError, 529, "overloaded"),
+            _claude_message("after the outage"),
+        ]
+
+        response = _StepClient("anthropic")._create_with_compat(
+            {"model": "claude-haiku-5-5", "messages": []}, "claude-haiku-5-5"
+        )
+
+        assert response.choices[0].message.content == "after the outage"
+        assert registry["anthropic"].messages.create.call_count == 2
+        registry["openai"].chat.completions.create.assert_not_called()
+
+    def test_an_outage_that_outlasts_the_retries_fails_the_model(self, registry):
+        registry["anthropic"].messages.create.side_effect = _anthropic_error(
+            anthropic.InternalServerError, 500, "SENTINEL"
+        )
+        step = _StepClient("anthropic")
+
+        with structlog.testing.capture_logs() as captured:
+            response = step._create_with_compat(
+                {"model": "claude-haiku-5-5", "messages": []}, "claude-haiku-5-5"
+            )
+
+        assert response is None
+        assert registry["anthropic"].messages.create.call_count == 2
+        assert any(e["event"] == "llm.model_failed" for e in captured)
+        assert step.get_stats()["api_errors"] == 1
+
+    @pytest.mark.parametrize(
+        ("error", "event"),
+        [
+            (
+                _anthropic_error(
+                    anthropic.BadRequestError,
+                    400,
+                    "SENTINEL: your credit balance is too low",
+                ),
+                "llm.quota_exhausted",
+            ),
+            (
+                _anthropic_error(
+                    anthropic.PaymentRequiredError, 402, "SENTINEL", "billing_error"
+                ),
+                "llm.quota_exhausted",
+            ),
+            (
+                _anthropic_error(anthropic.BadRequestError, 400, "SENTINEL"),
+                "llm.request_rejected",
+            ),
+            (
+                _anthropic_error(
+                    anthropic.AuthenticationError,
+                    401,
+                    "SENTINEL",
+                    "authentication_error",
+                ),
+                "llm.model_failed",
+            ),
+        ],
+    )
+    def test_a_terminal_error_fails_the_model_once_and_logs_only_its_kind(
+        self, registry, error, event
+    ):
+        registry["anthropic"].messages.create.side_effect = error
+        step = _StepClient("anthropic")
+
+        with structlog.testing.capture_logs() as captured:
+            response = step._create_with_compat(
+                {"model": "claude-haiku-5-5", "messages": []}, "claude-haiku-5-5"
+            )
+
+        assert response is None
+        assert registry["anthropic"].messages.create.call_count == 1
+        logged = [e for e in captured if e["event"] == event]
+        assert logged
+        assert type(error).__name__ in logged[0]["error"]
+        assert "SENTINEL" not in repr(captured)
+        assert step.get_stats()["api_errors"] == 1
+
+    def test_a_refusal_moves_to_the_next_model_in_the_list(self, registry):
+        registry["anthropic"].messages.create.side_effect = [
+            _claude_message("", stop_reason="refusal", category="cyber"),
+            _claude_message("from the second model"),
+        ]
+        step = _StepClient("anthropic")
+
+        with structlog.testing.capture_logs() as captured:
+            out = step._complete_with_model_fallback(
+                primary_model="claude-haiku-5-5",
+                messages=[],
+                fallback_models=["claude-haiku-4-5"],
+                log_event_prefix="answer",
+            )
+
+        assert out == "from the second model"
+        refused = [e for e in captured if e["event"] == "llm.model_refused"]
+        assert refused[0]["model"] == "claude-haiku-5-5"
+        assert refused[0]["category"] == "cyber"
+        assert step.get_stats()["refusals"] == 1
+
+    def test_a_refusal_by_every_model_fails_the_call_instead_of_answering_empty(
+        self, registry
+    ):
+        registry["anthropic"].messages.create.return_value = _claude_message(
+            "", stop_reason="refusal"
+        )
+
+        out = _StepClient("anthropic")._complete_with_model_fallback(
+            primary_model="claude-haiku-5-5",
+            messages=[],
+            fallback_models=["claude-haiku-4-5"],
+            log_event_prefix="answer",
+        )
+
+        assert out is None
+
+
+class TestPromptCacheKey:
+    """Only OpenAI steps send the cache key; every other byte stays as it was."""
+
+    _PARAMS = {"model": "m", "messages": [], "service_tier": "default"}
+
+    def test_an_openai_step_adds_only_the_cache_key(self, registry):
+        _StepClient("openai")._create_with_compat(
+            dict(self._PARAMS), "m", cache_key="paperless-ai:ocr"
+        )
+
+        registry["openai"].chat.completions.create.assert_called_once_with(
+            **self._PARAMS, prompt_cache_key="paperless-ai:ocr"
+        )
+
+    def test_an_ollama_step_never_sends_the_cache_key(self, registry):
+        _StepClient("ollama")._create_with_compat(
+            dict(self._PARAMS), "m", cache_key="paperless-ai:ocr"
+        )
+
+        registry["ollama"].chat.completions.create.assert_called_once_with(
+            **self._PARAMS
+        )
+
+    def test_an_anthropic_step_never_passes_the_cache_key_on(self, registry):
+        with patch(
+            "common.llm.create_chat_completion", return_value=_ok_completion()
+        ) as create:
+            _StepClient("anthropic")._create_with_compat(
+                dict(self._PARAMS), "m", cache_key="paperless-ai:ocr"
+            )
+
+        assert create.call_args.kwargs == self._PARAMS
+
+    def test_a_400_naming_the_cache_key_drops_it_and_retries(self, registry):
+        create = registry["openai"].chat.completions.create
+        create.side_effect = [
+            _bad_request("Unrecognized request argument: prompt_cache_key"),
+            _ok_completion(),
+        ]
+        step = _StepClient("openai")
+
+        response = step._create_with_compat(
+            dict(self._PARAMS), "m", cache_key="paperless-ai:ocr"
+        )
+
+        assert response is not None
+        assert create.call_args.kwargs == self._PARAMS
+        assert step.get_stats()["prompt_cache_key_retries"] == 1
+
+    def test_the_model_fallback_chain_sends_the_steps_cache_key(self, registry):
+        _StepClient("openai")._complete_with_model_fallback(
+            primary_model="m",
+            messages=[],
+            fallback_models=[],
+            log_event_prefix="judge",
+            cache_key="paperless-ai:search-judge",
+        )
+
+        kwargs = registry["openai"].chat.completions.create.call_args.kwargs
+        assert kwargs["prompt_cache_key"] == "paperless-ai:search-judge"

@@ -14,7 +14,7 @@ from appdb.connection import connect as connect_app_db
 from appdb.document_attempts import clear_attempts, forget_attempt, record_attempt
 from common.claims import claim_processing_tag
 from common.config import Settings
-from common.llm import RETRYABLE_OPENAI_EXCEPTIONS
+from common.llm import RETRYABLE_PROVIDER_EXCEPTIONS
 from common.paperless import (
     PAPERLESS_CALL_EXCEPTIONS,
     DocumentTooLargeError,
@@ -52,7 +52,7 @@ def _is_outage(exc: BaseException) -> bool:
     return isinstance(
         exc,
         (httpx.TransportError, ConnectionError, TimeoutError)
-        + RETRYABLE_OPENAI_EXCEPTIONS,
+        + RETRYABLE_PROVIDER_EXCEPTIONS,
     )
 
 

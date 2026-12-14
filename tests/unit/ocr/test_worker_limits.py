@@ -6,7 +6,9 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import anthropic
 import httpx
+import httpx2
 import openai
 import pytest
 
@@ -96,8 +98,18 @@ class TestAttemptCount:
             ),
             ConnectionResetError("reset"),
             openai.APIConnectionError(request=httpx.Request("POST", "http://llm/")),
+            anthropic.APIConnectionError(
+                request=httpx2.Request("POST", "https://api.anthropic.com/")
+            ),
+            anthropic.OverloadedError(
+                "overloaded",
+                response=httpx2.Response(
+                    529, request=httpx2.Request("POST", "https://api.anthropic.com/")
+                ),
+                body=None,
+            ),
         ],
-        ids=["connect", "timeout", "5xx", "socket", "llm"],
+        ids=["connect", "timeout", "5xx", "socket", "llm", "claude", "claude-busy"],
     )
     def test_an_outage_does_not_use_up_an_attempt(self, app_db_path, error):
         proc, state = _processor(app_db_path)

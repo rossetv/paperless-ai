@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
+from openai.types.completion_usage import CompletionUsage, PromptTokensDetails
 
 from common.llm import LlmCallUsage, OpenAIChatMixin
 
@@ -15,7 +16,7 @@ class _Stub(OpenAIChatMixin):
         self._init_stats()
         self._completion = completion
 
-    def _create_with_compat(self, params, model):
+    def _create_with_compat(self, params, model, cache_key=None):
         return self._completion  # ignore fallback, return the scripted completion
 
 
@@ -88,7 +89,7 @@ class _PerModelStub(_Stub):
         super().__init__(None)
         self._by_model = by_model
 
-    def _create_with_compat(self, params, model):
+    def _create_with_compat(self, params, model, cache_key=None):
         return self._by_model[model]
 
 
@@ -178,3 +179,24 @@ def test_reply_without_usable_message_and_no_fallback_returns_none():
         log_event_prefix="x",
     )
     assert out is None
+
+
+def test_openai_cached_tokens_are_recorded_as_a_cache_read():
+    usage = CompletionUsage(
+        prompt_tokens=1000,
+        completion_tokens=50,
+        total_tokens=1050,
+        prompt_tokens_details=PromptTokensDetails(cached_tokens=768),
+    )
+    reply = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))], usage=usage
+    )
+    sink: list[LlmCallUsage] = []
+    _Stub(reply)._complete_with_model_fallback(
+        primary_model="gpt-5.4-mini",
+        messages=[],
+        fallback_models=[],
+        log_event_prefix="judge",
+        usage_sink=sink,
+    )
+    assert (sink[0].prompt, sink[0].cache_read, sink[0].cache_write) == (1000, 768, 0)
