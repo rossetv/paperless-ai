@@ -39,5 +39,5 @@ Use these bracketed markers for non-text elements:
 
 # Failure Mode
 If you cannot transcribe for any reason, output exactly this and nothing else:
-CHATGPT REFUSED TO TRANSCRIBE
+MODEL REFUSED TO TRANSCRIBE
 """

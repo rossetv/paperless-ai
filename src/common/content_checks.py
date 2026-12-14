@@ -5,7 +5,11 @@ from __future__ import annotations
 from typing import Iterable
 
 # Written into a document's content when every vision model refuses it.
-REFUSAL_MARK = "CHATGPT REFUSED TO TRANSCRIBE"
+REFUSAL_MARK = "MODEL REFUSED TO TRANSCRIBE"
+
+# Earlier releases wrote this instead; documents stored with it must still count
+# as refused, wherever it appears.
+LEGACY_REFUSAL_MARKS: tuple[str, ...] = ("CHATGPT REFUSED TO TRANSCRIBE",)
 
 # Only a response shorter than this counts as a refusal on a soft phrase; a
 # longer one may be real content that contains it (e.g. a denial letter).
@@ -40,14 +44,17 @@ def is_model_refusal(
 ) -> bool:
     """Return ``True`` only when *text* is a genuine model refusal.
 
-    *refusal_mark*, the sentinel the prompt asks for, matches anywhere. A soft
+    *refusal_mark*, the sentinel the prompt asks for, matches anywhere, as does
+    any mark in ``LEGACY_REFUSAL_MARKS``. A soft
     phrase (e.g. ``"i cannot assist"``) counts only in a short response, so a
     document that merely contains such language is not discarded. Also applied
     to a whole document's text, where redaction markers are checked separately.
     """
     text_lower = text.lower()
 
-    if refusal_mark.lower() in text_lower:
+    if any(
+        mark.lower() in text_lower for mark in (refusal_mark, *LEGACY_REFUSAL_MARKS)
+    ):
         return True
 
     if len(text) >= _REFUSAL_DOMINANCE_THRESHOLD_CHARS:

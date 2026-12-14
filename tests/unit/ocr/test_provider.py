@@ -46,10 +46,10 @@ def _make_blank_image() -> Image.Image:
 
 class TestIsRefusal:
     def test_matching_marker(self):
-        markers = ["chatgpt refused to transcribe"]
+        markers = ["model refused to transcribe"]
 
         assert (
-            is_error_content("CHATGPT REFUSED TO TRANSCRIBE this page", markers) is True
+            is_error_content("MODEL REFUSED TO TRANSCRIBE this page", markers) is True
         )
 
     def test_case_insensitive(self):
@@ -58,7 +58,7 @@ class TestIsRefusal:
         assert is_error_content("I Cannot Process this image", markers) is True
 
     def test_no_match(self):
-        markers = ["chatgpt refused to transcribe"]
+        markers = ["model refused to transcribe"]
 
         assert is_error_content("This is normal text from a document", markers) is False
 
@@ -216,7 +216,7 @@ class TestOcrProviderAllFail:
         settings = _make_settings(
             OCR_MODELS=["model-a", "model-b"],
             OCR_REFUSAL_MARKERS=["i cannot"],
-            REFUSAL_MARK="CHATGPT REFUSED TO TRANSCRIBE",
+            REFUSAL_MARK="MODEL REFUSED TO TRANSCRIBE",
         )
         provider = OcrProvider(settings)
         provider._create_completion = MagicMock(
@@ -229,7 +229,7 @@ class TestOcrProviderAllFail:
 
         page = provider.transcribe_image(image)
 
-        assert page.text == "CHATGPT REFUSED TO TRANSCRIBE"
+        assert page.text == "MODEL REFUSED TO TRANSCRIBE"
         assert page.model == ""
 
     def test_all_models_api_error_returns_refusal_mark(self):
@@ -683,7 +683,7 @@ class TestIsModelRefusal:
     containing the hard sentinel, are genuine refusals.
     """
 
-    _SENTINEL = "CHATGPT REFUSED TO TRANSCRIBE"
+    _SENTINEL = "MODEL REFUSED TO TRANSCRIBE"
     _MARKERS = ["i cannot assist", "i can't assist"]
 
     def test_long_document_containing_phrase_is_not_a_refusal(self):
@@ -710,7 +710,7 @@ class TestIsModelRefusal:
         # in a response long enough to defeat the soft-phrase length gate.
         long_text = (
             "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do "
-            "eiusmod tempor incididunt. CHATGPT REFUSED TO TRANSCRIBE this page "
+            "eiusmod tempor incididunt. MODEL REFUSED TO TRANSCRIBE this page "
             "for unspecified reasons. Ut enim ad minim veniam, quis nostrud "
             "exercitation ullamco laboris nisi ut aliquip ex ea commodo."
         )
@@ -718,10 +718,18 @@ class TestIsModelRefusal:
 
         assert is_model_refusal(long_text, self._MARKERS, self._SENTINEL) is True
 
+    def test_the_mark_earlier_releases_wrote_is_still_a_refusal_in_a_long_document(
+        self,
+    ):
+        stored = "Page one of the statement. " * 10 + "CHATGPT REFUSED TO TRANSCRIBE"
+        assert len(stored) > 200
+
+        assert is_model_refusal(stored, self._MARKERS, self._SENTINEL) is True
+
     def test_hard_sentinel_case_insensitive(self):
         assert (
             is_model_refusal(
-                "chatgpt refused to transcribe", self._MARKERS, self._SENTINEL
+                "model refused to transcribe", self._MARKERS, self._SENTINEL
             )
             is True
         )
@@ -743,7 +751,7 @@ class TestIsModelRefusal:
         settings = _make_settings(
             OCR_MODELS=["model-a", "model-b"],
             OCR_REFUSAL_MARKERS=["i cannot assist"],
-            REFUSAL_MARK="CHATGPT REFUSED TO TRANSCRIBE",
+            REFUSAL_MARK="MODEL REFUSED TO TRANSCRIBE",
         )
         provider = OcrProvider(settings)
         provider._create_completion = MagicMock(

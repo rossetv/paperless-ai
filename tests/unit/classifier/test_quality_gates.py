@@ -52,4 +52,5 @@ class TestNeedsErrorTag:
         letter = "Dear Mr Smith, please find the details of your account below. " * 5
 
         assert needs_error_tag(f"{letter} Name: [REDACTED]") is True
+        assert needs_error_tag(f"{letter} MODEL REFUSED TO TRANSCRIBE") is True
         assert needs_error_tag(f"{letter} CHATGPT REFUSED TO TRANSCRIBE") is True
