@@ -271,6 +271,25 @@ def test_providers_adds_the_models_the_saved_key_can_list_after_the_current_ones
     assert older["cache_read_per_mtok"] is None
 
 
+def test_providers_offers_only_the_current_models_the_saved_key_can_list(
+    admin_client,
+) -> None:
+    client, app_db = admin_client
+    config_store.set_value(app_db, "ANTHROPIC_API_KEY", _KEY)
+    listed = [
+        ("claude-haiku-5-5", "Claude Haiku 5.5"),
+        ("claude-old-1", "Claude Old 1"),
+        ("claude-opus-5-5", "Claude Opus 5.5"),
+    ]
+    with _fake(_FakeClient(models=listed)):
+        models = _providers(client)["anthropic"]["models"]
+    assert [(m["id"], m["current"]) for m in models] == [
+        ("claude-opus-5-5", True),
+        ("claude-haiku-5-5", True),
+        ("claude-old-1", False),
+    ]
+
+
 def test_providers_falls_back_to_the_current_generation_when_listing_fails(
     admin_client,
 ) -> None:

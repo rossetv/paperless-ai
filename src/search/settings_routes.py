@@ -609,14 +609,19 @@ def _providers(app_db: sqlite3.Connection) -> ProvidersResponse:
         or ""
     ).strip()
 
+    listed = _listed_anthropic_models(anthropic_key)
+    listed_ids = {model_id for model_id, _ in listed}
+    # Without a listing (no key, or it failed) the current generation is all
+    # there is to offer; with one, a current model the key cannot use is not.
     anthropic_models = [
         _model_entry(model_id, label, prices, current=True)
         for model_id, label in _ANTHROPIC_CURRENT_MODELS
+        if not listed or model_id in listed_ids
     ]
     current_ids = {model_id for model_id, _ in _ANTHROPIC_CURRENT_MODELS}
     anthropic_models += [
         _model_entry(model_id, label, prices, current=False)
-        for model_id, label in _listed_anthropic_models(anthropic_key)
+        for model_id, label in listed
         if model_id not in current_ids
     ]
     return ProvidersResponse(
