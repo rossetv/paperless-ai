@@ -3,6 +3,9 @@ import { render } from '@testing-library/react';
 import {
   compactTokens,
   formatCostLabel,
+  formatModelLabel,
+  formatSavedUsd,
+  formatSummaryCostLabel,
   formatUsd,
   ordinal,
   phaseDetailNode,
@@ -10,7 +13,7 @@ import {
   phaseToStages,
   verdictsOf,
 } from './phaseStages';
-import type { PhaseRecord } from '../../../api/types';
+import type { CostSummary, PhaseRecord } from '../../../api/types';
 
 describe('compactTokens', () => {
   it('shows an exact count below 1000', () => {
@@ -953,5 +956,69 @@ describe('phaseToStages summary/body split', () => {
     expect(stage.body == null).toBe(true);
     expect(stage.verdicts).toBeDefined();
     expect(stage.verdicts!.length).toBe(1);
+  });
+});
+
+describe('cache and model in the trace', () => {
+  const tokens = { prompt: 4300, completion: 300, reasoning: 0, total: 4600 };
+
+  it('shows tokens served from the cache before the cost', () => {
+    expect(formatCostLabel({ ...tokens, cached: 3100 }, { usd: 0.012, local: false })).toBe(
+      '4.6k tok · 3.1k from cache · $0.012',
+    );
+  });
+
+  it('omits the cache part when nothing was cached', () => {
+    const cost = { usd: 0.012, local: false };
+    expect(formatCostLabel({ ...tokens, cached: 0 }, cost)).toBe('4.6k tok · $0.012');
+    expect(formatCostLabel(tokens, cost)).toBe('4.6k tok · $0.012');
+  });
+
+  it('shows what caching saved only when it is above zero', () => {
+    const base: CostSummary = {
+      tokens: { prompt: 20100, completion: 1500, reasoning: 0, total: 21600 },
+      usd: 0.072,
+      local: false,
+      llm_calls: 3,
+    };
+    expect(formatSummaryCostLabel({ ...base, cache_saved_usd: 0.006 })).toBe(
+      '22k tok · $0.072 · caching saved $0.0060',
+    );
+    expect(formatSummaryCostLabel({ ...base, cache_saved_usd: 0 })).toBe('22k tok · $0.072');
+    expect(formatSummaryCostLabel(base)).toBe('22k tok · $0.072');
+  });
+
+  it('formats savings with four decimals under a dollar', () => {
+    expect(formatSavedUsd(0.006)).toBe('$0.0060');
+    expect(formatSavedUsd(0.000001)).toBe('<$0.0001');
+    expect(formatSavedUsd(1.5)).toBe('$1.50');
+  });
+
+  it('names known Claude ids and passes other ids through', () => {
+    expect(formatModelLabel('claude-sonnet-5-5')).toBe('Claude Sonnet 5.5');
+    expect(formatModelLabel('claude-opus-5')).toBe('Claude Opus 5');
+    expect(formatModelLabel('claude-haiku-4-5-20251001, gpt-5.4-mini')).toBe(
+      'Claude Haiku 4.5, gpt-5.4-mini',
+    );
+  });
+
+  const record = (detail: Record<string, unknown>): PhaseRecord => ({
+    phase: 'synthesise',
+    label: 'Synthesising the answer',
+    detail,
+    tokens,
+    cost: { usd: 0.012, local: false },
+    ms: 10,
+  });
+
+  it('puts the model in the phase body when the server sends one', () => {
+    const [stage] = phaseToStages([record({ model: 'claude-sonnet-5-5' })], null);
+    const { container } = render(<>{stage?.body}</>);
+    expect(container.textContent).toBe('Model: Claude Sonnet 5.5');
+  });
+
+  it('adds nothing for an older payload without a model', () => {
+    const [stage] = phaseToStages([record({})], null);
+    expect(stage?.body).toBeUndefined();
   });
 });
