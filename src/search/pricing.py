@@ -32,6 +32,17 @@ class ModelPrice:
 # Claude rows carry cache read and write prices; OpenAI rows carry the cached
 # input price only (OpenAI does not bill cache writes).
 #
+# Claude models reachable through the refusal fallback or by the owner's choice
+# carry Anthropic's standard 5-minute cache ratios: read 0.1x, write 1.25x input.
+def _claude_price(input_per_mtok: float, output_per_mtok: float) -> ModelPrice:
+    return ModelPrice(
+        input_per_mtok,
+        output_per_mtok,
+        input_per_mtok * 0.1,
+        input_per_mtok * 1.25,
+    )
+
+
 # The search path never uses Flex, so Flex pricing is not modelled either.
 MODEL_PRICES: dict[str, ModelPrice] = {
     "gpt-6.2-sol": ModelPrice(
@@ -68,6 +79,16 @@ MODEL_PRICES: dict[str, ModelPrice] = {
     "claude-opus-5-5": ModelPrice(4.0, 20.0, 0.2, 5.0),
     "claude-sonnet-5-5": ModelPrice(2.0, 10.0, 0.1, 2.5),
     "claude-haiku-5-5": ModelPrice(0.1, 0.5, 0.01, 0.125),
+    "claude-fable-5-1": _claude_price(10.0, 50.0),
+    "claude-fable-5": _claude_price(10.0, 50.0),
+    "claude-opus-5": _claude_price(5.0, 25.0),
+    "claude-opus-4-8": _claude_price(5.0, 25.0),
+    "claude-opus-4-7": _claude_price(5.0, 25.0),
+    "claude-opus-4-6": _claude_price(5.0, 25.0),
+    "claude-sonnet-5": _claude_price(2.0, 10.0),
+    "claude-sonnet-4-6": _claude_price(3.0, 15.0),
+    "claude-haiku-4-5": _claude_price(1.0, 5.0),
+    "claude-haiku-4-5-20251001": _claude_price(1.0, 5.0),
 }
 
 # When MODEL_PRICES was last confirmed; the price book stamps its bundled seed
