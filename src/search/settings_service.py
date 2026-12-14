@@ -221,6 +221,23 @@ def validate_change_set(
             f"for: {', '.join(openai_selected)}."
         )
 
+    # Unlike OpenAI's guard this looks at the resulting providers, so clearing
+    # the key while a step still uses Anthropic is refused too.
+    raw_anthropic_key = (
+        changes.get("ANTHROPIC_API_KEY")
+        or config_table.get("ANTHROPIC_API_KEY")
+        or environ.get("ANTHROPIC_API_KEY")
+        or ""
+    ).strip()
+    anthropic_steps = [
+        k for k in _STEP_PROVIDER_KEYS if getattr(after, k) == "anthropic"
+    ]
+    if anthropic_steps and not raw_anthropic_key:
+        raise ValueError(
+            "Add your Anthropic API key under Connections before selecting "
+            f"Anthropic for: {', '.join(anthropic_steps)}."
+        )
+
     changed: set[str] = set()
     for key, new_value in changes.items():
         if key in config_table:

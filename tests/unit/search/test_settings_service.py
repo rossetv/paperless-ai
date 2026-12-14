@@ -300,3 +300,78 @@ def test_view_keeps_a_blank_environment_value_where_blank_is_a_value() -> None:
 
     assert view["OCR_REFUSAL_MARKERS"].effective_value == ""
     assert view["OCR_REFUSAL_MARKERS"].source == "environment"
+
+
+def test_validate_refuses_anthropic_without_a_key_and_names_the_steps() -> None:
+    with pytest.raises(ValueError, match="Anthropic API key under Connections") as exc:
+        validate_change_set(
+            changes={
+                "OCR_PROVIDER": "anthropic",
+                "SEARCH_ANSWER_PROVIDER": "anthropic",
+            },
+            config_table={},
+            environ=_SECRETS,
+        )
+    assert "OCR_PROVIDER" in str(exc.value)
+    assert "SEARCH_ANSWER_PROVIDER" in str(exc.value)
+
+
+def test_validate_accepts_anthropic_with_a_key_in_the_same_save() -> None:
+    changed = validate_change_set(
+        changes={"OCR_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "sk-ant-x"},
+        config_table={},
+        environ=_SECRETS,
+    )
+    assert changed == {"OCR_PROVIDER", "ANTHROPIC_API_KEY"}
+
+
+def test_validate_accepts_anthropic_with_a_saved_key() -> None:
+    changed = validate_change_set(
+        changes={"CLASSIFY_PROVIDER": "anthropic"},
+        config_table={"ANTHROPIC_API_KEY": "sk-ant-x"},
+        environ=_SECRETS,
+    )
+    assert changed == {"CLASSIFY_PROVIDER"}
+
+
+def test_validate_refuses_dropping_the_key_while_a_step_uses_anthropic() -> None:
+    with pytest.raises(ValueError, match="OCR_PROVIDER"):
+        validate_change_set(
+            changes={"ANTHROPIC_API_KEY": ""},
+            config_table={"OCR_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k"},
+            environ=_SECRETS,
+        )
+
+
+def test_validate_refuses_anthropic_embeddings() -> None:
+    with pytest.raises(ValueError, match="EMBEDDING_PROVIDER"):
+        validate_change_set(
+            changes={
+                "EMBEDDING_PROVIDER": "anthropic",
+                "ANTHROPIC_API_KEY": "sk-ant-x",
+            },
+            config_table={},
+            environ=_SECRETS,
+        )
+
+
+def test_validate_refuses_max_effort_on_a_step_that_is_not_anthropic() -> None:
+    with pytest.raises(ValueError, match="'max' is valid only when its provider"):
+        validate_change_set(
+            changes={"SEARCH_ANSWER_REASONING_EFFORT": "max"},
+            config_table={},
+            environ=_SECRETS,
+        )
+
+
+def test_validate_accepts_max_effort_on_an_anthropic_step() -> None:
+    changed = validate_change_set(
+        changes={
+            "SEARCH_ANSWER_PROVIDER": "anthropic",
+            "ANTHROPIC_API_KEY": "sk-ant-x",
+            "SEARCH_ANSWER_REASONING_EFFORT": "max",
+        },
+        config_table={},
+        environ=_SECRETS,
+    )
+    assert "SEARCH_ANSWER_REASONING_EFFORT" in changed
