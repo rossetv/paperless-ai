@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 
 import structlog
 
-from common.llm import OpenAIChatMixin, extract_json_object
+from common.llm import CALL_REFUSED, OpenAIChatMixin, extract_json_object
 from search.models import (
     Answered,
     AnswerOutcome,
@@ -50,6 +50,10 @@ _CITATION_PATTERN = re.compile(r"-?[0-9]+")
 _FALLBACK_FINAL_ANSWER = (
     "No answer could be produced: the retrieved context did not yield "
     "a parseable response."
+)
+
+_REFUSED_FINAL_ANSWER = (
+    "No answer could be produced: the model declined to answer this question."
 )
 
 _FALLBACK_EXPLORATORY_ADJUSTMENT = (
@@ -131,45 +135,54 @@ class Synthesizer(OpenAIChatMixin):
             {"role": "user", "content": user_message},
         ]
 
-        raw_content = self._complete_with_model_fallback(
-            primary_model=self.settings.SEARCH_ANSWER_MODEL,
-            messages=messages,
-            # Fall back to CLASSIFY_MODELS only when the answer and classifier
-            # share a provider — otherwise those models belong to a different
-            # endpoint and would 404 on this stage's client (per-step providers).
-            fallback_models=(
-                self.settings.CLASSIFY_MODELS
-                if self.settings.SEARCH_ANSWER_PROVIDER
-                == self.settings.CLASSIFY_PROVIDER
-                else ()
-            ),
-            log_event_prefix="synthesiser",
-            # reasoning_effort is for OpenAI and Claude; omit it for Ollama.
-            reasoning_effort=(
-                self.settings.SEARCH_ANSWER_REASONING_EFFORT
-                if self.settings.SEARCH_ANSWER_PROVIDER in ("openai", "anthropic")
-                else None
-            ),
-            response_format=_synthesiser_response_format(self.settings),
-            # Explicit standard tier on OpenAI — never flex here (a human is
-            # waiting), and an explicit tier dodges the live-verified 401 on
-            # tierless requests. Omitted for non-OpenAI providers.
-            service_tier=(
-                "default" if self.settings.SEARCH_ANSWER_PROVIDER == "openai" else None
-            ),
-            # Claude thinking over a large context and local models can
-            # legitimately need the full REQUEST_TIMEOUT.
-            timeout=(
-                min(self.settings.REQUEST_TIMEOUT, _ANSWER_TIMEOUT_SECONDS)
-                if self.settings.SEARCH_ANSWER_PROVIDER == "openai"
-                else self.settings.REQUEST_TIMEOUT
-                if self.settings.SEARCH_ANSWER_PROVIDER == "anthropic"
-                else None
-            ),
-            usage_sink=usage_sink,
-            cache_key="search-answer",
-        )
+        with self.recorded_call_outcomes() as outcomes:
+            raw_content = self._complete_with_model_fallback(
+                primary_model=self.settings.SEARCH_ANSWER_MODEL,
+                messages=messages,
+                # Fall back to CLASSIFY_MODELS only when the answer and classifier
+                # share a provider — otherwise those models belong to a different
+                # endpoint and would 404 on this stage's client (per-step providers).
+                fallback_models=(
+                    self.settings.CLASSIFY_MODELS
+                    if self.settings.SEARCH_ANSWER_PROVIDER
+                    == self.settings.CLASSIFY_PROVIDER
+                    else ()
+                ),
+                log_event_prefix="synthesiser",
+                # reasoning_effort is for OpenAI and Claude; omit it for Ollama.
+                reasoning_effort=(
+                    self.settings.SEARCH_ANSWER_REASONING_EFFORT
+                    if self.settings.SEARCH_ANSWER_PROVIDER in ("openai", "anthropic")
+                    else None
+                ),
+                response_format=_synthesiser_response_format(self.settings),
+                # Explicit standard tier on OpenAI — never flex here (a human is
+                # waiting), and an explicit tier dodges the live-verified 401 on
+                # tierless requests. Omitted for non-OpenAI providers.
+                service_tier=(
+                    "default"
+                    if self.settings.SEARCH_ANSWER_PROVIDER == "openai"
+                    else None
+                ),
+                # Claude thinking over a large context and local models can
+                # legitimately need the full REQUEST_TIMEOUT.
+                timeout=(
+                    min(self.settings.REQUEST_TIMEOUT, _ANSWER_TIMEOUT_SECONDS)
+                    if self.settings.SEARCH_ANSWER_PROVIDER == "openai"
+                    else self.settings.REQUEST_TIMEOUT
+                    if self.settings.SEARCH_ANSWER_PROVIDER == "anthropic"
+                    else None
+                ),
+                usage_sink=usage_sink,
+                cache_key="search-answer",
+            )
         if raw_content is None:
+            if outcomes[-1:] == [CALL_REFUSED]:
+                return self._degrade(
+                    mode,
+                    reason="the model declined to answer",
+                    final_answer=_REFUSED_FINAL_ANSWER,
+                )
             return self._degrade(
                 mode, reason="all models failed or returned empty content"
             )
@@ -236,13 +249,21 @@ class Synthesizer(OpenAIChatMixin):
 
         return self._degrade(mode, reason="LLM response had unknown outcome type")
 
-    def _degrade(self, mode: SearchMode, reason: str) -> AnswerOutcome:
-        """Log *reason* and return the safe fallback outcome for *mode*."""
+    def _degrade(
+        self,
+        mode: SearchMode,
+        reason: str,
+        final_answer: str = _FALLBACK_FINAL_ANSWER,
+    ) -> AnswerOutcome:
+        """Log *reason* and return the safe fallback outcome for *mode*.
+
+        *final_answer* is what a final-mode search shows the person.
+        """
         log.warning(
             "synthesiser.degraded_to_fallback",
             reason=reason,
             mode=mode,
         )
         if mode == "final":
-            return Answered(answer=_FALLBACK_FINAL_ANSWER, citations=())
+            return Answered(answer=final_answer, citations=())
         return NeedsMore(adjustment=_FALLBACK_EXPLORATORY_ADJUSTMENT)

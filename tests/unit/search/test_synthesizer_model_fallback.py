@@ -349,7 +349,7 @@ class TestSynthPerProvider:
 
 
 class TestSynthRefusal:
-    """A refusal from every model degrades to the fallback outcome."""
+    """A refusal from every model degrades to a fallback that says it was declined."""
 
     def test_final_mode_refusal_is_not_presented_as_an_answer(self) -> None:
         settings = make_search_settings(
@@ -366,7 +366,20 @@ class TestSynthRefusal:
 
         assert isinstance(outcome, Answered)
         assert outcome.answer.startswith("No answer could be produced")
+        assert "declined" in outcome.answer
+        assert "parseable" not in outcome.answer
         assert outcome.citations == ()
+
+    def test_final_mode_unparseable_reply_still_says_so(self) -> None:
+        synthesiser = build_synthesizer(make_search_settings(), "not json at all")
+
+        outcome = synthesiser.synthesise(
+            "q", [make_retrieved_chunk(chunk_id=1, document_id=1)], mode="final"
+        )
+
+        assert isinstance(outcome, Answered)
+        assert "parseable" in outcome.answer
+        assert "declined" not in outcome.answer
 
     def test_exploratory_refusal_asks_for_more(self) -> None:
         settings = make_search_settings(SEARCH_ANSWER_PROVIDER="anthropic")
