@@ -3,8 +3,9 @@
 Callers build requests in OpenAI form; :func:`create_chat_completion` translates
 one into a Messages call and returns an OpenAI :class:`ChatCompletion`, so the
 code that reads ``choices[0].message.content`` and ``usage`` works unchanged.
-OpenAI-only parameters (``temperature``, ``service_tier``, ``prompt_cache_key``
-and the like) are dropped.
+OpenAI-only parameters that do not change the result (``temperature``,
+``service_tier``, ``prompt_cache_key`` and the like) are dropped; any other
+unknown argument raises.
 """
 
 from __future__ import annotations
@@ -32,6 +33,21 @@ RETRYABLE_ANTHROPIC_EXCEPTIONS: tuple[type[anthropic.APIError], ...] = (
     anthropic.APIConnectionError,
     anthropic.RateLimitError,
     anthropic.InternalServerError,
+    anthropic.RequestTimeoutError,
+)
+
+# OpenAI parameters with no Messages API form that are safe to drop. Anything
+# else (stream, tools, n, stop) would change the result, so it is refused.
+_DROPPED_OPENAI_PARAMS = frozenset(
+    {
+        "temperature",
+        "top_p",
+        "seed",
+        "user",
+        "service_tier",
+        "prompt_cache_key",
+        "verbosity",
+    }
 )
 
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -130,15 +146,19 @@ def create_chat_completion(
     max_completion_tokens: int | None = None,
     max_tokens: int | None = None,
     timeout: float | None = None,
-    **_openai_only: object,
+    **openai_only: object,
 ) -> ChatCompletion:
     """Send one OpenAI-shaped chat request to Claude and return it OpenAI-shaped.
 
     Raises:
         ModelRefusal: the final stop reason is ``refusal``.
+        TypeError: an argument is neither supported nor a droppable OpenAI one.
         ValueError: a message or effort value has no Messages API form.
         anthropic.APIError: the API call failed.
     """
+    unsupported = sorted(set(openai_only) - _DROPPED_OPENAI_PARAMS)
+    if unsupported:
+        raise TypeError(f"Unsupported chat completion arguments: {unsupported}")
     system, chat = _translate_messages(messages)
     params: dict[str, Any] = {"model": model, "messages": chat}
     if system:
@@ -291,6 +311,11 @@ def _to_chat_completion(response: Any) -> ChatCompletion:
     )
 
 
+def _thinking_tokens(usage: Any) -> int:
+    details = getattr(usage, "output_tokens_details", None)
+    return getattr(details, "thinking_tokens", 0) or 0
+
+
 def _to_usage(usage: Any) -> CompletionUsage:
     """Map Anthropic usage to OpenAI's; ``prompt_tokens`` counts every input token.
 
@@ -302,8 +327,9 @@ def _to_usage(usage: Any) -> CompletionUsage:
     read = sum(getattr(i, "cache_read_input_tokens", 0) or 0 for i in iterations)
     write = sum(getattr(i, "cache_creation_input_tokens", 0) or 0 for i in iterations)
     output = sum(getattr(i, "output_tokens", 0) or 0 for i in iterations)
-    details = getattr(usage, "output_tokens_details", None)
-    reasoning = getattr(details, "thinking_tokens", 0) or 0
+    reasoning = sum(_thinking_tokens(i) for i in iterations)
+    if not reasoning:
+        reasoning = _thinking_tokens(usage)
     prompt = fresh + read + write
     # model_validate keeps the extra cache_creation_input_tokens field, which
     # OpenAI's usage model allows but does not declare.
