@@ -415,6 +415,27 @@ describe('ConnectionsPanel', () => {
       expect(screen.queryByText('Untested')).not.toBeInTheDocument();
     });
 
+    it.each([
+      ['OpenAI', 'OPENAI_API_KEY', 'Cancel'],
+      ['Anthropic', 'ANTHROPIC_API_KEY', 'Discard'],
+    ])('the %s card keeps the saved key verdict apart from a tested edit', async (service, key, action) => {
+      mockMutateAsync
+        .mockResolvedValueOnce({ ok: true, document_count: 0, detail: 'ok' })
+        .mockResolvedValueOnce({ ok: false, document_count: 0, detail: 'The key was rejected.' });
+      renderEditablePanel({ ...DRAFT_EMPTY_CREDS, [key]: MASK });
+      await waitFor(() => expect(screen.getByText('Connected')).toBeInTheDocument());
+      await userEvent.click(screen.getByRole('button', { name: new RegExp(`^${service}`) }));
+      await userEvent.click(screen.getByRole('button', { name: 'Replace' }));
+      await userEvent.type(screen.getByLabelText(`${service} API key`), 'sk-bad');
+      await userEvent.click(screen.getByRole('button', { name: `Test ${service}` }));
+      await waitFor(() => expect(screen.getByText('The key was rejected.')).toBeInTheDocument());
+      await userEvent.click(screen.getByRole('button', { name: action }));
+      expect(screen.getByText('Connected')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Replace' }));
+      await userEvent.type(screen.getByLabelText(`${service} API key`), 'sk-other');
+      expect(screen.getByText('Untested')).toBeInTheDocument();
+    });
+
     it('a cleared key reads Not configured', async () => {
       mockMutateAsync.mockResolvedValue({ ok: false, document_count: 0, detail: 'The key was rejected.' });
       renderEditablePanel({ ...DRAFT_EMPTY_CREDS, ANTHROPIC_API_KEY: 'sk-ant-old' });
