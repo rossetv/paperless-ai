@@ -253,6 +253,31 @@ class TestOcrProviderAllFail:
         assert page.model == ""
 
 
+class TestOcrProviderTruncatedOutput:
+    def test_length_truncated_page_falls_back_to_the_next_model(self):
+        provider = OcrProvider(_make_settings(OCR_MODELS=["model-a", "model-b"]))
+        cut_off = _make_response("Half a pa")
+        cut_off.choices[0].finish_reason = "length"
+        complete = _make_response("Whole page")
+        complete.choices[0].finish_reason = "stop"
+        provider._create_completion = MagicMock(side_effect=[cut_off, complete])
+
+        page = provider.transcribe_image(_make_test_image())
+
+        assert page.text == "Whole page"
+        assert page.model == "model-b"
+
+    def test_length_truncated_page_with_no_fallback_fails_the_page(self):
+        provider = OcrProvider(_make_settings(OCR_MODELS=["model-a"]))
+        cut_off = _make_response("Half a pa")
+        cut_off.choices[0].finish_reason = "length"
+        provider._create_completion = MagicMock(return_value=cut_off)
+
+        page = provider.transcribe_image(_make_test_image())
+
+        assert page.text == provider.settings.REFUSAL_MARK
+
+
 class TestOcrProviderEmptyChoices:
     def test_falls_back_when_a_model_returns_no_choices(self):
         provider = OcrProvider(_make_settings(OCR_MODELS=["model-a", "model-b"]))
