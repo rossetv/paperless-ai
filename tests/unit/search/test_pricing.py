@@ -149,7 +149,6 @@ def test_seed_table_prices_the_claude_models_and_openai_cache_reads():
 @pytest.mark.parametrize(
     ("model", "input_rate", "output_rate"),
     [
-        ("claude-fable-5-1", 10.0, 50.0),
         ("claude-fable-5", 10.0, 50.0),
         ("claude-opus-5", 5.0, 25.0),
         ("claude-opus-4-8", 5.0, 25.0),
@@ -168,6 +167,12 @@ def test_reachable_claude_models_are_priced_with_standard_cache_ratios(
     assert (price.input_per_mtok, price.output_per_mtok) == (input_rate, output_rate)
     assert price.cache_read_per_mtok == pytest.approx(input_rate * 0.1)
     assert price.cache_write_per_mtok == pytest.approx(input_rate * 1.25)
+
+
+def test_fable_5_1_cache_reads_use_the_published_rate():
+    price = MODEL_PRICES["claude-fable-5-1"]
+    assert (price.input_per_mtok, price.output_per_mtok) == (10.0, 50.0)
+    assert (price.cache_read_per_mtok, price.cache_write_per_mtok) == (0.25, 12.5)
 
 
 def test_a_fallback_answer_from_sonnet_5_gets_a_cost():
