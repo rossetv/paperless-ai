@@ -30,27 +30,30 @@ A refused URL cannot be saved in **Settings**, and **Test** refuses to probe it.
 
 ## AI provider and models
 
-Each step can use its own provider. A step's provider defaults to `LLM_PROVIDER`; embeddings default to `openai` regardless.
+Each step can use its own provider: `openai`, `anthropic` or `ollama`. A step's provider defaults to `LLM_PROVIDER`; embeddings default to `openai` regardless and cannot use `anthropic`. There is no automatic fallback from one provider to another.
 
 | Variable | Default | |
 |:---|:---|:---|
-| `LLM_PROVIDER` | `openai` | `openai` or `ollama`. |
+| `LLM_PROVIDER` | `openai` | `openai`, `anthropic` or `ollama`. In **Settings → Connections**, the **AI provider** switch sets this and all five step providers at once, and resets their models and efforts to that provider's defaults; nothing changes until saved. |
 | `OCR_PROVIDER`, `CLASSIFY_PROVIDER` | `LLM_PROVIDER` | Override the provider for one daemon. |
 | `SEARCH_PLANNER_PROVIDER`, `SEARCH_ANSWER_PROVIDER` | `LLM_PROVIDER` | Override the provider for one search stage. |
 | `SEARCH_JUDGE_PROVIDER` | `SEARCH_PLANNER_PROVIDER` | |
 | `OPENAI_API_KEY` | | Required while any step, or embeddings, uses OpenAI. |
+| `ANTHROPIC_API_KEY` | | Required while any step uses Anthropic. Create one in the Claude Console, under *API keys*. Seeds the setting on first start and is stored like `OPENAI_API_KEY`. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1/` | Must end in `/v1/`. |
-| `OPENAI_FLEX_TIER` | `true` | Run OCR and classification on OpenAI's Flex tier: about half price, slower. Search always uses the standard tier. |
-| `OCR_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain, tried in order. Ollama: `gemma3:27b,gemma3:12b`. |
-| `CLASSIFY_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain. Ollama: `gemma3:27b,gemma3:12b`. |
-| `SEARCH_PLANNER_MODEL` | `gpt-6.1-terra` | Ollama: `gemma3:12b`. |
-| `SEARCH_JUDGE_MODEL` | `gpt-6-luna` | Ollama: `gemma3:12b`. |
-| `SEARCH_ANSWER_MODEL` | `gpt-6.1-terra` | Ollama: `gemma3:27b`. |
-| `OCR_REASONING_EFFORT` | `none` | Each effort is one of `none`, `low`, `medium`, `high`, `xhigh`. Models that don't take the parameter ignore it. |
+| `OPENAI_FLEX_TIER` | `true` | Run OCR and classification on OpenAI's Flex tier: about half price, slower. Search always uses the standard tier. Steps on Anthropic ignore it. |
+| `OCR_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain, tried in order. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b,gemma3:12b`. |
+| `CLASSIFY_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b,gemma3:12b`. |
+| `SEARCH_PLANNER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:12b`. |
+| `SEARCH_JUDGE_MODEL` | `gpt-6-luna` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:12b`. |
+| `SEARCH_ANSWER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-opus-5-5`. Ollama: `gemma3:27b`. |
+| `OCR_REASONING_EFFORT` | `none` | Each effort is one of `none`, `low`, `medium`, `high`, `xhigh`, or `max` (Anthropic only). Models that don't take the parameter ignore it. On Claude, `none` means low effort with thinking off. Any Claude model id can be entered. |
 | `CLASSIFY_REASONING_EFFORT` | `low` | |
 | `SEARCH_PLANNER_REASONING_EFFORT` | `medium` | |
 | `SEARCH_JUDGE_REASONING_EFFORT` | `none` | |
 | `SEARCH_ANSWER_REASONING_EFFORT` | `medium` | |
+
+**Prompt caching** is on for both cloud providers. Anthropic requests mark the stable start (instructions, response format, taxonomy) for caching; OpenAI requests send a stable `prompt_cache_key` per step. The search trace shows tokens served from cache and what caching saved, and costs use cache prices. The daily per-key cap (`SEARCH_KEY_DAILY_TOKEN_QUOTA`) counts every processed token, cached ones included.
 
 ## Pipeline tags
 
@@ -104,7 +107,7 @@ Changing the embedding provider or model, or the chunk size or overlap, needs a 
 |:---|:---|:---|
 | `INDEX_DB_PATH` | `/data/index.db` | Environment only. |
 | `APP_DB_PATH` | `/data/app.db` | Environment only. Accounts, API keys and settings. |
-| `EMBEDDING_PROVIDER` | `openai` | `openai` or `ollama`. |
+| `EMBEDDING_PROVIDER` | `openai` | `openai` or `ollama`; Anthropic has no embeddings. |
 | `EMBEDDING_MODEL` | `text-embedding-3-small` | |
 | `EMBEDDING_DIMENSIONS` | `1536` | Must match the model. |
 | `EMBEDDING_MAX_CONCURRENT` | `4` | |
@@ -167,7 +170,7 @@ The list's format, with illustrative prices:
 
 ## Outbound TLS
 
-Connections to OpenAI always require TLS 1.3. Connections to the services you run yourself (Paperless, Ollama and `PRICING_REFRESH_URL`) accept the version below or newer. Plain `http://` addresses are unaffected.
+Connections to OpenAI and Anthropic always require TLS 1.3, so allow outbound HTTPS to `api.anthropic.com:443` when a step uses Claude. Connections to the services you run yourself (Paperless, Ollama and `PRICING_REFRESH_URL`) accept the version below or newer. Plain `http://` addresses are unaffected.
 
 | Variable | Default | |
 |:---|:---|:---|
@@ -194,7 +197,7 @@ Each process logs its OpenSSL version at start-up, with a warning below 3.5, the
 
 ## Encrypting secrets at rest
 
-`PAPERLESS_TOKEN` and `OPENAI_API_KEY` are saved in `app.db`. Without a key they are stored in clear, and each process logs a warning at startup saying so; a secret starting with `enc:` is then refused, since it would read back as an encrypted value. With a key they are encrypted with AES-256-GCM, each value bound to the name of its setting.
+`PAPERLESS_TOKEN`, `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` are saved in `app.db`. Without a key they are stored in clear, and each process logs a warning at startup saying so; a secret starting with `enc:` is then refused, since it would read back as an encrypted value. With a key they are encrypted with AES-256-GCM, each value bound to the name of its setting.
 
 | Variable | Default | |
 |:---|:---|:---|
@@ -237,7 +240,7 @@ secrets:
 
 **Turning it on** for an existing install: add the key to every container and restart them all together. The first to start encrypts the stored secrets; nothing needs re-entering. From then on a container started without the key, or with a different one, refuses to start with an error naming the setting, and the stored value is left untouched; give it the right key and start it again. Removing the key later does not decrypt anything.
 
-**If you lose the key**, the stored secrets cannot be recovered and must be entered again. Stop everything, give every container a new key, then replace both secrets in `app.db`. This one-off command prompts for each (leave `OPENAI_API_KEY` blank if you use only Ollama) and stores them encrypted with the new key:
+**If you lose the key**, the stored secrets cannot be recovered and must be entered again. Stop everything, give every container a new key, then replace the secrets in `app.db`. This one-off command prompts for each (leave a provider's key blank if you don't use it) and stores them encrypted with the new key:
 
 ```bash
 docker compose stop
@@ -245,7 +248,7 @@ docker compose run --rm --no-deps --entrypoint python search -c "
 import getpass
 from appdb import config
 from appdb.connection import connect, transaction
-keys = ('PAPERLESS_TOKEN', 'OPENAI_API_KEY')
+keys = ('PAPERLESS_TOKEN', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY')
 values = {k: getpass.getpass(k + ' (blank if unused): ') for k in keys}
 conn = connect('/data/app.db')
 with transaction(conn):
