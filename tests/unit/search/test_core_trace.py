@@ -478,7 +478,11 @@ class TestSynthesiseAndRefineDetail:
         events: list = []
         core.answer("a query", on_event=events.append)
         rec = next(p for p in _records(events) if p.phase == "synthesise")
-        assert rec.detail == {"mode": "exploratory", "needs_more": False}
+        assert rec.detail == {
+            "mode": "exploratory",
+            "needs_more": False,
+            "model": "gpt-5.4",
+        }
 
 
 class TestClarifyAndNoMatchTrace:
