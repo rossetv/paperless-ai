@@ -134,12 +134,12 @@ class TestUpdatePaperlessDocumentErrors:
     def test_refusal_mark_in_text_marks_error(self, mock_clean, mock_get_tags):
         settings = make_settings_obj(
             ERROR_TAG_ID=552,
-            REFUSAL_MARK="CHATGPT REFUSED TO TRANSCRIBE",
+            REFUSAL_MARK="MODEL REFUSED TO TRANSCRIBE",
         )
         paperless = make_mock_paperless()
         proc = make_processor(paperless=paperless, settings=settings)
 
-        proc._update_paperless_document("CHATGPT REFUSED TO TRANSCRIBE", set())
+        proc._update_paperless_document("MODEL REFUSED TO TRANSCRIBE", set())
 
         paperless.update_document.assert_called_once()
         tags_arg = paperless.update_document.call_args[0][2]
@@ -190,7 +190,7 @@ class TestUpdatePaperlessDocumentSoftPhrases:
         settings = make_settings_obj(
             ERROR_TAG_ID=552,
             POST_TAG_ID=444,
-            OCR_REFUSAL_MARKERS=["i cannot assist", "chatgpt refused to transcribe"],
+            OCR_REFUSAL_MARKERS=["i cannot assist", "model refused to transcribe"],
         )
         paperless = make_mock_paperless()
         proc = make_processor(paperless=paperless, settings=settings)
@@ -238,7 +238,7 @@ class TestUpdatePaperlessDocumentSoftPhrases:
         proc = make_processor(paperless=paperless, settings=settings)
 
         proc._update_paperless_document(
-            f"{self._LETTER}\n\nCHATGPT REFUSED TO TRANSCRIBE", {"m"}
+            f"{self._LETTER}\n\nMODEL REFUSED TO TRANSCRIBE", {"m"}
         )
 
         assert 552 in paperless.update_document.call_args[0][2]
@@ -330,14 +330,12 @@ class TestUpdatePaperlessDocumentSuccessFlag:
     def test_refusal_mark_outcome_is_not_saved(self, mock_clean, mock_get_tags):
         settings = make_settings_obj(
             ERROR_TAG_ID=552,
-            REFUSAL_MARK="CHATGPT REFUSED TO TRANSCRIBE",
+            REFUSAL_MARK="MODEL REFUSED TO TRANSCRIBE",
         )
         paperless = make_mock_paperless()
         proc = make_processor(paperless=paperless, settings=settings)
 
-        outcome = proc._update_paperless_document(
-            "CHATGPT REFUSED TO TRANSCRIBE", set()
-        )
+        outcome = proc._update_paperless_document("MODEL REFUSED TO TRANSCRIBE", set())
 
         assert outcome is None
 

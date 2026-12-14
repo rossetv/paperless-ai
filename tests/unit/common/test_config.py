@@ -83,7 +83,7 @@ class TestDefaults:
 
     def test_ocr_refusal_markers_default(self, mocker):
         s = _build(mocker, _MINIMAL_ENV)
-        assert "chatgpt refused to transcribe" in s.OCR_REFUSAL_MARKERS
+        assert "model refused to transcribe" in s.OCR_REFUSAL_MARKERS
         assert "i can't assist" in s.OCR_REFUSAL_MARKERS
 
     def test_classify_pre_tag_id_defaults_to_post_tag_id(self, mocker):
