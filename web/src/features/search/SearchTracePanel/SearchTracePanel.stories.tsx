@@ -47,7 +47,7 @@ const anthropicPhases: PhaseRecord[] = [
   },
 ];
 
-const anthropicCost: CostSummary & { cache_saved_usd: number } = {
+const anthropicCost: CostSummary = {
   tokens: { prompt: 20100, completion: 1500, reasoning: 0, total: 21600, cached: 6200 },
   usd: 0.072,
   local: false,

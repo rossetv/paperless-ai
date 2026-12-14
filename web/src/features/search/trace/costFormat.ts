@@ -71,7 +71,7 @@ export function formatCostLabel(
  * Undefined when no LLM call was made.
  */
 export function formatSummaryCostLabel(
-  summary: CostSummary & { cache_saved_usd?: number | null },
+  summary: CostSummary,
 ): string | undefined {
   if (summary.tokens.total === 0 && summary.llm_calls === 0) {
     return undefined;

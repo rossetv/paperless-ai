@@ -84,8 +84,6 @@ export interface QueryPlan {
 /** Execution statistics for UI transparency and debugging. */
 export interface SearchStats {
   llm_calls: number;
-  /** Dollars saved across the query by cache reads; absent on older payloads. */
-  cache_saved_usd?: number | null;
   latency_ms: number;
   refined: boolean;
 }
@@ -161,6 +159,8 @@ export interface CostSummary {
   prices_as_of?: string | null;
   /** Source of the price table: `"bundled"` or a URL. Absent on older responses. */
   prices_source?: string;
+  /** Dollars saved across the query by cache reads; absent on older payloads. */
+  cache_saved_usd?: number | null;
 }
 
 // NDJSON stream events — one JSON object per line from POST /api/search/stream

@@ -844,10 +844,7 @@ export function phaseToStages(
     const summary = phaseSummary(record);
     const model = str(record.detail, 'model');
     const phaseBody = phaseBodyNode(record, planSpecs);
-    const body =
-      model !== null && model !== ''
-        ? lines([`Model: ${formatModelLabel(model)}`, phaseBody].filter((n) => n !== null))
-        : phaseBody;
+    const body = phaseBody;
     const costLabel = formatCostLabel(record.tokens, record.cost);
     const verdicts = verdictsOf(record);
     return {
@@ -858,6 +855,7 @@ export function phaseToStages(
       ...(body !== null ? { body } : {}),
       ...(detailNode !== null ? { detailNode } : {}),
       ...(costLabel !== undefined ? { costLabel } : {}),
+      ...(model !== null && model !== '' ? { model: formatModelLabel(model) } : {}),
       ...(verdicts !== undefined ? { verdicts } : {}),
     };
   });
