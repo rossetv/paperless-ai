@@ -17,7 +17,7 @@ export interface BadgeProps {
 /**
  * Small inline label for generic counts and tags.
  *
- * RoleBadge, StatusBadge and ScopePill are separate primitives because each
+ * RoleBadge and StatusBadge are separate primitives because each
  * carries domain knowledge (label maps, a status dot) that does not belong here.
  */
 export function Badge({

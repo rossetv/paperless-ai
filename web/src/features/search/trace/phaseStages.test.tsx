@@ -162,16 +162,14 @@ describe('verdictsOf', () => {
         keep: true,
         reason: 'yes',
         score: 0.8,
-        paperlessUrl: 'http://paperless/documents/9823/',
       },
-      // Missing score / paperless_url map to null.
+      // A missing score maps to null.
       {
         docId: 4410,
         title: null,
         keep: false,
         reason: 'no',
         score: null,
-        paperlessUrl: null,
       },
     ]);
   });
@@ -955,7 +953,7 @@ describe('phaseToStages summary/body split', () => {
       tokens: null, cost: null, ms: 1,
     };
     const stage = phaseToStages([record], null)[0]!;
-    // PipelineStages renders the verdict list from `verdicts`, so no body.
+    // The trace panel renders the verdict list from `verdicts`, so no body.
     expect(stage.body == null).toBe(true);
     expect(stage.verdicts).toBeDefined();
     expect(stage.verdicts!.length).toBe(1);

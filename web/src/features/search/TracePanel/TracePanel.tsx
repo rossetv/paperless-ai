@@ -1,7 +1,7 @@
 import React from 'react';
 import { Disclosure } from '../../../components/primitives/Disclosure/Disclosure';
 import type { CostSummary, PhaseRecord } from '../../../api/types';
-import type { PipelineStage, StageVerdict } from '../../../components/primitives/PipelineStages/PipelineStages';
+import type { PipelineStage, StageVerdict } from '../trace/stages';
 import { formatSummaryCostLabel, phaseToStages } from '../trace/phaseStages';
 import styles from './TracePanel.module.css';
 
