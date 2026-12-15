@@ -219,7 +219,10 @@ def _read_settings(
     revealed_keys: list[str] = []
     for view in view_settings(config_table=config_table, environ=os.environ):
         value = view.effective_value
-        if view.is_secret and value is not None:
+        if view.is_secret and isinstance(value, str) and not value.strip():
+            # A cleared secret is not set; masking it would show a key that is gone.
+            value = None
+        elif view.is_secret and value is not None:
             if reveal:
                 revealed_keys.append(view.key)
             else:
@@ -387,7 +390,7 @@ def _describe_probe_failure(exc: Exception, service: str) -> str:
     error's class and status ever leave the server.
     """
     if isinstance(exc, openai.AuthenticationError | anthropic.AuthenticationError):
-        return f"{service} rejected the API key."
+        return f"{service} rejected the API key. Check that the key is correct."
     if isinstance(
         exc,
         openai.APIConnectionError
@@ -395,8 +398,10 @@ def _describe_probe_failure(exc: Exception, service: str) -> str:
         | httpx.TransportError
         | OSError,
     ):
-        return f"Could not reach {service}."
-    return describe_error(exc)
+        return f"Could not reach {service}. Check the address and your network."
+    status = getattr(exc, "status_code", None)
+    code = f" ({status})" if isinstance(status, int) else ""
+    return f"{service} answered with an error{code}. Check the settings and try again."
 
 
 def _test_connection(
@@ -435,21 +440,27 @@ def _test_connection(
         effective_key = merged.get("OPENAI_API_KEY", "")
         if not effective_key or effective_key == _SENTINEL:
             return TestConnectionResponse(
-                ok=False, document_count=0, detail="Not configured"
+                ok=False,
+                document_count=0,
+                detail="OpenAI is not configured. Add its API key first.",
             )
 
     if body.service == "anthropic":
         effective_key = merged.get("ANTHROPIC_API_KEY", "")
         if not effective_key or effective_key == _SENTINEL:
             return TestConnectionResponse(
-                ok=False, document_count=0, detail="Not configured"
+                ok=False,
+                document_count=0,
+                detail="Anthropic is not configured. Add its API key first.",
             )
 
     if body.service == "ollama":
         effective_url = merged.get("OLLAMA_BASE_URL", "")
         if not effective_url or effective_url == _SENTINEL:
             return TestConnectionResponse(
-                ok=False, document_count=0, detail="Not configured"
+                ok=False,
+                document_count=0,
+                detail="Ollama is not configured. Add its address first.",
             )
         # build_settings skips this URL while no step uses Ollama, but the
         # probe still connects to it.
@@ -485,7 +496,9 @@ def _test_connection(
                 document_count=0,
                 detail=_describe_probe_failure(exc, "Anthropic"),
             )
-        return TestConnectionResponse(ok=True, document_count=0, detail="Connected")
+        return TestConnectionResponse(
+            ok=True, document_count=0, detail="Connected to Anthropic successfully."
+        )
 
     if body.service == "ollama":
         try:
@@ -504,16 +517,30 @@ def _test_connection(
     try:
         count = client.count_documents()
     except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        if status in (401, 403):
+            detail = f"Paperless rejected the access token ({status}). Check the token."
+        else:
+            detail = (
+                f"Paperless answered with an error ({status}). "
+                "Check the address and that Paperless is running."
+            )
+        return TestConnectionResponse(ok=False, document_count=0, detail=detail)
+    except (httpx.RequestError, OSError):
         return TestConnectionResponse(
             ok=False,
             document_count=0,
-            detail=f"Paperless returned {exc.response.status_code}.",
+            detail="Could not reach Paperless. Check the address and your network.",
         )
-    except (httpx.HTTPError, OSError) as exc:
+    except (ValueError, KeyError, TypeError):
+        # A 200 that is not Paperless's JSON (a login page, a proxy) lands here.
         return TestConnectionResponse(
             ok=False,
             document_count=0,
-            detail=f"Could not reach Paperless: {describe_error(exc)}",
+            detail=(
+                "Paperless answered, but not in the expected way. "
+                "Check that the address points at Paperless itself."
+            ),
         )
     finally:
         client.close()

@@ -15,7 +15,13 @@ from openai.types.chat import ChatCompletion
 
 from common.anthropic_chat import _base_id
 from common.config import Settings
-from common.llm import OpenAIChatMixin, service_tier_params, unique_models
+from common.llm import (
+    record_usage_to_app_db,
+    LlmCallUsage,
+    OpenAIChatMixin,
+    service_tier_params,
+    unique_models,
+)
 from common.prompt_fences import build_data_fence
 from .prompts import (
     CLASSIFICATION_JSON_SCHEMA,
@@ -47,6 +53,11 @@ class ClassificationProvider(OpenAIChatMixin):
     def __init__(self, settings: Settings):
         self.settings = settings
         self._init_stats()
+        self.usage_recorder = self._record_usage
+
+    def _record_usage(self, usage: LlmCallUsage) -> None:
+        """Add one call's tokens to today's classifier usage in ``app.db``."""
+        record_usage_to_app_db(self.settings.APP_DB_PATH, "classifier", usage)
 
     @property
     def _provider(self) -> str:

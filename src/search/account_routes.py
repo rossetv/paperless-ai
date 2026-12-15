@@ -5,17 +5,19 @@
 - ``POST /api/auth/login``    — public; username/password → session cookie.
 - ``POST /api/auth/logout``   — session; destroy the current session.
 - ``GET  /api/auth/me``       — session; the current user.
+- ``PATCH /api/auth/me``      — session cookie; edit one's own profile.
+- ``POST /api/auth/me/password`` — session cookie; change one's own password.
 - ``GET  /api/users``         — admin; list users.
 - ``POST /api/users``         — admin; create a user.
 - ``PATCH  /api/users/{id}``  — admin; partial update.
 - ``DELETE /api/users/{id}``  — admin; delete a user.
 - ``GET  /api/stats/public``  — public; minimal splash counts.
 
-Every handler but login is a plain ``def`` (not ``async def``): the bodies call
-blocking SQLite and argon2id hashing, so FastAPI runs them in the threadpool,
-off the event loop. Login is ``async def`` so a sign-in waiting for a
-password-check slot holds no threadpool worker; its blocking steps are handed
-to the threadpool once it has a slot.
+Every handler but login and the password change is a plain ``def`` (not
+``async def``): the bodies call blocking SQLite and argon2id hashing, so FastAPI
+runs them in the threadpool, off the event loop. Those two are ``async def`` so
+a request waiting for a password-check slot holds no threadpool worker; their
+blocking steps are handed to the threadpool once it has a slot.
 """
 
 from __future__ import annotations
@@ -24,7 +26,9 @@ import asyncio
 import sqlite3
 import threading
 import time
-from typing import TYPE_CHECKING, Annotated, cast
+from collections.abc import Callable
+from functools import partial
+from typing import TYPE_CHECKING, Annotated, TypeVar, cast
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
@@ -32,21 +36,34 @@ from starlette.concurrency import run_in_threadpool
 
 from appdb import users as user_store
 from appdb.connection import transaction
-from appdb.passwords import hash_password
+from appdb.passwords import hash_password, verify_password
 from common.config import current_settings
 from appdb.users import Role, User, UsernameTakenError, UserStatus
 from search.accounts import (
     GuardError,
     apply_guarded_delete,
     apply_guarded_update,
+    change_own_password,
 )
 from search.appstate import AppState, get_app_state
 from search.auth import SESSION_COOKIE_NAME
 from search.cookies import clear_session_cookie, set_session_cookie
-from search.deps import get_app_db, get_current_user, require_admin
-from search.login_throttle import build_attempt_key, get_login_throttle
+from search.deps import (
+    Caller,
+    get_app_db,
+    get_current_user,
+    require_admin,
+    resolve_caller,
+)
+from search.login_throttle import AttemptKey, build_attempt_key, get_login_throttle
 from search.passwords_login import authenticate
-from search.sessions import CurrentUser, begin_session, cookie_ttl_seconds, end_session
+from search.sessions import (
+    SESSION_TTL_SECONDS,
+    CurrentUser,
+    begin_session,
+    cookie_ttl_seconds,
+    end_session,
+)
 from search.setup import SetupState, is_setup_needed, verify_setup_token
 from search.wire import (
     CreateUserRequest,
@@ -59,6 +76,7 @@ from search.wire import (
     UserListResponse,
     to_user_response,
 )
+from search.wire.accounts import ChangeOwnPasswordRequest, UpdateOwnAccountRequest
 from store import StoreError
 
 if TYPE_CHECKING:
@@ -66,6 +84,8 @@ if TYPE_CHECKING:
     from store.reader import StoreReader
 
 log = structlog.get_logger(__name__)
+
+_T = TypeVar("_T")
 
 # The app database stores ids as SQLite INTEGER; one outside this range can name no row.
 _MIN_ROW_ID = -(2**63)
@@ -95,6 +115,19 @@ def _remember_ttl(app_db_path: str, startup: Settings) -> int:
         return startup.SEARCH_SESSION_TTL
 
 
+def _require_signed_in_user(caller: Caller = Depends(resolve_caller)) -> CurrentUser:
+    """The caller's user when signed in with the session cookie; 403 for an API key.
+
+    An API key is a credential handed to tools, so it must not be able to take
+    over the account that issued it.
+    """
+    if caller.api_key_id is not None:
+        raise HTTPException(
+            status_code=403, detail="Sign in to the web app to change your account."
+        )
+    return caller.user
+
+
 def build_account_router(settings: Settings, store_reader: StoreReader) -> APIRouter:
     """Build the account ``/api`` router.
 
@@ -115,14 +148,16 @@ def build_account_router(settings: Settings, store_reader: StoreReader) -> APIRo
     @router.post("/api/setup", status_code=201)
     def setup(
         body: SetupRequest,
+        request: Request,
+        response: Response,
         app_db: sqlite3.Connection = Depends(get_app_db),
         state: AppState = Depends(get_app_state),
     ) -> UserEnvelope:
-        """Create the first admin, gated by the setup token.
+        """Create the first admin, gated by the setup token, and sign them in.
 
         Raises 409 once any user exists, 403 on a bad setup token.
         """
-        return _setup(body, app_db, state.setup_state)
+        return _setup(body, request, response, app_db, state.setup_state)
 
     @router.post("/api/auth/login")
     async def login(
@@ -168,6 +203,40 @@ def build_account_router(settings: Settings, store_reader: StoreReader) -> APIRo
     ) -> UserEnvelope:
         """Return the current user (401 when unauthenticated)."""
         return _auth_me(user, app_db)
+
+    @router.patch("/api/auth/me")
+    def update_own_account(
+        body: UpdateOwnAccountRequest,
+        app_db: sqlite3.Connection = Depends(get_app_db),
+        user: CurrentUser = Depends(_require_signed_in_user),
+    ) -> UserEnvelope:
+        """Change the caller's own display name or email (any role).
+
+        403 for an API key; 401 when signed out.
+        """
+        return _update_own_account(body, user, app_db)
+
+    @router.post("/api/auth/me/password", status_code=204)
+    async def change_password(
+        body: ChangeOwnPasswordRequest,
+        request: Request,
+        app_db: sqlite3.Connection = Depends(get_app_db),
+        user: CurrentUser = Depends(_require_signed_in_user),
+    ) -> Response:
+        """Change the caller's own password, given the current one (any role).
+
+        Ends every other session of the user. 400 on a wrong current password;
+        429 under the same limits as a login; 409 when the password changed
+        while the request ran; 403 for an API key; 401 when signed out.
+        """
+        await _change_own_password(
+            body,
+            request,
+            app_db,
+            user,
+            forwarded_allow_ips=settings.SEARCH_FORWARDED_ALLOW_IPS,
+        )
+        return Response(status_code=204)
 
     @router.get("/api/stats/public")
     def stats_public() -> PublicStatsResponse:
@@ -230,9 +299,15 @@ def build_account_router(settings: Settings, store_reader: StoreReader) -> APIRo
 
 
 def _setup(
-    body: SetupRequest, app_db: sqlite3.Connection, setup_state: SetupState
+    body: SetupRequest,
+    request: Request,
+    response: Response,
+    app_db: sqlite3.Connection,
+    setup_state: SetupState,
 ) -> UserEnvelope:
-    """Check the setup token and create the first admin.
+    """Check the setup token, create the first admin and sign them in.
+
+    The session and cookie are those of a login without "keep me signed in".
 
     Two concurrent setups can both pass ``is_setup_needed``; the race is closed
     by ``create_initial_admin``, a single ``INSERT … SELECT … WHERE NOT EXISTS``
@@ -249,6 +324,8 @@ def _setup(
         app_db,
         username=body.username,
         password_hash=hash_password(body.password),
+        display_name=body.display_name,
+        email=body.email,
     )
     if user is None:
         raise HTTPException(status_code=409, detail="Setup has already been completed.")
@@ -256,6 +333,20 @@ def _setup(
     # Setup is complete: drop the token so it can never be reused.
     setup_state.token = None
     log.info("search.setup_completed", user_id=user.id)
+    issued = begin_session(
+        app_db,
+        user_id=user.id,
+        ttl_seconds=SESSION_TTL_SECONDS,
+        user_agent=request.headers.get("user-agent"),
+        ip=request.client.host if request.client else None,
+    )
+    set_session_cookie(
+        response,
+        token=issued.token,
+        max_age=SESSION_TTL_SECONDS,
+        secure=request.url.scheme == "https",
+    )
+    user_store.record_login(app_db, user.id)
     return UserEnvelope(user=to_user_response(user))
 
 
@@ -278,33 +369,23 @@ async def _take_password_check_slot(
         await asyncio.sleep(_PASSWORD_CHECK_POLL_SECONDS)
 
 
-async def _login(
-    body: LoginRequest,
-    request: Request,
-    response: Response,
-    app_db: sqlite3.Connection,
-    *,
-    forwarded_allow_ips: str,
-    app_db_path: str,
-    startup: Settings,
-) -> UserEnvelope:
-    """Throttle, authenticate, open a session, and set the cookie.
+async def _throttled_password_check(
+    attempt_key: AttemptKey, check: Callable[[], _T | None], *, username: str
+) -> _T | None:
+    """Run *check*, a password check, under the login throttle and check slots.
 
     The throttle (see :mod:`search.login_throttle`) denies with 429 before any
     argon2 work, as does a full set of password-check slots that stays full for
-    a short wait. The wait runs on the event loop; the password check and the
-    session run in the threadpool.
+    a short wait. The wait runs on the event loop; *check* runs in the
+    threadpool. A ``None`` result counts as a failure. Any other result is a
+    correct password and clears the key's failure history, so a user is never
+    throttled by their own past typos, even when the account turns out to be
+    suspended. An error counts as neither.
     """
-    client_ip = request.client.host if request.client else None
-    attempt_key = build_attempt_key(
-        client_ip=client_ip,
-        username=body.username,
-        forwarded_allow_ips=forwarded_allow_ips,
-    )
     throttle = get_login_throttle()
     if not throttle.begin_attempt(attempt_key):
         # Generic message, no account hints.
-        log.warning("search.login_throttled", username=body.username)
+        log.warning("search.login_throttled", username=username)
         raise HTTPException(
             status_code=429,
             detail="Too many failed login attempts. Try again later.",
@@ -323,25 +404,49 @@ async def _login(
                 headers={"Retry-After": "1"},
             )
         try:
-            user = await run_in_threadpool(
-                authenticate, app_db, body.username, body.password
-            )
+            result = await run_in_threadpool(check)
         finally:
             slot.release()
     except BaseException:
         throttle.abandon_attempt(attempt_key)
         raise
+    if result is None:
+        throttle.record_failure(attempt_key)
+    else:
+        throttle.record_success(attempt_key)
+    return result
+
+
+async def _login(
+    body: LoginRequest,
+    request: Request,
+    response: Response,
+    app_db: sqlite3.Connection,
+    *,
+    forwarded_allow_ips: str,
+    app_db_path: str,
+    startup: Settings,
+) -> UserEnvelope:
+    """Throttle, authenticate, open a session, and set the cookie.
+
+    The session runs in the threadpool.
+    """
+    client_ip = request.client.host if request.client else None
+    attempt_key = build_attempt_key(
+        client_ip=client_ip,
+        username=body.username,
+        forwarded_allow_ips=forwarded_allow_ips,
+    )
+    user = await _throttled_password_check(
+        attempt_key,
+        partial(authenticate, app_db, body.username, body.password),
+        username=body.username,
+    )
     if user is None:
         # Wrong username or password — one message for both, so the response
-        # does not reveal whether the username exists. Count the failure toward
-        # the brute-force throttle.
-        throttle.record_failure(attempt_key)
+        # does not reveal whether the username exists.
         log.warning("search.login_rejected", username=body.username)
         raise HTTPException(status_code=401, detail="Invalid username or password.")
-    # The password was correct: clear any earlier failure history for this key
-    # so a legitimate user is never throttled by their own past typos — even on
-    # the suspended path below, where the credential itself was valid.
-    throttle.record_success(attempt_key)
     return await run_in_threadpool(
         _open_session, body, request, response, app_db, user, app_db_path, startup
     )
@@ -405,6 +510,90 @@ def _auth_me(user: CurrentUser, app_db: sqlite3.Connection) -> UserEnvelope:
     return UserEnvelope(user=to_user_response(row))
 
 
+def _update_own_account(
+    body: UpdateOwnAccountRequest, user: CurrentUser, app_db: sqlite3.Connection
+) -> UserEnvelope:
+    """Apply the caller's profile change; 401 if their row has gone."""
+    updated = user_store.update(
+        app_db,
+        user.id,
+        display_name=body.display_name,
+        email=body.email or None,
+        clear_email=body.email == "",
+    )
+    if updated is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    log.info("search.own_account_updated", user_id=user.id)
+    return UserEnvelope(user=to_user_response(updated))
+
+
+def _check_own_password(
+    app_db: sqlite3.Connection, user_id: int, current: str, new: str
+) -> tuple[str | None, str] | None:
+    """Check *current* against the user's password and hash *new*.
+
+    Returns the ``password_changed_at`` the check saw and the new hash, or
+    ``None`` when *current* is wrong. Both argon2 steps run here, inside one
+    password-check slot.
+    """
+    row = user_store.get_by_id(app_db, user_id)
+    if row is None or not verify_password(current, row.password_hash):
+        return None
+    return row.password_changed_at, hash_password(new)
+
+
+async def _change_own_password(
+    body: ChangeOwnPasswordRequest,
+    request: Request,
+    app_db: sqlite3.Connection,
+    user: CurrentUser,
+    *,
+    forwarded_allow_ips: str,
+) -> None:
+    """Check the current password under the login throttle, then store the new one.
+
+    Wrong guesses count toward the same limits as failed logins for the
+    username, so a stolen session cannot be used to guess the password.
+    """
+    attempt_key = build_attempt_key(
+        client_ip=request.client.host if request.client else None,
+        username=user.username,
+        forwarded_allow_ips=forwarded_allow_ips,
+    )
+    checked = await _throttled_password_check(
+        attempt_key,
+        partial(
+            _check_own_password,
+            app_db,
+            user.id,
+            body.current_password,
+            body.new_password,
+        ),
+        username=user.username,
+    )
+    if checked is None:
+        log.warning("search.password_change_rejected", user_id=user.id)
+        # Not 401: the caller is still signed in.
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+    checked_password_changed_at, new_hash = checked
+    changed = await run_in_threadpool(
+        partial(
+            change_own_password,
+            app_db,
+            user_id=user.id,
+            checked_password_changed_at=checked_password_changed_at,
+            password_hash=new_hash,
+            session_token=request.cookies.get(SESSION_COOKIE_NAME),
+        )
+    )
+    if changed is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Your password was changed elsewhere. Sign in again.",
+        )
+    log.info("search.password_changed", user_id=user.id)
+
+
 def _stats_public(store_reader: StoreReader) -> PublicStatsResponse:
     """Return the splash counts; a store failure gives zeroes, not a 500."""
     try:
@@ -465,7 +654,8 @@ def _update_user(
             target_id=user_id,
             actor_id=actor.id,
             display_name=body.display_name,
-            email=body.email,
+            email=body.email or None,
+            clear_email=body.email == "",
             role=cast("Role | None", body.role),
             status=cast("UserStatus | None", body.status),
             password_hash=password_hash,

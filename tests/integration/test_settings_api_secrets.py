@@ -169,3 +169,17 @@ def test_with_a_key_a_secret_that_looks_encrypted_is_accepted(admin_client) -> N
     )
     assert response.status_code == 200
     assert config_store.get(app_db, "PAPERLESS_TOKEN") == "enc:mytoken"
+
+
+def test_a_cleared_secret_reads_as_not_set(admin_client) -> None:
+    client, app_db = admin_client
+    config_store.set_value(app_db, "OPENAI_API_KEY", "")
+    item = _item(client.get("/api/settings"), "OPENAI_API_KEY")
+    assert item["value"] is None
+
+
+def test_a_whitespace_only_secret_reads_as_not_set(admin_client) -> None:
+    client, app_db = admin_client
+    config_store.set_value(app_db, "OPENAI_API_KEY", "   ")
+    item = _item(client.get("/api/settings"), "OPENAI_API_KEY")
+    assert item["value"] is None

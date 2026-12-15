@@ -45,3 +45,7 @@ BLACKLISTED_TAGS: frozenset[str] = frozenset(
         "new",
     }
 )
+
+# A document whose classification has started this many times without finishing
+# is error-tagged on the next start instead of being sent to the model again.
+MAX_CLASSIFY_ATTEMPTS = 3

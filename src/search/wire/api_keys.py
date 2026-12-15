@@ -113,6 +113,9 @@ class ApiKeyResponse(BaseModel):
     last_used_at: str | None
     revoked_at: str | None
     request_count: int
+    # 0 quota means the daily token limit is off.
+    tokens_used_today: int = 0
+    daily_token_quota: int = 0
 
 
 class ApiKeyListResponse(BaseModel):
@@ -137,7 +140,13 @@ class CreatedApiKeyResponse(BaseModel):
     secret: str
 
 
-def to_api_key_response(api_key: ApiKey, owner_name: str) -> ApiKeyResponse:
+def to_api_key_response(
+    api_key: ApiKey,
+    owner_name: str,
+    *,
+    tokens_used_today: int = 0,
+    daily_token_quota: int = 0,
+) -> ApiKeyResponse:
     """Map an :class:`appdb.api_keys.ApiKey` to its wire shape, minus the hash.
 
     The key row stores only the owner's id, so the caller supplies
@@ -156,4 +165,6 @@ def to_api_key_response(api_key: ApiKey, owner_name: str) -> ApiKeyResponse:
         last_used_at=api_key.last_used_at,
         revoked_at=api_key.revoked_at,
         request_count=api_key.request_count,
+        tokens_used_today=tokens_used_today,
+        daily_token_quota=daily_token_quota,
     )

@@ -536,6 +536,22 @@ class Settings:
     __str__ = __repr__
 
 
+class NotConfiguredError(ValueError):
+    """A required secret is unset or blank, while every other value is valid.
+
+    ``missing`` names the unset keys, Paperless token first.
+    """
+
+    def __init__(self, reasons: Mapping[str, str]) -> None:
+        super().__init__(" ".join(reasons.values()))
+        self.missing: tuple[str, ...] = tuple(reasons)
+
+
+# Stands in for a missing secret so an unconfigured deployment still gets a
+# Settings; it is never sent, as no client is built until the secret is set.
+UNCONFIGURED_PLACEHOLDER = "not-configured"
+
+
 def build_settings(source: Mapping[str, str]) -> Settings:
     """Build a validated :class:`Settings` from a string mapping.
 
@@ -543,6 +559,28 @@ def build_settings(source: Mapping[str, str]) -> Settings:
     candidate configuration exactly as startup does.
     """
     return _build_settings(source)
+
+
+def build_settings_lenient(source: Mapping[str, str]) -> tuple[Settings, list[str]]:
+    """Build :class:`Settings` even when required secrets are unset.
+
+    Returns the settings, with :data:`UNCONFIGURED_PLACEHOLDER` for each unset
+    secret, and the names of those secrets (empty when fully configured).
+
+    Raises:
+        ValueError: A value other than a required secret fails validation.
+    """
+    settings, missing = _build_settings_reporting_missing(source)
+    return settings, list(missing)
+
+
+def missing_required(source: Mapping[str, str]) -> list[str]:
+    """Return the required secrets *source* leaves unset or blank.
+
+    Raises:
+        ValueError: A value other than a required secret fails validation.
+    """
+    return build_settings_lenient(source)[1]
 
 
 def check_url_transport(source: Mapping[str, str], var_name: str) -> None:
@@ -586,8 +624,26 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
     """Build a validated :class:`Settings` from a string mapping.
 
     Raises:
-        ValueError: A required key is missing, or a value fails validation.
-            The message names the offending key.
+        NotConfiguredError: Only required secrets are unset; it names them.
+        ValueError: A value fails validation. The message names the
+            offending key.
+    """
+    settings, missing = _build_settings_reporting_missing(source)
+    if missing:
+        raise NotConfiguredError(missing)
+    return settings
+
+
+def _build_settings_reporting_missing(
+    source: Mapping[str, str],
+) -> tuple[Settings, dict[str, str]]:
+    """Build :class:`Settings`, putting a placeholder in for each unset secret.
+
+    Returns the settings and, for each unset required secret, the message that
+    names it. Every other value is validated as usual.
+
+    Raises:
+        ValueError: A value other than a required secret fails validation.
     """
     llm_provider = _resolve_llm_provider(source)
     embedding_provider = _resolve_embedding_provider(source)
@@ -671,11 +727,30 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
         "SEARCH_ANSWER_PROVIDER": answer_provider,
     }
     anthropic_steps = [k for k, v in step_providers.items() if v == "anthropic"]
-    if anthropic_steps and not source.get("ANTHROPIC_API_KEY", "").strip():
-        raise ValueError(
-            "Required environment variable 'ANTHROPIC_API_KEY' is not set "
-            f"(needed by {', '.join(anthropic_steps)})."
+
+    missing: dict[str, str] = {}
+    paperless_token = _get_required_env(
+        source, "PAPERLESS_TOKEN", missing, placeholder=UNCONFIGURED_PLACEHOLDER
+    )
+    # Optional only when no step, chat or embedding, uses OpenAI.
+    openai_api_key = (
+        _get_required_env(
+            source, "OPENAI_API_KEY", missing, placeholder=UNCONFIGURED_PLACEHOLDER
         )
+        if "openai" in (*step_providers.values(), embedding_provider)
+        else source.get("OPENAI_API_KEY", "").strip()
+    )
+    anthropic_api_key = (
+        _get_required_env(
+            source,
+            "ANTHROPIC_API_KEY",
+            missing,
+            placeholder=UNCONFIGURED_PLACEHOLDER,
+            needed_by=anthropic_steps,
+        )
+        if anthropic_steps
+        else source.get("ANTHROPIC_API_KEY", "")
+    ).strip()
 
     # Legacy AI_MODELS: explicit new key > AI_MODELS > provider default.
     legacy_models = _get_csv_env(source, "AI_MODELS", [], require_non_empty=False)
@@ -719,28 +794,15 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
 
     tiers = _resolve_relevance_tiers(source)
 
-    return Settings(
+    settings = Settings(
         PAPERLESS_URL=paperless_url,
         PAPERLESS_PUBLIC_URL=paperless_public_url,
-        PAPERLESS_TOKEN=_get_required_env(source, "PAPERLESS_TOKEN"),
+        PAPERLESS_TOKEN=paperless_token,
         ALLOW_INSECURE_HTTP=allow_insecure_http,
         LLM_PROVIDER=llm_provider,
         OLLAMA_BASE_URL=ollama_base_url,
-        # Optional only when no step, chat or embedding, uses OpenAI.
-        OPENAI_API_KEY=(
-            _get_required_env(source, "OPENAI_API_KEY")
-            if "openai"
-            in (
-                ocr_provider,
-                classify_provider,
-                planner_provider,
-                judge_provider,
-                answer_provider,
-                embedding_provider,
-            )
-            else source.get("OPENAI_API_KEY", "").strip()
-        ),
-        ANTHROPIC_API_KEY=source.get("ANTHROPIC_API_KEY", "").strip(),
+        OPENAI_API_KEY=openai_api_key,
+        ANTHROPIC_API_KEY=anthropic_api_key,
         OCR_PROVIDER=ocr_provider,
         CLASSIFY_PROVIDER=classify_provider,
         SEARCH_PLANNER_PROVIDER=planner_provider,
@@ -949,3 +1011,4 @@ def _build_settings(source: Mapping[str, str]) -> Settings:
             1, _get_int_env(source, "PRICING_REFRESH_INTERVAL_HOURS", 24)
         ),
     )
+    return settings, missing

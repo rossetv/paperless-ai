@@ -113,3 +113,51 @@ def test_rebuild_index_still_wipes_after_logging(db_path: str) -> None:
         assert writer.get_all_document_ids() == set()
     finally:
         writer.close()
+
+
+def test_rebuild_index_clears_the_sync_state_of_the_wiped_index(db_path: str) -> None:
+    """A wiped index must not keep old failures or progress, but keeps its last
+    reconcile time so the health check does not report it never built."""
+    writer = open_writer(db_path)
+    try:
+        writer.write_meta("last_reconcile_at", "2026-05-22T00:00:00+00:00")
+        writer.write_meta("failed_documents", '{"7": 2}')
+        writer.write_meta("failure_records", '{"7": {"attempts": 2}}')
+        writer.write_meta("backfill_checkpoint", "2026-05-21T00:00:00+00:00")
+        writer.write_meta("sync_progress", '{"done": 300, "total": 2100}')
+        writer.rebuild_index(
+            embedding_model="text-embedding-3-small", embedding_dimensions=1536
+        )
+        assert writer.read_meta("last_reconcile_at") == "2026-05-22T00:00:00+00:00"
+        for key in (
+            "failed_documents",
+            "failure_records",
+            "backfill_checkpoint",
+            "sync_progress",
+        ):
+            assert writer.read_meta(key) is None, key
+    finally:
+        writer.close()
+
+
+def test_rebuild_index_marks_the_index_as_rebuilding(db_path: str) -> None:
+    writer = open_writer(db_path)
+    try:
+        writer.rebuild_index(
+            embedding_model="text-embedding-3-small", embedding_dimensions=1536
+        )
+        assert writer.read_meta("rebuilding") is not None
+    finally:
+        writer.close()
+
+
+def test_delete_meta_removes_only_the_named_keys(db_path: str) -> None:
+    writer = open_writer(db_path)
+    try:
+        writer.write_meta("sync_progress", "{}")
+        writer.write_meta("modified_watermark", "2026-05-22T00:00:00+00:00")
+        writer.delete_meta("sync_progress", "never_written")
+        assert writer.read_meta("sync_progress") is None
+        assert writer.read_meta("modified_watermark") == "2026-05-22T00:00:00+00:00"
+    finally:
+        writer.close()

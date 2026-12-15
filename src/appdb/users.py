@@ -213,11 +213,12 @@ def update(
     role: Role | None = None,
     status: UserStatus | None = None,
     password_hash: str | None = None,
+    clear_email: bool = False,
 ) -> User | None:
     """Apply a partial update to a user and return the updated row.
 
-    ``None`` means "leave unchanged", so this cannot clear ``display_name`` or
-    ``email`` back to NULL. ``updated_at`` always advances, and
+    ``None`` means "leave unchanged"; *clear_email* sets ``email`` back to NULL
+    and wins over *email*. ``updated_at`` always advances, and
     ``password_changed_at`` advances with a new *password_hash*. Returns
     ``None`` when *user_id* does not exist. Inside the caller's
     :func:`~appdb.connection.transaction` it does not commit, so the caller can
@@ -229,7 +230,9 @@ def update(
     if display_name is not None:
         assignments.append("display_name = ?")
         values.append(display_name)
-    if email is not None:
+    if clear_email:
+        assignments.append("email = NULL")
+    elif email is not None:
         assignments.append("email = ?")
         values.append(email)
     if role is not None:

@@ -461,6 +461,22 @@ def test_paperless_401_and_403_are_logged_as_different_events(
     assert [e["event"] for e in logs] == [event]
 
 
+def test_search_heartbeat_says_it_is_waiting_while_unconfigured() -> None:
+    """An unconfigured server answers 503, so its status must not claim to serve."""
+    from search.api import _search_heartbeat_detail
+
+    with patch(
+        "search.api.current_settings_or_placeholder",
+        return_value=(MagicMock(), ["PAPERLESS_TOKEN"]),
+    ):
+        assert "waiting for configuration" in _search_heartbeat_detail("x.db")
+    with patch(
+        "search.api.current_settings_or_placeholder",
+        return_value=(MagicMock(), []),
+    ):
+        assert _search_heartbeat_detail("x.db") == "serving search requests"
+
+
 def test_search_forwards_history_as_pairs_to_core() -> None:
     core = MagicMock()
     core.answer.return_value = make_search_result()

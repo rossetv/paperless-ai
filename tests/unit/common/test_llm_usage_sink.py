@@ -319,3 +319,50 @@ def test_attempts_are_ignored_off_anthropic():
     ]
     sink = _run(_Stub, _anthropic_completion("gpt-5.4-mini-20260101", attempts))
     assert [u.model for u in sink] == ["claude-fable-5-2"]
+
+
+class _RealCompat(OpenAIChatMixin):
+    """Uses the real ``_create_with_compat`` with a scripted send."""
+
+    _STAT_KEYS = ()
+
+    def __init__(self, completion):
+        self.settings = SimpleNamespace(MAX_RETRIES=0, MAX_RETRY_BACKOFF_SECONDS=0)
+        self._init_stats()
+        self._completion = completion
+
+    def _send_with_compat(self, params, model, cache_key=None):
+        return self._completion, "reply"
+
+
+def test_usage_recorder_gets_each_successful_call():
+    got: list[LlmCallUsage] = []
+    stub = _RealCompat(_completion("ok", prompt=5, completion=6, reasoning=1, total=11))
+    stub.usage_recorder = got.append
+
+    stub._create_with_compat({}, "gpt-5.4-mini")
+
+    assert [(u.model, u.prompt, u.completion, u.reasoning) for u in got] == [
+        ("gpt-5.4-mini", 5, 6, 1)
+    ]
+
+
+def test_failing_recorder_does_not_fail_the_call():
+    completion = _completion("ok", prompt=1, completion=1, reasoning=0, total=2)
+    stub = _RealCompat(completion)
+
+    def boom(_usage):
+        raise RuntimeError("db locked")
+
+    stub.usage_recorder = boom
+
+    assert stub._create_with_compat({}, "m") is completion
+
+
+def test_no_recorder_for_a_failed_call():
+    got: list[LlmCallUsage] = []
+    stub = _RealCompat(None)
+    stub.usage_recorder = got.append
+
+    assert stub._create_with_compat({}, "m") is None
+    assert got == []
