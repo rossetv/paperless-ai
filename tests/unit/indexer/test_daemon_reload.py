@@ -273,3 +273,79 @@ def test_rebuild_reconciler_closes_old_paperless_and_embedding_clients() -> None
 
     old.paperless.close.assert_called_once_with()
     old.embedding_client.close.assert_called_once_with()
+
+
+def _run_loop_once(
+    tmp_path: Path, reconciler: MagicMock, store_writer: MagicMock, recorder: object
+) -> None:
+    settings = make_daemon_settings()
+
+    def fake_wait(seconds: float, sentinel_path: Path, **_kwargs: object) -> bool:
+        shutdown_mod.request_shutdown()
+        return False
+
+    with (
+        patch("indexer.daemon._loop._interruptible_wait", side_effect=fake_wait),
+        patch("indexer.daemon._loop.current_settings", return_value=settings),
+    ):
+        _run_loop(
+            reconciler=reconciler,
+            store_writer=store_writer,
+            settings=settings,
+            app_db_path=str(tmp_path / "app.db"),
+            sentinel_path=tmp_path / "reconcile.request",
+            cycle_recorder=recorder,  # type: ignore[arg-type]
+        )
+
+
+def test_a_failed_rebuild_is_recorded_in_the_activity_log(tmp_path: Path) -> None:
+    from store import StoreError
+
+    (tmp_path / "rebuild.request").touch()
+    store_writer = MagicMock()
+    store_writer.rebuild_index.side_effect = StoreError("failed to rebuild the index")
+    recorder = MagicMock()
+
+    _run_loop_once(tmp_path, make_daemon_reconciler(), store_writer, recorder)
+
+    recorder.record_rebuild.assert_not_called()
+    recorder.record_rebuild_failed.assert_called_once()
+    error = recorder.record_rebuild_failed.call_args.kwargs["error"]
+    assert "failed to rebuild the index" in error
+
+
+def test_the_cycle_ticker_sees_a_cycle_in_flight_and_is_stopped_after(
+    tmp_path: Path,
+) -> None:
+    """The heartbeat ticker beats during the sync, not only between cycles."""
+    import threading
+
+    ticker: dict[str, object] = {}
+    started = threading.Event()
+
+    def fake_ticker(app_db_path: str, **kwargs: object) -> None:
+        ticker.update(kwargs)
+        started.set()
+
+    in_flight_during_sync: list[bool] = []
+    reconciler = make_daemon_reconciler()
+
+    def _sync() -> MagicMock:
+        assert started.wait(timeout=5)
+        in_flight = ticker["in_flight"]
+        assert isinstance(in_flight, threading.Event)
+        in_flight_during_sync.append(in_flight.is_set())
+        return MagicMock(indexed=0, metadata_only=0, skipped=0, failed=0, given_up=0)
+
+    reconciler.incremental_sync.side_effect = _sync
+
+    with patch("indexer.daemon._loop.run_cycle_ticker", side_effect=fake_ticker):
+        _run_loop_once(tmp_path, reconciler, MagicMock(), MagicMock())
+
+    assert in_flight_during_sync == [True]
+    in_flight = ticker["in_flight"]
+    stop = ticker["stop"]
+    assert isinstance(in_flight, threading.Event)
+    assert isinstance(stop, threading.Event)
+    assert not in_flight.is_set()
+    assert stop.is_set()

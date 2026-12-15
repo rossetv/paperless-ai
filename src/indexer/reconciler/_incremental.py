@@ -4,11 +4,15 @@ The page stream is consumed in fixed-size batches, never materialised whole: on
 a first-run backfill it is the entire archive with full OCR text, enough to
 OOM-kill the host. Failed documents are retried out-of-band (see
 ``_failed_documents``), so a failure never freezes the watermark.
+
+A backfill keeps a checkpoint and its progress in store meta after each batch,
+so a crash resumes the backfill where it stopped instead of from the start.
 """
 
 from __future__ import annotations
 
 import itertools
+import json
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -18,8 +22,12 @@ from typing import TYPE_CHECKING, Literal, TypeVar, cast
 
 import structlog
 
-from common.clock import utc_now_iso
-from common.paperless import PaperlessDocument, PaperlessItem
+from common.clock import parse_paperless_timestamp, utc_now_iso
+from common.paperless import (
+    PAPERLESS_CALL_EXCEPTIONS,
+    PaperlessDocument,
+    PaperlessItem,
+)
 from indexer.reconciler import _failed_documents
 from indexer.reconciler._fanout import _WORKER_THREAD_PREFIX, _index_documents
 from indexer.reconciler._light_diff import (
@@ -30,6 +38,7 @@ from indexer.reconciler._light_diff import (
 )
 from indexer.worker import IndexOutcome
 from store.models import TaxonomyEntry
+from store.writer import REBUILDING_META_KEY
 
 if TYPE_CHECKING:
     from common.paperless import PaperlessClient
@@ -46,6 +55,14 @@ OVERLAP_MARGIN: timedelta = timedelta(seconds=10)
 
 _WATERMARK_META_KEY = "modified_watermark"
 _LAST_RECONCILE_META_KEY = "last_reconcile_at"
+
+# Where an interrupted backfill resumes, kept apart from the watermark so the
+# resume still pages full documents rather than the steady-state light diff,
+# which would fetch every remaining body into memory at once.
+_BACKFILL_CHECKPOINT_META_KEY = "backfill_checkpoint"
+
+# JSON ``{"done": int, "total": int | null}`` for the backfill in flight.
+SYNC_PROGRESS_META_KEY = "sync_progress"
 
 # Matches the Paperless API page_size, so one batch is one HTTP page of OCR
 # bodies in RAM.
@@ -81,9 +98,10 @@ def run_incremental_sync(
 ) -> SyncReport:
     """Index every document modified since the watermark, plus failed retries.
 
-    With no watermark (first run) the sync is a full backfill. The watermark
-    advances to ``max(modified) - OVERLAP_MARGIN`` whenever the page held a
-    document, regardless of failures; retried documents do not move it.
+    With no watermark (first run) the sync is a full backfill, resumed from
+    its checkpoint if an earlier one was interrupted. The watermark advances
+    to ``max(modified) - OVERLAP_MARGIN`` whenever the page held a document,
+    regardless of failures; retried documents do not move it.
     """
     watermark = store_writer.read_meta(_WATERMARK_META_KEY)
     log.info("reconcile.incremental_started", watermark=watermark)
@@ -106,13 +124,25 @@ def run_incremental_sync(
         # light projection would turn one paged list into N per-id fetches.
         # Steady state pages the light {id, modified} projection and fetches
         # bodies only for documents that actually changed.
-        if watermark is None:
+        backfill = watermark is None
+        resume_from: str | None = None
+        if backfill:
+            resume_from = store_writer.read_meta(_BACKFILL_CHECKPOINT_META_KEY)
+            log.info("reconcile.backfill_started", resume_from=resume_from)
             page_stream = cast(
                 "Iterator[PaperlessDocument]",
-                paperless.iter_all_documents(modified_after=watermark),
+                paperless.iter_all_documents(modified_after=resume_from),
             )
             outcomes, page_ids, latest_modified = _index_page_stream(
-                pool, indexer, page_stream, index_state
+                pool,
+                indexer,
+                page_stream,
+                index_state,
+                _BackfillTracker(
+                    store_writer,
+                    done=len(index_state),
+                    total=_count_documents(paperless),
+                ),
             )
         else:
             light_rows = cast(
@@ -140,7 +170,9 @@ def run_incremental_sync(
         store_writer, failed_map, outcomes
     )
 
-    if page_ids:
+    if backfill:
+        _finish_backfill(store_writer, latest_modified, resume_from)
+    elif page_ids:
         _advance_watermark(store_writer, latest_modified)
     else:
         log.info("reconcile.watermark_held", reason="empty_page")
@@ -167,23 +199,144 @@ def _index_page_stream(
     indexer: DocumentIndexer,
     page_stream: Iterator[PaperlessDocument],
     index_state: dict[int, IndexState],
+    tracker: _BackfillTracker,
 ) -> tuple[dict[int, IndexOutcome | None], set[int], datetime | None]:
     """Index the full-document page stream one batch at a time.
 
     Each batch is dropped before the next is paged, so peak memory is one batch.
+    *tracker* records progress and the resume checkpoint after every batch.
     Returns ``(outcomes, page_ids, latest_modified)``; *latest_modified* is
     ``None`` when no document had a parseable timestamp.
     """
     outcomes: dict[int, IndexOutcome | None] = {}
     page_ids: set[int] = set()
     latest_modified: datetime | None = None
+    tracker.write_progress()
     for batch in _batched(page_stream, _WATERMARK_PAGE_BATCH_SIZE):
         documents = list(batch)
-        outcomes.update(_index_documents(pool, indexer, documents, index_state))
+        batch_outcomes = _index_documents(pool, indexer, documents, index_state)
+        outcomes.update(batch_outcomes)
         page_ids.update(doc["id"] for doc in documents)
         latest_modified = _fold_latest_modified(latest_modified, documents)
+        tracker.after_batch(documents, batch_outcomes, index_state)
         log.info("reconcile.page_batch_indexed", batch_size=len(documents))
     return outcomes, page_ids, latest_modified
+
+
+class _BackfillTracker:
+    """Keeps a backfill's progress and resume checkpoint in store meta.
+
+    The stream is ordered by ``modified`` (no tie-break), so once a batch is
+    indexed every document at or before its newest ``modified`` has been seen,
+    and ``newest - OVERLAP_MARGIN`` is a safe place to resume. Two things hold
+    the checkpoint back: a failed document, whose failure is persisted only
+    when the cycle ends, caps it below that document for the rest of the
+    cycle; and a ``modified`` older than one already seen means the order does
+    not hold, so the checkpoint is dropped and the cycle writes no other.
+    """
+
+    def __init__(
+        self, store_writer: StoreWriter, *, done: int, total: int | None
+    ) -> None:
+        self._store_writer = store_writer
+        self._done = done
+        self._total = total
+        self._newest_seen: datetime | None = None
+        self._failed_floor: datetime | None = None
+        self._checkpoint: datetime | None = None
+        self._stopped = False
+
+    def write_progress(self) -> None:
+        """Store ``{"done", "total"}`` for the heartbeat and the dashboard."""
+        done = self._done if self._total is None else min(self._done, self._total)
+        self._store_writer.write_meta(
+            SYNC_PROGRESS_META_KEY, json.dumps({"done": done, "total": self._total})
+        )
+
+    def after_batch(
+        self,
+        documents: list[PaperlessDocument],
+        outcomes: dict[int, IndexOutcome | None],
+        index_state: dict[int, IndexState],
+    ) -> None:
+        """Count the batch, then move the checkpoint as far as is safe."""
+        self._done += sum(1 for doc in documents if doc["id"] not in index_state)
+        self._write_checkpoint(documents, outcomes)
+        self.write_progress()
+
+    def _write_checkpoint(
+        self,
+        documents: list[PaperlessDocument],
+        outcomes: dict[int, IndexOutcome | None],
+    ) -> None:
+        if self._stopped:
+            return
+        for doc in documents:
+            modified = parse_paperless_timestamp(doc.get("modified") or "")
+            failed = outcomes.get(doc["id"], IndexOutcome.SKIPPED) is None
+            if modified is None:
+                if failed:
+                    # Where an unplaceable failure sorts is unknown, so the
+                    # checkpoint cannot move past anything any more.
+                    self._stop(drop=False, reason="failed_without_modified")
+                    return
+                continue
+            if self._newest_seen is not None and modified < self._newest_seen:
+                self._stop(drop=True, reason="stream_not_in_modified_order")
+                return
+            self._newest_seen = modified
+            if failed and (self._failed_floor is None or modified < self._failed_floor):
+                self._failed_floor = modified
+
+        if self._newest_seen is None:
+            return
+        safe = self._newest_seen
+        if self._failed_floor is not None:
+            safe = min(safe, self._failed_floor)
+        if self._checkpoint is not None and safe <= self._checkpoint:
+            return
+        self._checkpoint = safe
+        self._store_writer.write_meta(
+            _BACKFILL_CHECKPOINT_META_KEY, (safe - OVERLAP_MARGIN).isoformat()
+        )
+
+    def _stop(self, *, drop: bool, reason: str) -> None:
+        self._stopped = True
+        log.warning("reconcile.backfill_checkpoint_stopped", reason=reason)
+        if drop:
+            self._store_writer.delete_meta(_BACKFILL_CHECKPOINT_META_KEY)
+
+
+def _count_documents(paperless: PaperlessClient) -> int | None:
+    """Return the archive size for the progress total, or ``None`` if unknown."""
+    try:
+        return int(paperless.count_documents())
+    except PAPERLESS_CALL_EXCEPTIONS:
+        log.warning("reconcile.backfill_total_unknown", exc_info=True)
+        return None
+
+
+def _finish_backfill(
+    store_writer: StoreWriter, latest: datetime | None, resume_from: str | None
+) -> None:
+    """Set the watermark from a completed backfill and drop its bookkeeping.
+
+    A resumed backfill that found nothing new still ends: its checkpoint
+    becomes the watermark, or every later cycle would backfill again.
+    """
+    watermark = None if latest is None else latest - OVERLAP_MARGIN
+    resumed = parse_paperless_timestamp(resume_from) if resume_from else None
+    if resumed is not None and (watermark is None or resumed > watermark):
+        watermark = resumed
+    if watermark is None:
+        log.info("reconcile.watermark_held", reason="nothing_paged")
+    else:
+        store_writer.write_meta(_WATERMARK_META_KEY, watermark.isoformat())
+        log.info("reconcile.watermark_advanced", watermark=watermark.isoformat())
+    store_writer.delete_meta(
+        _BACKFILL_CHECKPOINT_META_KEY, SYNC_PROGRESS_META_KEY, REBUILDING_META_KEY
+    )
+    log.info("reconcile.backfill_finished")
 
 
 def _advance_watermark(store_writer: StoreWriter, latest: datetime | None) -> None:
