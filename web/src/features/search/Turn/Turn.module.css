@@ -149,8 +149,10 @@
   color: var(--colour-text-tertiary);
 }
 
-.error {
-  margin-top: var(--space-20);
+/* A failure in a turn sits where its status line would, not padded like a page's. */
+.turn .error {
+  margin-top: var(--space-16);
+  padding: 0;
   text-align: left;
 }
 

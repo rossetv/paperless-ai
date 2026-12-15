@@ -4,7 +4,7 @@ import { useDocument, useMe } from '../../../api/hooks';
 import { ApiError } from '../../../api/client';
 import { Paper } from '../../../components/primitives/Paper/Paper';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
-import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
+import { IndexNotReadyScreen } from '../../search/IndexNotReadyScreen/IndexNotReadyScreen';
 import { DocumentScreen, type Role } from '../DocumentScreen/DocumentScreen';
 import { DocumentErrorScreen } from '../DocumentErrorScreen/DocumentErrorScreen';
 import { DocumentFrame } from '../DocumentFrame/DocumentFrame';
@@ -58,16 +58,7 @@ export function DocumentRoute({ parentOf }: DocumentRouteProps): React.ReactElem
     if (docQuery.error instanceof ApiError && docQuery.error.status === 503) {
       return (
         <DocumentFrame
-          paper={
-            <ErrorState
-              messageAs="h1"
-              message="The index is initialising."
-              detail="Documents open once it is ready."
-              retryLabel="Retry now"
-              retrying={docQuery.isFetching}
-              onRetry={() => void docQuery.refetch()}
-            />
-          }
+          paper={<IndexNotReadyScreen messageAs="h1" onRetry={() => void docQuery.refetch()} />}
           bar={backOnly}
         />
       );
