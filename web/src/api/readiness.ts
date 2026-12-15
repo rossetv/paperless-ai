@@ -32,10 +32,11 @@ export function getReadiness(token?: string): Promise<Readiness> {
  * The setup checklist, read fresh from the server. Keyed under settings, so a save, which
  * refreshes the settings, refreshes it too.
  */
-export function useReadiness(): UseQueryResult<Readiness, Error> {
+export function useReadiness({ enabled = true }: { enabled?: boolean } = {}): UseQueryResult<Readiness, Error> {
   return useQuery({
     queryKey: [...queryKeys.settings(), 'readiness'],
     queryFn: () => getReadiness(),
     staleTime: 0,
+    enabled,
   });
 }

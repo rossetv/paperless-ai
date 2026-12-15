@@ -10,8 +10,6 @@ import { BASE_URL, getIndexStatus, request } from './client';
 import { queryKeys } from './hooks/keys';
 import type { IndexStatusResponse, RebuildResponse } from './types';
 
-export type { DaemonWaiting, FailedDocument, IndexStatusResponse, SyncProgress } from './types';
-
 const STATUS_POLL_MS = 5_000;
 /** Polled quicker while a sync runs so the count moves. */
 const STATUS_POLL_BUSY_MS = 2_000;
