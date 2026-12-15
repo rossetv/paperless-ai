@@ -52,6 +52,13 @@ _LLM_KEYS = (
     ("anthropic", "ANTHROPIC_API_KEY", "Anthropic"),
 )
 
+# Each tag setting by the name the setup wizard and Settings give it.
+_TAG_ROLES = {
+    "PRE_TAG_ID": "To read",
+    "POST_TAG_ID": "Read",
+    "ERROR_TAG_ID": "Could not read",
+}
+
 
 def require_setup_token_or_admin(
     request: Request,
@@ -263,7 +270,7 @@ def _paperless_items(settings: Settings, *, token_set: bool) -> list[ReadinessIt
         client.close()
 
     absent = [
-        f"{status.setting} ({status.tag_id})"
+        f"“{_TAG_ROLES[status.setting]}” ({status.tag_id})"
         for status in _pipeline_tag_statuses(settings, tags)
         if status.tag_id is not None and not status.exists
     ]
@@ -272,7 +279,7 @@ def _paperless_items(settings: Settings, *, token_set: bool) -> list[ReadinessIt
         _item(
             "pipeline_tags",
             not absent,
-            "The pipeline tags exist in Paperless.",
+            "Paperless has the tags that mark which documents to read.",
             "Paperless has no tag for " + ", ".join(absent) + ". Pick or create one.",
         ),
     ]
@@ -303,8 +310,8 @@ def _index_items(settings: Settings, store_reader: StoreReader) -> list[Readines
         _item(
             "index_built",
             built,
-            "The search index is built.",
-            "The indexer has not finished its first sync yet.",
+            "Your documents have been read.",
+            "Your documents are still being read for the first time.",
         )
     ]
     if stats is None or not built:
@@ -312,7 +319,7 @@ def _index_items(settings: Settings, store_reader: StoreReader) -> list[Readines
             ReadinessItem(
                 key="embeddings_ready",
                 ok=False,
-                message="Embeddings are made during the first sync.",
+                message="Documents can be searched as soon as they are read.",
             )
         )
     elif stats.embedding_model != settings.EMBEDDING_MODEL:
@@ -320,7 +327,7 @@ def _index_items(settings: Settings, store_reader: StoreReader) -> list[Readines
             ReadinessItem(
                 key="embeddings_ready",
                 ok=False,
-                message="The index is being rebuilt for the new embedding model.",
+                message="Your documents are being read again for the new search model.",
             )
         )
     else:
@@ -328,8 +335,8 @@ def _index_items(settings: Settings, store_reader: StoreReader) -> list[Readines
             _item(
                 "embeddings_ready",
                 stats.chunk_count > 0 or stats.document_count == 0,
-                "Documents are embedded and searchable.",
-                "Indexed documents have no embeddings yet.",
+                "Your documents can be searched.",
+                "The documents read so far cannot be searched yet.",
             )
         )
     return items

@@ -91,6 +91,7 @@ export function renderWizard({ needed = true, me }: { needed?: boolean; me?: Use
         <Routes>
           <Route path="/setup" element={<SetupWizard />} />
           <Route path="/" element={<p>Home</p>} />
+          <Route path="/index" element={<p>Index page</p>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,

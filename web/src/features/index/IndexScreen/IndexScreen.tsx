@@ -141,6 +141,7 @@ export function IndexScreen(): React.ReactElement {
                   isAdmin={isAdmin}
                   retrying={retry.isPending}
                   onRetry={retryAll}
+                  rebuilding={rebuilding}
                 />
               )
             )}
@@ -152,7 +153,13 @@ export function IndexScreen(): React.ReactElement {
                 retrying={activity.isFetching}
               />
             ) : (
-              activity.data !== undefined && <SyncHistory cycles={activity.data.cycles} />
+              activity.data !== undefined && (
+                <SyncHistory
+                  cycles={activity.data.cycles}
+                  rebuilding={status.data.rebuilding}
+                  progress={status.data.sync_progress}
+                />
+              )
             )}
 
             {isAdmin && (

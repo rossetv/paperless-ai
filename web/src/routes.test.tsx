@@ -355,6 +355,56 @@ describe('AppRoutes', () => {
       await waitFor(() => expect(screen.getByTestId('search-page')).toBeInTheDocument());
     });
 
+    it('ends an admin who signs in on setup, with Ask gone again, while the checklist has open steps', async () => {
+      mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
+      mockGetReadiness.mockResolvedValue({
+        ready: false,
+        missing: ['openai_api_key'],
+        items: [{ key: 'openai_api_key', ok: false, message: 'Add a key' }],
+      });
+      renderAt('/login');
+      await waitFor(() => expect(screen.getByTestId('setup-page')).toBeInTheDocument());
+      expect(screen.queryByTestId('search-page')).not.toBeInTheDocument();
+    });
+
+    it('sends an admin who signs in to the app while Paperless cannot be reached on a finished setup', async () => {
+      mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
+      mockGetReadiness.mockResolvedValue({
+        ready: false,
+        missing: [],
+        items: [
+          { key: 'paperless_reachable', ok: false, message: 'Paperless cannot be reached' },
+          { key: 'tag_pre', ok: false, message: 'The tag is missing' },
+        ],
+      });
+      renderAt('/login');
+      await waitFor(() => expect(mockGetReadiness).toHaveBeenCalled());
+      await screen.findByTestId('search-page');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(screen.queryByTestId('setup-page')).not.toBeInTheDocument();
+    });
+
+    it('lets an admin sign in without waiting on the setup checklist', async () => {
+      mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
+      mockGetReadiness.mockReturnValue(new Promise(() => undefined));
+      renderAt('/login');
+      await waitFor(() => expect(screen.getByTestId('search-page')).toBeInTheDocument());
+    });
+
+    it('sends an admin who signs in to the app once the checklist is complete', async () => {
+      mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
+      mockGetReadiness.mockResolvedValue({ ready: true, missing: [], items: [] });
+      renderAt('/login');
+      await waitFor(() => expect(screen.getByTestId('search-page')).toBeInTheDocument());
+    });
+
+    it('sends a member who signs in to the app without asking for the checklist', async () => {
+      mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: { ...SAMPLE_USER, role: 'member' } } }));
+      renderAt('/login');
+      await waitFor(() => expect(screen.getByTestId('search-page')).toBeInTheDocument());
+      expect(mockGetReadiness).not.toHaveBeenCalled();
+    });
+
     it('sends a member to the app without asking for the checklist', async () => {
       mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: { ...SAMPLE_USER, role: 'member' } } }));
       renderAt('/setup');

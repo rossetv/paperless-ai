@@ -1,5 +1,5 @@
 import type { ReconcileCycle } from '../../api/types';
-import { cycleOk, cycleTitle, heartbeatAge, summaryText } from './format';
+import { cycleDetail, cycleOk, cycleTitle, rebuildRead, heartbeatAge, plainDetail, progressText, summaryText } from './format';
 
 const NOON = new Date('2026-12-15T12:00:00Z');
 
@@ -35,8 +35,8 @@ describe('cycleOk', () => {
 });
 
 describe('cycleTitle', () => {
-  it('names a rebuild apart from a sync', () => {
-    expect(cycleTitle(cycle({ kind: 'rebuild' }))).toBe('Rebuild finished');
+  it('names a finished rebuild as done, apart from a sync', () => {
+    expect(cycleTitle(cycle({ kind: 'rebuild' }))).toBe('Index rebuilt');
     expect(cycleTitle(cycle({ summary: { failed: 2 } }))).toBe('Sync failed');
   });
 });
@@ -49,6 +49,33 @@ describe('summaryText', () => {
   });
 });
 
+describe('cycleDetail', () => {
+  it('says what a rebuild did instead of counting one rebuild', () => {
+    const text = cycleDetail(cycle({ kind: 'rebuild', summary: { rebuilt: 1 }, detail: 'index rebuilt — re-indexing the whole archive' }));
+    expect(text).not.toMatch(/1 rebuilt/);
+    expect(text).toMatch(/every document read again/);
+  });
+
+  it('falls back to the worker line, with its plural read from the count', () => {
+    expect(cycleDetail(cycle({ kind: 'sweep', detail: 'pruned 0 deleted document(s)' }))).toBe('pruned 0 deleted documents');
+  });
+});
+
+describe('plainDetail', () => {
+  it('reads "document(s)" as one or many from the count before it', () => {
+    expect(plainDetail('processing 1 document(s)')).toBe('processing 1 document');
+    expect(plainDetail('indexed 1,204 document(s)')).toBe('indexed 1,204 documents');
+  });
+});
+
+describe('progressText', () => {
+  it('says one document in the singular', () => {
+    expect(progressText(1, null)).toBe('1 document so far');
+    expect(progressText(0, 1)).toBe('0 of 1 document');
+    expect(progressText(340, 2412)).toBe('340 of 2,412 documents');
+  });
+});
+
 describe('heartbeatAge', () => {
   it('counts seconds, then minutes, then hours', () => {
     expect(heartbeatAge('2026-12-15T11:59:56Z', NOON)).toBe('4 s ago');
@@ -58,5 +85,20 @@ describe('heartbeatAge', () => {
 
   it('is empty for a value that is not a time', () => {
     expect(heartbeatAge('never', NOON)).toBe('');
+  });
+});
+
+describe('rebuildRead', () => {
+  const wipe = cycle({ id: 5, kind: 'rebuild', started_at: '2026-12-15T09:00:00Z', finished_at: '2026-12-15T09:00:01Z', summary: { rebuilt: 1 } });
+  const read = cycle({ id: 6, started_at: '2026-12-15T09:00:02Z', finished_at: '2026-12-15T09:40:00Z' });
+
+  it('finds the first sync after the rebuild, not a later one', () => {
+    const later = cycle({ id: 7, started_at: '2026-12-15T10:00:00Z', finished_at: '2026-12-15T10:00:05Z' });
+    expect(rebuildRead(wipe, [later, read, wipe])).toBe(read);
+  });
+
+  it('finds none when the only sync is from before the rebuild', () => {
+    const before = cycle({ id: 4, finished_at: '2026-12-15T08:00:00Z' });
+    expect(rebuildRead(wipe, [wipe, before])).toBeNull();
   });
 });

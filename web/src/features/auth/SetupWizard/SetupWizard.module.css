@@ -150,6 +150,27 @@
   }
 }
 
+.reading {
+  margin: 0;
+  color: var(--colour-text-primary);
+  font-size: var(--font-size-callout);
+  font-variant-numeric: tabular-nums;
+}
+
+.watch {
+  position: relative;
+  align-self: flex-start;
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-medium);
+}
+
+/* A 44px target under a finger while the link keeps the look of a line of text. */
+.watch::after {
+  content: '';
+  position: absolute;
+  inset: min(0%, calc((100% - var(--size-touch)) / 2)) 0;
+}
+
 .failed {
   margin: 0 0 var(--space-10);
 }

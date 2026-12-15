@@ -173,7 +173,7 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
           </p>
         </Paper>
       ) : (
-        <Paper>
+        <Paper className={styles['fitted']}>
           {doc.source === 'index' && (
             <p className={styles['source']}>Paperless can’t be reached, so this is the text saved in the search index.</p>
           )}

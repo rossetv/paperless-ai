@@ -188,6 +188,10 @@ class Stage:
                 "NO_PROXY": "*",
                 "no_proxy": "*",
                 "MAX_RETRY_BACKOFF_SECONDS": "2",
+                # Hashed-word vectors score far below real embeddings, so the
+                # similarity floor tuned for those would turn good questions away;
+                # set here, a wizard-made install starts with it off as well.
+                "SEARCH_GATE_RELEVANCE": "false",
             }
         )
         if self.kind == "fresh":
@@ -214,8 +218,6 @@ class Stage:
                     "LLM_PROVIDER": "openai",
                     "EMBEDDING_PROVIDER": "openai",
                     "EMBEDDING_DIMENSIONS": "64",
-                    # Hashed-word vectors score far below real embeddings.
-                    "SEARCH_GATE_RELEVANCE": "false",
                 }
             )
         return env

@@ -164,6 +164,53 @@ test('the pager moves between pages and keeps the end buttons honest', async ({ 
   await expect(page).not.toHaveURL(/page=/);
 });
 
+// The pager sits at the very end of the page, which is where a scroll is most easily lost.
+async function scrollToEnd(page: import('@playwright/test').Page): Promise<void> {
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
+}
+
+test('Next and Previous from the end of a page bring the new page to the top and read out its first heading', async ({ page }) => {
+  const pager = page.getByRole('navigation', { name: 'Pages' });
+  // Previous lands on a page already fetched, which swaps in at once with a different height.
+  for (const [move, to] of [
+    ['Next', 2],
+    ['Next', 3],
+    ['Previous', 2],
+  ] as const) {
+    await scrollToEnd(page);
+    await pager.getByRole('button', { name: move }).click();
+    await expect(pager).toContainText(`Page ${to} of 101`);
+    await expect(page.getByRole('heading', { level: 2 }).first()).toBeFocused();
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThan(250);
+    await expect(page.getByRole('heading', { level: 2 }).first()).toBeInViewport();
+  }
+});
+
+test('paging under a title order, which has no headings, moves focus to the first result below the top row', async ({ page }, testInfo) => {
+  await page.goto(`${stage('populated').url}/library?sort=title`);
+  const pager = page.getByRole('navigation', { name: 'Pages' });
+  await expect(pager).toContainText('Page 1 of 101');
+  await scrollToEnd(page);
+  await pager.getByRole('button', { name: 'Next' }).click();
+  await expect(pager).toContainText('Page 2 of 101');
+  await expect(rows(page).first()).toBeFocused();
+  await expect(rows(page).first()).toBeInViewport();
+  if (isPhone(testInfo)) {
+    // The first result sits just under the 64px top row, not 96px down with the filter chips half hidden.
+    // The scroll is smooth, so only a position that has stopped moving counts.
+    let last = -1;
+    await expect
+      .poll(async () => {
+        const y = (await rows(page).first().boundingBox())?.y ?? 999;
+        const settled = y === last;
+        last = y;
+        return settled ? y : 999;
+      })
+      .toBeLessThan(80);
+  }
+});
+
 test('Back from a document lands where the list was left', async ({ page }) => {
   const row = rows(page).nth(14);
   await row.scrollIntoViewIfNeeded();

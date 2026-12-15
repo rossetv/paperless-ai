@@ -15,11 +15,8 @@
   transition: box-shadow var(--duration-quick) var(--easing-out);
 }
 
-.bar:focus-within {
-  box-shadow:
-    inset 0 var(--space-1) 0 var(--colour-line-strong),
-    inset 0 0 0 var(--space-1) var(--colour-field-edge-hover),
-    var(--elevation-float);
+.bar:has(.input:focus-visible) {
+  box-shadow: var(--edge-field-focus), var(--elevation-float);
 }
 
 /* Docking down from the idle column, or rising back into it. */

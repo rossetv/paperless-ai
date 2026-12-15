@@ -82,6 +82,8 @@ export interface FailedDocumentsProps {
   isAdmin: boolean;
   retrying: boolean;
   onRetry: () => void;
+  /** A rebuild clears the list, so older failures in the history are not in it. */
+  rebuilding?: boolean;
 }
 
 /**
@@ -93,6 +95,7 @@ export function FailedDocuments({
   isAdmin,
   retrying,
   onRetry,
+  rebuilding = false,
 }: FailedDocumentsProps): React.ReactElement {
   const [showAll, setShowAll] = useState(false);
   const shown = showAll ? documents : documents.slice(0, FIRST_ROWS);
@@ -119,7 +122,9 @@ export function FailedDocuments({
         )}
       </div>
       {documents.length === 0 ? (
-        <p className={styles['empty']}>No failed documents.</p>
+        <p className={styles['empty']}>
+          {rebuilding ? 'None so far. The list starts again with the rebuild.' : 'No failed documents.'}
+        </p>
       ) : (
         <Card padding="none">
           <ul className={styles['list']}>

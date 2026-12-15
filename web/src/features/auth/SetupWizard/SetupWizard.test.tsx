@@ -1,7 +1,7 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { queryKeys } from '../../../api/hooks';
-import { ADMIN, FRESH_SETTINGS, bodiesOf, fakeServer, readiness, renderWizard, setting } from './testServer';
+import { ADMIN, FRESH_SETTINGS, bodiesOf, type Call, fakeServer, readiness, renderWizard, setting } from './testServer';
 import { CATALOGUE } from '../../settings/AiPage/__fixtures__/catalogue';
 import { applyGlobalProvider } from '../../settings/providerSwitch';
 
@@ -192,7 +192,7 @@ describe('SetupWizard: connections', () => {
 
     expect(await screen.findByRole('heading', { level: 1 })).not.toHaveTextContent(/ready|done/i);
     const todo = await screen.findByRole('list', { name: 'Still to do' });
-    expect(within(todo).getByText(/Paperless/)).toBeInTheDocument();
+    expect(within(todo).getByText(/Paperless did not connect/)).toBeInTheDocument();
     const done = screen.getByRole('list', { name: 'Done' });
     expect(within(done).queryByText('paperless_token message')).not.toBeInTheDocument();
     expect(within(done).queryByText('paperless_reachable message')).not.toBeInTheDocument();
@@ -288,6 +288,19 @@ describe('SetupWizard: connections', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
     expect(await screen.findByRole('heading', { name: 'Choose your tags' })).toBeInTheDocument();
     expect(bodiesOf(calls, 'PUT /api/settings')).toEqual([{ changes: { PAPERLESS_URL: 'http://paperless.lan:8000' } }]);
+  });
+
+  it('asks about http:// in the Paperless card, under its address, and points Ollama to it', async () => {
+    connectionsServer({ 'GET /api/settings/providers': { json: CATALOGUE } });
+    renderWizard({ needed: false, me: ADMIN });
+    const paperless = within(await screen.findByRole('region', { name: 'Paperless' }));
+    const allow = paperless.getByRole('checkbox', { name: /Allow http:\/\/ addresses/ });
+    const follows = (a: Element, b: Element): boolean => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(follows(paperless.getByLabelText('Address'), allow)).toBe(true);
+    expect(follows(allow, paperless.getByLabelText('Access token'))).toBe(true);
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Ollama' }));
+    expect(screen.getByLabelText('Ollama address')).toHaveAccessibleDescription(/Allow http:\/\/ addresses/);
   });
 
   it('shows the provider every job already runs on', async () => {
@@ -417,10 +430,10 @@ describe('SetupWizard: tags', () => {
 
 describe('SetupWizard: done', () => {
   it('lists what is still open and opens the app on finish', async () => {
-    fakeServer({ 'GET /api/setup/readiness': { json: readiness(['index_built']) } });
+    fakeServer({ 'GET /api/setup/readiness': { json: readiness(['admin']) } });
     const client = renderWizard({ needed: false, me: ADMIN });
     const list = await screen.findByRole('list', { name: 'Still to do' });
-    expect(within(list).getByText('index_built message')).toBeInTheDocument();
+    expect(within(list).getByText('admin message')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Start using Paperless AI' }));
     expect(await screen.findByText('Home')).toBeInTheDocument();
     expect(client.getQueryData(queryKeys.me())).toEqual({ user: ADMIN });
@@ -445,5 +458,137 @@ describe('SetupWizard: done', () => {
     // The gate reads both: setup no longer needed, and this admin signed in.
     expect(client.getQueryData(queryKeys.setupStatus())).toEqual({ needed: false });
     expect(client.getQueryData(queryKeys.me())).toEqual({ user: ADMIN });
+  });
+
+  it('counts the documents read so far instead of listing the index checks, and opens the index to watch', async () => {
+    fakeServer({
+      'GET /api/setup/readiness': { json: readiness(['index_built', 'embeddings_ready']) },
+      'GET /api/index/status': { json: { health: 'ok', daemons: [], sync_progress: { done: 120, total: 2400 } } },
+    });
+    const client = renderWizard({ needed: false, me: ADMIN });
+    expect(await screen.findByText('120 of 2,400 documents read')).toBeInTheDocument();
+    expect(screen.queryByText('index_built message')).not.toBeInTheDocument();
+    expect(screen.queryByText('embeddings_ready message')).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Still to do' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('link', { name: 'Watch progress' }));
+    expect(await screen.findByText('Index page')).toBeInTheDocument();
+    expect(client.getQueryData(queryKeys.me())).toEqual({ user: ADMIN });
+  });
+});
+
+describe('SetupWizard: the first read ending on the last step', () => {
+
+  const STATS = { chunk_count: 900, last_reconcile_at: '2026-12-16T09:00:00Z', embedding_model: 'm' };
+  const IDLE = { health: 'ok', daemons: [], sync_progress: null };
+
+  /** The server as the first read ends: the checklist says so once `read` is set. */
+  function serve(documents: number, firstStatus: unknown, more: Record<string, { json: unknown }> = {}): { finish: () => void; calls: Call[] } {
+    let read = false;
+    const calls = fakeServer({
+      'GET /api/setup/readiness': () => ({ json: read ? readiness() : readiness(['index_built', 'embeddings_ready']) }),
+      // The indexer's own count of documents handled moves as it reads them.
+      'GET /api/index/status': () => ({ json: read ? { ...IDLE, daemons: [{ name: 'reconcile', state: 'up', processed_count: documents }] } : firstStatus }),
+      'GET /api/stats': { json: { ...STATS, document_count: documents } },
+      ...more,
+    });
+    return { finish: () => { read = true; }, calls };
+  }
+
+  it('says every document is read when a small archive is read before any count shows', async () => {
+    const server = serve(321, IDLE);
+    const client = renderWizard({ needed: false, me: ADMIN });
+    await screen.findByRole('heading', { name: 'Reading your documents' });
+    server.finish();
+    await client.refetchQueries({ queryKey: queryKeys.indexStatus() });
+    expect(await screen.findByText('All 321 documents read')).toBeInTheDocument();
+    expect(screen.queryByText(/Starting in a moment/)).not.toBeInTheDocument();
+  });
+
+  it('says every document is read once a counted read ends, not that it is starting', async () => {
+    const server = serve(2412, { health: 'ok', daemons: [], sync_progress: { done: 340, total: 2412 } });
+    const client = renderWizard({ needed: false, me: ADMIN });
+    expect(await screen.findByText('340 of 2,412 documents read')).toBeInTheDocument();
+    server.finish();
+    await client.refetchQueries({ queryKey: queryKeys.indexStatus() });
+    expect(await screen.findByText('All 2,412 documents read')).toBeInTheDocument();
+    expect(screen.queryByText(/Starting in a moment/)).not.toBeInTheDocument();
+  });
+
+  it('does not ask for the checklist again on every status poll while the indexer sits idle', async () => {
+    const server = serve(0, { health: 'ok', daemons: [], sync_progress: null });
+    const client = renderWizard({ needed: false, me: ADMIN });
+    await screen.findByRole('heading', { name: 'Reading your documents' });
+    const checklistCalls = () => server.calls.filter((call) => call.route === 'GET /api/setup/readiness').length;
+    await waitFor(() => expect(server.calls.filter((call) => call.route === 'GET /api/index/status').length).toBeGreaterThan(0));
+    const before = checklistCalls();
+    for (let poll = 0; poll < 3; poll++) await client.refetchQueries({ queryKey: queryKeys.indexStatus() });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(checklistCalls()).toBe(before);
+  });
+
+  it('says the read is over when it ends between two status polls that never show it or count it', async () => {
+    let read = false;
+    const calls = fakeServer({
+      'GET /api/setup/readiness': () => ({ json: read ? readiness() : readiness(['index_built', 'embeddings_ready']) }),
+      'GET /api/index/status': { json: { health: 'ok', daemons: [{ name: 'reconcile', state: 'up', processed_count: 0 }], sync_progress: null } },
+      'GET /api/stats': () => ({ json: { ...STATS, document_count: read ? 5 : 0, last_reconcile_at: read ? STATS.last_reconcile_at : null } }),
+    });
+    const client = renderWizard({ needed: false, me: ADMIN });
+    // The checklist asked once on opening and once more when the indexer was first seen idle.
+    await waitFor(() => expect(calls.filter((call) => call.route === 'GET /api/setup/readiness').length).toBe(2));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByText('Starting in a moment.')).toBeInTheDocument();
+    read = true;
+    await client.refetchQueries({ queryKey: queryKeys.stats() });
+    await client.refetchQueries({ queryKey: queryKeys.indexStatus() });
+    expect(await screen.findByText('All 5 documents read')).toBeInTheDocument();
+  });
+
+  it('counts the documents read from the stats after the read ended, not from those fetched part-way', async () => {
+    let read = false;
+    fakeServer({
+      'GET /api/setup/readiness': () => ({ json: read ? readiness() : readiness(['index_built', 'embeddings_ready']) }),
+      'GET /api/index/status': () => ({ json: read ? IDLE : { ...IDLE, sync_progress: { done: 120, total: 321 } } }),
+      'GET /api/stats': () => ({ json: { ...STATS, document_count: read ? 321 : 120, last_reconcile_at: read ? STATS.last_reconcile_at : null } }),
+    });
+    const client = renderWizard({ needed: false, me: ADMIN });
+    // As in the app, where data a minute old is not fetched again on mount.
+    client.setDefaultOptions({ queries: { retry: false, staleTime: 60_000 } });
+    expect(await screen.findByText('120 of 321 documents read')).toBeInTheDocument();
+    await waitFor(() => expect(client.getQueryData(queryKeys.stats())).toMatchObject({ document_count: 120 }));
+    read = true;
+    await client.refetchQueries({ queryKey: queryKeys.indexStatus() });
+    expect(await screen.findByText('All 321 documents read')).toBeInTheDocument();
+  });
+
+  it('says how many could not be read instead of that all were', async () => {
+    const server = serve(9, { health: 'ok', daemons: [], sync_progress: null }, {
+      'GET /api/index/failed': { json: { documents: [{ document_id: 7, title: 'Scan', failure_count: 3 }] } },
+      'GET /api/index/activity': {
+        json: { cycles: [{ id: 2, kind: 'sync', started_at: '2026-12-16T09:00:00Z', finished_at: '2026-12-16T09:05:00Z', ok: true, summary: { indexed: 8, skipped: 2 }, detail: '' }] },
+      },
+    });
+    const client = renderWizard({ needed: false, me: ADMIN });
+    await screen.findByRole('heading', { name: 'Reading your documents' });
+    server.finish();
+    await client.refetchQueries({ queryKey: queryKeys.indexStatus() });
+    expect(await screen.findByText('9 documents read, 3 couldn’t be read')).toBeInTheDocument();
+    expect(screen.queryByText(/^All /)).not.toBeInTheDocument();
+  });
+});
+
+describe('SetupWizard: done after skipping the tags', () => {
+  it('does not say the tags exist, and says they are still to choose', async () => {
+    fakeServer({
+      'GET /api/setup/readiness': { json: readiness(['pipeline_tags']) },
+      'GET /api/setup/pipeline-tags': { json: { tags: [] } },
+    });
+    renderWizard({ needed: false, me: ADMIN });
+    // The checklist then says the tags exist, as Paperless happens to have the default ones.
+    fakeServer({ 'GET /api/setup/readiness': { json: readiness(['index_built']) } });
+    await userEvent.click(await screen.findByRole('button', { name: 'Skip for now' }));
+    const todo = await screen.findByRole('list', { name: 'Still to do' });
+    expect(within(todo).getByText(/skipped/i)).toBeInTheDocument();
+    expect(screen.queryByText('pipeline_tags message')).not.toBeInTheDocument();
   });
 });

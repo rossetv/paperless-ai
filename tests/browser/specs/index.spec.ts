@@ -12,6 +12,11 @@ test('an index rebuild in progress shows how far it has got and cannot be starte
   await expect(progress).toContainText(/\d[\d,]* documents so far/);
   await expect(page.getByRole('region', { name: 'Index', exact: true })).toContainText('Rebuilding');
   await expect(page.getByRole('button', { name: 'Rebuild running' })).toBeDisabled();
+  const history = page.getByRole('region', { name: 'Sync history' });
+  await expect(history.getByRole('listitem').first()).toContainText('Rebuild running');
+  // The rebuild is one row while it runs, not a running row above a finished one.
+  await expect(history.getByRole('listitem').filter({ hasText: /rebuil/i })).toHaveCount(1);
+  await expect(page.getByText(/document\(s\)/)).toHaveCount(0);
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'rebuilding');
 });

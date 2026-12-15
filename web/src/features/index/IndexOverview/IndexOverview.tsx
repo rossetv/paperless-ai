@@ -8,7 +8,7 @@ import {
 import type { DaemonStatus, DaemonWaiting, StatsResponse } from '../../../api/types';
 import type { IndexStatusResponse } from '../../../api/types';
 import { hasReported, indexHealth, waitingNotice } from '../../../api/indexStatus';
-import { formatWhen, heartbeatAge } from '../format';
+import { formatWhen, heartbeatAge, plainDetail } from '../format';
 import { useNow } from '../useNow';
 import styles from './IndexOverview.module.css';
 
@@ -24,10 +24,18 @@ const WAITING_TEXT: Record<DaemonWaiting, string> = {
   paused: 'Paused',
 };
 
+/** A worker that is up but has nothing to work with until the setup's secrets are saved. */
+function waitsForSetup(daemon: DaemonStatus): boolean {
+  return daemon.state !== 'stopped' && daemon.detail.trim().toLowerCase().startsWith('waiting for configuration');
+}
+
+const SETUP_WAIT = 'Waiting for setup';
+
 /** The worker's state in one word; older servers send no `waiting`. */
 function workerBadge(daemon: DaemonStatus): { tone: StatusTone; text: string } {
   if (!hasReported(daemon)) return { tone: 'neutral', text: 'Not started' };
   if (daemon.state === 'stopped') return { tone: 'danger', text: 'Stopped' };
+  if (waitsForSetup(daemon)) return { tone: 'neutral', text: SETUP_WAIT };
   if (daemon.waiting != null) return { tone: 'warn', text: WAITING_TEXT[daemon.waiting] };
   return { tone: 'ok', text: daemon.state === 'idle' ? 'Idle' : 'Working' };
 }
@@ -35,7 +43,8 @@ function workerBadge(daemon: DaemonStatus): { tone: StatusTone; text: string } {
 /** What the worker last said, then its heartbeat; a detail that only repeats the state is left out. */
 function workerDetail(daemon: DaemonStatus, badge: string, now: Date): string {
   if (!hasReported(daemon)) return 'No heartbeat yet';
-  const detail = daemon.detail.trim();
+  // The server's line names the settings it lacks by their variable names.
+  const detail = waitsForSetup(daemon) ? 'Starts once setup is saved' : plainDetail(daemon.detail.trim());
   const said = detail === '' || ['idle', badge.toLowerCase()].includes(detail.toLowerCase()) ? '' : `${detail} · `;
   return `${said}Heartbeat ${heartbeatAge(daemon.last_heartbeat, now)}`;
 }
@@ -45,6 +54,7 @@ function verdict(status: IndexStatusResponse): { tone: StatusTone; text: string 
   if (status.rebuilding != null) return { tone: 'warn', text: 'Rebuilding' };
   // The search server reports from the first second, so only the pipeline workers say whether indexing began.
   if (!status.daemons.some((d) => d.name !== 'search' && hasReported(d))) return { tone: 'neutral', text: 'Starting' };
+  if (status.daemons.some((d) => hasReported(d) && waitsForSetup(d))) return { tone: 'neutral', text: SETUP_WAIT };
   const health = indexHealth(status);
   if (health === 'down') return { tone: 'danger', text: 'Offline' };
   if (health === 'degraded') return { tone: 'warn', text: 'Some workers have stopped' };

@@ -112,6 +112,14 @@
     visibility var(--duration-quick) var(--easing-linear);
 }
 
+/* Until the window is 900px wide the document's column (640px plus its margins) runs under the
+   wordmark, where its cream paper would hide the light text: the wordmark makes way. */
+@media (width < 900px) {
+  .on-document .brand {
+    visibility: hidden;
+  }
+}
+
 @media (width < 700px) {
   /* Nothing shows behind the wordmark row. */
   .fade-top {

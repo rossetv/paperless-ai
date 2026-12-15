@@ -134,12 +134,14 @@ export function AskBar({
           {waiting}
         </span>
       )}
+      {/* Keyed apart: one node that turned into the submit button mid-click would send the typed draft. */}
       {onStop !== undefined ? (
-        <button type="button" className={cn(styles['send'], styles['stop'])} onClick={onStop} aria-label="Stop answering">
+        <button key="stop" type="button" className={cn(styles['send'], styles['stop'])} onClick={onStop} aria-label="Stop answering">
           <span className={styles['stop-glyph']} aria-hidden="true" />
         </button>
       ) : (
         <button
+          key="send"
           type="submit"
           className={styles['send']}
           disabled={trimmed === '' || waiting !== null}
