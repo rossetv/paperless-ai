@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
+from pathlib import Path
 
 import anthropic
 import openai
@@ -28,6 +30,7 @@ from tests.browser.fakes import (
     FakePaperless,
 )
 from tests.browser.sample import KNOWN_ANSWERS, UNREADABLE_MARKER, build_archive
+from tests.browser.stage import Stage
 
 
 def _get(url: str, token: str = PAPERLESS_TOKEN) -> tuple[int, dict]:
@@ -250,6 +253,78 @@ def test_the_planner_sets_a_date_filter_for_a_scripted_month(ai: FakeAI) -> None
     for spec in reply["specs"]:
         assert spec["filter_guess"]["date_from"] == "2026-04-01"
         assert spec["filter_guess"]["date_to"] == "2026-04-30"
+
+
+def test_the_planner_sets_a_date_filter_for_a_month_asked_with_in(ai: FakeAI) -> None:
+    user = build_planner_user_message("What came in April 2026?", "2026-12-15")
+
+    reply = _chat(_openai(ai), PLANNER_SYSTEM_PROMPT, user)
+
+    for spec in reply["specs"]:
+        assert spec["filter_guess"]["date_from"] == "2026-04-01"
+        assert spec["filter_guess"]["date_to"] == "2026-04-30"
+
+
+def test_a_month_question_is_answered_with_every_document_dated_in_it(
+    ai: FakeAI,
+) -> None:
+    user = build_synthesiser_user_message(
+        "What came in April 2026?",
+        [(2, "Total due 98.40 EUR."), (15, "Fund value.")],
+        documents_by_id={
+            2: ("Electricity bill April 2026", "2026-04-01"),
+            15: ("Pension annual statement 2025", "2026-04-20"),
+        },
+        doc_labels={2: ("Acme Energy", "Bill"), 15: ("Summit Pensions", None)},
+    )
+
+    reply = _chat(_openai(ai), SYNTHESISER_SYSTEM_PROMPT, user)
+
+    assert reply["citations"] == [2, 15]
+    answer = reply["answer"]
+    assert "closest matches" not in answer
+    assert "April 2026" in answer
+    for cited in (
+        "Electricity bill April 2026** [2]",
+        "Pension annual statement 2025** [15]",
+    ):
+        assert cited in answer
+    assert "20 April" in answer
+
+
+def test_the_judge_keeps_only_documents_dated_in_the_month_asked(ai: FakeAI) -> None:
+    user = build_judge_user_message(
+        "What came in April 2026?",
+        [
+            JudgeCandidate(
+                document_id=2,
+                snippet="Total due 98.40 EUR.",
+                title="Electricity bill April 2026",
+                created="2026-04-01T00:00:00+00:00",
+            ),
+            JudgeCandidate(
+                document_id=1,
+                snippet="Total due 120.00 EUR.",
+                title="Electricity bill March 2026",
+                created="2026-03-01T00:00:00+00:00",
+            ),
+        ],
+    )
+
+    reply = _chat(_openai(ai), JUDGE_SYSTEM_PROMPT, user)
+
+    kept = {v["document_id"]: v["keep"] for v in reply["verdicts"]}
+    assert kept == {2: True, 1: False}
+
+
+def test_a_fresh_install_answers_without_the_similarity_gate(tmp_path: Path) -> None:
+    stage = Stage("fresh", tmp_path, 0, threading.Event())
+    try:
+        env = stage._env()
+    finally:
+        stage.stop()
+
+    assert env["SEARCH_GATE_RELEVANCE"] == "false"
 
 
 def test_the_excess_answer_states_the_car_policys_value() -> None:
