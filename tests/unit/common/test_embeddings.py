@@ -528,3 +528,23 @@ class TestBatchFailureDiagnostics:
                 client.embed(texts)
 
         assert "batch 1" in str(exc_info.value)
+
+
+class TestOutOfCredit:
+    def test_an_empty_account_reads_as_an_indexer_outage_after_one_call(
+        self,
+    ) -> None:
+        """The indexer's probe still reports an outage, with no retry first."""
+        from indexer.reconciler import embedding_failure
+
+        mock_openai = MagicMock()
+        mock_openai.embeddings.create.side_effect = openai.RateLimitError(
+            message="You exceeded your current quota",
+            response=MagicMock(status_code=429, headers={}),
+            body={"code": "insufficient_quota"},
+        )
+        with _client_with(mock_openai):
+            client = EmbeddingClient(_make_settings(max_retries=3))
+
+        assert embedding_failure(client) is not None
+        assert mock_openai.embeddings.create.call_count == 1

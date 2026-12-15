@@ -114,6 +114,11 @@ _NO_MATCHES_ANSWER = (
 
 _SHORT_QUERY_REASON = "query below SEARCH_MIN_QUERY_CHARS"
 
+_KEYWORD_ONLY_WARNING = (
+    "Semantic matching was skipped because the AI account is out of credit; "
+    "these are keyword matches only."
+)
+
 # Fixed answer for the planner's adequacy gate. The model's reason is never shown
 # (only its length is logged), so the message is stable whichever model phrased
 # the rejection.
@@ -368,9 +373,9 @@ class SearchCore:
         """Run the bounded pipeline once, ignoring the cache.
 
         Raises :class:`~search.errors.ProviderOutOfCreditError` when any chat
-        call was refused for an empty account: each step degrades on a failed
-        call, so the result would otherwise read as "not found". A refused
-        planner stops the search before retrieval.
+        call or the query embedding was refused for an empty account: each
+        step degrades on a failed call, so the result would otherwise read as
+        "not found". A refused planner stops the search before retrieval.
         """
         # The record is per thread, not per step, so any step's handle sees
         # the calls of all of them.
@@ -437,6 +442,9 @@ class SearchCore:
             plan, ui_filters, tele, query=asked, facets=facets
         )
         chunks, signal = retrieved.chunks, retrieved.signal
+        if signal.embedding_out_of_credit:
+            # Keyword matches alone would be answered as if nothing else matched.
+            raise ProviderOutOfCreditError
         current_specs = retrieved.specs
         # One store read per query, shared by every later phase; refinement
         # tops it up in place with only the genuinely new documents.
@@ -626,7 +634,8 @@ class SearchCore:
         empty.
 
         The degenerate-input guard still applies; the relevance gate does not,
-        since the result is advisory.
+        since the result is advisory. With the embedding account out of credit
+        the keyword matches still come back, with the result's ``warning`` set.
         """
         started = time.monotonic()
         tele = _Telemetry(on_event)
@@ -646,9 +655,12 @@ class SearchCore:
             self._settings.PAPERLESS_PUBLIC_URL,
             self._relevance_thresholds(),
         )
-        return self._build_result(
+        result = self._build_result(
             "", sources, plan, budget, started, tele, refined=False
         )
+        if retrieved.signal.embedding_out_of_credit:
+            return replace(result, warning=_KEYWORD_ONLY_WARNING)
+        return result
 
     def list_filters(self) -> FilterCatalog:
         """Return every filter value (with doc counts) + the date range. No LLM.
@@ -944,7 +956,11 @@ class SearchCore:
             filter-dropped pass ran.
         """
         chunks, signal = self._retriever.retrieve(specs)
-        if chunks or any(spec.filters.document_ids for spec in specs):
+        if (
+            chunks
+            or signal.embedding_out_of_credit
+            or any(spec.filters.document_ids for spec in specs)
+        ):
             return chunks, signal, False
 
         broadened_specs = resolve_specs(
