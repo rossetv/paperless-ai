@@ -98,6 +98,37 @@ for (const [key, label] of [
   });
 }
 
+test('switching the sort from the default reorders the rows the way the server orders them', async ({ page }) => {
+  const shownIds = async (): Promise<string[]> =>
+    rows(page).evaluateAll((links) => links.map((a) => /\/library\/document\/(\d+)/.exec(a.getAttribute('href') ?? '')?.[1] ?? ''));
+  const serverIds = async (sort: string, descending: boolean): Promise<string[]> => {
+    const response = await page.request.get(`${new URL(page.url()).origin}/api/documents?page=1&page_size=24&sort=${sort}&descending=${descending}`);
+    expect(response.ok()).toBe(true);
+    const body = (await response.json()) as { documents: { id: number }[] };
+    return body.documents.map((d) => String(d.id));
+  };
+  const setSort = async (name: string): Promise<void> => {
+    await page.getByRole('button', { name: /^Sort:/ }).click();
+    await page.getByRole('menuitemradio', { name }).click();
+    await expect(page.getByRole('button', { name: `Sort: ${name}` })).toBeVisible();
+  };
+
+  const newest = await serverIds('created', true);
+  await expect.poll(shownIds).toEqual(newest);
+
+  for (const [name, sort, descending] of [
+    ['Sender A to Z', 'sender', false],
+    ['Type A to Z', 'type', false],
+    ['Type Z to A', 'type', true],
+    ['Sender Z to A', 'sender', true],
+  ] as const) {
+    await setSort(name);
+    const expected = await serverIds(sort, descending);
+    expect(expected).not.toEqual(newest);
+    await expect.poll(shownIds).toEqual(expected);
+  }
+});
+
 test('the grid and the list are two views of the same page, and the choice survives a reload', async ({ page }, testInfo) => {
   const list = page.getByRole('radio', { name: 'List' });
   const grid = page.getByRole('radio', { name: 'Grid' });

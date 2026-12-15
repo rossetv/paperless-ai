@@ -42,6 +42,15 @@ describe('groupDocuments', () => {
     expect(groups.map((g) => g.label)).toEqual(['Bills', 'No type']);
   });
 
+  it('gives a heading that recurs a key of its own, so no two groups share one', () => {
+    const groups = groupDocuments(
+      [doc(1), doc(2, { correspondent: 'Lumen Fibre' }), doc(3)],
+      'sender',
+    );
+    expect(groups.map((g) => g.label)).toEqual(['Brightwave Energy', 'Lumen Fibre', 'Brightwave Energy']);
+    expect(new Set(groups.map((g) => g.key)).size).toBe(3);
+  });
+
   it('keeps a title-ordered list as one group with no heading', () => {
     const groups = groupDocuments([doc(1), doc(2, { correspondent: 'Lumen Fibre' })], 'title');
     expect(groups).toHaveLength(1);
