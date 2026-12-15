@@ -755,12 +755,21 @@ def _providers(app_db: sqlite3.Connection) -> ProvidersResponse:
 
     listed = _listed_anthropic_models(anthropic_key)
     listed_ids = {model_id for model_id, _ in listed}
+    defaults = default_models_for("anthropic")
+    recommended = {
+        *defaults.ocr_models,
+        *defaults.classify_models,
+        defaults.planner_model,
+        defaults.judge_model,
+        defaults.answer_model,
+    }
     # Without a listing (no key, or it failed) the current generation is all
-    # there is to offer; with one, a current model the key cannot use is not.
+    # there is to offer; with one, a current model the key cannot use is not,
+    # unless a switch to Anthropic picks it, which Settings must be able to show.
     anthropic_models = [
         _model_entry(model_id, label, prices, current=True)
         for model_id, label in _ANTHROPIC_CURRENT_MODELS
-        if not listed or model_id in listed_ids
+        if not listed or model_id in listed_ids or model_id in recommended
     ]
     current_ids = {model_id for model_id, _ in _ANTHROPIC_CURRENT_MODELS}
     anthropic_models += [

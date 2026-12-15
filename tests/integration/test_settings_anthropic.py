@@ -296,13 +296,29 @@ def test_providers_offers_only_the_current_models_the_saved_key_can_list(
         ("claude-haiku-5-5", "Claude Haiku 5.5"),
         ("claude-old-1", "Claude Old 1"),
         ("claude-opus-5-5", "Claude Opus 5.5"),
+        ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
     ]
     with _fake(_FakeClient(models=listed)):
         models = _providers(client)["anthropic"]["models"]
     assert [(m["id"], m["current"]) for m in models] == [
         ("claude-opus-5-5", True),
+        ("claude-sonnet-5-5", True),
         ("claude-haiku-5-5", True),
         ("claude-old-1", False),
+    ]
+
+
+def test_providers_keeps_the_recommended_models_by_name_when_the_key_does_not_list_them(
+    admin_client,
+) -> None:
+    client, app_db = admin_client
+    config_store.set_value(app_db, "ANTHROPIC_API_KEY", _KEY)
+    with _fake(_FakeClient(models=[("claude-old-1", "Claude Old 1")])):
+        models = _providers(client)["anthropic"]["models"]
+    assert [(m["id"], m["label"], m["current"]) for m in models] == [
+        ("claude-opus-5-5", "Claude Opus 5.5", True),
+        ("claude-sonnet-5-5", "Claude Sonnet 5.5", True),
+        ("claude-old-1", "Claude Old 1", False),
     ]
 
 
