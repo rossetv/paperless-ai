@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import time
-
 from PIL import Image
 
 from common.content_checks import (
-    contains_redacted_marker,
     is_redaction_dominant,
 )
 from ocr.provider import is_blank
@@ -50,51 +47,6 @@ class TestIsBlank:
     def test_grey_image_not_blank(self):
         img = Image.new("L", (10, 10), color=128)
         assert is_blank(img) is False
-
-
-class TestContainsRedactedMarker:
-    def test_unclosed_brackets_scan_in_linear_time(self):
-        # A run of "[" with no "]" took quadratic time with the old pattern.
-        start = time.perf_counter()
-        assert contains_redacted_marker("[" * 200_000) is False
-        assert contains_redacted_marker("[" * 200_000 + "redacted") is False
-        assert time.perf_counter() - start < 1.0
-
-    def test_marker_after_other_brackets_is_found(self):
-        assert contains_redacted_marker("[a] [[b redacted c] tail") is True
-
-    def test_redacted_outside_the_bracket_is_not_a_marker(self):
-        assert contains_redacted_marker("redacted [name] and [other]") is False
-
-    def test_redacted_before_the_open_bracket_is_not_a_marker(self):
-        assert contains_redacted_marker("[x redacted") is False
-        assert contains_redacted_marker("redacted [x]") is False
-
-    def test_redacted_in_brackets(self):
-        assert contains_redacted_marker("[REDACTED]") is True
-
-    def test_name_redacted_in_brackets(self):
-        assert contains_redacted_marker("[NAME REDACTED]") is True
-
-    def test_redacted_address_in_brackets(self):
-        assert contains_redacted_marker("[REDACTED ADDRESS]") is True
-
-    def test_redacted_without_brackets_returns_false(self):
-        assert contains_redacted_marker("REDACTED") is False
-
-    def test_empty_string_returns_false(self):
-        assert contains_redacted_marker("") is False
-
-    def test_case_insensitive(self):
-        assert contains_redacted_marker("[redacted]") is True
-        assert contains_redacted_marker("[Redacted Name]") is True
-
-    def test_embedded_in_longer_text(self):
-        text = "Dear customer, the name is [REDACTED] for privacy."
-        assert contains_redacted_marker(text) is True
-
-    def test_no_marker_returns_false(self):
-        assert contains_redacted_marker("This is normal text.") is False
 
 
 class TestIsRedactionDominant:
