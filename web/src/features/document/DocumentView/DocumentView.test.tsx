@@ -157,6 +157,22 @@ describe('DocumentView', () => {
     expect(await screen.findByRole('button', { name: /copied/i })).toBeInTheDocument();
   });
 
+  it('names its copy button where it can be seen, not only to a screen reader', async () => {
+    renderView({ cited: false, passages: [] });
+    fireEvent.click(screen.getByRole('radio', { name: 'Text' }));
+    const copy = await screen.findByRole('button', { name: /copy/i });
+    expect(copy).toHaveTextContent('Copy');
+  });
+
+  it('says plainly when the text could not be copied, and never that it was', async () => {
+    vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
+    renderView({ cited: false, passages: [] });
+    fireEvent.click(screen.getByRole('radio', { name: 'Text' }));
+    fireEvent.click(await screen.findByRole('button', { name: /copy/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t copy/i);
+    expect(screen.queryByRole('button', { name: /copied/i })).toBeNull();
+  });
+
   it('offers the text when the page cannot be shown', async () => {
     pdfAnswers(502, 'application/json');
     renderView({ cited: false, passages: [] });

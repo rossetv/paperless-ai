@@ -86,8 +86,8 @@ function filterLabel(filters: FilterRequest, facets: FacetsResponse | undefined)
     name(facets?.document_types, filters.document_type_id),
     ...filters.tag_ids.map((id) => name(facets?.tags, id)),
   ].filter((part): part is string => part !== null);
-  // Dates alone name themselves: "March 2026", "Since 1 March 2026".
-  if (names.length === 0 && dates !== null) return dates.charAt(0).toUpperCase() + dates.slice(1);
+  // Dates alone read as the documents' dates, so the line is not taken for a heading or the time of asking.
+  if (names.length === 0 && dates !== null) return `Dated ${dates.replace(/^since /, 'from ').replace(/^until /, 'up to ')}`;
   const parts = dates === null ? names : [...names, dates];
   return parts.length > 0 ? `Filtered by ${parts.join(' · ')}` : 'Filtered';
 }

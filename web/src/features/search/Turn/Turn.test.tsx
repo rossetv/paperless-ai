@@ -112,6 +112,15 @@ describe('Turn', () => {
     expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
 
+  it('says plainly when the answer could not be copied, and never that it was', async () => {
+    vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
+    renderTurn();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t copy/i);
+    expect(screen.queryByRole('button', { name: 'Copied' })).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
   it('keeps the next question to the documents of this answer', async () => {
     const { onAskAbout } = renderTurn();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Ask about these' }));

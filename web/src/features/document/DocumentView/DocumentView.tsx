@@ -2,12 +2,15 @@ import React from 'react';
 import { useDocumentText } from '../../../api/hooks';
 import { errorDetail } from '../../../api/client';
 import { cn } from '../../../lib/cn';
+import { COPY_FAILED, copyText } from '../../../lib/copyText';
 import { prefersReducedMotion } from '../../../lib/motion';
 import { Paper } from '../../../components/primitives/Paper/Paper';
 import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { IconButton } from '../../../components/primitives/IconButton/IconButton';
 import { Icon } from '../../../components/primitives/Icon/Icon';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
+import { Toast } from '../../../components/patterns/Toast/Toast';
+import { Button } from '../../../components/primitives/Button/Button';
 import glass from '../../../styles/glass.module.css';
 import motion from '../../../styles/motion.module.css';
 import { DocumentPaper } from '../DocumentPaper/DocumentPaper';
@@ -99,6 +102,7 @@ export function readableText(text: string): string {
 
 function CopyTextButton({ text }: { text: string }): React.ReactElement {
   const [copied, setCopied] = React.useState(false);
+  const [failed, setFailed] = React.useState(0);
   React.useEffect(() => {
     if (!copied) return undefined;
     const timer = window.setTimeout(() => setCopied(false), 2000);
@@ -106,17 +110,18 @@ function CopyTextButton({ text }: { text: string }): React.ReactElement {
   }, [copied]);
   return (
     <>
-      <IconButton
-        label={copied ? 'Copied' : 'Copy the text'}
+      <Button
+        variant="ghost"
+        icon={copied ? 'check' : 'copy'}
         onClick={() => {
-          void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => undefined);
+          void copyText(text).then((done) => (done ? setCopied(true) : setFailed((n) => n + 1)));
         }}
       >
-        <Icon name={copied ? 'check' : 'copy'} size="small" />
-      </IconButton>
-      <span className="visually-hidden" aria-live="polite">
-        {copied ? 'Copied' : ''}
-      </span>
+        <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+      </Button>
+      {failed > 0 && (
+        <Toast key={failed} variant="error" message={COPY_FAILED} onDismiss={() => setFailed(0)} dismissAfterMs={6000} />
+      )}
     </>
   );
 }

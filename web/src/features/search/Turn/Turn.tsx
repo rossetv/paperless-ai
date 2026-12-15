@@ -3,8 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import { Button } from '../../../components/primitives/Button/Button';
 import { Icon, type IconName } from '../../../components/primitives/Icon/Icon';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
+import { Toast } from '../../../components/patterns/Toast/Toast';
 import type { PhaseRecord, SearchPhase } from '../../../api/types';
 import { cn } from '../../../lib/cn';
+import { COPY_FAILED, copyText } from '../../../lib/copyText';
 import { readDurationToken } from '../../../lib/motion';
 import { AnswerText, revealStep } from '../AnswerText/AnswerText';
 import { IndexNotReadyScreen } from '../IndexNotReadyScreen/IndexNotReadyScreen';
@@ -124,21 +126,27 @@ function noMatchLine(result: AskResponse, narrowed: boolean, indexWork: IndexWor
 
 function CopyButton({ text }: { text: string }): React.ReactElement {
   const [copied, setCopied] = React.useState(false);
+  const [failed, setFailed] = React.useState(0);
   React.useEffect(() => {
     if (!copied) return undefined;
     const timer = window.setTimeout(() => setCopied(false), 2000);
     return () => window.clearTimeout(timer);
   }, [copied]);
   return (
-    <Button
-      variant="secondary"
-      icon={copied ? 'check' : 'copy'}
-      onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => undefined);
-      }}
-    >
-      <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
-    </Button>
+    <>
+      <Button
+        variant="secondary"
+        icon={copied ? 'check' : 'copy'}
+        onClick={() => {
+          void copyText(text).then((done) => (done ? setCopied(true) : setFailed((n) => n + 1)));
+        }}
+      >
+        <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+      </Button>
+      {failed > 0 && (
+        <Toast key={failed} variant="error" message={COPY_FAILED} onDismiss={() => setFailed(0)} dismissAfterMs={6000} />
+      )}
+    </>
   );
 }
 
