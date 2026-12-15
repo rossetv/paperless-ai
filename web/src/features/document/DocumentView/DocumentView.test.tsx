@@ -185,6 +185,19 @@ describe('DocumentView', () => {
     expect(await screen.findByText(/the text stops here/i)).toBeInTheDocument();
   });
 
+  it('says when the text comes from the search index because Paperless is down', async () => {
+    mockGetText.mockResolvedValue(textOf(TEXT, { source: 'index' }));
+    renderView();
+    expect(await screen.findByText(/text saved in the search index/i)).toBeInTheDocument();
+  });
+
+  it('says nothing about the source when Paperless sent the text', async () => {
+    mockGetText.mockResolvedValue(textOf(TEXT, { source: 'paperless' }));
+    renderView();
+    expect(await screen.findByText(/Dear Alex/)).toBeInTheDocument();
+    expect(screen.queryByText(/search index/i)).not.toBeInTheDocument();
+  });
+
   it('says a document with no text has none', async () => {
     mockGetText.mockResolvedValue(textOf('  \n'));
     renderView();

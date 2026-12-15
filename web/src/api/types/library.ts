@@ -61,6 +61,8 @@ export interface DocumentText {
   /** The text was cut at the server's cap; `total_chars` is its whole length. */
   truncated: boolean;
   total_chars: number;
+  /** "index" when Paperless could not be reached and the text was joined from the search index; an older server leaves it out. */
+  source?: 'paperless' | 'index';
 }
 
 /** A correspondent, document type or tag; all three taxonomy endpoints share this shape. */
