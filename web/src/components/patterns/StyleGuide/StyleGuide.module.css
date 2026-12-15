@@ -1,0 +1,195 @@
+/* Layout for the style page only. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-64);
+  max-width: var(--width-column);
+  margin: 0 auto;
+  padding: var(--space-64) var(--space-24) var(--space-128);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-20);
+}
+
+.heading {
+  font-size: var(--font-size-title-2);
+  letter-spacing: var(--letter-spacing-title-2);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-14);
+}
+
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--width-gutter), 1fr));
+  gap: var(--space-12);
+}
+
+.swatch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  font-size: var(--font-size-caption);
+  color: var(--colour-text-secondary);
+}
+
+.chip {
+  height: var(--size-bar);
+  border-radius: var(--radius-row);
+  box-shadow: var(--edge-track);
+}
+
+.scale-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-16);
+  padding: var(--space-10) 0;
+  border-top: var(--space-1) solid var(--colour-line);
+}
+
+.token {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-caption);
+  color: var(--colour-text-tertiary);
+}
+
+.bar {
+  height: var(--space-8);
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-accent);
+}
+
+.radius {
+  width: var(--size-bar);
+  height: var(--size-bar);
+  background-color: var(--colour-fill-strong);
+}
+
+.elevation {
+  display: grid;
+  place-items: center;
+  width: var(--space-128);
+  height: var(--space-96);
+  border-radius: var(--radius-card);
+  background-color: var(--colour-fill-card);
+  font-size: var(--font-size-caption);
+  color: var(--colour-text-secondary);
+}
+
+/* What glass is for: it floats over content that keeps moving under it. */
+.backdrop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  padding: var(--space-24);
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  box-shadow: var(--edge-track);
+}
+
+.backdrop-text {
+  color: var(--colour-text-secondary);
+  font-size: var(--font-size-title-3);
+  line-height: var(--line-height-reading);
+}
+
+.backdrop-paper {
+  position: absolute;
+  top: var(--space-24);
+  right: var(--space-24);
+  width: var(--space-128);
+}
+
+.glass-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  height: var(--size-bar);
+  padding: 0 var(--space-8) 0 var(--space-20);
+  border-radius: var(--radius-pill);
+  font-weight: var(--font-weight-medium);
+}
+
+.motion-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: var(--space-128);
+  border-radius: var(--radius-card);
+  box-shadow: var(--edge-track);
+}
+
+.motion-box {
+  padding: var(--space-12) var(--space-20);
+  border-radius: var(--radius-menu);
+}
+
+.curve {
+  width: 100%;
+  height: var(--space-96);
+  fill: none;
+  stroke: var(--colour-accent);
+  stroke-width: 2;
+}
+
+.icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--space-96), 1fr));
+  gap: var(--space-16) var(--space-8);
+}
+
+.icon-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-6);
+  font-size: var(--font-size-micro);
+  color: var(--colour-text-tertiary);
+  text-align: center;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: var(--size-bar);
+  padding: var(--space-8) var(--space-16);
+}
+
+.settings-row + .settings-row {
+  border-top: var(--space-1) solid var(--colour-line);
+}
+
+.settings-key {
+  flex: none;
+  width: var(--width-label);
+}
+
+.settings-value {
+  flex: 1;
+  min-width: 0;
+}
+
+.paper-title {
+  margin-bottom: var(--space-16);
+  font-size: var(--font-size-title-3);
+}
