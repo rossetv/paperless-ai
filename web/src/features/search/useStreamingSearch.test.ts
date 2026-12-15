@@ -15,7 +15,7 @@ vi.mock('../../api/client', async (importOriginal) => {
 });
 
 import { streamSearch, parseNdjson, ApiError, Unauthenticated } from '../../api/client';
-import { useStreamingSearch } from './useStreamingSearch';
+import { STREAM_IDLE_LIMIT_MS, useStreamingSearch } from './useStreamingSearch';
 
 const mockStreamSearch = streamSearch as ReturnType<typeof vi.fn>;
 const mockParseNdjson = parseNdjson as ReturnType<typeof vi.fn>;
@@ -305,6 +305,59 @@ describe('useStreamingSearch', () => {
       'The search ended unexpectedly.',
     );
     expect(result.current.state.phaseRecords).toHaveLength(1);
+  });
+
+  describe('ending an answer that does not come', () => {
+    it('stops the answer on request, and asks the same question again afterwards', async () => {
+      mockStreamSearch.mockResolvedValue({ body: {} } as Response);
+      mockParseNdjson.mockImplementation(() => neverGen());
+      const { result } = renderHook(() => useStreamingSearch(), { wrapper });
+      await act(async () => {
+        result.current.run('q', EMPTY_FILTERS);
+      });
+      const signal = mockStreamSearch.mock.calls[0]?.[1] as AbortSignal;
+
+      act(() => result.current.stop());
+      expect(result.current.state.status).toBe('stopped');
+      expect(result.current.state.query).toBe('q');
+      expect(signal.aborted).toBe(true);
+
+      await act(async () => {
+        result.current.run('q', EMPTY_FILTERS);
+      });
+      expect(mockStreamSearch).toHaveBeenCalledTimes(2);
+      expect(result.current.state.status).toBe('streaming');
+    });
+
+    it('fails a stream that goes quiet, so it can be tried again', async () => {
+      vi.useFakeTimers();
+      try {
+        mockStreamSearch.mockResolvedValue({ body: {} } as Response);
+        mockParseNdjson.mockReturnValue(
+          (async function* () {
+            yield PLAN_START;
+            await new Promise<void>(() => {});
+          })(),
+        );
+        const { result } = renderHook(() => useStreamingSearch(), { wrapper });
+        await act(async () => {
+          result.current.run('q', EMPTY_FILTERS);
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(STREAM_IDLE_LIMIT_MS - 1_000);
+        });
+        expect(result.current.state.status).toBe('streaming');
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1_000);
+        });
+        expect(result.current.state.status).toBe('error');
+        expect(result.current.state.error?.message).toMatch(/stopped coming/);
+        expect((mockStreamSearch.mock.calls[0]?.[1] as AbortSignal).aborted).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe('keeping the last finished search', () => {

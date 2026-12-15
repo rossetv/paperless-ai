@@ -22,9 +22,10 @@ import type {
   PhaseRecord,
   SearchPhase,
 } from '../../api/types';
-import { buildAskRequest, historyOf, scopeIds, type AskResponse, type AskTurn } from './ask';
+import type { AskResponse } from '../../api/ask';
+import { buildAskRequest, historyOf, scopeIds, type AskTurn } from './ask';
 
-export type StreamStatus = 'idle' | 'streaming' | 'done' | 'error';
+export type StreamStatus = 'idle' | 'streaming' | 'done' | 'error' | 'stopped';
 
 export interface StreamFailure {
   /** HTTP status of a failed initial response; absent for in-stream errors. */
@@ -69,6 +70,7 @@ type Action =
   | { type: 'phaseDone'; record: PhaseRecord }
   | { type: 'result'; result: AskResponse }
   | { type: 'error'; error: StreamFailure }
+  | { type: 'stopped' }
   | { type: 'replace'; state: StreamingSearchState };
 
 function reducer(
@@ -113,12 +115,22 @@ function reducer(
         activePhase: null,
         error: action.error,
       };
+    case 'stopped':
+      return { ...state, status: 'stopped', activePhase: null };
     case 'replace':
       return action.state;
     default:
       return state;
   }
 }
+
+/**
+ * How long a stream may go without a frame before it counts as lost: longer
+ * than one model call is allowed to take, so only a hung stream reaches it.
+ */
+export const STREAM_IDLE_LIMIT_MS = 240_000;
+
+const STALLED = 'The answer stopped coming. Try again.';
 
 const UNAVAILABLE = 'The search is unavailable right now. Try again in a moment.';
 
@@ -179,6 +191,8 @@ export interface UseStreamingSearch {
    * running or finished is left alone, unless `again` is set; a failed one runs again.
    */
   run: (query: string, filters: FilterRequest, options?: RunOptions) => void;
+  /** Ends the answer coming in; the turn shows as stopped and can be asked again. */
+  stop: () => void;
   /** Cancels any search and forgets the thread, for a new question. The kept search stays. */
   reset: () => void;
   /** The signed-in user's last finished search, which Back or a link back shows again; null when none. */
@@ -261,6 +275,18 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
 
     dispatch({ type: 'start', query, filters, documentIds, earlier });
 
+    let quiet: number | undefined;
+    const heard = (): void => {
+      window.clearTimeout(quiet);
+      quiet = window.setTimeout(() => {
+        if (!isCurrent()) return;
+        controller.abort();
+        dispatch({ type: 'error', error: { message: STALLED } });
+      }, STREAM_IDLE_LIMIT_MS);
+    };
+    controller.signal.addEventListener('abort', () => window.clearTimeout(quiet));
+    heard();
+
     void (async () => {
       try {
         // fetch rejects with a TypeError when the network fails.
@@ -277,6 +303,7 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
           if (!isCurrent()) {
             return;
           }
+          heard();
           switch (event.type) {
             case 'phase_start':
               dispatch({ type: 'phaseStart', phase: event.phase });
@@ -331,10 +358,19 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
           return;
         }
         dispatch({ type: 'error', error: toFailure(err) });
+      } finally {
+        window.clearTimeout(quiet);
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queryClient]);
+
+  const stop = useCallback((): void => {
+    if (stateRef.current.status !== 'streaming') return;
+    controllerRef.current?.abort();
+    runIdRef.current += 1;
+    dispatch({ type: 'stopped' });
+  }, []);
 
   const reset = useCallback((): void => {
     controllerRef.current?.abort();
@@ -351,5 +387,5 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
   }, []);
 
   const kept = keptEntry !== undefined && keptEntry.userId === currentUserId() ? keptEntry.state : null;
-  return { state, run, reset, kept };
+  return { state, run, stop, reset, kept };
 }

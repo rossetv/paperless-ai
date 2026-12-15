@@ -15,17 +15,17 @@ import {
   readAnswer,
   shownSources,
   turnOutcome,
-  type AskResponse,
-  type AskSource,
   type TurnOutcome,
 } from '../ask';
+import type { AskResponse, AskSource } from '../../../api/ask';
 import type { StreamFailure } from '../useStreamingSearch';
 import styles from './Turn.module.css';
 
 export type TurnState =
   | { status: 'streaming'; phaseRecords: PhaseRecord[]; activePhase: SearchPhase | null }
   | { status: 'done'; result: AskResponse }
-  | { status: 'error'; error: StreamFailure; phaseRecords: PhaseRecord[] };
+  | { status: 'error'; error: StreamFailure; phaseRecords: PhaseRecord[] }
+  | { status: 'stopped'; phaseRecords: PhaseRecord[] };
 
 export interface TurnProps {
   question: string;
@@ -152,6 +152,26 @@ export function Turn({
         </ul>
       );
     }
+    if (state.status === 'stopped') {
+      return (
+        <>
+          <p className={styles['status']}>
+            <Icon name="close" size="small" />
+            Stopped
+          </p>
+          <div className={styles['actions']}>
+            <Button variant="secondary" icon="arrows-rotate" onClick={onRetry}>
+              Ask again
+            </Button>
+            {last && (
+              <Button variant="secondary" icon="edit" onClick={onNewQuestion}>
+                New question
+              </Button>
+            )}
+          </div>
+        </>
+      );
+    }
     if (state.status === 'error') {
       return state.error.status === 503 ? (
         <IndexNotReadyScreen onRetry={onRetry} />
@@ -206,7 +226,7 @@ export function Turn({
     );
   }
 
-  const phases = state.status === 'done' ? state.result.trace.phases : state.status === 'error' ? state.phaseRecords : [];
+  const phases = state.status === 'done' ? state.result.trace.phases : state.status === 'streaming' ? [] : state.phaseRecords;
 
   return (
     <article className={styles['turn']} aria-labelledby={headingId} style={settleStyle}>
