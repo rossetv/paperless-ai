@@ -16,8 +16,8 @@ from typing import TYPE_CHECKING
 
 import httpx
 import structlog
-from fastapi import APIRouter, Depends, HTTPException
-from starlette.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Request
+from starlette.responses import Response, StreamingResponse
 
 from common.redaction import describe_error
 from search.deps import require_api_scope
@@ -31,9 +31,10 @@ if TYPE_CHECKING:
 log = structlog.get_logger(__name__)
 
 
-# The upstream Content-Type is not forwarded: a malicious .html/.svg would be
-# served as active content into the viewer iframe (stored XSS). The response is
-# pinned to application/pdf with nosniff, inline so it renders in the viewer.
+# The upstream Content-Type is forwarded only when it is on this allowlist: a
+# malicious .html/.svg would otherwise be served as active content into the
+# viewer iframe (stored XSS). Anything else is sent as an opaque attachment.
+# Responses carry nosniff, and render inline in the viewer when allowlisted.
 #
 # The SPA frames this stream in a same-origin <iframe>, but
 # SecurityHeadersMiddleware sets `X-Frame-Options: DENY` and `frame-ancestors
@@ -42,11 +43,15 @@ log = structlog.get_logger(__name__)
 # honoured, and SAMEORIGIN covers older browsers.
 _PDF_RESPONSE_HEADERS = {
     "X-Content-Type-Options": "nosniff",
-    "Content-Disposition": "inline",
     "X-Frame-Options": "SAMEORIGIN",
     "Content-Security-Policy": "frame-ancestors 'self'",
+    "Cache-Control": "private, max-age=300",
 }
-_PDF_MEDIA_TYPE = "application/pdf"
+_ALLOWED_DOCUMENT_CONTENT_TYPES: frozenset[str] = frozenset(
+    {"application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif"}
+)
+_OPAQUE_MEDIA_TYPE = "application/octet-stream"
+_PASSTHROUGH_HEADERS = ("Content-Length", "Content-Range", "Accept-Ranges")
 
 
 # The thumbnail's upstream type is forwarded only when it is one of these.
@@ -74,13 +79,18 @@ def register_proxy_routes(
         dependencies=[reader_auth],
         response_class=StreamingResponse,
     )
-    async def document_pdf(document_id: DocumentId) -> StreamingResponse:
-        """Stream a document's original PDF from Paperless-ngx.
+    async def document_pdf(document_id: DocumentId, request: Request) -> Response:
+        """Stream a document's file from Paperless-ngx, honouring ``Range``.
 
         404 for an unknown document; 502 when Paperless is unreachable or errors.
         """
         settings = await run_blocking(current_settings)
-        return await _stream_document_pdf(document_id, settings, paperless_factory)
+        return await _stream_document_pdf(
+            document_id,
+            settings,
+            paperless_factory,
+            range_header=request.headers.get("range"),
+        )
 
     @router.get(
         "/api/documents/{document_id}/thumb",
@@ -101,7 +111,9 @@ async def _stream_document_pdf(
     document_id: int,
     settings: Settings,
     paperless_factory: Callable[[Settings], PaperlessClient],
-) -> StreamingResponse:
+    *,
+    range_header: str | None = None,
+) -> Response:
     """Open the PDF stream, map upstream errors, and wrap the body.
 
     The client's connection pool is released only by ``close()``, and the body
@@ -110,12 +122,22 @@ async def _stream_document_pdf(
     """
     client = paperless_factory(settings)
     try:
-        _content_type, chunks = await run_blocking(
-            lambda: client.download_stream(document_id)
+        stream = await run_blocking(
+            lambda: client.download_stream(document_id, range_header)
         )
     except httpx.HTTPStatusError as exc:
         client.close()
         status = exc.response.status_code
+        if status == 416:
+            # Unsatisfiable range: tell the browser the real size.
+            return Response(
+                status_code=416,
+                headers={
+                    k: v
+                    for k, v in exc.response.headers.items()
+                    if k.lower() == "content-range"
+                },
+            )
         if status == 404:
             log.info("api.document_pdf_not_found", document_id=document_id)
             raise HTTPException(status_code=404, detail="Document not found") from exc
@@ -142,16 +164,29 @@ async def _stream_document_pdf(
             status_code=502, detail="Document store unavailable"
         ) from exc
 
+    base_content_type = stream.content_type.split(";")[0].strip().lower()
+    headers = dict(_PDF_RESPONSE_HEADERS)
+    if base_content_type in _ALLOWED_DOCUMENT_CONTENT_TYPES:
+        headers["Content-Disposition"] = "inline"
+        media_type = base_content_type
+    else:
+        headers["Content-Disposition"] = "attachment"
+        media_type = _OPAQUE_MEDIA_TYPE
+    headers.update(
+        {k: v for k, v in stream.headers.items() if k in _PASSTHROUGH_HEADERS}
+    )
+
     # From here the body iterator owns the client's lifetime.
     return StreamingResponse(
         _safe_stream(
-            chunks,
+            stream.body,
             client,
             document_id=document_id,
             abort_event="api.document_pdf_stream_aborted",
         ),
-        media_type=_PDF_MEDIA_TYPE,
-        headers=_PDF_RESPONSE_HEADERS,
+        status_code=stream.status_code,
+        media_type=media_type,
+        headers=headers,
     )
 
 
