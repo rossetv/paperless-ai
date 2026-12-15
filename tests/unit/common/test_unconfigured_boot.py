@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -154,6 +155,27 @@ class TestWaitForSettings:
             wait_for_settings("indexer")
 
         assert waits == [5.0, 10.0, 20.0, 30.0, 30.0]
+
+    def test_keeps_waiting_when_the_status_database_cannot_be_opened(
+        self, app_db
+    ) -> None:
+        waits: list[float] = []
+
+        def record(seconds: float) -> None:
+            waits.append(seconds)
+            if len(waits) == 2:
+                request_shutdown()
+
+        with (
+            patch(
+                f"{MODULE}.connect_app_db",
+                side_effect=sqlite3.OperationalError("unable to open database file"),
+            ),
+            patch(f"{MODULE}.wait_for_shutdown", side_effect=record),
+        ):
+            assert wait_for_settings("indexer") is None
+
+        assert len(waits) == 2
 
     def test_an_invalid_stored_value_raises_instead_of_waiting(self, app_db) -> None:
         _store(app_db, {"POLL_INTERVAL": "often"})

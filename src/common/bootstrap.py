@@ -117,11 +117,15 @@ class StatusWait:
 
     def pause(self, detail: str) -> bool:
         """Show *detail*, sleep one backoff step; False once shutdown is requested."""
-        if self._heartbeat is None:
-            path = self._app_db_path or app_db_path_from_env()
-            self._conn = connect_app_db(path)
-            self._heartbeat = Heartbeat(name=self._daemon_name, conn=self._conn)
-        self._heartbeat.beat(detail=detail)
+        try:
+            if self._heartbeat is None:
+                path = self._app_db_path or app_db_path_from_env()
+                self._conn = connect_app_db(path)
+                self._heartbeat = Heartbeat(name=self._daemon_name, conn=self._conn)
+            self._heartbeat.beat(detail=detail)
+        except (sqlite3.Error, OSError) as exc:
+            # The status line is a courtesy: keep waiting without it.
+            log.warning("Status not written while waiting", error=str(exc))
         wait_for_shutdown(self._delay)
         self._delay = min(self._delay * 2, self._max_seconds)
         return not is_shutdown_requested()
