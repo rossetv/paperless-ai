@@ -367,6 +367,30 @@ describe('AppRoutes', () => {
       expect(screen.queryByTestId('search-page')).not.toBeInTheDocument();
     });
 
+    it('sends an admin who signs in to the app while Paperless cannot be reached on a finished setup', async () => {
+      mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
+      mockGetReadiness.mockResolvedValue({
+        ready: false,
+        missing: [],
+        items: [
+          { key: 'paperless_reachable', ok: false, message: 'Paperless cannot be reached' },
+          { key: 'tag_pre', ok: false, message: 'The tag is missing' },
+        ],
+      });
+      renderAt('/login');
+      await waitFor(() => expect(mockGetReadiness).toHaveBeenCalled());
+      await screen.findByTestId('search-page');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(screen.queryByTestId('setup-page')).not.toBeInTheDocument();
+    });
+
+    it('lets an admin sign in without waiting on the setup checklist', async () => {
+      mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
+      mockGetReadiness.mockReturnValue(new Promise(() => undefined));
+      renderAt('/login');
+      await waitFor(() => expect(screen.getByTestId('search-page')).toBeInTheDocument());
+    });
+
     it('sends an admin who signs in to the app once the checklist is complete', async () => {
       mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
       mockGetReadiness.mockResolvedValue({ ready: true, missing: [], items: [] });
