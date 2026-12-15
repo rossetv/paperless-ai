@@ -562,3 +562,35 @@ def test_the_cycle_status_says_when_ocr_is_paused_for_a_provider_outage(
 
     beat = heartbeat_cls.return_value.beat
     assert detail in beat.call_args.kwargs["detail"]
+
+
+def _run_one_cycle_while_paused(outcome: CycleOutcome) -> MagicMock:
+    """Run main() for one cycle during an outage; return the heartbeat."""
+
+    def run_one_cycle(**kwargs):
+        kwargs["on_cycle"](outcome)
+
+    with (
+        patch("ocr.daemon.bootstrap_daemon", return_value=(_settings(), MagicMock())),
+        patch("ocr.daemon.connect_app_db"),
+        patch("ocr.daemon.ensure_schema"),
+        patch("ocr.daemon.run_stall_ticker"),
+        patch("ocr.daemon.Heartbeat") as heartbeat_cls,
+        patch("ocr.daemon.outage_active", return_value=True),
+        patch("ocr.daemon.run_polling_threadpool", side_effect=run_one_cycle),
+    ):
+        main()
+    return heartbeat_cls.return_value
+
+
+def test_documents_held_back_by_an_outage_are_not_counted_as_processed() -> None:
+    heartbeat = _run_one_cycle_while_paused(CycleOutcome(processed=2, idle=False))
+
+    assert heartbeat.beat.call_args.kwargs.get("processed_delta", 0) == 0
+
+
+def test_an_idle_cycle_during_an_outage_reads_idle_not_paused() -> None:
+    heartbeat = _run_one_cycle_while_paused(CycleOutcome(processed=0, idle=True))
+
+    heartbeat.beat_idle.assert_called_once()
+    heartbeat.beat.assert_not_called()
