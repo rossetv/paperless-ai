@@ -44,7 +44,8 @@ class StoreReader:
         self, settings: Settings, *, clock: Callable[[], float] = time.monotonic
     ) -> None:
         """Open a connection to the index database."""
-        self._conn = connect(settings.INDEX_DB_PATH)
+        self._db_path = settings.INDEX_DB_PATH
+        self._conn = connect(self._db_path)
         self._conn.create_function("fold", 1, fold_text, deterministic=True)
         self._query_lock = threading.Lock()
         self._clock = clock
@@ -174,7 +175,7 @@ class StoreReader:
             cached = self._quick_check_cache
             if cached is not None and now - cached[0] < _QUICK_CHECK_TTL_SECONDS:
                 return cached[1]
-            result = _lookups.quick_check(self._conn, self._query_lock)
+            result = _lookups.quick_check(self._db_path)
             self._quick_check_cache = (now, result)
             return result
 

@@ -335,13 +335,24 @@ def read_meta(
     return row[0] if row else None
 
 
-def quick_check(conn: sqlite3.Connection, query_lock: threading.Lock) -> bool:
-    """Run ``PRAGMA quick_check``; return whether the database reports ``'ok'``."""
+def quick_check(db_path: str) -> bool:
+    """Run ``PRAGMA quick_check``; return whether the database reports ``'ok'``.
+
+    Runs on its own short-lived connection: a long-held connection can report
+    an FTS5 checksum mismatch after another connection rewrites much of
+    ``chunks_fts``, though a fresh one sees the index intact.
+    """
     try:
-        with query_lock:
-            row = conn.execute("PRAGMA quick_check").fetchone()
+        conn = sqlite3.connect(db_path, timeout=5.0)
     except sqlite3.Error as exc:
         raise StoreError("quick_check failed") from exc
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        row = conn.execute("PRAGMA quick_check").fetchone()
+    except sqlite3.Error as exc:
+        raise StoreError("quick_check failed") from exc
+    finally:
+        conn.close()
     return row is not None and row[0] == "ok"
 
 
