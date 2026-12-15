@@ -18,12 +18,14 @@ import sqlite3
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Annotated
 
+import httpx
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Path
 from starlette.responses import Response
 
 from appdb import recent_searches as recent_search_store
 from common.paperless_types import DocumentMetadataUpdate
+from common.redaction import describe_error
 from search.offload import run_blocking
 from search.deps import (
     get_app_db,
@@ -217,9 +219,32 @@ async def _patch_document(
         )
         if summary is None:
             # Not indexed yet: the edit succeeded, so answer from Paperless.
-            summary = await run_blocking(
-                lambda: _summary_from_paperless(paperless, document_id)
-            )
+            try:
+                summary = await run_blocking(
+                    lambda: _summary_from_paperless(paperless, document_id)
+                )
+            except Exception as exc:
+                # Neither the index nor Paperless knows the id: a real 404.
+                if (
+                    isinstance(exc, httpx.HTTPStatusError)
+                    and exc.response.status_code == 404
+                ):
+                    raise
+                # The edit is saved: a failed re-read must not answer 5xx for it.
+                log.warning(
+                    "api.document_patch_summary_unavailable",
+                    document_id=document_id,
+                    error=describe_error(exc),
+                )
+                summary = DocumentSummary(
+                    id=document_id,
+                    title=body.title if "title" in fields_set else None,
+                    correspondent=None,
+                    document_type=None,
+                    tags=(),
+                    created=None,
+                    page_count=None,
+                )
     finally:
         paperless.close()
     return to_document_summary_response(
