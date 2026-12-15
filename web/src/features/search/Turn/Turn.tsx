@@ -111,6 +111,9 @@ function CopyButton({ text }: { text: string }): React.ReactElement {
 }
 
 /** One question of the thread and everything that came of it. */
+/** The server's own clarify text already names what to add, so the screen need not say it again. */
+const ASKS_FOR_DETAIL = /\bsender\b[\s\S]*\bdate\b/i;
+
 export function Turn({
   question,
   context,
@@ -215,7 +218,7 @@ export function Turn({
             onPointCite={setPointed}
           />
         )}
-        {kind === 'clarify' && <p className={styles['hint']}>Ask again with a date, a sender or a kind of document in the question.</p>}
+        {kind === 'clarify' && !ASKS_FOR_DETAIL.test(done.answer) && <p className={styles['hint']}>Ask again with a date, a sender or a kind of document in the question.</p>}
         <div className={cn(styles['actions'], live && styles['settle'])}>
           {(kind === 'direct' || kind === 'partial') && <CopyButton text={plainAnswer(done.answer, sources)} />}
           {kind === 'not_found' && narrowed && (

@@ -147,6 +147,13 @@ describe('Turn', () => {
     expect(screen.queryByRole('region', { name: 'Sources' })).toBeNull();
   });
 
+  it('does not repeat the hint when the answer already asks for a sender, a type or a date', () => {
+    const answer = 'Too broad. Add a detail or two, such as the sender, the document type or a date.';
+    renderTurn({ state: done({ outcome_kind: 'clarify', answer }) });
+    expect(screen.getByText('Needs a little more detail')).toBeInTheDocument();
+    expect(screen.queryByText(/a date, a sender or a kind of document/)).toBeNull();
+  });
+
   it('opens a document the relevance check looked at from the trace', async () => {
     const judge = {
       phase: 'judge',

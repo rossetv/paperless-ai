@@ -172,7 +172,7 @@ function LiveScreen({ role }: { role: Role }): React.ReactElement | null {
   return doc.data ? <DocumentScreen document={doc.data} parent={LIBRARY} role={role} /> : null;
 }
 
-function renderScreen(opts: { role?: Role; queryClient?: QueryClient; live?: boolean } = {}) {
+function renderScreen(opts: { role?: Role; queryClient?: QueryClient; live?: boolean; document?: LibraryDocument } = {}) {
   const queryClient = opts.queryClient ?? makeQueryClient();
   const role = opts.role ?? 'member';
   if (opts.live) queryClient.setQueryData(['document', DOC.id], DOC);
@@ -182,7 +182,7 @@ function renderScreen(opts: { role?: Role; queryClient?: QueryClient; live?: boo
         {opts.live ? (
           <LiveScreen role={role} />
         ) : (
-          <DocumentScreen document={DOC} parent={LIBRARY} role={role} />
+          <DocumentScreen document={opts.document ?? DOC} parent={LIBRARY} role={role} />
         )}
       </MemoryRouter>
     </QueryClientProvider>,
@@ -401,10 +401,19 @@ describe('DocumentScreen', () => {
     expect(mockPatchDocument).not.toHaveBeenCalled();
   });
 
+  it('shows the document\'s own tag names while the tag list is loading or down', () => {
+    mockUseTags.mockReturnValue({ data: undefined, isError: true, isFetching: false, error: new Error('down'), refetch: vi.fn() });
+    renderScreen({ role: 'member' });
+    expect(screen.getByText('ireland')).toBeInTheDocument();
+    expect(screen.getByText('payroll')).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load tags")).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /remove ireland/i })).not.toBeInTheDocument();
+  });
+
   it('says the tags could not be loaded instead of showing none, and loads them again when asked', () => {
     const refetch = vi.fn();
     mockUseTags.mockReturnValue({ data: undefined, isError: true, isFetching: false, error: new Error('down'), refetch });
-    renderScreen({ role: 'member' });
+    renderScreen({ role: 'member', document: { ...DOC, tags: [] } });
     expect(screen.getByText("Couldn't load tags")).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Load tags again' }));
     expect(refetch).toHaveBeenCalled();

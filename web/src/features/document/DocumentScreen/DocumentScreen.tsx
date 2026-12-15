@@ -7,6 +7,7 @@ import { useNavigate } from 'react-router-dom';
 import type { LibraryDocument } from '../../../api/types';
 import { useReclassifyDocument, useRetranscribeDocument, useDeleteDocument } from '../../../api/hooks';
 import { errorDetail } from '../../../api/client';
+import { Chip } from '../../../components/primitives/Chip/Chip';
 import { Button } from '../../../components/primitives/Button/Button';
 import { Toast, type ToastVariant } from '../../../components/patterns/Toast/Toast';
 import { DocumentTitle } from '../DocumentTitle/DocumentTitle';
@@ -139,7 +140,13 @@ export function DocumentScreen({
 
             <section>
               <h2 className="visually-hidden">Tags</h2>
-              {edits.tagsFailed ? (
+              {edits.tags === undefined && shown.tags.length > 0 ? (
+                <div className={styles['tags-known']}>
+                  {shown.tags.map((name) => (
+                    <Chip key={name}>{name}</Chip>
+                  ))}
+                </div>
+              ) : edits.tagsFailed ? (
                 <div className={styles['tags-failed']}>
                   <p>Couldn't load tags</p>
                   <Button variant="secondary" size="small" onClick={edits.reloadTags} disabled={edits.tagsReloading}>

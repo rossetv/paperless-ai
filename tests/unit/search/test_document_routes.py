@@ -1448,6 +1448,19 @@ class TestDocumentTextRoute:
         assert response.json()["text"] == "one\n\ntwo"
         assert on_loop == [False]
 
+    def test_joining_indexed_chunks_stops_once_past_the_fetch_cap(
+        self, monkeypatch
+    ) -> None:
+        from search.document_routes import _documents
+
+        chunks = [f"paragraph {n} of the lease." for n in range(40)]
+        whole = _documents._join_chunks(chunks)
+        monkeypatch.setattr(_documents, "FETCH_MAX_CHARS", 100)
+        # A chunk past the cap that cannot be joined proves it is never reached.
+        joined = _documents._join_chunks([*chunks, None])  # type: ignore[list-item]
+        assert len(joined) > 100
+        assert joined[:100] == whole[:100]
+
     def test_paperless_down_and_nothing_indexed_still_says_so(
         self, app_db_path, conn
     ) -> None:
