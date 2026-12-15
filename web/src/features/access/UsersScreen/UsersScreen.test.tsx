@@ -31,16 +31,17 @@ afterEach(() => vi.unstubAllGlobals());
 describe('UsersScreen list', () => {
   it('shows each person with their role, and sends your own row to the account page', async () => {
     setup();
-    expect(await screen.findByRole('button', { name: 'Edit Sam Rivera' })).toBeInTheDocument();
+    // The name starts with what is shown and ends by saying the row opens the editor.
+    expect(await screen.findByRole('button', { name: /^Sam Rivera, .*, edit$/ })).toBeInTheDocument();
     expect(screen.getByText('Read-only')).toBeInTheDocument();
     // No display name: the username stands in, and the suspension is said.
-    const pat = screen.getByRole('button', { name: 'Edit pat.kim' });
+    const pat = screen.getByRole('button', { name: /^pat\.kim/ });
     expect(within(pat).getByText(/suspended/)).toBeInTheDocument();
     // You are not edited here: that is where your current password is asked for.
     const own = screen.getByRole('link', { name: /Alex Morgan/ });
     expect(own).toHaveAttribute('href', '/settings/account');
     expect(within(own).getByText('(you)')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Edit Alex Morgan/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Alex Morgan/ })).not.toBeInTheDocument();
   });
 
   it('says so and offers a retry when the list cannot load', async () => {
@@ -68,6 +69,16 @@ describe('Add user', () => {
     await userEvent.type(screen.getByLabelText('Password'), 'a long enough one');
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add user' }));
     expect(await screen.findByText('The two passwords do not match.')).toBeInTheDocument();
+    expect(api.count('POST /api/users')).toBe(0);
+  });
+
+  it('asks for a username when it is left empty', async () => {
+    const api = setup();
+    await openAdd();
+    await userEvent.type(screen.getByLabelText('Password'), 'a long enough one');
+    await userEvent.type(screen.getByLabelText('Confirm password'), 'a long enough one');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add user' }));
+    expect(await screen.findByText('Enter a username.')).toBeInTheDocument();
     expect(api.count('POST /api/users')).toBe(0);
   });
 
@@ -107,9 +118,15 @@ describe('Add user', () => {
 
 describe('Edit user', () => {
   async function openSam(api: FakeApi): Promise<void> {
-    await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam Rivera' }));
+    await userEvent.click(await screen.findByRole('button', { name: /^Sam Rivera/ }));
     expect(api.calls.length).toBeGreaterThan(0);
   }
+
+  it('says what they sign in with', async () => {
+    const api = setup();
+    await openSam(api);
+    expect(within(screen.getByRole('dialog')).getByText('Signs in as sam.rivera')).toBeInTheDocument();
+  });
 
   it('can only save once something changed, and sends only what changed', async () => {
     const api = setup({ 'PATCH /api/users/2': { json: { user: SAM } } });
@@ -178,7 +195,7 @@ describe('Edit user', () => {
 
   it('offers Reactivate for a suspended account', async () => {
     const api = setup({ 'PATCH /api/users/3': { json: { user: PAT } } });
-    await userEvent.click(await screen.findByRole('button', { name: 'Edit pat.kim' }));
+    await userEvent.click(await screen.findByRole('button', { name: /^pat\.kim/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Reactivate' }));
     await waitFor(() => expect(api.lastBody('PATCH /api/users/3')).toEqual({ status: 'active' }));
   });

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { Disclosure } from '../../../components/primitives/Disclosure/Disclosure';
 import { Icon } from '../../../components/primitives/Icon/Icon';
 import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader';
@@ -9,7 +9,8 @@ import { SettingsGroup } from '../SettingsGroup/SettingsGroup';
 import { StatusRow } from '../StatusRow/StatusRow';
 import { jobSummary } from '../aiSummary';
 import { jobDef } from '../providerSwitch';
-import type { ConfigValue, SettingsDraft, SettingsField, SettingsPageModel } from '../fieldModel/types';
+import { revealField } from '../revealField';
+import type { SettingsDraft, SettingsField, SettingsPageModel } from '../fieldModel/types';
 import type { PageProps } from '../pageProps';
 import styles from './FieldPage.module.css';
 
@@ -20,19 +21,15 @@ export function FieldRow({
   reindexKeys,
   defaultKeys,
   onChange,
+  rejected,
+  onReject,
 }: {
   field: SettingsField;
   values: SettingsDraft;
   reindexKeys?: ReadonlySet<string> | undefined;
   defaultKeys?: ReadonlySet<string> | undefined;
-  onChange: (key: string, value: ConfigValue | null) => void;
-}): React.ReactElement {
-  let control = field.control;
-  // Empty, the address for links is the Paperless address: shown as the hint of what is used.
-  if (field.key === 'PAPERLESS_PUBLIC_URL' && control.kind === 'text' && typeof values['PAPERLESS_URL'] === 'string') {
-    control = { ...control, placeholder: values['PAPERLESS_URL'] };
-  }
-  const resolved = control === field.control ? field : { ...field, control };
+} & Pick<PageProps, 'onChange' | 'rejected' | 'onReject'>): React.ReactElement {
+  const control = field.control;
   // A segmented group or a secret's buttons are not one element a label can focus.
   const labellable = control.kind !== 'segmented' && control.kind !== 'secret';
   const controlId = labellable ? `setting-${field.key}` : undefined;
@@ -47,9 +44,11 @@ export function FieldRow({
       keys={field.key}
     >
       <FieldControl
-        field={resolved}
+        field={field}
         value={values[field.key]}
         onChange={onChange}
+        rejected={rejected}
+        onReject={onReject}
         {...(controlId !== undefined ? { controlId } : {})}
       />
     </SettingRow>
@@ -84,18 +83,26 @@ function JobLinks({ page, values, catalogue }: { page: SettingsPageModel } & Pic
 
 /**
  * A page of settings: the models its jobs use, then a card per group. A group's "More" fields
- * sit folded at the foot of its card.
+ * sit folded at the foot of its card. A link to `#setting-<key>` opens and focuses that field.
  */
 export function FieldPage({
   page,
   values,
   onChange,
+  rejected,
+  onReject,
   reindexKeys,
   defaultKeys,
   catalogue,
   connections,
 }: { page: SettingsPageModel } & PageProps): React.ReactElement {
-  const rowProps = { values, reindexKeys, defaultKeys, onChange };
+  const rowProps = { values, reindexKeys, defaultKeys, onChange, rejected, onReject };
+  const location = useLocation();
+  // Each arrival at `#setting-<key>`, even at the same address, is a new request to show the field.
+  React.useEffect(() => {
+    const key = /^#setting-(\w+)$/.exec(location.hash)?.[1];
+    if (key !== undefined) revealField(document.getElementById(`setting-${key}`));
+  }, [location.key, location.hash]);
   return (
     <>
       <PageHeader title={page.title} description={page.lede} />

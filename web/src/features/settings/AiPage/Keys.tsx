@@ -27,13 +27,14 @@ interface KeysProps extends PageProps {
 }
 
 /** The provider's row: what it is used for, then its key or address and whether it answers. */
-function ProviderKeys({ provider, opened, onOpen, values, onChange, connections }: KeysProps & { provider: LlmProvider }): React.ReactElement {
+function ProviderKeys({ provider, opened, onOpen, values, onChange, rejected, onReject, connections }: KeysProps & { provider: LlmProvider }): React.ReactElement {
   const used = usedFor(values, provider);
   const open = used.length > 0 || opened.has(provider);
   const credential = PROVIDER_KEYS[provider][0] ?? '';
   const isAddress = provider === 'ollama';
   const hasValue = String(values[credential] ?? '').trim() !== '';
   const name = PROVIDER_NAMES[provider];
+  const action = `${hasValue ? 'Change' : 'Add'} ${isAddress ? 'address' : 'key'}`;
   return (
     <section
       className={cn(styles['provider'], open && styles['provider-open'])}
@@ -50,8 +51,9 @@ function ProviderKeys({ provider, opened, onOpen, values, onChange, connections 
           <p className={styles['provider-use']}>{used.length > 0 ? `Used for: ${used.join(', ')}` : 'Not used'}</p>
         </div>
         {!open && (
-          <Button variant="secondary" size="small" onClick={() => onOpen(provider)} aria-label={`${hasValue ? 'Change' : 'Add'} ${name} ${isAddress ? 'address' : 'key'}`}>
-            {hasValue ? (isAddress ? 'Change address' : 'Change key') : isAddress ? 'Add address' : 'Add key'}
+          // The name starts with the words on the button, so voice control finds it by them.
+          <Button variant="secondary" size="small" onClick={() => onOpen(provider)} aria-label={`${action} for ${name}`}>
+            {action}
           </Button>
         )}
       </div>
@@ -59,7 +61,7 @@ function ProviderKeys({ provider, opened, onOpen, values, onChange, connections 
         <div className={styles['provider-rows']}>
           {PROVIDER_KEYS[provider].map((key) => {
             const field = fieldByKey(key);
-            return field === undefined ? null : <FieldRow key={key} field={field} values={values} onChange={onChange} />;
+            return field === undefined ? null : <FieldRow key={key} field={field} values={values} onChange={onChange} rejected={rejected} onReject={onReject} />;
           })}
           <StatusRow
             name={name}

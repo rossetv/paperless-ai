@@ -54,13 +54,10 @@ export interface Summaries {
   system: string;
 }
 
-/**
- * The state of every place. People are counted from their lists, which only the overview asks
- * for (`fetchPeople`); elsewhere they are shown once loaded.
- */
-export function useSummaries({ values, catalogue, connections }: PageProps, fetchPeople: boolean): Summaries {
-  const users = useQuery({ queryKey: queryKeys.users(), queryFn: getUsers, enabled: fetchPeople });
-  const keys = useQuery({ queryKey: queryKeys.apiKeys(), queryFn: getApiKeys, enabled: fetchPeople });
+/** The state of every place. People are counted from their lists. */
+export function useSummaries({ values, catalogue, connections }: PageProps): Summaries {
+  const users = useQuery({ queryKey: queryKeys.users(), queryFn: getUsers });
+  const keys = useQuery({ queryKey: queryKeys.apiKeys(), queryFn: getApiKeys });
   const index = useIndexStatus();
   const paperless = connections.status('paperless');
   const limit = Number(values['CLASSIFY_TAG_LIMIT'] ?? 0);

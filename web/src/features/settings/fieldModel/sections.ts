@@ -105,7 +105,7 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
             key: 'PAPERLESS_PUBLIC_URL',
             label: 'Address for links',
             hint: 'Where a link to a document opens, if your browser reaches Paperless at another address. Empty uses the address above.',
-            control: { kind: 'text', mono: true },
+            control: { kind: 'text', mono: true, placeholder: 'Same as the Paperless address' },
           },
         ],
       },

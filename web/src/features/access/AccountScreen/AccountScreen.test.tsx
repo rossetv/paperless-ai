@@ -66,13 +66,22 @@ describe('Password', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Change password' }));
   }
 
-  it('asks for the current password and a long enough new one before calling the server', async () => {
-    const api = setup();
-    await fill('', 'short', 'short');
-    expect(await screen.findByText('Enter your current password.')).toBeInTheDocument();
-    expect(screen.getByText('Password must be at least 12 characters.')).toBeInTheDocument();
-
+  it('keeps Change password off until every field is filled', async () => {
+    setup();
+    const change = await screen.findByRole('button', { name: 'Change password' });
+    expect(change).toBeDisabled();
     await userEvent.type(screen.getByLabelText('Current password'), 'the old one');
+    await userEvent.type(screen.getByLabelText('New password'), 'a long enough one');
+    expect(change).toBeDisabled();
+    await userEvent.type(screen.getByLabelText('Confirm new password'), 'a long enough one');
+    expect(change).toBeEnabled();
+  });
+
+  it('asks for a long enough new password and a matching confirmation before calling the server', async () => {
+    const api = setup();
+    await fill('the old one', 'short', 'short');
+    expect(await screen.findByText('Password must be at least 12 characters.')).toBeInTheDocument();
+
     await userEvent.clear(screen.getByLabelText('New password'));
     await userEvent.type(screen.getByLabelText('New password'), 'a long enough one');
     await userEvent.click(screen.getByRole('button', { name: 'Change password' }));
