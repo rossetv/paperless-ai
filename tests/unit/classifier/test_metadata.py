@@ -127,10 +127,11 @@ class TestResolveDateForTags:
         result = resolve_date_for_tags("", "", today=lambda: _FIXED_TODAY)
         assert result == _FIXED_TODAY.isoformat()
 
-    def test_future_existing_date_is_not_used_for_tags(self):
-        # Paperless can take an expiry date as the created date at upload.
+    def test_future_existing_date_gives_no_date_for_tags(self):
+        # Paperless can take an expiry date as the created date at upload; the
+        # current year would be a guess, so no year is better.
         result = resolve_date_for_tags(None, "2031-06-15", today=lambda: _FIXED_TODAY)
-        assert result == _FIXED_TODAY.isoformat()
+        assert result is None
 
     def test_falls_back_to_today_when_both_none(self):
         result = resolve_date_for_tags(None, None, today=lambda: _FIXED_TODAY)

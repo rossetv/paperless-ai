@@ -200,6 +200,18 @@ class TestExtractModelTags:
 
 
 class TestEnrichTags:
+    def test_no_year_tag_when_date_is_unknown(self):
+        result = enrich_tags(
+            tags=["bills"],
+            text="Some text",
+            document_date=None,
+            default_country_tag="",
+            tag_limit=10,
+            allowed_models=[],
+            today=lambda: dt.date(2026, 5, 1),
+        )
+        assert result == ["bills"]
+
     def test_adds_year_tag_from_date(self):
         result = enrich_tags(
             tags=["bills"],
