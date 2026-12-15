@@ -1,0 +1,70 @@
+.status-line {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-12);
+  min-width: 0;
+}
+
+.status {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: var(--space-10);
+  min-width: 0;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-snug);
+  color: var(--colour-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dot {
+  position: relative;
+  flex: none;
+  width: var(--size-status-dot);
+  height: var(--size-status-dot);
+  border-radius: var(--radius-circle);
+  margin-top: calc((1lh - var(--size-status-dot)) / 2);
+  background-color: var(--colour-neutral-dot);
+}
+
+.label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  animation: verdict-in var(--duration-standard) var(--easing-out) both;
+}
+
+.ok .dot {
+  background-color: var(--colour-ok);
+}
+
+.err {
+  color: var(--colour-text-primary);
+}
+
+.err .dot {
+  background-color: var(--colour-bad);
+}
+
+/* While a test runs the dot becomes a small turning ring. */
+.testing .dot {
+  width: var(--size-spinner-small);
+  height: var(--size-spinner-small);
+  margin: calc((1lh - var(--size-spinner-small)) / 2) calc((var(--size-status-dot) - var(--size-spinner-small)) / 2) 0;
+  border: var(--size-spinner-stroke) solid var(--colour-line-strong);
+  border-top-color: var(--colour-text-secondary);
+  background: none;
+  animation: turn var(--duration-spin) var(--easing-linear) infinite;
+}
+
+@keyframes turn {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@keyframes verdict-in {
+  from {
+    opacity: 0;
+  }
+}

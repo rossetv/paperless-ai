@@ -1,8 +1,9 @@
 import React from 'react';
 import { useBlocker, useLocation } from 'react-router-dom';
-import { SettingsLayout } from '../../../components/layout/SettingsLayout/SettingsLayout';
-import { Spinner } from '../../../components/primitives/Spinner/Spinner';
-import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
+import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader';
+import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
+import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
+import { AdminNav } from '../../shell/AdminNav/AdminNav';
 import { useProviderCatalogue, useSettings, useUpdateSettings } from '../../../api/hooks';
 import { errorDetail } from '../../../api/client';
 import type { SettingItem } from '../../../api/types';
@@ -16,11 +17,18 @@ import {
 import { useUnsavedSettings } from '../useUnsavedSettings';
 import { STEP_BY_PROVIDER_KEY, applyStepProvider } from '../providerSwitch';
 import { SettingsSection } from '../SettingsSection/SettingsSection';
-import { ConnectionsPanel } from '../ConnectionsPanel/ConnectionsPanel';
-import { readStickyOffset } from '../../../components/layout/SettingsSideNav/SettingsSideNav';
+import { ConnectionsPanel, focusSetting } from '../ConnectionsPanel/ConnectionsPanel';
 import { LeaveSettingsModal } from '../LeaveSettingsModal/LeaveSettingsModal';
+import type { LeaveReason } from '../LeaveSettingsModal/LeaveSettingsModal';
+import { ReadinessChecklist } from '../ReadinessChecklist/ReadinessChecklist';
+import { SectionIndex } from '../SectionIndex/SectionIndex';
 import { SaveBar } from '../SaveBar/SaveBar';
+import { useSignOutGuard } from '../signOutGuard';
 import { Toast } from '../../../components/patterns/Toast/Toast';
+import styles from './SettingsScreen.module.css';
+
+const TITLE = 'Settings';
+const LEDE = 'Everything the app runs on. Saved changes apply at once, with no restart.';
 
 /**
  * Parse the server's `SettingItem[]` into the typed draft the screen edits.
@@ -73,6 +81,29 @@ function defaultKeySet(items: SettingItem[], draft: SettingsDraft, baseline: Set
     if (isDefault) keys.add(item.key);
   }
   return keys;
+}
+
+/** The keys each provider needs, and the settings that put work on it. */
+const KEYED_PROVIDERS = [
+  { provider: 'openai', name: 'OpenAI', key: 'OPENAI_API_KEY' },
+  { provider: 'anthropic', name: 'Anthropic', key: 'ANTHROPIC_API_KEY' },
+] as const;
+
+const WORK_KEYS = [
+  'OCR_PROVIDER',
+  'CLASSIFY_PROVIDER',
+  'SEARCH_PLANNER_PROVIDER',
+  'SEARCH_JUDGE_PROVIDER',
+  'SEARCH_ANSWER_PROVIDER',
+  'EMBEDDING_PROVIDER',
+] as const;
+
+/** The first provider that something runs on but that has no key, which the server would refuse. */
+function providerMissingKey(draft: SettingsDraft): (typeof KEYED_PROVIDERS)[number] | undefined {
+  return KEYED_PROVIDERS.find(
+    ({ provider, key }) =>
+      WORK_KEYS.some((work) => draft[work] === provider) && String(draft[key] ?? '').trim() === '',
+  );
 }
 
 /**
@@ -146,7 +177,6 @@ function SettingsContent({
       field.focus({ preventScroll: true });
       return;
     }
-    // SettingsLayout takes no ref, so the heading is found within this screen.
     const heading = screenRef.current?.querySelector('h1');
     heading?.setAttribute('tabindex', '-1');
     heading?.focus({ preventScroll: true });
@@ -168,9 +198,19 @@ function SettingsContent({
     ({ currentLocation, nextLocation }) =>
       isDirty &&
       currentLocation.pathname !== nextLocation.pathname &&
-      // Sign-out and a lapsed session end here; they must never wait on a prompt.
+      // A lapsed session ends here and must never wait on a prompt; a sign-out asks before it starts.
       nextLocation.pathname !== '/login',
   );
+
+  // The sign-out the person asked for, held until they choose.
+  const [heldSignOut, setHeldSignOut] = React.useState<(() => void) | null>(null);
+  useSignOutGuard(isDirty, (proceed) => setHeldSignOut(() => proceed));
+  const leaving: LeaveReason | null = heldSignOut !== null ? 'sign-out' : blocker.state === 'blocked' ? 'navigate' : null;
+  // Kept after the dialog closes, so its words do not change while it fades out.
+  const [lastLeaving, setLastLeaving] = React.useState<LeaveReason>('navigate');
+  if (leaving !== null && leaving !== lastLeaving) setLastLeaving(leaving);
+
+  const missingKey = providerMissingKey(draft);
 
   /** Apply wire-string changes (as the provider switch builds them) to the draft at once. */
   const handleChangeMany = (changes: Record<string, string>): void => {
@@ -242,13 +282,14 @@ function SettingsContent({
   };
 
   // The sections only exist once the data has loaded, so the browser's own jump to the
-  // landing hash finds nothing; do it once they have rendered.
+  // landing hash finds nothing; do it once they have rendered, clear of the top bar.
   const landingHash = useLocation().hash.slice(1);
   React.useEffect(() => {
     const el = landingHash === '' ? null : document.getElementById(landingHash);
     if (el === null) return;
+    const margin = parseFloat(getComputedStyle(el).scrollMarginTop);
     window.scrollTo({
-      top: el.getBoundingClientRect().top + window.scrollY - readStickyOffset(),
+      top: el.getBoundingClientRect().top + window.scrollY - (Number.isFinite(margin) ? margin : 0),
       behavior: 'instant',
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -256,39 +297,41 @@ function SettingsContent({
 
   return (
     <>
-      <div ref={screenRef}>
-        <SettingsLayout
-          title="Settings"
-          subtitle="Configure your Paperless AI deployment. Saved changes apply immediately — daemons hot-load them with no restart."
-        >
-          {SETTINGS_SECTIONS.map((section) =>
-            section.id === 'connections' ? (
-              <ConnectionsPanel
-                key={section.id}
-                section={section}
-                values={draft}
-                onChange={handleChange}
-                onChangeMany={handleChangeMany}
-                reindexKeys={reindexKeys}
-                defaultKeys={defaultKeys}
-                savedSecrets={savedSecrets}
-              />
-            ) : (
-              <SettingsSection
-                key={section.id}
-                section={section}
-                values={draft}
-                reindexKeys={reindexKeys}
-                defaultKeys={defaultKeys}
-                onChange={handleChange}
-                {...(catalogue !== undefined ? { catalogue } : {})}
-                catalogueFailed={catalogueQuery.isError}
-              />
-            ),
-          )}
-        </SettingsLayout>
+      <div ref={screenRef} className={styles['screen']}>
+        <div className={styles['first']}>
+          <AdminNav />
+        </div>
+        {/* Before the title so it lines up with the admin links in the wide layout. */}
+        <SectionIndex sections={SETTINGS_SECTIONS} />
+        <PageHeader title={TITLE} description={LEDE} className={styles['first']} />
+        <ReadinessChecklist />
+        {SETTINGS_SECTIONS.map((section) =>
+          section.id === 'connections' ? (
+            <ConnectionsPanel
+              key={section.id}
+              section={section}
+              values={draft}
+              onChange={handleChange}
+              onChangeMany={handleChangeMany}
+              reindexKeys={reindexKeys}
+              defaultKeys={defaultKeys}
+              savedSecrets={savedSecrets}
+            />
+          ) : (
+            <SettingsSection
+              key={section.id}
+              section={section}
+              values={draft}
+              reindexKeys={reindexKeys}
+              defaultKeys={defaultKeys}
+              onChange={handleChange}
+              {...(catalogue !== undefined ? { catalogue } : {})}
+              catalogueFailed={catalogueQuery.isError}
+            />
+          ),
+        )}
       </div>
-      <div ref={barRef} style={{ display: 'contents' }}>
+      <div ref={barRef} className={styles['bar-slot']}>
         <SaveBar
           dirtyCount={changedKeys.length}
           changedKeys={changedKeys}
@@ -296,17 +339,31 @@ function SettingsContent({
           onDiscard={discard}
           onSave={handleSave}
           reindexPending={changedKeys.some((k) => reindexKeys.has(k))}
+          missingKey={
+            missingKey === undefined
+              ? undefined
+              : { provider: missingKey.name, onFix: () => focusSetting(missingKey.key) }
+          }
         />
       </div>
-      {blocker.state === 'blocked' && (
-        <LeaveSettingsModal onStay={() => blocker.reset()} onLeave={() => blocker.proceed()} />
-      )}
+      <LeaveSettingsModal
+        isOpen={leaving !== null}
+        reason={leaving ?? lastLeaving}
+        onStay={() => {
+          setHeldSignOut(null);
+          if (blocker.state === 'blocked') blocker.reset();
+        }}
+        onLeave={() => {
+          if (heldSignOut !== null) {
+            setHeldSignOut(null);
+            heldSignOut();
+          } else if (blocker.state === 'blocked') {
+            blocker.proceed();
+          }
+        }}
+      />
       {saveError !== null && (
-        <Toast
-          message={saveError}
-          variant="error"
-          onDismiss={() => setSaveError(null)}
-        />
+        <Toast message={saveError} variant="error" onDismiss={() => setSaveError(null)} />
       )}
       {savedNotice && (
         <Toast
@@ -318,7 +375,7 @@ function SettingsContent({
       )}
       {reindexNotice && (
         <Toast
-          message="Settings saved. Re-indexing all documents — re-embedding your library, which may take a few minutes."
+          message="Settings saved. Re-indexing every document; search draws on the documents done so far until it finishes."
           variant="info"
           onDismiss={() => setReindexNotice(false)}
           dismissAfterMs={8000}
@@ -335,25 +392,23 @@ function SettingsContent({
 export function SettingsScreen(): React.ReactElement {
   const query = useSettings();
 
-  if (query.isPending) {
-    return (
-      <SettingsLayout title="Settings">
-        <Spinner size="large" label="Loading settings…" />
-      </SettingsLayout>
-    );
-  }
-
   if (query.data === undefined) {
     return (
-      <SettingsLayout title="Settings">
-        <div role="alert">
-          <EmptyState
-            icon="warning"
+      <div className={styles['screen']}>
+        <AdminNav />
+        <PageHeader title={TITLE} description={LEDE} />
+        {query.isError ? (
+          <ErrorState
             message="Could not load settings."
-            description="Refresh the page to try again."
+            detail={errorDetail(query.error, 'The server did not answer.')}
+            onRetry={() => void query.refetch()}
+            retrying={query.isFetching}
+            className={styles['state']}
           />
-        </div>
-      </SettingsLayout>
+        ) : (
+          <LoadingState label="Loading settings…" className={styles['state']} />
+        )}
+      </div>
     );
   }
 

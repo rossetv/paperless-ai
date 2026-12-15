@@ -1,1 +1,41 @@
-/* Empty: SettingsLayout and the Spinner/EmptyState primitives supply all styling. */
+/* The reading column every screen hangs on; the save bar floats over its foot. */
+.screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: calc(var(--width-column) + var(--space-24) * 2);
+  margin: 0 auto;
+  padding: 0 var(--space-24) calc(var(--size-bar) + var(--space-56));
+}
+
+/* Below the wide layout the section index comes after the title, though it is before it in the page. */
+@media (width < 1180px) {
+  .screen > * {
+    order: 1;
+  }
+
+  .screen > .first {
+    order: 0;
+  }
+}
+
+/* Lets the admin links be the column's own item, so they stay in place as it scrolls. */
+div.first {
+  display: contents;
+}
+
+.state {
+  margin-top: var(--space-40);
+}
+
+/* The bar is fixed; this wrapper only lets the screen find it. */
+.bar-slot {
+  display: contents;
+}
+
+@media (width < 700px) {
+  .screen {
+    padding: 0 var(--space-20) calc(var(--size-bar-phone) + var(--space-40));
+  }
+}

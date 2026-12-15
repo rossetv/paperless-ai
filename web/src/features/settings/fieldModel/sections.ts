@@ -62,7 +62,7 @@ export const EMBEDDING_PROVIDER_OPTIONS = PROVIDER_OPTIONS.filter((o) => o.value
 const PROVIDER_HINT =
   'Where this step runs. Changing it resets the step to that provider\'s recommended models and effort. Ollama needs its URL under Connections.';
 
-/** The settings sections in pipeline order; ids match the SettingsSideNav items. */
+/** The settings sections in pipeline order. */
 export const SETTINGS_SECTIONS: SettingsSection[] = [
   {
     id: 'connections',
@@ -360,7 +360,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       {
         id: 'embeddings',
         title: 'Embeddings',
-        subtitle: 'Provider and model sit together. Changing either re-embeds the whole library.',
+        subtitle: 'Provider and model sit together.',
+        note: 'Changing the provider or the model clears the search index and embeds every document again. Until that finishes, answers draw only on the documents done so far.',
         fields: [
           {
             key: 'EMBEDDING_PROVIDER',

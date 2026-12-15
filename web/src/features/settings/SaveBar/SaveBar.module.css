@@ -1,216 +1,118 @@
 /*
- * Fixed-bottom glass bar. `.bar-hidden` slides it down; the base `.bar` sits at
- * translateY(0) so the transition fires on both entry and exit.
+ * Floats above the page, centred on a wide screen and edge to edge above the nav on a phone.
+ * It rises into place with the spring and sinks away faster than it came.
  */
-
 .bar {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: var(--z-nav);
-  padding: var(--spacing-10) var(--spacing-14);
-  background: var(--colour-savebar-bg);
-  backdrop-filter: var(--backdrop-nav);
-  border-top: var(--spacing-1) solid var(--colour-hairline-strong);
-  transform: translateY(0);
-  visibility: visible;
-
-  /* visibility is included so it flips to visible instantly when sliding in,
-     and only flips to hidden after the slide-out transition completes. */
-  transition:
-    transform var(--duration-panel) var(--easing-decelerate),
-    visibility var(--duration-panel);
-}
-
-.bar-hidden {
-  transform: translateY(100%);
-
-  /* visibility:hidden removes the bar from paint and tab order as soon as
-     the transition ends; combined with the `inert` attribute set in JS,
-     off-screen buttons are unreachable by keyboard at all times. */
-  visibility: hidden;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .bar {
-    transition: none;
-  }
-}
-
-.inner {
-  max-width: var(--width-app-content);
-  margin: 0 auto;
+  z-index: var(--z-bar);
+  bottom: calc(var(--safe-bottom) + var(--space-28));
+  left: 50%;
   display: flex;
   align-items: center;
-  gap: var(--spacing-10);
+  gap: var(--space-6);
+  max-width: calc(100vw - var(--space-24) * 2);
+  height: var(--size-bar);
+  padding: 0 var(--space-8) 0 var(--space-20);
+  border-radius: var(--radius-pill);
+  translate: -50% 0;
+  transition:
+    opacity var(--duration-standard) var(--easing-out),
+    transform var(--duration-standard) var(--easing-spring),
+    visibility var(--duration-standard) var(--easing-linear);
 }
 
-.inner > button {
-  flex-shrink: 0;
-}
-
-/* Look disabled while the save runs; the buttons stay enabled so focus stays. */
-.pending-primary.pending-primary,
-.pending-secondary.pending-secondary {
-  opacity: var(--opacity-disabled);
-  cursor: not-allowed;
-}
-
-.pending-primary.pending-primary:hover,
-.pending-primary.pending-primary:active,
-.pending-secondary.pending-secondary:hover,
-.pending-secondary.pending-secondary:active {
-  transform: none;
-  box-shadow: none;
-}
-
-.pending-primary.pending-primary:hover,
-.pending-primary.pending-primary:active {
-  background-color: var(--colour-accent);
-  color: var(--colour-text-on-dark);
-}
-
-.pending-secondary.pending-secondary:hover,
-.pending-secondary.pending-secondary:active {
-  background-color: transparent;
-  border-color: var(--colour-border-button);
-}
-
-.dot {
-  flex-shrink: 0;
-  width: var(--size-conn-dot);
-  height: var(--size-conn-dot);
-  border-radius: var(--radius-circle);
-  background: var(--colour-status-warn-fg);
-  box-shadow: var(--shadow-savebar-dot);
+.hidden {
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(var(--motion-rise));
+  transition:
+    opacity var(--duration-exit) var(--easing-in),
+    transform var(--duration-exit) var(--easing-in),
+    visibility var(--duration-exit) var(--easing-linear);
 }
 
 .message {
-  font-family: var(--font-text);
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-caption-bold);
-  letter-spacing: var(--letter-spacing-caption);
-  color: var(--colour-text-primary);
-}
-
-.caption {
-  font-family: var(--font-text);
-  font-size: var(--font-size-micro);
-
-  /* text-secondary (80% opacity) instead of text-tertiary (48%) so the
-     caption stays legible against the glass savebar in both themes. */
-  color: var(--colour-text-secondary);
-  margin-left: auto;
-  margin-right: var(--spacing-6);
+  display: flex;
+  flex-direction: column;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  margin-right: var(--space-10);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-snug);
+  color: var(--colour-text-primary);
   white-space: nowrap;
 }
 
-/* Below a phone-landscape width the hint takes its own row under the count and buttons. */
-@media (width <= 600px) {
+.count,
+.breakdown {
+  font-variant-numeric: tabular-nums;
+}
+
+.breakdown {
+  color: var(--colour-text-secondary);
+}
+
+.message > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reindex {
+  font-size: var(--font-size-footnote);
+  font-weight: var(--font-weight-regular);
+  color: var(--colour-accent);
+}
+
+.fix {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--colour-line-strong);
+  text-underline-offset: var(--space-4);
+}
+
+.fix:hover {
+  text-decoration-color: currentcolor;
+}
+
+.fix:focus-visible {
+  border-radius: var(--radius-small);
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.discard,
+.save {
+  flex: none;
+}
+
+.waiting {
+  opacity: var(--opacity-disabled);
+}
+
+@media (width < 700px) {
   .bar {
-    padding-inline: var(--spacing-10);
+    right: var(--space-12);
+
+    /* Clear of the nav pill: its bottom gap, its height, then a gap of the same size. */
+    bottom: calc(var(--safe-bottom) + var(--space-10) + var(--size-touch) + var(--space-16) + var(--space-10));
+    left: var(--space-12);
+    max-width: none;
+    height: var(--size-bar-phone);
+    padding-left: var(--space-16);
+    translate: none;
   }
 
-  .inner {
-    flex-wrap: wrap;
-    gap: var(--spacing-6);
-  }
-
-  .dot {
-    display: none;
-  }
-
-  .inner > button {
-    flex-shrink: 0;
-    white-space: nowrap;
-  }
-
-  /* The count and its breakdown lay out as items of the bar's own rows. */
   .message {
-    display: contents;
+    flex: 1;
+    margin-right: 0;
+    font-size: var(--font-size-callout);
   }
 
-  /* The count gives way to the buttons, never the other way round. */
-  .count {
-    flex: 1 1 0;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  /* The count keeps the row with the buttons; its breakdown wraps on a line of its own. */
+  /* No room for the itemised changes beside the buttons; the count says enough. */
   .breakdown {
-    order: 1;
-    flex: 1 0 100%;
-    font-size: var(--font-size-micro);
-    font-weight: var(--font-weight-caption);
-  }
-
-  .separator {
     display: none;
   }
-
-  .caption {
-    order: 2;
-    flex: 1 0 100%;
-    margin: 0;
-    white-space: normal;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-  }
 }
 
-/* In-flow room under the page so the last field scrolls clear of the bar; it collapses with
-   the bar's slide, so the page does not jump while it leaves. */
-.spacer {
-  padding-top: var(--height-savebar);
-  transition: padding-top var(--duration-panel) var(--easing-decelerate);
-}
-
-.spacer-hidden {
-  padding-top: 0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spacer {
-    transition: none;
-  }
-}
-
-/* Phone layout shows the fixed bottom tab bar; sit above it so both stay reachable. */
-@media (width <= 699.98px) {
-  .bar {
-    bottom: calc(var(--height-mobile-tab-bar) + env(safe-area-inset-bottom, 0%));
-
-    /* One step under the tab bar, so the bar never slides out in front of its icons. */
-    z-index: calc(var(--z-nav) - 1);
-  }
-
-  /* Clear the raised position too, so the exit never slides over the tab bar. */
-  .bar-hidden {
-    transform: translateY(
-      calc(100% + var(--height-mobile-tab-bar) + env(safe-area-inset-bottom, 0%))
-    );
-  }
-
-  /* The raised bar also clears the tab bar below it. */
-  .spacer {
-    padding-top: calc(2 * var(--height-mobile-tab-bar));
-  }
-
-  .spacer-hidden {
-    padding-top: 0;
-  }
-}
-
-/* Rebuild warning when a reindex key is dirty. */
-.caption-reindex {
-  color: var(--colour-status-warn-fg);
-  font-weight: var(--font-weight-caption-bold);
-}

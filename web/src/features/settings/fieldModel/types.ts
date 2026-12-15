@@ -115,23 +115,25 @@ export interface SettingsField {
   visibleWhen?: { key: string; equals: string | readonly string[] };
 }
 
-/** A sub-card group, rendered as a `SettingsCard` inside its section's `SettingsBlock`. */
+/** A titled card of fields within a section. */
 export interface SettingsGroup {
-  /** Used as a React key and for group-action mapping. */
+  /** Used as a React key. */
   id: string;
   title: string;
   subtitle?: string;
+  /** A warning shown at the top of the card, for a consequence that applies to all of it. */
+  note?: string;
   fields: SettingsField[];
-  /** Fields in a collapsed "Advanced" `Disclosure` beneath the primary fields. */
+  /** Fields in a collapsed "Advanced" disclosure beneath the primary fields. */
   advanced?: SettingsField[];
 }
 
-/** One section of the Settings screen — a `SettingsBlock` with sub-cards. */
+/** One section of the Settings screen: a heading, a line under it, and its group cards. */
 export interface SettingsSection {
-  /** Matches the SettingsSideNav Configuration item id. */
+  /** The section's anchor: `/settings#<id>` lands on it. */
   id: string;
   title: string;
-  /** Shown right-aligned beside the title. */
+  /** The line under the heading. */
   subtitle: string;
   groups: SettingsGroup[];
 }

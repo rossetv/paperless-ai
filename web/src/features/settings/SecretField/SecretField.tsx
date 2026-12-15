@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { cn } from '../../../lib/cn';
-import { SettingsTextField } from '../../../components/primitives/SettingsTextField/SettingsTextField';
+import { TextField } from '../controls/TextField';
 import styles from './SecretField.module.css';
 
 export interface SecretFieldProps {
-  /** The settings Row associates its label via htmlFor. */
+  /** The settings row's label points at this id. */
   id: string;
   label: string;
   /**
@@ -23,28 +23,24 @@ export interface SecretFieldProps {
 /**
  * The control for a secret configuration key.
  *
- * The backend only ever sends a mask, so a stored secret starts locked on it and reports `null`.
- * "Replace" switches to an empty input whose keystrokes are reported as the new secret;
- * "Cancel" restores the mask and reports `null` again. An untouched field therefore never
- * reports a string, which lets the screen omit an unchanged secret from the save payload.
- * With no secret stored there is nothing to replace: the field is a plain input.
+ * The backend only ever sends a mask, so a stored secret starts locked on it, shown as dots, and
+ * reports `null`. "Replace" switches to an empty box whose keystrokes are reported as the new
+ * secret; "Cancel" restores the mask and reports `null` again, so an untouched secret is never
+ * sent. With no secret stored the box is empty and says so.
  *
  * A value from the screen other than the one last reported (a Discard, or a save) starts the
  * field over from that value.
  */
-export function SecretField({
-  id,
-  label,
-  maskedValue,
-  onChange,
-  className,
-}: SecretFieldProps): React.ReactElement {
+export function SecretField({ id, label, maskedValue, onChange, className }: SecretFieldProps): React.ReactElement {
   const [replacing, setReplacing] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [draft, setDraft] = useState('');
   const [stored, setStored] = useState(maskedValue !== '');
   const [shown, setShown] = useState(maskedValue);
   const [reported, setReported] = useState<string | null>(null);
+  // Focus follows Replace and Cancel, whose button goes away as it is pressed.
+  const [focusNext, setFocusNext] = useState<'input' | 'replace' | null>(null);
+  const rootRef = React.useRef<HTMLDivElement>(null);
 
   if (maskedValue !== shown) {
     setShown(maskedValue);
@@ -57,6 +53,16 @@ export function SecretField({
     }
   }
 
+  React.useEffect(() => {
+    if (focusNext === null) return;
+    setFocusNext(null);
+    const target =
+      focusNext === 'input'
+        ? document.getElementById(id)
+        : rootRef.current?.querySelector<HTMLElement>('[data-replace]');
+    target?.focus();
+  }, [focusNext, id]);
+
   const report = (value: string | null): void => {
     setReported(value);
     onChange(value);
@@ -67,6 +73,7 @@ export function SecretField({
     setRevealed(false);
     setDraft('');
     report('');
+    setFocusNext('input');
   };
 
   const cancelReplace = (): void => {
@@ -74,6 +81,7 @@ export function SecretField({
     setRevealed(false);
     setDraft('');
     report(null);
+    setFocusNext('replace');
   };
 
   const handleType = (value: string): void => {
@@ -84,44 +92,47 @@ export function SecretField({
   const editing = replacing || !stored;
 
   return (
-    <div className={cn(styles['field'], className)}>
-      <SettingsTextField
-        id={id}
-        label={label}
-        mono
-        className={styles['input']!}
-        value={editing ? draft : maskedValue}
-        readOnly={!editing}
-        type={editing && !revealed ? 'password' : 'text'}
-        onChange={handleType}
-        suffix={
-          editing ? (
-            <button
-              type="button"
-              className={styles['reveal']}
-              aria-pressed={revealed}
-              onClick={() => setRevealed((r) => !r)}
-            >
-              {revealed ? 'Hide' : 'Reveal'}
-            </button>
-          ) : undefined
-        }
-      />
-      {!stored ? null : replacing ? (
-        <button
-          type="button"
-          className={styles['btn-ghost']}
-          onClick={cancelReplace}
-        >
-          Cancel
-        </button>
+    <div ref={rootRef} className={cn(styles['field'], className)}>
+      {editing ? (
+        <span className={styles['box']}>
+          <TextField
+            id={id}
+            label={label}
+            mono
+            type={revealed ? 'text' : 'password'}
+            placeholder={stored ? 'Paste the new value' : 'Not set'}
+            value={draft}
+            onChange={handleType}
+            className={styles['input']}
+          />
+          <button
+            type="button"
+            className={styles['reveal']}
+            aria-pressed={revealed}
+            onClick={() => setRevealed((r) => !r)}
+          >
+            Show
+          </button>
+        </span>
       ) : (
+        // A read-only password box: the mask reads as dots and is never editable.
+        <input
+          id={id}
+          type="password"
+          aria-label={label}
+          readOnly
+          value={maskedValue}
+          className={styles['masked']}
+        />
+      )}
+      {stored && (
         <button
           type="button"
-          className={styles['btn-ghost']}
-          onClick={startReplace}
+          className={styles['action']}
+          onClick={replacing ? cancelReplace : startReplace}
+          {...(replacing ? {} : { 'data-replace': '' })}
         >
-          Replace
+          {replacing ? 'Cancel' : 'Replace'}
         </button>
       )}
     </div>

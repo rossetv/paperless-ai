@@ -1,6 +1,6 @@
 /**
- * The Connections settings section: the AI provider switch on top, then one accordion card per
- * service.
+ * The Connections settings section: Paperless, the AI provider switch, then a card per AI
+ * service, each ending in a status line with its own Test.
  *
  * A secret equal to the server mask ('********') has not been replaced by the user: it
  * counts as configured, but the probe omits it so the backend tests its stored value.
@@ -14,13 +14,14 @@ import type {
   SettingsSection as SectionModel,
 } from '../fieldModel/types';
 import { AiProviderCard } from '../AiProviderCard/AiProviderCard';
-import { ConnectionCard } from '../ConnectionCard/ConnectionCard';
-import type { StatusTone } from '../ConnectionCard/ConnectionCard';
-import { FieldRow } from '../SettingsSection/SettingsSection';
-import { SettingsBlock } from '../../../components/primitives/SettingsBlock/SettingsBlock';
+import { StatusRow } from '../StatusRow/StatusRow';
+import type { StatusTone } from '../StatusRow/StatusRow';
+import { FieldRow, SectionFrame } from '../SettingsSection/SettingsSection';
+import { SettingsGroup } from '../SettingsGroup/SettingsGroup';
 import { errorDetail } from '../../../api/client';
 import { useProviderCatalogue, useSettings, useTestConnection } from '../../../api/hooks/settings';
 import { SECRET_MASK } from '../../../api/types/settings';
+import { prefersReducedMotion } from '../../../lib/motion';
 
 export interface ConnectionsPanelProps {
   section: SectionModel;
@@ -53,13 +54,11 @@ interface Verdict {
 /** A card's verdicts by the field values they were found for. */
 type Verdicts = Partial<Record<string, Verdict>>;
 
-/** Static presentation for each connection card, in display order. */
+/** Each connection card, in display order. */
 interface CardDef {
   service: ServiceName;
   /** Field-model group id holding this service's fields. */
   groupId: string;
-  glyph: string;
-  title: string;
 }
 
 const SERVICES: readonly ServiceName[] = ['paperless', 'openai', 'anthropic', 'ollama'];
@@ -67,13 +66,13 @@ const SERVICES: readonly ServiceName[] = ['paperless', 'openai', 'anthropic', 'o
 const EMBEDDINGS_HINT = 'Used for embeddings even when another provider runs the AI steps.';
 
 const CARD_DEFS: readonly CardDef[] = [
-  { service: 'paperless', groupId: 'paperless', glyph: 'P', title: 'Paperless-ngx' },
-  { service: 'openai', groupId: 'openai', glyph: 'AI', title: 'OpenAI' },
-  { service: 'anthropic', groupId: 'anthropic', glyph: 'An', title: 'Anthropic' },
-  { service: 'ollama', groupId: 'ollama', glyph: 'Ll', title: 'Ollama' },
+  { service: 'paperless', groupId: 'paperless' },
+  { service: 'openai', groupId: 'openai' },
+  { service: 'anthropic', groupId: 'anthropic' },
+  { service: 'ollama', groupId: 'ollama' },
 ];
 
-const UNTESTED: ServiceStatus = { tone: 'untested', label: 'Untested' };
+const UNTESTED: ServiceStatus = { tone: 'untested', label: 'Not tested yet' };
 const NOT_CONFIGURED: ServiceStatus = { tone: 'off', label: 'Not configured' };
 
 /**
@@ -151,8 +150,6 @@ export function ConnectionsPanel({
   const testMutation = useTestConnection();
   const settingsQuery = useSettings();
   const catalogueQuery = useProviderCatalogue();
-  const [anthropicOpen, setAnthropicOpen] = React.useState(false);
-  const [focusAnthropicKey, setFocusAnthropicKey] = React.useState(false);
 
   const savedItems = settingsQuery.data?.settings;
   const saved = React.useMemo(
@@ -162,12 +159,6 @@ export function ConnectionsPanel({
         : Object.fromEntries(savedItems.map((item) => [item.key, item.value ?? item.default_value ?? ''])),
     [savedItems],
   );
-
-  React.useEffect(() => {
-    if (!focusAnthropicKey) return;
-    setFocusAnthropicKey(false);
-    document.getElementById('setting-ANTHROPIC_API_KEY')?.focus();
-  }, [focusAnthropicKey]);
 
   const groupById = React.useMemo(() => {
     const map: Record<string, typeof section.groups[0]> = {};
@@ -267,7 +258,7 @@ export function ConnectionsPanel({
     const settle = (status: ServiceStatus): void => {
       settleStatus(service, status, fields, run);
     };
-    setStatus(service, { tone: 'untested', label: 'Testing…' }, fields, run);
+    setStatus(service, { tone: 'testing', label: 'Testing…' }, fields, run);
     try {
       const body = buildProbeBody(service);
       const result = await testMutation.mutateAsync(body);
@@ -275,7 +266,7 @@ export function ConnectionsPanel({
         const count = result.document_count;
         const label =
           service === 'paperless' && count != null
-            ? `${count.toLocaleString()} docs`
+            ? `Connected · ${count.toLocaleString()} ${count === 1 ? 'document' : 'documents'}`
             : 'Connected';
         settle({ tone: 'ok', label });
       } else {
@@ -308,12 +299,37 @@ export function ConnectionsPanel({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const card = (def: CardDef): React.ReactNode => {
+    const group = groupById[def.groupId];
+    if (group === undefined) return null;
+    return (
+      <SettingsGroup key={def.service} title={group.title} subtitle={group.subtitle}>
+        {group.fields.map((field) => (
+          <FieldRow
+            key={field.key}
+            field={withConnectionHints(field, values)}
+            values={values}
+            reindexKeys={reindexKeys}
+            defaultKeys={defaultKeys}
+            onChange={onChange}
+          />
+        ))}
+        <StatusRow
+          name={group.title}
+          status={shownStatus(def.service, verdicts[def.service], cardFields(def.service), values)}
+          onTest={() => {
+            void probeService(def.service);
+          }}
+        />
+      </SettingsGroup>
+    );
+  };
+
+  const [paperless, ...providers] = CARD_DEFS;
+
   return (
-    <SettingsBlock
-      id={section.id}
-      title={section.title}
-      subtitle={section.subtitle}
-    >
+    <SectionFrame id={section.id} title={section.title} subtitle={section.subtitle}>
+      {paperless !== undefined && card(paperless)}
       <AiProviderCard
         values={toStrings(values)}
         saved={saved}
@@ -321,38 +337,20 @@ export function ConnectionsPanel({
         catalogueFailed={catalogueQuery.isError}
         ollamaAvailable={stringValue(values, 'OLLAMA_BASE_URL').trim().length > 0}
         onChangeMany={onChangeMany}
-        onAddAnthropicKey={() => {
-          setAnthropicOpen(true);
-          setFocusAnthropicKey(true);
-        }}
+        onAddAnthropicKey={() => focusSetting('ANTHROPIC_API_KEY')}
       />
-      {CARD_DEFS.map((def) => {
-        const group = groupById[def.groupId];
-        if (group === undefined) return null;
-        return (
-          <ConnectionCard
-            key={def.service}
-            glyph={def.glyph}
-            title={def.title}
-            {...(group.subtitle !== undefined ? { subtitle: group.subtitle } : {})}
-            status={shownStatus(def.service, verdicts[def.service], cardFields(def.service), values)}
-            onTest={() => { void probeService(def.service); }}
-            {...(def.service === 'anthropic' ? { open: anthropicOpen, onOpenChange: setAnthropicOpen } : {})}
-          >
-            {group.fields.map((field, index) => (
-              <FieldRow
-                key={field.key}
-                field={withConnectionHints(field, values)}
-                values={values}
-                reindexKeys={reindexKeys}
-                defaultKeys={defaultKeys}
-                onChange={onChange}
-                last={index === group.fields.length - 1}
-              />
-            ))}
-          </ConnectionCard>
-        );
-      })}
-    </SettingsBlock>
+      {providers.map((def) => card(def))}
+    </SectionFrame>
   );
+}
+
+/** Bring a setting's control into view and put focus in it. */
+export function focusSetting(key: string): void {
+  const el = document.getElementById(`setting-${key}`);
+  if (el === null) return;
+  el.focus({ preventScroll: true });
+  // jsdom has no scrollIntoView.
+  if (typeof el.scrollIntoView === 'function') {
+    el.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  }
 }

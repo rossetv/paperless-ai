@@ -1,7 +1,7 @@
 /**
- * The "AI provider" card at the top of Connections: one switch that moves every AI step to a
- * provider, a summary of where each step runs, and, while a provider change is unsaved, a
- * table of each step's model now and after saving.
+ * The "AI provider" card in Connections: one switch that moves every AI step to a provider, a
+ * summary of where each step runs, and, while a provider change is unsaved, a table of each
+ * step's model now and after saving.
  */
 
 import React from 'react';
@@ -9,6 +9,8 @@ import type { LlmProvider, ProviderCatalogue } from '../../../api/types';
 import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { applyGlobalProvider, describeSetup } from '../providerSwitch';
 import { CATALOGUE_FAILED_HINT } from '../SettingsSection/SettingsSection';
+import { SettingRow } from '../SettingRow/SettingRow';
+import { SettingsGroup } from '../SettingsGroup/SettingsGroup';
 import type { SetupDescription, Step } from '../providerSwitch';
 import styles from './AiProviderCard.module.css';
 
@@ -52,9 +54,9 @@ const STEP_ROWS: readonly StepRow[] = [
 ];
 
 const IDLE_HINT =
-  'Runs OCR, classification and search on one provider, with its recommended models. ' +
-  'Fine-tune any step in its own section. Embeddings for search always use OpenAI or Ollama: ' +
-  'Anthropic has no embeddings.';
+  'Moves OCR, classification and search to one provider, with its recommended models. ' +
+  'Fine-tune any step in its own section. Embeddings stay on OpenAI or Ollama: ' +
+  'Anthropic has none.';
 
 const PREVIEW_HINT = 'Nothing changes until you save. Review the changes below.';
 
@@ -134,8 +136,6 @@ export function AiProviderCard({
   const anthropicKeyMissing = (values['ANTHROPIC_API_KEY'] ?? '').trim() === '';
   const onAnthropic = STEP_ROWS.some((row) => providerAt(now, row.step) === 'anthropic');
 
-  const titleId = React.useId();
-
   const handleSwitch = (next: string): void => {
     if (catalogue === undefined) return;
     if (next !== 'openai' && next !== 'anthropic' && next !== 'ollama') return;
@@ -144,24 +144,17 @@ export function AiProviderCard({
 
   const embeddingsLabel = PROVIDER_LABELS[now.embeddings];
 
+  const hint = (
+    <>
+      {pending ? PREVIEW_HINT : IDLE_HINT}
+      {catalogue === undefined && catalogueFailed && <> {CATALOGUE_FAILED_HINT}</>}
+    </>
+  );
+
   return (
-    <section className={styles['card']} aria-labelledby={titleId}>
-      <div className={styles['head']}>
-        <div className={styles['intro']}>
-          <h3 id={titleId} className={styles['title']}>
-            AI provider
-          </h3>
-          <p className={styles['hint']}>{pending ? PREVIEW_HINT : IDLE_HINT}</p>
-          {catalogue === undefined && catalogueFailed && (
-            <p className={styles['hint']}>{CATALOGUE_FAILED_HINT}</p>
-          )}
-        </div>
+    <SettingsGroup title="AI provider" subtitle="Where the AI steps run. Each provider's key or address is in its own card below.">
+      <SettingRow label="Provider" hint={hint}>
         <div className={styles['switch']}>
-          {now.kind === 'mixed' && (
-            <span className={styles['mixed']} aria-hidden="true">
-              Mixed
-            </span>
-          )}
           <Segmented
             label={now.kind === 'mixed' ? 'AI provider, mixed: steps run on different providers' : 'AI provider'}
             value={now.kind === 'single' ? now.provider : ''}
@@ -174,20 +167,22 @@ export function AiProviderCard({
                 value: 'ollama',
                 label: 'Ollama',
                 disabled: !ollamaAvailable,
-                ...(ollamaAvailable ? {} : { title: 'Configure Ollama under Connections to enable' }),
+                ...(ollamaAvailable ? {} : { title: 'Add the Ollama address below to choose it' }),
               },
             ]}
           />
+          {now.kind === 'mixed' && (
+            <span className={styles['mixed']} aria-hidden="true">
+              Mixed
+            </span>
+          )}
         </div>
-      </div>
+      </SettingRow>
 
       <div role="status" className={styles['notice-slot']}>
         {onAnthropic && anthropicKeyMissing && (
           <div className={styles['notice']}>
-            <span className={styles['notice-dot']} aria-hidden="true" />
-            <p className={styles['notice-text']}>
-              Add an Anthropic API key before saving: steps set to Anthropic cannot run without it.
-            </p>
+            <p>Add an Anthropic API key before saving: steps set to Anthropic cannot run without it.</p>
             <button type="button" className={styles['notice-button']} onClick={onAddAnthropicKey}>
               Add Anthropic key
             </button>
@@ -196,68 +191,72 @@ export function AiProviderCard({
       </div>
 
       {pending && saved !== undefined && before !== undefined ? (
-        <div className={styles['preview']}>
-          <table className={styles['table']}>
-            <caption className="visually-hidden">Changes to each step after saving</caption>
-            <thead>
-              <tr>
-                <th scope="col">Step</th>
-                <th scope="col">Now</th>
-                <th scope="col">After saving</th>
-                <th scope="col">Price per 1M tokens (in / out)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {STEP_ROWS.map((row) => {
-                const after = providerAt(now, row.step);
-                return (
-                  <tr key={row.step}>
-                    <th scope="row">{row.label}</th>
-                    <td data-label="Now" className={styles['muted']}>
-                      {modelChain(catalogue, providerAt(before, row.step), saved[row.modelKey])}
-                    </td>
-                    <td data-label="After saving" className={styles['strong']}>
-                      {modelChain(catalogue, after, values[row.modelKey])}
-                    </td>
-                    <td data-label="Price / 1M">
-                      {priceOf(catalogue, after, values[row.modelKey])}
-                    </td>
-                  </tr>
-                );
-              })}
-              <tr>
-                <th scope="row">Embeddings</th>
-                <td data-label="Now" className={styles['muted']}>
-                  {embeddingsLabel} {values['EMBEDDING_MODEL'] ?? ''}
-                </td>
-                <td data-label="After saving" className={styles['muted']}>
-                  Stays on {embeddingsLabel} (no re-embed)
-                </td>
-                <td data-label="Price / 1M" className={styles['muted']}>
-                  unchanged
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <p className={styles['footnote']}>
-            &ldquo;A → B&rdquo; means try A first, then B. Reasoning effort resets to the provider&rsquo;s
-            default. Fine-tune any step in its own section afterwards.
-          </p>
-        </div>
-      ) : (
-        <dl className={styles['summary']}>
-          {STEP_ROWS.map((row) => (
-            <div key={row.step} className={styles['summary-item']}>
-              <dt>{row.label}</dt>
-              <dd>{PROVIDER_LABELS[providerAt(now, row.step)]}</dd>
-            </div>
-          ))}
-          <div className={styles['summary-item']}>
-            <dt>Embeddings</dt>
-            <dd>{embeddingsLabel}</dd>
+        <SettingRow label="After saving">
+          <div className={styles['preview']}>
+            <table className={styles['table']}>
+              <caption className="visually-hidden">Changes to each step after saving</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Step</th>
+                  <th scope="col">Now</th>
+                  <th scope="col">After saving</th>
+                  <th scope="col">Price per 1M tokens, in / out</th>
+                </tr>
+              </thead>
+              <tbody>
+                {STEP_ROWS.map((row) => {
+                  const after = providerAt(now, row.step);
+                  return (
+                    <tr key={row.step}>
+                      <th scope="row">{row.label}</th>
+                      <td data-label="Now" className={styles['muted']}>
+                        {modelChain(catalogue, providerAt(before, row.step), saved[row.modelKey])}
+                      </td>
+                      <td data-label="After saving" className={styles['strong']}>
+                        {modelChain(catalogue, after, values[row.modelKey])}
+                      </td>
+                      <td data-label="Price per 1M" className={styles['price']}>
+                        {priceOf(catalogue, after, values[row.modelKey])}
+                      </td>
+                    </tr>
+                  );
+                })}
+                <tr>
+                  <th scope="row">Embeddings</th>
+                  <td data-label="Now" className={styles['muted']}>
+                    {embeddingsLabel} {values['EMBEDDING_MODEL'] ?? ''}
+                  </td>
+                  <td data-label="After saving" className={styles['muted']}>
+                    Stays on {embeddingsLabel} (no re-embed)
+                  </td>
+                  <td data-label="Price per 1M" className={styles['muted']}>
+                    unchanged
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <p className={styles['footnote']}>
+              &ldquo;A → B&rdquo; means try A first, then B. Reasoning effort resets to the provider&rsquo;s
+              default.
+            </p>
           </div>
-        </dl>
+        </SettingRow>
+      ) : (
+        <SettingRow label="Runs on">
+          <dl className={styles['summary']}>
+            {STEP_ROWS.map((row) => (
+              <div key={row.step} className={styles['summary-item']}>
+                <dt>{row.label}</dt>
+                <dd>{PROVIDER_LABELS[providerAt(now, row.step)]}</dd>
+              </div>
+            ))}
+            <div className={styles['summary-item']}>
+              <dt>Embeddings</dt>
+              <dd>{embeddingsLabel}</dd>
+            </div>
+          </dl>
+        </SettingRow>
       )}
-    </section>
+    </SettingsGroup>
   );
 }

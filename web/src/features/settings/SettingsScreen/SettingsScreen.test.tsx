@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SettingsScreen } from './SettingsScreen';
+import { requestSignOut } from '../signOutGuard';
 
 // A complete settings payload — every key the field model references.
 const SETTINGS = {
@@ -128,14 +129,26 @@ function mockResponse(r: { status: number; body: unknown }): object {
   };
 }
 
+const READY = { ready: true, missing: [], items: [{ key: 'admin', ok: true, message: 'An admin account exists.' }] };
+const ADMIN = { user: { id: 1, username: 'admin', display_name: 'Admin', email: '', role: 'admin' } };
+
+/**
+ * The requests made beside the settings themselves (the catalogue, the setup checklist and the
+ * signed-in user), answered here so they never use up a queued settings response.
+ */
+function sideResponse(url: string): object | undefined {
+  if (url.endsWith('/api/settings/providers')) return mockResponse({ status: 404, body: null });
+  if (url.endsWith('/api/setup/readiness')) return mockResponse({ status: 200, body: READY });
+  if (url.endsWith('/api/auth/me')) return mockResponse({ status: 200, body: ADMIN });
+  return undefined;
+}
+
 function mockFetchSequence(responses: { status: number; body: unknown }[]): void {
   const queue = [...responses];
   const last = responses.at(-1);
-  // The provider catalogue is fetched beside the settings; it must not use up a queued response.
   const fn = vi.fn((url: string) => {
-    if (url.endsWith('/api/settings/providers')) {
-      return Promise.resolve(mockResponse({ status: 404, body: null }));
-    }
+    const side = sideResponse(url);
+    if (side !== undefined) return Promise.resolve(side);
     const next = queue.shift() ?? last;
     return Promise.resolve(next === undefined ? undefined : mockResponse(next));
   });
@@ -181,7 +194,7 @@ describe('SettingsScreen', () => {
   it('shows a loading placeholder before the fetch resolves', () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    expect(screen.getByText(/loading/i)).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/loading settings/i);
   });
 
   it('renders the Settings title and all seven section headings', async () => {
@@ -189,6 +202,7 @@ describe('SettingsScreen', () => {
     renderScreen();
     await screen.findByRole('heading', { level: 2, name: 'Connections' });
     expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+    expect(await screen.findByRole('navigation', { name: 'Admin sections' })).toBeInTheDocument();
     // No "AI providers" heading: provider choice lives on each step's card.
     for (const name of [
       'Connections',
@@ -262,7 +276,7 @@ describe('SettingsScreen', () => {
     await screen.findByRole('spinbutton', { name: 'Top K' });
     await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
     expect(screen.getByText(/1 unsaved change/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /save changes/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /^save/i })).toBeEnabled();
   });
 
   it('Discard reverts every edit', async () => {
@@ -286,7 +300,7 @@ describe('SettingsScreen', () => {
     renderScreen();
     await screen.findByRole('spinbutton', { name: 'Top K' });
     await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await waitFor(() => {
       const calls = (fetch as ReturnType<typeof vi.fn>).mock.calls;
       const put = calls.find((c) => (c[1] as RequestInit).method === 'PUT');
@@ -305,7 +319,7 @@ describe('SettingsScreen', () => {
     renderScreen();
     await screen.findByRole('spinbutton', { name: 'Top K' });
     await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await waitFor(() => {
       const message = screen.queryByText(/unsaved change/i);
       if (message !== null) {
@@ -328,16 +342,16 @@ describe('SettingsScreen', () => {
     renderScreen();
     await screen.findByRole('spinbutton', { name: 'Top K' });
     await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
-    // Match the toast-only phrase, not the per-field "requires re-indexing" notes.
+    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
+    // Match the toast-only phrase, not the per-field "re-indexes on save" notes.
     expect(
-      await screen.findByText(/re-embedding your library/i),
+      await screen.findByText(/re-indexing every document/i),
     ).toBeInTheDocument();
   });
 
   // Activates Save the way a keyboard user does: focus it and press Enter.
   async function saveWithKeyboard(): Promise<void> {
-    screen.getByRole('button', { name: /save changes/i }).focus();
+    screen.getByRole('button', { name: /^save/i }).focus();
     await userEvent.keyboard('{Enter}');
   }
 
@@ -347,10 +361,10 @@ describe('SettingsScreen', () => {
     const put = new Promise((resolve) => {
       resolvePut = resolve;
     });
-    (fetch as ReturnType<typeof vi.fn>).mockImplementation((_url, init?: RequestInit) =>
+    (fetch as ReturnType<typeof vi.fn>).mockImplementation((url: string, init?: RequestInit) =>
       init?.method === 'PUT'
         ? put
-        : Promise.resolve(mockResponse({ status: 200, body: toSettingsBody(SETTINGS) })),
+        : Promise.resolve(sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody(SETTINGS) })),
     );
     return () =>
       resolvePut(mockResponse({ status: 200, body: toSettingsBody({ ...SETTINGS, SEARCH_TOP_K: 11 }) }));
@@ -377,7 +391,7 @@ describe('SettingsScreen', () => {
     renderScreen();
     await screen.findByRole('spinbutton', { name: 'Top K' });
     await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByText('Settings saved.');
     expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toHaveFocus();
   });
@@ -392,7 +406,7 @@ describe('SettingsScreen', () => {
     await screen.findByRole('spinbutton', { name: 'Top K' });
     // fireEvent does not move focus, so no field is remembered and focus rests on the body.
     fireEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
-    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByText('Settings saved.');
     const heading = screen.getByRole('heading', { level: 1, name: 'Settings' });
     expect(heading).toHaveFocus();
@@ -410,12 +424,12 @@ describe('SettingsScreen', () => {
     const put = new Promise((resolve) => {
       resolvePut = resolve;
     });
-    (fetch as ReturnType<typeof vi.fn>).mockImplementation((_url, init?: RequestInit) =>
+    (fetch as ReturnType<typeof vi.fn>).mockImplementation((url: string, init?: RequestInit) =>
       init?.method === 'PUT'
         ? put
-        : Promise.resolve(mockResponse({ status: 200, body: toSettingsBody(SETTINGS) })),
+        : Promise.resolve(sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody(SETTINGS) })),
     );
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     // A text query: role queries over the whole settings form are slow enough to time out.
     const saving = (await screen.findByText('Saving…')).closest('button');
     expect(saving).toHaveFocus();
@@ -440,13 +454,13 @@ describe('SettingsScreen', () => {
       rejectPut = resolve;
     });
     (fetch as ReturnType<typeof vi.fn>).mockImplementation(() => put);
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     const saving = (await screen.findByText('Saving…')).closest('button') as HTMLButtonElement;
     expect(saving).toBeEnabled();
     expect(saving).toBe(document.activeElement);
     rejectPut(mockResponse({ status: 422, body: { detail: 'SEARCH_TOP_K is out of range' } }));
     await screen.findByRole('alert');
-    const save = screen.getByRole('button', { name: /save changes/i });
+    const save = screen.getByRole('button', { name: /^save/i });
     expect(save).toBeEnabled();
     expect(save).toBe(document.activeElement);
   });
@@ -466,7 +480,7 @@ describe('SettingsScreen', () => {
     await screen.findByRole('spinbutton', { name: 'Top K' });
     await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
     await saveWithKeyboard();
-    await screen.findByText(/re-embedding your library/i);
+    await screen.findByText(/re-indexing every document/i);
     expect(screen.getByRole('button', { name: 'Increase Top K' })).toHaveFocus();
   });
 
@@ -510,13 +524,13 @@ describe('SettingsScreen', () => {
     renderScreen();
     await screen.findByRole('spinbutton', { name: 'Top K' });
     await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByText('Settings saved.');
-    (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
-      mockResponse({ status: 422, body: { detail: 'SEARCH_TOP_K is out of range' } }),
+    (fetch as ReturnType<typeof vi.fn>).mockImplementation((url: string) =>
+      Promise.resolve(sideResponse(url) ?? mockResponse({ status: 422, body: { detail: 'SEARCH_TOP_K is out of range' } })),
     );
     await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByRole('alert');
     expect(screen.queryByText('Settings saved.')).not.toBeInTheDocument();
   });
@@ -532,15 +546,15 @@ describe('SettingsScreen', () => {
     renderScreen();
     await screen.findByRole('spinbutton', { name: 'Top K' });
     await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
-    await screen.findByText(/re-embedding your library/i);
-    (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
-      mockResponse({ status: 200, body: toSettingsBody({ ...SETTINGS, SEARCH_TOP_K: 12 }) }),
+    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
+    await screen.findByText(/re-indexing every document/i);
+    (fetch as ReturnType<typeof vi.fn>).mockImplementation((url: string) =>
+      Promise.resolve(sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody({ ...SETTINGS, SEARCH_TOP_K: 12 }) })),
     );
     await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByText('Settings saved.');
-    expect(screen.queryByText(/re-embedding your library/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/re-indexing every document/i)).not.toBeInTheDocument();
   });
 
   it('shows the server error in a toast and keeps the edit when the save fails', async () => {
@@ -549,10 +563,10 @@ describe('SettingsScreen', () => {
     const topK = await screen.findByRole('spinbutton', { name: 'Top K' });
     await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
     // Later calls (the PUT) fail; the first (GET) already resolved.
-    (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
-      mockResponse({ status: 422, body: { detail: 'SEARCH_TOP_K is out of range' } }),
+    (fetch as ReturnType<typeof vi.fn>).mockImplementation((url: string) =>
+      Promise.resolve(sideResponse(url) ?? mockResponse({ status: 422, body: { detail: 'SEARCH_TOP_K is out of range' } })),
     );
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('SEARCH_TOP_K is out of range');
     expect(topK).toHaveValue(11);
   });
@@ -632,7 +646,7 @@ describe('SettingsScreen', () => {
       ]);
       const router = renderScreen();
       await editTopK();
-      await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+      await userEvent.click(screen.getByRole('button', { name: /^save/i }));
       await screen.findByText('Settings saved.');
       await act(() => router.navigate('/library'));
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -672,17 +686,17 @@ describe('SettingsScreen', () => {
     renderScreen();
     await screen.findByRole('spinbutton', { name: 'Top K' });
     await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await waitFor(() => {
       const put = (fetch as ReturnType<typeof vi.fn>).mock.calls.find(
         (c) => (c[1] as RequestInit).method === 'PUT',
       );
       expect(put).toBeDefined();
     });
-    expect(screen.queryByText(/re-embedding your library/i)).toBeNull();
+    expect(screen.queryByText(/re-indexing every document/i)).toBeNull();
   });
 
-  it('renders the Connections section as accordion cards (Paperless-ngx, OpenAI, Ollama)', async () => {
+  it('gives every connection its own Test, whichever provider runs the steps', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
     await screen.findByRole('heading', { level: 2, name: 'Connections' });
@@ -697,9 +711,8 @@ describe('SettingsScreen', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((url: string, init?: RequestInit) => {
-        if (url.endsWith('/api/settings/providers')) {
-          return Promise.resolve(mockResponse({ status: 404, body: null }));
-        }
+        const side = sideResponse(url);
+        if (side !== undefined) return Promise.resolve(side);
         if (url.endsWith('/api/settings/test-connection')) {
           return Promise.resolve(mockResponse({ status: 200, body: { ok: true } }));
         }
@@ -709,14 +722,12 @@ describe('SettingsScreen', () => {
       }),
     );
     renderScreen();
-    await screen.findByRole('button', { name: 'Test Anthropic' });
-    const card = screen.getByRole('button', { name: 'Test Anthropic' }).parentElement!;
-    await userEvent.click(within(card).getByRole('button', { expanded: false }));
+    const card = await screen.findByRole('group', { name: 'Anthropic' });
     await userEvent.type(screen.getByLabelText('Anthropic API key'), 'sk-ant-new');
     await userEvent.click(screen.getByRole('button', { name: 'Test Anthropic' }));
     await waitFor(() => expect(within(card).getByRole('status')).toHaveTextContent('Connected'));
 
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
 
     await waitFor(() => expect(screen.getByLabelText('Anthropic API key')).toHaveValue('********'));
     expect(within(card).getByRole('status')).toHaveTextContent('Connected');
@@ -769,7 +780,7 @@ describe('SettingsScreen', () => {
     // EMBEDDING_PROVIDER is a reindex key in the Indexing region, so the amber pill appears there.
     const indexingRegion = await screen.findByRole('region', { name: 'Indexing' });
     const pills = Array.from(indexingRegion.querySelectorAll('*')).filter(
-      (el) => el.textContent?.match(/rebuilds the index on save/i),
+      (el) => el.textContent?.match(/re-indexes on save/i),
     );
     expect(pills.length).toBeGreaterThan(0);
   });
@@ -799,7 +810,7 @@ describe('SettingsScreen', () => {
   it('shows a reindex pill on a re-index key', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    const pills = await screen.findAllByText(/rebuilds the index on save/i);
+    const pills = await screen.findAllByText(/re-indexes on save/i);
     expect(pills.length).toBeGreaterThan(0);
   });
 
@@ -829,7 +840,7 @@ describe('SettingsScreen', () => {
     ]);
     renderScreen();
     await screen.findByRole('heading', { level: 2, name: 'Search' });
-    expect(screen.getByText('default')).toBeInTheDocument();
+    expect(screen.getByText('Default')).toBeInTheDocument();
   });
 
   it('shows a default badge on a saved key whose value is its default', async () => {
@@ -840,7 +851,7 @@ describe('SettingsScreen', () => {
     mockFetchSequence([{ status: 200, body }]);
     renderScreen();
     await screen.findByRole('heading', { level: 2, name: 'Search' });
-    expect(screen.getByText('default')).toBeInTheDocument();
+    expect(screen.getByText('Default')).toBeInTheDocument();
   });
 
   it('tags the value shown as default, saved or not', async () => {
@@ -856,9 +867,9 @@ describe('SettingsScreen', () => {
     renderScreen();
     await screen.findByRole('spinbutton', { name: 'Top K' });
     await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
-    expect(screen.queryByText('default')).not.toBeInTheDocument();
+    expect(screen.queryByText('Default')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Decrease Top K' }));
-    expect(screen.getByText('default')).toBeInTheDocument();
+    expect(screen.getByText('Default')).toBeInTheDocument();
   });
 
   it('tags an unsaved value equal to the default as default', async () => {
@@ -869,31 +880,30 @@ describe('SettingsScreen', () => {
     mockFetchSequence([{ status: 200, body }]);
     renderScreen();
     await screen.findByRole('spinbutton', { name: 'Top K' });
-    expect(screen.queryByText('default')).not.toBeInTheDocument();
+    expect(screen.queryByText('Default')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Decrease Top K' }));
-    expect(screen.getByText('default')).toBeInTheDocument();
+    expect(screen.getByText('Default')).toBeInTheDocument();
   });
 
-  it('shows the rebuild warning in SaveBar when a reindex key is edited', async () => {
+  it('warns in the save bar, and on Save, when a reindex key is edited', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
     await screen.findByRole('spinbutton', { name: 'Chunk size' });
     await userEvent.click(screen.getByRole('button', { name: 'Increase Chunk size' }));
-    // Scope to the SaveBar (the aria-live region) to avoid matching static reindex pills/hints.
-    const saveBar = document.querySelector('[aria-live="polite"]') as HTMLElement;
-    expect(saveBar).not.toBeNull();
-    expect(saveBar.textContent).toMatch(/rebuild|re-embed/i);
+    // Scope to the SaveBar (the aria-live region) to avoid matching the per-field marks.
+    const saveBar = document.querySelector('[data-save-bar]') as HTMLElement;
+    expect(saveBar.textContent).toMatch(/re-indexes every document/i);
+    expect(within(saveBar).getByRole('button', { name: 'Save and re-index' })).toBeInTheDocument();
   });
 
-  it('shows the normal "no restart" caption when only a non-reindex key is edited', async () => {
+  it('gives no re-index warning when only a non-reindex key is edited', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
     await screen.findByRole('spinbutton', { name: 'Top K' });
     await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
-    // Scope to the SaveBar to avoid matching the SettingsLayout subtitle.
-    const saveBar = document.querySelector('[aria-live="polite"]') as HTMLElement;
-    expect(saveBar).not.toBeNull();
-    expect(saveBar.textContent).toMatch(/no restart/i);
+    const saveBar = document.querySelector('[data-save-bar]') as HTMLElement;
+    expect(saveBar.textContent).not.toMatch(/re-index/i);
+    expect(within(saveBar).getByRole('button', { name: 'Save' })).toBeInTheDocument();
   });
 
   describe('anthropic provider', () => {
@@ -944,9 +954,13 @@ describe('SettingsScreen', () => {
       vi.stubGlobal(
         'fetch',
         vi.fn((url: string) => {
-          const body = url.endsWith('/api/settings/providers')
-            ? CATALOGUE
-            : toSettingsBody(settings, opts);
+          if (url.endsWith('/api/settings/providers')) {
+            return Promise.resolve(mockResponse({ status: 200, body: CATALOGUE }));
+          }
+          const side = sideResponse(url);
+          if (side !== undefined) return Promise.resolve(side);
+          // A Claude key is stored, so switching a step to Anthropic can be saved.
+          const body = toSettingsBody({ ANTHROPIC_API_KEY: '********', ...settings }, opts);
           return Promise.resolve(mockResponse({ status: 200, body }));
         }),
       );
@@ -976,7 +990,7 @@ describe('SettingsScreen', () => {
           Promise.resolve(
             url.endsWith('/api/settings/providers')
               ? mockResponse({ status: 500, body: { detail: 'boom' } })
-              : mockResponse({ status: 200, body: toSettingsBody(SETTINGS) }),
+              : (sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody(SETTINGS) })),
           ),
         ),
       );
@@ -1185,7 +1199,7 @@ describe('SettingsScreen', () => {
       expect(within(card).getByRole('radio', { name: 'Ollama' })).toHaveAttribute('aria-checked', 'true');
       await userEvent.click(within(card).getByRole('radio', { name: 'OpenAI' }));
       expect(screen.queryByText(/^0 unsaved changes/)).toBeNull();
-      await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+      await userEvent.click(screen.getByRole('button', { name: /^save/i }));
       await waitFor(() => {
         const changes = savedChanges();
         for (const key of STEP_PROVIDER_KEYS) expect(changes[key]).toBe('openai');
@@ -1197,7 +1211,7 @@ describe('SettingsScreen', () => {
       const region = await openSearchWith(judgeKeys);
       const group = within(region).getByRole('radiogroup', { name: 'Planner provider' });
       await userEvent.click(within(group).getByRole('radio', { name: 'Anthropic' }));
-      await userEvent.click(await screen.findByRole('button', { name: /save changes/i }));
+      await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
       await waitFor(() =>
         expect(savedChanges()).toMatchObject({
           SEARCH_PLANNER_PROVIDER: 'anthropic',
@@ -1212,7 +1226,7 @@ describe('SettingsScreen', () => {
       const region = await openSearchWith([]);
       const group = within(region).getByRole('radiogroup', { name: 'Planner provider' });
       await userEvent.click(within(group).getByRole('radio', { name: 'Anthropic' }));
-      await userEvent.click(await screen.findByRole('button', { name: /save changes/i }));
+      await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
       await waitFor(() => expect(savedChanges()).not.toHaveProperty('SEARCH_JUDGE_PROVIDER'));
     });
 
@@ -1246,5 +1260,128 @@ describe('SettingsScreen', () => {
       expect(within(group).getByRole('radio', { name: 'OpenAI' })).toBeChecked();
       expect(screen.getByText(saveBarMessage(/unsaved changes · 1 provider, 1 model, 1 effort/))).toBeInTheDocument();
     });
+  });
+
+  describe('signing out with unsaved changes', () => {
+    it('holds the sign-out and asks, with Stay focused', async () => {
+      mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+      renderScreen();
+      await screen.findByRole('spinbutton', { name: 'Top K' });
+      await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+      const signOut = vi.fn();
+      act(() => requestSignOut(signOut));
+      const dialog = await screen.findByRole('dialog', { name: 'Sign out without saving?' });
+      expect(signOut).not.toHaveBeenCalled();
+      // The dialog moves focus on the next frame.
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Stay' })).toHaveFocus());
+    });
+
+    it('keeps the edits on Stay and signs out on Sign out', async () => {
+      mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+      renderScreen();
+      const topK = await screen.findByRole('spinbutton', { name: 'Top K' });
+      await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+      const signOut = vi.fn();
+      act(() => requestSignOut(signOut));
+      await userEvent.click(await screen.findByRole('button', { name: 'Stay' }));
+      expect(signOut).not.toHaveBeenCalled();
+      expect(topK).toHaveValue(11);
+      act(() => requestSignOut(signOut));
+      await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+      expect(signOut).toHaveBeenCalledTimes(1);
+    });
+
+    it('lets a sign-out straight through when nothing is unsaved', async () => {
+      mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+      renderScreen();
+      await screen.findByRole('spinbutton', { name: 'Top K' });
+      const signOut = vi.fn();
+      act(() => requestSignOut(signOut));
+      expect(signOut).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('a cleared key', () => {
+    /** The server's answer for a secret someone emptied: stored in the database, with no value. */
+    function withClearedOpenAiKey() {
+      const body = toSettingsBody(SETTINGS);
+      body.settings = body.settings.map((item) =>
+        item.key === 'OPENAI_API_KEY' ? { ...item, value: null, source: 'database', default_value: null } : item,
+      );
+      return body;
+    }
+
+    it('reads as not set, with nothing to replace, and its connection as not configured', async () => {
+      mockFetchSequence([{ status: 200, body: withClearedOpenAiKey() }]);
+      renderScreen();
+      const card = await screen.findByRole('group', { name: 'OpenAI' });
+      const key = within(card).getByLabelText('OpenAI API key');
+      expect(key).toHaveValue('');
+      expect(key).toHaveAttribute('placeholder', 'Not set');
+      expect(within(card).queryByRole('button', { name: 'Replace' })).toBeNull();
+      expect(within(card).getByRole('status')).toHaveTextContent('Not configured');
+    });
+
+    it('stops a save while steps still run on that provider, and leads to the key', async () => {
+      mockFetchSequence([{ status: 200, body: withClearedOpenAiKey() }]);
+      renderScreen();
+      await screen.findByRole('spinbutton', { name: 'Top K' });
+      await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+      await userEvent.click(screen.getByRole('button', { name: /^save/i }));
+      const puts = (fetch as ReturnType<typeof vi.fn>).mock.calls.filter(
+        (c) => (c[1] as RequestInit | undefined)?.method === 'PUT',
+      );
+      expect(puts).toHaveLength(0);
+      await userEvent.click(screen.getByRole('button', { name: 'OpenAI needs an API key' }));
+      expect(screen.getByLabelText('OpenAI API key')).toHaveFocus();
+    });
+  });
+
+  it.each([
+    [404, false],
+    [500, true],
+  ])('a setup check answered with %i keeps the setup card: %s', async (status, shown) => {
+    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+    (fetch as ReturnType<typeof vi.fn>).mockImplementation((url: string) =>
+      Promise.resolve(
+        url.endsWith('/api/setup/readiness')
+          ? mockResponse({ status, body: { detail: 'Not found' } })
+          : (sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody(SETTINGS) })),
+      ),
+    );
+    renderScreen();
+    await screen.findByRole('spinbutton', { name: 'Top K' });
+    await waitFor(() => expect(screen.queryByText(/checking the setup/i)).toBeNull());
+    expect(screen.queryByRole('heading', { name: 'Setup' }) !== null).toBe(shown);
+  });
+
+  it('lists what is left to set up first, and the passed checks only on request', async () => {
+    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+    (fetch as ReturnType<typeof vi.fn>).mockImplementation((url: string) =>
+      Promise.resolve(
+        url.endsWith('/api/setup/readiness')
+          ? mockResponse({
+              status: 200,
+              body: {
+                ready: false,
+                missing: [],
+                items: [
+                  { key: 'admin', ok: true, message: 'An admin account exists.' },
+                  { key: 'pipeline_tags', ok: false, message: 'Create the OCR queue tag in Paperless.' },
+                ],
+              },
+            })
+          : (sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody(SETTINGS) })),
+      ),
+    );
+    renderScreen();
+    const checks = await screen.findByRole('list', { name: 'Setup checks' });
+    expect(screen.getByText('1 thing left to set up.')).toBeInTheDocument();
+    expect(within(checks).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'To do: Create the OCR queue tag in Paperless.',
+    ]);
+    await userEvent.click(screen.getByRole('button', { name: 'Show passed checks' }));
+    expect(within(checks).getAllByRole('listitem')).toHaveLength(2);
   });
 });

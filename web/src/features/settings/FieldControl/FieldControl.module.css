@@ -2,7 +2,7 @@
 .composite {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: var(--spacing-6);
+  align-items: flex-start;
+  gap: var(--space-8);
   width: 100%;
 }
