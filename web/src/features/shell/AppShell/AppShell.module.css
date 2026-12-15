@@ -58,7 +58,7 @@
 .top {
   position: fixed;
   top: calc(var(--safe-top) + var(--space-16));
-  right: var(--space-24);
+  right: var(--space-28);
   left: var(--space-28);
   z-index: var(--z-nav);
   display: flex;
@@ -129,7 +129,7 @@
 
   .top {
     top: calc(var(--safe-top) + var(--space-10));
-    right: var(--space-16);
+    right: var(--space-20);
     left: var(--space-20);
   }
 

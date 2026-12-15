@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { SIGN_OUT_REQUEST } from '../../settings/signOutGuard';
+import { Page } from '../../../components/layout/Page/Page';
 import { AppShell } from './AppShell';
 
 vi.mock('../../../api/hooks', () => ({
@@ -82,6 +83,23 @@ describe('AppShell', () => {
     expect(skip).toHaveFocus();
     await userEvent.keyboard('{Enter}');
     expect(screen.getByRole('heading', { name: 'Library' })).toHaveFocus();
+  });
+
+  it("points the skip link at the screen's main landmark", () => {
+    (useSetupStatus as ReturnType<typeof vi.fn>).mockReturnValue({ data: { needed: false } });
+    (useMe as ReturnType<typeof vi.fn>).mockReturnValue({ data: { user: USER } });
+    (useLogout as ReturnType<typeof vi.fn>).mockReturnValue({ mutateAsync });
+    render(
+      <MemoryRouter initialEntries={['/library']}>
+        <AppShell>
+          <Page>
+            <h1>Library</h1>
+          </Page>
+        </AppShell>
+      </MemoryRouter>,
+    );
+    const href = screen.getByRole('link', { name: 'Skip to content' }).getAttribute('href') ?? '';
+    expect(document.querySelector(href)).toBe(screen.getByRole('main'));
   });
 
   it('gives sign-in only the background', () => {

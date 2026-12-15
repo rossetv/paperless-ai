@@ -83,3 +83,97 @@ test('the wordmark never sits under the nav or a document, at any width', async 
     }
   }
 });
+
+test('the account menu sits as far from the right edge as the wordmark from the left', async ({ page }, testInfo) => {
+  await page.goto(`${stage('populated').url}/library`);
+  const widths = isPhone(testInfo) ? [page.viewportSize()?.width ?? 0] : [820, 1440];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 900 });
+    await expect
+      .poll(async () => {
+        const mark = await extent(page, WORDMARK);
+        const menu = await extent(page, 'header button[aria-label*="account menu"]');
+        const edge = await page.evaluate(() => document.documentElement.clientWidth);
+        if (mark === null || menu === null) return 'not on view yet';
+        return `${Math.round(edge - menu.right)} from the right, ${Math.round(mark.left)} from the left`;
+      }, { message: `at ${width}px` })
+      .toMatch(/^(\d+) from the right, \1 from the left$/);
+  }
+});
+
+test('a toast never covers the page title', async ({ page }, testInfo) => {
+  await page.goto(`${stage('populated').url}/settings/reading`);
+  const widths = isPhone(testInfo) ? [page.viewportSize()?.width ?? 0] : [820, 1440];
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  const toast = page.getByRole('status').filter({ hasText: 'Settings saved.' });
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 900 });
+    // Up then back down, so the stage keeps its setting for other specs.
+    for (const step of ['Increase', 'Decrease']) {
+      await page.getByRole('button', { name: `${step} Pages at once` }).click();
+      await save.click();
+      await expect(toast).toBeVisible();
+      const title = await page.getByRole('heading', { level: 1 }).boundingBox();
+      const shown = await toast.boundingBox();
+      expect(title).not.toBeNull();
+      expect(shown).not.toBeNull();
+      const overlaps =
+        shown !== null && title !== null &&
+        shown.x < title.x + title.width && title.x < shown.x + shown.width &&
+        shown.y < title.y + title.height && title.y < shown.y + shown.height;
+      expect(overlaps, `toast at ${JSON.stringify(shown)}, title at ${JSON.stringify(title)}, ${width}px`).toBe(false);
+      await page.getByRole('button', { name: /^Dismiss/ }).click();
+      await expect(toast).toBeHidden();
+    }
+  }
+});
+
+test("the account menu's glass hides the page behind it even where no blur is drawn", async ({ page }) => {
+  await page.goto(`${stage('populated').url}/settings/users`);
+  await page.getByRole('button', { name: /account menu/ }).click();
+  const menu = page.getByRole('menu');
+  await expect(menu).toBeVisible();
+  const alpha = await menu.evaluate((el) => {
+    let surface: Element | null = el;
+    while (surface !== null && !/glass/.test(String(surface.className))) surface = surface.parentElement;
+    const colour = surface === null ? '' : getComputedStyle(surface).backgroundColor;
+    const parts = colour.match(/[\d.]+/g) ?? [];
+    return parts.length === 4 ? Number(parts[3]) : parts.length === 3 ? 1 : -1;
+  });
+  expect(alpha).toBe(1);
+});
+
+/** Whether a 44px square centred on what `locator` finds lands on it at every corner. */
+async function touchable(page: Page, name: string, locator: ReturnType<Page['locator']>): Promise<void> {
+  await expect(locator, name).toBeVisible();
+  await locator.scrollIntoViewIfNeeded();
+  const misses = await locator.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    const reach = 21;
+    const corners = [[-reach, -reach], [reach, -reach], [-reach, reach], [reach, reach]];
+    return corners.filter(([dx, dy]) => {
+      const hit = document.elementFromPoint(cx + (dx ?? 0), cy + (dy ?? 0));
+      return hit === null || !(hit === el || el.contains(hit) || (el as HTMLInputElement).labels?.[0]?.contains(hit) === true);
+    }).length;
+  });
+  expect(misses, `${name}: corners of a 44px square that miss it`).toBe(0);
+}
+
+test('on a phone the shared controls take a 44px touch', async ({ page }, testInfo) => {
+  test.skip(!isPhone(testInfo), 'a 44px target is for a finger');
+  const base = stage('populated').url;
+  await touchable(page, 'account menu', page.getByRole('button', { name: /account menu/ }));
+  await page.goto(`${base}/settings/search`);
+  await touchable(page, 'switch', page.getByRole('switch').first());
+  await page.goto(`${base}/settings/paperless`);
+  await touchable(page, 'text box', page.getByRole('textbox', { name: 'Address', exact: true }));
+});
+
+test('on a phone the show-password eye takes a 44px touch', async ({ page }, testInfo) => {
+  test.skip(!isPhone(testInfo), 'a 44px target is for a finger');
+  await page.context().clearCookies();
+  await page.goto(`${stage('populated').url}/login`);
+  await touchable(page, 'show password', page.getByRole('button', { name: /^Show / }));
+});

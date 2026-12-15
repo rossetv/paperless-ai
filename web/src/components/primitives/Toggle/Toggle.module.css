@@ -11,7 +11,7 @@
 .toggle::after {
   content: '';
   position: absolute;
-  inset: min(0%, calc((100% - var(--size-touch)) / 2)) 0;
+  inset: min(0%, calc((100% - var(--size-touch)) / 2));
 }
 
 .toggle-on {

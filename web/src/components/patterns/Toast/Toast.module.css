@@ -1,6 +1,7 @@
+/* In the top bar's row, over the nav, so it never covers the page title or the save bar. */
 .toast {
   position: fixed;
-  top: calc(var(--safe-top) + var(--space-16) + var(--size-touch) + var(--space-16));
+  top: calc(var(--safe-top) + var(--space-12));
   left: 50%;
   z-index: var(--z-toast);
   display: flex;
@@ -46,12 +47,6 @@
 
 .dismiss-button {
   flex: none;
-}
-
-@media (width < 700px) {
-  .toast {
-    top: calc(var(--safe-top) + var(--space-12));
-  }
 }
 
 @keyframes toast-fade {
