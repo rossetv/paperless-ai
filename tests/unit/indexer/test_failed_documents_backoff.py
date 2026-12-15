@@ -176,4 +176,4 @@ def test_an_error_left_by_an_aborted_cycle_is_not_given_to_the_next(
 
     assert run_incremental_sync(paperless, store_writer).failed == 1
     stored = json.loads(store_writer._meta["failure_records"])
-    assert stored["12"]["last_error"] is None
+    assert stored["12"]["last_error"] == "ConnectionError: Paperless unreachable"
