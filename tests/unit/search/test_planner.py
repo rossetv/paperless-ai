@@ -877,3 +877,38 @@ class TestLogsKeepQueryAndModelTextOut:
         assert "SECRET" not in repr(logs)
         event = next(e for e in logs if e["event"] == "planner.degraded_to_fallback")
         assert "ValueError" in event["reason"]
+
+
+def test_standalone_query_is_read_from_the_response() -> None:
+    raw = _json.dumps(
+        {
+            "specs": [_make_spec()],
+            "clarify": None,
+            "standalone_query": "  What tax did I pay in 2024?  ",
+        }
+    )
+    planner = build_planner(make_search_settings(), raw)
+
+    plan = planner.plan("and 2024?", history=(("tax in 2023?", "It was 100."),))
+
+    assert isinstance(plan, RetrievalPlan)
+    assert plan.standalone_query == "What tax did I pay in 2024?"
+
+
+def test_missing_or_null_standalone_query_is_none() -> None:
+    planner = build_planner(make_search_settings(), planner_response_json())
+
+    plan = planner.plan("tax in 2023?")
+
+    assert isinstance(plan, RetrievalPlan)
+    assert plan.standalone_query is None
+
+
+def test_history_reaches_the_planner_user_message() -> None:
+    planner = build_planner(make_search_settings(), planner_response_json())
+
+    planner.plan("and 2024?", history=(("tax in 2023?", "It was 100."),))
+
+    messages = planner._create_completion.call_args.kwargs["messages"]
+    user = next(m["content"] for m in messages if m["role"] == "user")
+    assert "tax in 2023?" in user

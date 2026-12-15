@@ -43,6 +43,8 @@ class _CacheKey:
     filters: SearchFilters | None
     index_version: str
     asker: str | None = None
+    today: str | None = None
+    history: tuple[tuple[str, str], ...] = ()
 
 
 def build_cache_key(
@@ -51,14 +53,23 @@ def build_cache_key(
     filters: SearchFilters | None,
     index_version: str,
     asker: str | None = None,
+    today: str | None = None,
+    history: tuple[tuple[str, str], ...] = (),
 ) -> _CacheKey:
-    """Build a :class:`_CacheKey`, collapsing whitespace and folding case."""
+    """Build a :class:`_CacheKey`, collapsing whitespace and folding case.
+
+    *today* keeps an answer to a relative-date question ("last month") from
+    being served across midnight; *history* keeps a follow-up apart from the
+    same words asked fresh.
+    """
     normalised_query = " ".join(query.split()).casefold()
     return _CacheKey(
         normalised_query=normalised_query,
         filters=filters,
         index_version=index_version,
         asker=asker,
+        today=today,
+        history=history,
     )
 
 
