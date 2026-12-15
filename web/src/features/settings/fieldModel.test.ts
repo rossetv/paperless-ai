@@ -317,7 +317,7 @@ describe('settings field model', () => {
       expect(group.subtitle).not.toMatch(/selected provider/i);
     }
     expect(openai.subtitle).toBe("OpenAI's hosted chat, vision and embedding API.");
-    expect(ollama.subtitle).toBe('A local Ollama server (OpenAI-compatible endpoint).');
+    expect(ollama.subtitle).toBe('An AI server you run yourself.');
   });
 
   it("connections has no 'provider' group", () => {
@@ -442,8 +442,8 @@ describe('settings field model', () => {
       }
     });
 
-    test('the Flex switch says it applies to OpenAI steps only', () => {
-      expect(fieldByKey('OPENAI_FLEX_TIER')!.hint).toMatch(/OpenAI steps only/);
+    test('the Flex switch says it applies only to what runs on OpenAI', () => {
+      expect(fieldByKey('OPENAI_FLEX_TIER')!.hint).toMatch(/^Only for what runs on OpenAI/);
     });
   });
 });

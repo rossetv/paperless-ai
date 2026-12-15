@@ -58,7 +58,7 @@ function applySegmentedLocks(
       return {
         ...option,
         disabled: true,
-        title: 'Configure Ollama under Connections to enable',
+        title: 'Add the Ollama address to choose it',
       };
     }
     return option;

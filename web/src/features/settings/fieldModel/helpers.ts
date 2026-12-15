@@ -77,7 +77,7 @@ export function searchStageFields(stage: {
     {
       key: `SEARCH_${stage.key}_MODEL`,
       label: `${stage.label} model`,
-      hint: 'OpenAI: pick a model. Anthropic: pick a Claude model or type any id. Ollama: type a pulled model.',
+      hint: 'On Anthropic you can also type any model id. On Ollama, type the name of a model you have pulled.',
       control: {
         kind: 'conditional',
         on: provider,
