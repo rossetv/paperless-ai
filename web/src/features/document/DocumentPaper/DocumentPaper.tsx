@@ -2,8 +2,7 @@ import React from 'react';
 import { documentPdfUrl, documentThumbUrl } from '../../../api/client';
 import { cn } from '../../../lib/cn';
 import { Paper } from '../../../components/primitives/Paper/Paper';
-import { Button } from '../../../components/primitives/Button/Button';
-import { PdfFrame } from '../../../components/primitives/PdfFrame/PdfFrame';
+import { PdfFrame, pdfServed } from '../../../components/primitives/PdfFrame/PdfFrame';
 import type { CitedPassage } from '../../../api/ask';
 import { pdfViewerFragment } from '../citation';
 import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
@@ -32,6 +31,16 @@ export function DocumentPaper({ documentId, title, passages, onShowText }: Docum
   const [thumbGone, setThumbGone] = React.useState(false);
   const pdfUrl = documentPdfUrl(documentId);
 
+  // A phone links to the PDF rather than framing it; a link to an error is no use, so it is checked first.
+  React.useEffect(() => {
+    if (!phone) return undefined;
+    const controller = new AbortController();
+    void pdfServed(pdfUrl, controller.signal).then((served) => {
+      if (served === false) setFailed(true);
+    });
+    return () => controller.abort();
+  }, [phone, pdfUrl, attempt]);
+
   return (
     <Paper as="div" fill className={styles['paper']}>
       <div className={styles['sheet']}>
@@ -45,9 +54,11 @@ export function DocumentPaper({ documentId, title, passages, onShowText }: Docum
           />
         )}
         {phone ? (
-          <a className={styles['open']} href={pdfUrl} target="_blank" rel="noopener noreferrer">
-            <span className={styles['open-label']}>Open the PDF</span>
-          </a>
+          !failed && (
+            <a className={styles['open']} href={pdfUrl} target="_blank" rel="noopener noreferrer">
+              <span className={styles['open-label']}>Open the PDF</span>
+            </a>
+          )
         ) : (
           !failed && (
             <PdfFrame
@@ -59,24 +70,25 @@ export function DocumentPaper({ documentId, title, passages, onShowText }: Docum
             />
           )
         )}
-        {failed && !phone && (
+        {failed && (
           <div className={styles['failed']} role="alert">
             <p className={styles['failed-title']}>Couldn't load the preview</p>
             <p className={styles['failed-detail']}>Paperless did not send the page. Try again, or read the document's text here.</p>
             <div className={styles['failed-actions']}>
-              <Button
-                variant="secondary"
+              <button
+                type="button"
+                className={cn(styles['failed-action'], styles['failed-retry'])}
                 onClick={() => {
                   setFailed(false);
                   setAttempt((n) => n + 1);
                 }}
               >
                 Try again
-              </Button>
+              </button>
               {onShowText !== undefined && (
-                <Button variant="secondary" onClick={onShowText}>
+                <button type="button" className={styles['failed-action']} onClick={onShowText}>
                   Show the text
-                </Button>
+                </button>
               )}
             </div>
           </div>

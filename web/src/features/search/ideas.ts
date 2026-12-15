@@ -48,7 +48,7 @@ function ideaOf(suggestion: Suggestion, facets: FacetsResponse | undefined, newe
   const name = entry.name;
   if (kind === 'correspondent') return { question: `What was the last thing ${name} sent me?`, note: countNote(entry) };
   if (kind === 'document_type') return { question: `What's in my latest ${inSentence(name)}?`, note: countNote(entry) };
-  return { question: `What do I have on ${inSentence(name)}?`, note: countNote(entry) };
+  return { question: `What's filed under ${name}?`, note: countNote(entry) };
 }
 
 /** The archive's ideas, each once. */

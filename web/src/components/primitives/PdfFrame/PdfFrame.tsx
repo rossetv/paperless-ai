@@ -27,6 +27,21 @@ export interface PdfFrameProps {
 const LOAD_TIMEOUT_MS = 8000;
 
 /**
+ * Whether the server answers `src` with a PDF, asking for its first byte only:
+ * false for an error answer, null when the server could not be reached or the
+ * check was called off.
+ */
+export function pdfServed(src: string, signal: AbortSignal): Promise<boolean | null> {
+  return fetch(src.split('#')[0] ?? src, { headers: { Range: 'bytes=0-0' }, signal }).then(
+    (response) => {
+      void response.body?.cancel();
+      return response.ok && (response.headers.get('Content-Type') ?? '').includes('pdf');
+    },
+    () => null,
+  );
+}
+
+/**
  * An embedded PDF, rendered by the browser's built-in viewer in an `<iframe>`.
  *
  * The browser's grey error box would cover any backdrop drawn behind the frame,
@@ -71,19 +86,14 @@ export function PdfFrame({
     const timer = window.setTimeout(reportFailure, LOAD_TIMEOUT_MS);
     // An error page loads in the frame like a PDF would, so the frame's own
     // events cannot tell them apart; the first byte, asked for beside it, can.
+    // Unreachable, the frame cannot load either, and the timeout reports it.
     const controller = new AbortController();
-    fetch(src.split('#')[0] ?? src, { headers: { Range: 'bytes=0-0' }, signal: controller.signal }).then(
-      (response) => {
-        void response.body?.cancel();
-        const pdf = (response.headers.get('Content-Type') ?? '').includes('pdf');
-        if (!response.ok || !pdf) {
-          loadedRef.current = false;
-          reportFailure();
-        }
-      },
-      // Unreachable, the frame cannot load either, and the timeout reports it.
-      () => undefined,
-    );
+    void pdfServed(src, controller.signal).then((served) => {
+      if (served === false) {
+        loadedRef.current = false;
+        reportFailure();
+      }
+    });
     return () => {
       controller.abort();
       window.clearTimeout(timer);

@@ -52,13 +52,12 @@
   color: var(--colour-paper);
 }
 
+/* Over the whole sheet, its message near the top so it is in view before any scroll. */
 .failed {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  padding: var(--space-24) var(--space-28);
-  border-top: var(--space-1) solid var(--colour-ink-line);
+  inset: 0;
+  padding: var(--space-44) var(--space-28);
+  border-radius: inherit;
   background-color: var(--colour-paper);
   color: var(--colour-ink);
 }
@@ -78,4 +77,45 @@
   flex-wrap: wrap;
   gap: var(--space-8);
   margin-top: var(--space-16);
+}
+
+.failed-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-control);
+  padding: 0 var(--space-16);
+  border: var(--space-1) solid var(--colour-ink-line);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  font: inherit;
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-ink);
+  cursor: pointer;
+  transition: background-color var(--duration-quick) var(--easing-out);
+}
+
+.failed-action:hover {
+  background-color: var(--colour-ink-line);
+}
+
+.failed-action:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.failed-retry {
+  border-color: var(--colour-ink);
+  background-color: var(--colour-ink);
+  color: var(--colour-paper);
+}
+
+.failed-retry:hover {
+  background-color: var(--colour-ink-secondary);
+}
+
+@media (pointer: coarse) {
+  .failed-action {
+    min-height: var(--size-touch);
+  }
 }
