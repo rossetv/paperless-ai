@@ -9,7 +9,7 @@ import { useReclassifyDocument, useRetranscribeDocument, useDeleteDocument } fro
 import { errorDetail } from '../../../api/client';
 import { Toast, type ToastVariant } from '../../../components/patterns/Toast/Toast';
 import { DocumentTitle } from '../DocumentTitle/DocumentTitle';
-import { DocumentPaper } from '../DocumentPaper/DocumentPaper';
+import { DocumentView } from '../DocumentView/DocumentView';
 import { DocumentDetails } from '../DocumentDetails/DocumentDetails';
 import { CitedPassages } from '../CitedPassages/CitedPassages';
 import { TagEditor } from '../TagEditor/TagEditor';
@@ -61,6 +61,12 @@ export function DocumentScreen({
   const { shown } = edits;
   const title = shown.title ?? `Document ${document.id}`;
 
+  // Opened from a citation, the reading view scrolls to its marks; the quotes
+  // beside it are scrolled to only when nothing could be marked.
+  const reading = cite !== null && passages.length > 0;
+  const [unmarked, setUnmarked] = React.useState(false);
+  const onUnmarked = React.useCallback(() => setUnmarked(true), []);
+
   const [confirmingDelete, setConfirmingDelete] = React.useState(false);
   const [deleteError, setDeleteError] = React.useState<string | null>(null);
 
@@ -92,7 +98,15 @@ export function DocumentScreen({
   return (
     <>
       <DocumentFrame
-        paper={<DocumentPaper documentId={document.id} title={title} passages={passages} />}
+        paper={
+          <DocumentView
+            documentId={document.id}
+            title={title}
+            passages={passages}
+            cited={cite !== null}
+            onUnmarked={onUnmarked}
+          />
+        }
         side={
           <>
             <header className={styles['head']}>
@@ -110,7 +124,7 @@ export function DocumentScreen({
               </div>
             </header>
 
-            <CitedPassages passages={passages} cite={cite} />
+            <CitedPassages passages={passages} cite={cite} autoScroll={!reading || unmarked} />
 
             <DocumentDetails
               document={shown}

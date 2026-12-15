@@ -1,0 +1,100 @@
+.view {
+  display: flex;
+  flex-direction: column;
+}
+
+/*
+ * The switch and the passage steps sit in the sheet's top corner, so the page
+ * stays level with the details beside it, and float there as the text scrolls
+ * under them.
+ */
+.bar {
+  --bar-height: calc(var(--size-control) + var(--space-8));
+
+  position: sticky;
+  top: calc(var(--safe-top) + var(--space-96));
+  z-index: var(--z-content);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  align-self: flex-end;
+  margin: var(--space-12) var(--space-12) calc((var(--bar-height) + var(--space-12)) * -1);
+  padding: var(--space-4);
+  border-radius: var(--radius-pill);
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+}
+
+.count {
+  min-width: var(--space-56);
+  font-size: var(--font-size-callout);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--colour-text-secondary);
+}
+
+.text {
+  white-space: pre-wrap;
+}
+
+.text mark {
+  scroll-margin-block: calc(var(--safe-top) + var(--space-96) + var(--space-56)) calc(var(--safe-bottom) + var(--space-96));
+  transition: background-color var(--duration-standard) var(--easing-out);
+}
+
+/* With several passages, the one stepped to is the full amber and the rest are softer. */
+.text mark.mark-other {
+  background-color: color-mix(in srgb, var(--colour-mark) 45%, transparent);
+}
+
+.page-break {
+  display: block;
+  margin: var(--space-28) 0 var(--space-16);
+  padding-top: var(--space-8);
+  border-top: var(--space-1) solid var(--colour-ink-line);
+  font-size: var(--font-size-footnote);
+  color: var(--colour-ink-secondary);
+}
+
+.text > .page-break:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.note,
+.truncated {
+  font-size: var(--font-size-callout);
+  color: var(--colour-ink-secondary);
+}
+
+.truncated {
+  margin-top: var(--space-24);
+  padding-top: var(--space-12);
+  border-top: var(--space-1) solid var(--colour-ink-line);
+}
+
+/*
+ * A phone's sheet has no top margin to hold the bar, so it sits above the
+ * sheet, and stops below the shell's solid top fade.
+ */
+@media (width < 700px) {
+  .bar {
+    top: calc(var(--safe-top) + var(--space-56));
+    margin: 0 0 var(--space-12);
+  }
+
+  .text mark {
+    scroll-margin-block: calc(var(--safe-top) + var(--space-128)) calc(var(--safe-bottom) + var(--space-96));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .text mark {
+    transition: none;
+  }
+}
