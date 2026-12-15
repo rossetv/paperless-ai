@@ -1,0 +1,158 @@
+/* Floats at the foot of the screen; --lift raises it into the idle column. */
+.bar {
+  position: fixed;
+  bottom: calc(var(--safe-bottom) + var(--space-28));
+  left: 50%;
+  z-index: var(--z-bar);
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  width: min(var(--width-column), calc(100% - var(--space-24) * 2));
+  height: var(--size-bar);
+  padding: 0 var(--space-8) 0 var(--space-20);
+  border-radius: calc(var(--size-bar) / 2);
+  translate: -50% var(--lift, 0);
+  transition: box-shadow var(--duration-quick) var(--easing-out);
+}
+
+.bar:focus-within {
+  box-shadow:
+    inset 0 var(--space-1) 0 var(--colour-line-strong),
+    inset 0 0 0 var(--space-1) var(--colour-field-edge-hover),
+    var(--elevation-float);
+}
+
+/* Docking down from the idle column, or rising back into it. */
+.moving {
+  transition:
+    translate var(--duration-sheet) var(--easing-spring),
+    box-shadow var(--duration-quick) var(--easing-out);
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--font-size-headline);
+  letter-spacing: var(--letter-spacing-headline);
+  color: var(--colour-text-primary);
+}
+
+.input::placeholder {
+  color: var(--colour-text-tertiary);
+}
+
+.send {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--size-control-large);
+  height: var(--size-control-large);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-circle);
+  background-color: var(--colour-accent);
+  color: var(--colour-on-accent);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-quick) var(--easing-out),
+    color var(--duration-quick) var(--easing-out),
+    transform var(--duration-quick) var(--easing-out);
+}
+
+.send:disabled {
+  background-color: var(--colour-fill);
+  color: var(--colour-text-tertiary);
+  cursor: default;
+}
+
+.send:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.send:hover:not(:disabled) {
+  background-color: var(--colour-accent-hover);
+}
+
+.send:active:not(:disabled) {
+  transform: scale(var(--motion-press-scale));
+}
+
+/* What the question is kept to, inside the field before the text. */
+.chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 40%;
+  height: var(--size-control);
+  margin-left: calc(var(--space-12) * -1);
+  padding: 0 var(--space-4) 0 var(--space-14);
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-fill-strong);
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-primary);
+  animation:
+    chip-fade var(--duration-quick) var(--easing-out) both,
+    chip-pop var(--duration-standard) var(--easing-spring) both;
+  transform-origin: 0 50%;
+}
+
+.chip-label {
+  overflow: hidden;
+  line-height: var(--line-height-snug);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip-clear {
+  flex: none;
+  color: var(--colour-text-secondary);
+}
+
+@keyframes chip-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes chip-pop {
+  from {
+    transform: scale(var(--motion-pop-scale));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .moving {
+    transition: box-shadow var(--duration-quick) var(--easing-out);
+  }
+}
+
+/* On a phone the bar spans the screen above the nav. */
+@media (width < 700px) {
+  .bar {
+    right: var(--space-12);
+    bottom: calc(var(--safe-bottom) + var(--space-10) * 2 + var(--size-touch) + var(--space-16));
+    left: var(--space-12);
+    width: auto;
+    height: var(--size-bar-phone);
+    padding: 0 var(--space-6) 0 var(--space-20);
+    border-radius: calc(var(--size-bar-phone) / 2);
+    translate: 0 var(--lift, 0);
+  }
+
+  .input {
+    font-size: var(--font-size-field-touch);
+  }
+
+  .chip {
+    max-width: 45%;
+  }
+}

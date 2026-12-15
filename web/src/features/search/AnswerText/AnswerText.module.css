@@ -1,0 +1,106 @@
+.answer {
+  font-size: var(--font-size-title-3);
+  line-height: var(--line-height-reading);
+  letter-spacing: var(--letter-spacing-reading);
+  color: var(--colour-text-secondary);
+  overflow-wrap: break-word;
+}
+
+.answer p {
+  margin: 0;
+}
+
+.answer p + p {
+  margin-top: var(--space-16);
+}
+
+.answer strong {
+  font-weight: var(--font-weight-semibold);
+  color: var(--colour-text-strong);
+}
+
+/* A citation never starts a line on its own. */
+.held {
+  white-space: nowrap;
+}
+
+.cite {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--size-cite);
+  height: var(--size-cite);
+  margin: 0 var(--space-1) 0 var(--space-4);
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-small);
+  background-color: var(--colour-accent-wash);
+  color: var(--colour-accent);
+  font-family: inherit;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-none);
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  vertical-align: 0.18em;
+  cursor: pointer;
+  transition: background-color var(--duration-quick) var(--easing-out);
+}
+
+.cite + .cite {
+  margin-left: var(--space-2);
+}
+
+.cite:hover {
+  background-color: var(--colour-accent-wash-strong);
+}
+
+.cite:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--space-1);
+}
+
+/* A finger needs more than the small figure. */
+@media (pointer: coarse) {
+  .cite::after {
+    content: "";
+    position: absolute;
+    inset: calc((var(--size-touch) - var(--size-cite)) / -2) calc(var(--space-1) * -1);
+  }
+}
+
+/* An answer that has just arrived comes in word by word. */
+.reveal .word,
+.reveal .held {
+  animation: word-in var(--duration-standard) var(--easing-out) both;
+  animation-delay: calc(var(--i, 0) * var(--step));
+}
+
+@keyframes word-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal .word,
+  .reveal .held {
+    animation: none;
+  }
+
+  .reveal {
+    animation: word-in var(--duration-standard) var(--easing-out) both;
+  }
+}
+
+@media (width < 700px) {
+  .answer {
+    font-size: var(--font-size-headline);
+    line-height: var(--line-height-reading);
+    letter-spacing: var(--letter-spacing-headline);
+  }
+
+  .cite {
+    vertical-align: 0.1em;
+  }
+}

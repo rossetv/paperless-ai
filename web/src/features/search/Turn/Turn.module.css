@@ -1,0 +1,214 @@
+/*
+ * The answer sits in the same centred column as every other screen; its
+ * sources hang in the margin to the right of it when there is room.
+ */
+.turn {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, var(--width-column)) minmax(0, 1fr);
+  align-items: start;
+  scroll-margin-top: calc(var(--safe-top) + var(--space-96) + var(--space-32));
+}
+
+.main {
+  grid-row: 1;
+  grid-column: 2;
+  min-width: 0;
+}
+
+.notes {
+  grid-row: 1;
+  grid-column: 3;
+  min-width: 0;
+  max-width: calc(var(--width-notes) + var(--space-40));
+  padding: var(--space-8) 0 0 var(--space-40);
+}
+
+.scope {
+  margin: 0 0 var(--space-8);
+  font-size: var(--font-size-body);
+  color: var(--colour-text-secondary);
+}
+
+.question {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--font-size-title-1);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
+  letter-spacing: var(--letter-spacing-title);
+  color: var(--colour-text-strong);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- progress ---------- */
+
+.steps {
+  min-height: var(--space-28);
+  margin: var(--space-16) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  min-height: var(--space-28);
+  font-size: var(--font-size-body);
+  color: var(--colour-text-primary);
+  animation:
+    step-fade var(--duration-standard) var(--easing-out) both,
+    step-rise var(--duration-standard) var(--easing-spring) both;
+}
+
+.step.done {
+  color: var(--colour-text-secondary);
+}
+
+.icon {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--size-icon-small);
+  height: var(--size-icon-small);
+}
+
+.done .icon {
+  animation: tick-in var(--duration-standard) var(--easing-spring) both;
+}
+
+.spin {
+  position: absolute;
+  inset: var(--space-1);
+  border: var(--size-spinner-stroke) solid var(--colour-fill-strong);
+  border-top-color: var(--colour-text-primary);
+  border-radius: var(--radius-circle);
+  animation: spin var(--duration-spin) var(--easing-linear) infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes step-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes step-rise {
+  from {
+    transform: translateY(calc(var(--motion-rise) * 0.6));
+  }
+}
+
+@keyframes tick-in {
+  from {
+    opacity: 0;
+    transform: scale(var(--motion-pop-scale));
+  }
+}
+
+/* ---------- the outcome ---------- */
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  min-height: var(--space-28);
+  margin: var(--space-16) 0 var(--space-20);
+  font-size: var(--font-size-body);
+  color: var(--colour-text-secondary);
+  animation: step-fade var(--duration-standard) var(--easing-out) both;
+}
+
+.status svg {
+  flex: none;
+  color: var(--colour-text-tertiary);
+}
+
+.partial svg {
+  color: var(--colour-accent);
+}
+
+.note {
+  margin: 0;
+  font-size: var(--font-size-title-3);
+  line-height: var(--line-height-reading);
+  letter-spacing: var(--letter-spacing-reading);
+  color: var(--colour-text-secondary);
+}
+
+.hint {
+  margin: var(--space-12) 0 0;
+  font-size: var(--font-size-body);
+  color: var(--colour-text-tertiary);
+}
+
+.error {
+  margin-top: var(--space-20);
+  text-align: left;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin-top: var(--space-28);
+}
+
+.actions:empty {
+  display: none;
+}
+
+.trace {
+  margin-top: var(--space-20);
+}
+
+/* Shown once the last word of a new answer is in. */
+.settle {
+  animation: step-fade var(--duration-standard) var(--easing-out) var(--settle) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation-duration: calc(var(--duration-spin) * 2);
+  }
+
+  .settle {
+    animation-delay: initial;
+  }
+}
+
+/* Too narrow for a margin: the sources follow the answer. */
+@media (width < 1280px) {
+  .turn {
+    display: block;
+    max-width: var(--width-column);
+    margin-inline: auto;
+  }
+
+  .notes {
+    max-width: none;
+    margin-top: var(--space-40);
+    padding: 0;
+  }
+}
+
+@media (width < 700px) {
+  .turn {
+    scroll-margin-top: calc(var(--safe-top) + var(--space-64) + var(--space-8));
+  }
+
+  .question {
+    font-size: var(--font-size-title-1-phone);
+  }
+
+  .note {
+    font-size: var(--font-size-headline);
+  }
+}

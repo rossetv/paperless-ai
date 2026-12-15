@@ -1,0 +1,293 @@
+/**
+ * The Ask screen: the idle start, then a thread of questions and answers.
+ *
+ * The URL holds the newest question, its filters and its document scope, so a
+ * link asks it again. A follow-up replaces that URL rather than adding a
+ * history entry, and carries the thread's last turns as history. Back, or a
+ * link back from a document, shows the kept thread without asking again.
+ */
+
+import React from 'react';
+import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { ME_QUERY_KEY, useDocument, useFacets, useStats } from '../../../api/hooks';
+import type { FacetsResponse, FilterRequest } from '../../../api/types';
+import { matchesMedia } from '../../../lib/motion';
+import { AskBar } from '../AskBar/AskBar';
+import { IdleView } from '../IdleView/IdleView';
+import { Turn, type TurnState } from '../Turn/Turn';
+import { hasActiveFilters } from '../filters';
+import { plural, scopeIds, shownSources, turnOutcome, type AskSource, type AskTurn, type CitationState } from '../ask';
+import { RETURN_TO_RESULTS, useStreamingSearch, type StreamingSearchState } from '../useStreamingSearch';
+import { askPath, EMPTY_FILTERS, useSearchUrlState } from '../useSearchUrlState';
+import styles from './AskScreen.module.css';
+
+interface ThreadTurn {
+  question: string;
+  documentIds: number[];
+  filters: FilterRequest;
+  state: TurnState;
+}
+
+/** The turns to show: the finished ones, then the current one when it belongs to this question. */
+function threadOf(state: StreamingSearchState, query: string, filters: FilterRequest, documentIds: number[]): ThreadTurn[] {
+  // Until the run for a new question starts, the state still holds the last
+  // one; it stands in as a search starting, never as a stale answer.
+  if (state.query !== query || state.status === 'idle') {
+    return [{ question: query, documentIds, filters, state: { status: 'streaming', phaseRecords: [], activePhase: null } }];
+  }
+  const current: TurnState =
+    state.status === 'done' && state.result !== null
+      ? { status: 'done', result: state.result }
+      : state.status === 'error' && state.error !== null
+        ? { status: 'error', error: state.error, phaseRecords: state.phaseRecords }
+        : { status: 'streaming', phaseRecords: state.phaseRecords, activePhase: state.activePhase };
+  return [
+    ...state.earlier.map((turn) => ({
+      question: turn.question,
+      documentIds: turn.documentIds,
+      filters,
+      state: { status: 'done', result: turn.result } as TurnState,
+    })),
+    { question: query, documentIds: state.documentIds, filters: state.filters ?? filters, state: current },
+  ];
+}
+
+function filterLabel(filters: FilterRequest, facets: FacetsResponse | undefined): string | null {
+  if (!hasActiveFilters(filters)) return null;
+  const name = (list: FacetsResponse['tags'] | undefined, id: number | null | undefined): string | null =>
+    id == null ? null : (list?.find((entry) => entry.id === id)?.name ?? null);
+  const parts = [
+    name(facets?.correspondents, filters.correspondent_id),
+    name(facets?.document_types, filters.document_type_id),
+    ...filters.tag_ids.map((id) => name(facets?.tags, id)),
+    filters.date_from != null && filters.date_from !== '' ? `from ${filters.date_from}` : null,
+    filters.date_to != null && filters.date_to !== '' ? `to ${filters.date_to}` : null,
+  ].filter((part): part is string => part !== null);
+  return parts.length > 0 ? `Filtered by ${parts.join(' · ')}` : 'Filtered';
+}
+
+/** A short name for what a question is kept to: one document's title, or how many. */
+function useScopeLabel(ids: number[], known: Map<number, string>): string | null {
+  const only = ids.length === 1 ? (ids[0] ?? null) : null;
+  const fetched = useDocument(only !== null && !known.has(only) ? only : null).data?.title;
+  if (ids.length === 0) return null;
+  if (only === null) return plural(ids.length, 'document');
+  return known.get(only) ?? fetched ?? 'One document';
+}
+
+export function AskScreen(): React.ReactElement {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const { query: rawQuery, filters, documentIds, setQuery, searchString } = useSearchUrlState();
+  const query = rawQuery.trim();
+
+  // Only Back/Forward, or a link back from a document, shows the kept answer.
+  const returning = (location.state as Partial<typeof RETURN_TO_RESULTS> | null)?.returnToResults === true;
+  const reuseKept = navigationType === 'POP' || returning;
+  const { state, run, reset, kept } = useStreamingSearch(reuseKept);
+
+  const documentCount = useStats().data?.document_count ?? null;
+  const facets = useFacets().data;
+
+  const [draft, setDraft] = React.useState('');
+  const fieldRef = React.useRef<HTMLInputElement>(null);
+  const [slot, setSlot] = React.useState<HTMLDivElement | null>(null);
+
+  // The scope the next question goes with; it starts as the URL's.
+  const docKey = documentIds.join(',');
+  const [scope, setScope] = React.useState<number[]>(documentIds);
+  React.useEffect(() => {
+    setScope(documentIds);
+    // documentIds is rebuilt from docKey.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docKey]);
+
+  const filtersKey = JSON.stringify(filters);
+  React.useEffect(() => {
+    if (query !== '') run(query, filters, { documentIds, reuseKept });
+    // filters and documentIds are rebuilt from their keys; reuseKept is read as the URL changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, filtersKey, docKey, run]);
+
+  // A 401 means the session ended: re-resolving `me` sends the person to sign in.
+  const unauthenticated = query !== '' && state.query === query && state.status === 'error' && state.error?.status === 401;
+  React.useEffect(() => {
+    if (unauthenticated) void queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY });
+  }, [unauthenticated, queryClient]);
+
+  const idle = query === '' || unauthenticated;
+  const turns = idle ? [] : threadOf(state, query, filters, documentIds);
+
+  // An answer that arrives while the screen is open is revealed; a kept one is simply there.
+  const [liveQuery, setLiveQuery] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (state.status === 'streaming') setLiveQuery(state.query);
+  }, [state.status, state.query]);
+
+  // Titles of every source in the thread, to name a scope without asking the server.
+  const known = new Map<number, string>();
+  for (const turn of turns) {
+    if (turn.state.status !== 'done') continue;
+    for (const source of turn.state.result.sources) {
+      if (source.title !== null) known.set(source.document_id, source.title);
+    }
+  }
+  const scopeLabel = useScopeLabel(scope, known);
+  const urlScopeLabel = useScopeLabel(documentIds, known);
+
+  function finishedTurns(): AskTurn[] {
+    if (state.query !== query || state.status !== 'done' || state.result === null) return state.earlier;
+    return [...state.earlier, { question: query, documentIds: state.documentIds, result: state.result }];
+  }
+
+  // A pointer user keeps typing in the field; a phone keeps its keyboard down for the answer.
+  function keepFieldFocus(): void {
+    if (!matchesMedia('(pointer: coarse)')) fieldRef.current?.focus({ preventScroll: true });
+  }
+
+  function ask(question: string): void {
+    setDraft('');
+    const ids = scopeIds(scope);
+    if (idle) {
+      reset();
+      setQuery(question, { documentIds: ids });
+    } else {
+      run(question, filters, { documentIds: ids, earlier: finishedTurns() });
+      setQuery(question, { documentIds: ids, replace: true });
+    }
+    keepFieldFocus();
+  }
+
+  function askEverything(): void {
+    setScope([]);
+    run(query, EMPTY_FILTERS, { earlier: state.earlier });
+    setQuery(query, { filters: EMPTY_FILTERS, documentIds: [], replace: true });
+  }
+
+  function retry(): void {
+    run(query, filters, { documentIds, earlier: state.earlier });
+  }
+
+  function newQuestion(): void {
+    reset();
+    setScope([]);
+    setDraft('');
+    navigate('/');
+    keepFieldFocus();
+  }
+
+  function askAbout(ids: number[]): void {
+    setScope(scopeIds(ids));
+    fieldRef.current?.focus({ preventScroll: true });
+  }
+
+  function openLast(): void {
+    if (kept === null || kept.query === null) return;
+    navigate(askPath(kept.query, kept.filters ?? EMPTY_FILTERS, kept.documentIds), { state: RETURN_TO_RESULTS });
+  }
+
+  const openDocument = React.useCallback(
+    (documentId: number, cite?: { n: number; state: CitationState }): void => {
+      const params = new URLSearchParams(searchString);
+      if (cite !== undefined) params.set('cite', String(cite.n));
+      const search = params.toString();
+      navigate(`/document/${documentId}${search === '' ? '' : `?${search}`}`, cite !== undefined ? { state: cite.state } : undefined);
+    },
+    [navigate, searchString],
+  );
+
+  function openSource(source: AskSource, n: number): void {
+    openDocument(source.document_id, { n, state: { passages: source.passages ?? [] } });
+  }
+
+  // A new turn takes the top of the screen; the first one starts the page from the top.
+  const turnCount = turns.length;
+  const threadRef = React.useRef<HTMLDivElement>(null);
+  const shownCount = React.useRef(0);
+  React.useEffect(() => {
+    const grew = turnCount > shownCount.current && shownCount.current > 0;
+    shownCount.current = turnCount;
+    if (!grew) return;
+    const last = threadRef.current?.lastElementChild;
+    if (last instanceof HTMLElement && typeof last.scrollIntoView === 'function') {
+      last.scrollIntoView({ block: 'start', behavior: matchesMedia('(prefers-reduced-motion: reduce)') ? 'auto' : 'smooth' });
+    }
+  }, [turnCount]);
+
+  const current = turns[turns.length - 1];
+  const announcement =
+    current?.state.status === 'done'
+      ? (() => {
+          const result = current.state.result;
+          const outcome = turnOutcome(result);
+          if (outcome === 'not_found') return 'Not found in your documents';
+          if (outcome === 'clarify') return 'The question needs more detail';
+          return `Answer ready, ${plural(shownSources(result).length, 'source')}`;
+        })()
+      : '';
+
+  const placeholder =
+    scope.length > 0 ? (scope.length === 1 ? 'Ask about this document' : 'Ask about these documents') : idle ? 'Ask a question' : 'Ask a follow-up';
+
+  return (
+    <>
+      {idle ? (
+        <IdleView
+          onAsk={ask}
+          lastQuestion={kept?.query ?? null}
+          onOpenLast={openLast}
+          slotRef={setSlot}
+        />
+      ) : (
+        <>
+          <h1 className="visually-hidden">Ask</h1>
+          <div ref={threadRef} className={turns.length > 1 ? styles['thread-many'] : styles['thread']}>
+            {turns.map((turn, i) => {
+              const isLast = i === turns.length - 1;
+              const scoped = turn.documentIds.length > 0;
+              const only = turn.documentIds.length === 1 ? turn.documentIds[0] : undefined;
+              const named = only !== undefined ? (known.get(only) ?? (isLast ? urlScopeLabel : null)) : null;
+              const context = scoped
+                ? `About ${named ?? plural(turn.documentIds.length, 'document')}`
+                : filterLabel(turn.filters, facets);
+              return (
+                <Turn
+                  key={i}
+                  question={turn.question}
+                  context={context}
+                  state={turn.state}
+                  last={isLast}
+                  live={isLast && liveQuery === turn.question}
+                  documentCount={documentCount}
+                  narrowed={scoped || hasActiveFilters(turn.filters)}
+                  onOpenSource={openSource}
+                  onOpenDocument={(id) => openDocument(id)}
+                  onRetry={retry}
+                  onNewQuestion={newQuestion}
+                  onAskAbout={askAbout}
+                  onAskEverything={askEverything}
+                />
+              );
+            })}
+          </div>
+        </>
+      )}
+      <p className="visually-hidden" aria-live="polite">
+        {announcement}
+      </p>
+      <AskBar
+        value={draft}
+        onChange={setDraft}
+        onSubmit={ask}
+        placeholder={placeholder}
+        scopeLabel={scopeLabel}
+        onClearScope={() => setScope([])}
+        anchor={idle ? slot : null}
+        inputRef={fieldRef}
+      />
+    </>
+  );
+}

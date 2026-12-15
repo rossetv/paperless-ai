@@ -21,8 +21,8 @@ import type {
   MeResponse,
   PhaseRecord,
   SearchPhase,
-  SearchResponse,
 } from '../../api/types';
+import { buildAskRequest, historyOf, scopeIds, type AskResponse, type AskTurn } from './ask';
 
 export type StreamStatus = 'idle' | 'streaming' | 'done' | 'error';
 
@@ -39,16 +39,24 @@ export interface StreamingSearchState {
    * query's answer for a new one.
    */
   query: string | null;
+  /** The filters and document scope the query ran with. */
+  filters: FilterRequest | null;
+  documentIds: number[];
+  /** The finished turns of the thread before this one, oldest first. */
+  earlier: AskTurn[];
   /** Completed phases, in order. */
   phaseRecords: PhaseRecord[];
   activePhase: SearchPhase | null;
-  result: SearchResponse | null;
+  result: AskResponse | null;
   error: StreamFailure | null;
 }
 
 const INITIAL_STATE: StreamingSearchState = {
   status: 'idle',
   query: null,
+  filters: null,
+  documentIds: [],
+  earlier: [],
   phaseRecords: [],
   activePhase: null,
   result: null,
@@ -56,11 +64,12 @@ const INITIAL_STATE: StreamingSearchState = {
 };
 
 type Action =
-  | { type: 'start'; query: string }
+  | { type: 'start'; query: string; filters: FilterRequest; documentIds: number[]; earlier: AskTurn[] }
   | { type: 'phaseStart'; phase: SearchPhase }
   | { type: 'phaseDone'; record: PhaseRecord }
-  | { type: 'result'; result: SearchResponse }
-  | { type: 'error'; error: StreamFailure };
+  | { type: 'result'; result: AskResponse }
+  | { type: 'error'; error: StreamFailure }
+  | { type: 'replace'; state: StreamingSearchState };
 
 function reducer(
   state: StreamingSearchState,
@@ -71,6 +80,9 @@ function reducer(
       return {
         status: 'streaming',
         query: action.query,
+        filters: action.filters,
+        documentIds: action.documentIds,
+        earlier: action.earlier,
         phaseRecords: [],
         activePhase: null,
         result: null,
@@ -101,6 +113,8 @@ function reducer(
         activePhase: null,
         error: action.error,
       };
+    case 'replace':
+      return action.state;
     default:
       return state;
   }
@@ -141,16 +155,32 @@ interface KeptSearch {
   state: StreamingSearchState;
 }
 
-const searchKey = (query: string, filters: FilterRequest): string =>
-  `${query}\u0000${JSON.stringify(filters)}`;
+const searchKey = (query: string, filters: FilterRequest, documentIds: number[]): string =>
+  `${query}\u0000${JSON.stringify(filters)}\u0000${documentIds.join(',')}`;
 
 /** Router location state of a link back to the results, which shows the kept answer like Back. */
 export const RETURN_TO_RESULTS = { returnToResults: true } as const;
 
+export interface RunOptions {
+  /** Keeps the question to these documents. */
+  documentIds?: number[];
+  /** The thread so far: a follow-up is read against its last turns. */
+  earlier?: AskTurn[];
+  /** Shows the signed-in user's kept search instead, when it is this same search. */
+  reuseKept?: boolean;
+}
+
 export interface UseStreamingSearch {
   state: StreamingSearchState;
-  /** Starts a search, cancelling any in-flight one. */
-  run: (query: string, filters: FilterRequest) => void;
+  /**
+   * Starts a search, cancelling any in-flight one. The same search already
+   * running or finished is left alone; only a failed one runs again.
+   */
+  run: (query: string, filters: FilterRequest, options?: RunOptions) => void;
+  /** Cancels any search and forgets the thread, for a new question. The kept search stays. */
+  reset: () => void;
+  /** The signed-in user's last finished search, which Back or a link back shows again; null when none. */
+  kept: StreamingSearchState | null;
 }
 
 /**
@@ -163,20 +193,20 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
   const currentUserId = (): number | undefined =>
     queryClient.getQueryData<MeResponse>(queryKeys.me())?.user.id;
 
-  const [kept] = useState<KeptSearch | undefined>(() => {
+  const [restored] = useState<KeptSearch | undefined>(() => {
     const entry = queryClient.getQueryData<KeptSearch>(KEPT_QUERY_KEY);
     return restore && entry?.userId === currentUserId() ? entry : undefined;
   });
   // Observing the entry while the page is mounted makes its garbage-collection
   // delay run from leaving the page rather than from when the answer finished.
-  useQuery({
+  const keptEntry = useQuery({
     queryKey: KEPT_QUERY_KEY,
-    queryFn: () => Promise.reject(new Error('The kept search is only ever set.')),
+    queryFn: (): Promise<KeptSearch> => Promise.reject(new Error('The kept search is only ever set.')),
     enabled: false,
-  });
+  }).data;
   const [state, dispatch] = useReducer(
     reducer,
-    kept?.state ?? INITIAL_STATE,
+    restored?.state ?? INITIAL_STATE,
   );
 
   // Refs, not state: changing them must not re-render, and the async loop
@@ -185,7 +215,7 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
   const runIdRef = useRef(0);
   const stateRef = useRef(state);
   stateRef.current = state;
-  const keyRef = useRef<string | null>(kept?.key ?? null);
+  const keyRef = useRef<string | null>(restored?.key ?? null);
 
   useEffect(() => {
     const userId = currentUserId();
@@ -199,10 +229,23 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, queryClient]);
 
-  const run = useCallback((query: string, filters: FilterRequest): void => {
-    const key = searchKey(query, filters);
-    if (keyRef.current === key && stateRef.current.status === 'done') {
+  const run = useCallback((query: string, filters: FilterRequest, options: RunOptions = {}): void => {
+    const documentIds = scopeIds(options.documentIds ?? []);
+    const earlier = options.earlier ?? [];
+    const key = searchKey(query, filters, documentIds);
+    const status = stateRef.current.status;
+    if (keyRef.current === key && (status === 'done' || status === 'streaming')) {
       return;
+    }
+    if (options.reuseKept === true) {
+      const entry = queryClient.getQueryData<KeptSearch>(KEPT_QUERY_KEY);
+      if (entry !== undefined && entry.key === key && entry.userId === currentUserId()) {
+        controllerRef.current?.abort();
+        runIdRef.current += 1;
+        keyRef.current = key;
+        dispatch({ type: 'replace', state: entry.state });
+        return;
+      }
     }
     keyRef.current = key;
     controllerRef.current?.abort();
@@ -214,13 +257,13 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
     const isCurrent = (): boolean =>
       runId === runIdRef.current && !controller.signal.aborted;
 
-    dispatch({ type: 'start', query });
+    dispatch({ type: 'start', query, filters, documentIds, earlier });
 
     void (async () => {
       try {
         // fetch rejects with a TypeError when the network fails.
         const response = await streamSearch(
-          { query, filters },
+          buildAskRequest(query, filters, documentIds, historyOf(earlier)),
           controller.signal,
         ).catch((err: unknown) => {
           throw err instanceof TypeError ? new RequestNotSent() : err;
@@ -251,7 +294,7 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
               });
               break;
             case 'result':
-              dispatch({ type: 'result', result: event.result });
+              dispatch({ type: 'result', result: event.result as AskResponse });
               // The server records the search; refresh the idle screen's list.
               void queryClient.invalidateQueries({
                 queryKey: queryKeys.recentSearches(),
@@ -288,7 +331,15 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
         dispatch({ type: 'error', error: toFailure(err) });
       }
     })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queryClient]);
+
+  const reset = useCallback((): void => {
+    controllerRef.current?.abort();
+    runIdRef.current += 1;
+    keyRef.current = null;
+    dispatch({ type: 'replace', state: INITIAL_STATE });
+  }, []);
 
   // Abort on unmount so a late frame can't dispatch and the request is released.
   useEffect(() => {
@@ -297,5 +348,6 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
     };
   }, []);
 
-  return { state, run };
+  const kept = keptEntry !== undefined && keptEntry.userId === currentUserId() ? keptEntry.state : null;
+  return { state, run, reset, kept };
 }

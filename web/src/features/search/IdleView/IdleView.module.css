@@ -1,0 +1,223 @@
+/* The column sits a little above the middle of the screen. */
+.idle {
+  display: grid;
+  grid-template-rows: 36fr auto 64fr;
+  justify-items: center;
+  min-height: calc(100dvh - var(--safe-top) - var(--space-96) - var(--safe-bottom) - var(--space-56));
+  padding: 0 var(--space-24);
+}
+
+.column {
+  grid-row: 2;
+  width: 100%;
+  max-width: var(--width-column);
+  animation: idle-in var(--duration-standard) var(--easing-out) both;
+}
+
+@keyframes idle-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--font-size-display);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  letter-spacing: var(--letter-spacing-display);
+  color: var(--colour-text-strong);
+}
+
+.sub {
+  display: none;
+  margin: var(--space-8) 0 0;
+  font-size: var(--font-size-body);
+  color: var(--colour-text-secondary);
+}
+
+.sub-always {
+  display: block;
+}
+
+/* The field rests over this while nothing has been asked. */
+.slot {
+  height: var(--size-bar);
+  margin-top: var(--space-28);
+}
+
+.last {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  width: calc(100% + var(--space-24));
+  min-height: var(--size-touch);
+  margin: var(--space-12) calc(var(--space-12) * -1) calc(var(--space-24) * -1);
+  padding: var(--space-10) var(--space-12) var(--space-10) var(--space-10);
+  border: 0;
+  border-radius: var(--radius-item);
+  background: transparent;
+  font: inherit;
+  font-size: var(--font-size-body);
+  color: var(--colour-text-secondary);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-quick) var(--easing-out),
+    color var(--duration-quick) var(--easing-out);
+}
+
+.last:hover {
+  background-color: var(--colour-fill-hover);
+  color: var(--colour-text-primary);
+}
+
+.last-question {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.last-label {
+  flex: none;
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
+}
+
+.group {
+  margin-top: var(--space-44);
+}
+
+.group + .group {
+  margin-top: var(--space-28);
+}
+
+.group-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-16);
+  margin: 0;
+  padding-bottom: var(--space-10);
+  font-size: var(--font-size-footnote);
+  font-weight: var(--font-weight-regular);
+  color: var(--colour-text-tertiary);
+}
+
+.group-stat {
+  font-variant-numeric: tabular-nums;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list li {
+  position: relative;
+}
+
+/* Hairlines between rows, hidden around the one under the pointer. */
+.list li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: var(--space-1);
+  background-color: var(--colour-line);
+  transition: opacity var(--duration-quick) var(--easing-out);
+}
+
+.list li:has(.row:hover)::before,
+.list li:has(.row:hover) + li::before {
+  opacity: 0;
+}
+
+.row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-20);
+  width: calc(100% + var(--space-24));
+  min-height: var(--size-touch);
+  margin: 0 calc(var(--space-12) * -1);
+  padding: var(--space-12);
+  border: 0;
+  border-radius: var(--radius-item);
+  background: transparent;
+  font: inherit;
+  font-size: var(--font-size-body);
+  color: var(--colour-text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-quick) var(--easing-out),
+    color var(--duration-quick) var(--easing-out);
+}
+
+.row:hover {
+  background-color: var(--colour-fill-hover);
+  color: var(--colour-text-strong);
+}
+
+.row:active {
+  background-color: var(--colour-fill);
+}
+
+.row:focus-visible,
+.last:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--space-2) * -1);
+}
+
+.row-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.row-note {
+  flex: none;
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
+}
+
+/* A phone: the field waits at the foot of the screen, so the column starts at the top. */
+@media (width < 700px) {
+  .idle {
+    display: block;
+    min-height: 0;
+    padding: var(--space-20) var(--space-20) calc(var(--safe-bottom) + var(--space-64));
+  }
+
+  .title {
+    font-size: var(--font-size-display-phone);
+  }
+
+  .sub {
+    display: block;
+  }
+
+  .slot,
+  .group-stat {
+    display: none;
+  }
+
+  .last {
+    margin: var(--space-14) calc(var(--space-12) * -1) calc(var(--space-14) * -1);
+    font-size: var(--font-size-field-touch);
+  }
+
+  .group {
+    margin-top: var(--space-28);
+  }
+
+  .row {
+    flex-direction: column;
+    gap: var(--space-2);
+    font-size: var(--font-size-field-touch);
+  }
+}
