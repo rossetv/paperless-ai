@@ -159,3 +159,14 @@ def test_to_user_response_handles_null_optionals() -> None:
     assert response.display_name is None
     assert response.email is None
     assert response.last_login_at is None
+
+
+@pytest.mark.parametrize("blank", ["", " ", "  \t"])
+def test_update_user_request_reads_a_blank_email_as_a_clear(blank: str) -> None:
+    assert UpdateUserRequest(email=blank).email == ""
+
+
+def test_update_user_request_keeps_null_email_and_rejects_a_bad_one() -> None:
+    assert UpdateUserRequest(email=None).email is None
+    with pytest.raises(ValidationError):
+        UpdateUserRequest(email="not-an-email")
