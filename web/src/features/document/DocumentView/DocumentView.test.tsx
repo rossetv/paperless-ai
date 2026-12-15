@@ -157,6 +157,11 @@ describe('DocumentView', () => {
     expect(await screen.findByRole('button', { name: /copied/i })).toBeInTheDocument();
   });
 
+  it('holds the copy button’s place on the page view without offering it', () => {
+    renderView({ cited: false, passages: [] });
+    expect(document.querySelector('[inert] button')).toHaveTextContent('Copy');
+  });
+
   it('names its copy button where it can be seen, not only to a screen reader', async () => {
     renderView({ cited: false, passages: [] });
     fireEvent.click(screen.getByRole('radio', { name: 'Text' }));

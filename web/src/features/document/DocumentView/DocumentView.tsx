@@ -116,7 +116,13 @@ function CopyTextButton({ text, onFailed }: { text: string; onFailed: () => void
         void copyText(text).then((done) => (done ? setCopied(true) : onFailed()));
       }}
     >
-      <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+      <span className={styles['copy-label']}>
+        <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+        {/* The longer word sets the width, so the switch beside it does not move when the label changes. */}
+        <span aria-hidden="true" className={styles['copy-sizer']}>
+          Copied
+        </span>
+      </span>
     </Button>
   );
 }
@@ -189,7 +195,14 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
           value={view}
           onChange={(v) => choose(v as View)}
         />
-        {copyText !== '' && <CopyTextButton text={copyText} onFailed={() => setCopyFailed((n) => n + 1)} />}
+        {/* Kept in the layout, unreachable, until there is text to copy, so the switch does not slide when it appears. */}
+        <span
+          className={copyText === '' ? styles['copy-held'] : undefined}
+          inert={copyText === ''}
+          aria-hidden={copyText === '' ? true : undefined}
+        >
+          <CopyTextButton text={copyText} onFailed={() => setCopyFailed((n) => n + 1)} />
+        </span>
         {view === 'text' && marks.length > 1 && (
           <div className={styles['stepper']}>
             <IconButton label="Previous passage" onClick={() => step(-1)} disabled={current === 0}>
@@ -234,7 +247,7 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
           </p>
         </Paper>
       ) : (
-        <Paper className={styles['fitted']}>
+        <Paper>
           {doc.source === 'index' && (
             <p className={styles['source']}>Paperless can’t be reached, so this is the text saved in the search index.</p>
           )}

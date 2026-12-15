@@ -32,6 +32,23 @@
   top: calc(var(--safe-top) + var(--space-96) + var(--size-control) + var(--space-8) + var(--space-24));
 }
 
+.copy-held {
+  visibility: hidden;
+}
+
+.copy-label {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.copy-label > * {
+  grid-area: 1 / 1;
+}
+
+.copy-sizer {
+  visibility: hidden;
+}
+
 .stepper {
   display: flex;
   align-items: center;
@@ -116,10 +133,4 @@
   .text mark {
     transition: none;
   }
-}
-
-/* The text sets the sheet's height, not an A4 page, so a short text does not push what follows off the first screen. */
-.view .fitted {
-  aspect-ratio: auto;
-  min-height: min(50vh, calc(var(--space-96) * 4));
 }
