@@ -44,12 +44,17 @@ DEFAULT_DIMENSIONS = 64
 _Response = tuple[int, Any, str]
 
 
+class _HTTPServer(ThreadingHTTPServer):
+    # The default backlog of 5 resets connections when a page asks for many thumbnails at once.
+    request_queue_size = 128
+
+
 class _Server:
     """One ThreadingHTTPServer on a loopback port that can be stopped and restarted."""
 
     def __init__(self, route: Any, port: int = 0) -> None:
         self._route = route
-        self._httpd: ThreadingHTTPServer | None = None
+        self._httpd: _HTTPServer | None = None
         self._thread: threading.Thread | None = None
         self.port = port
         self.start()
@@ -86,7 +91,7 @@ class _Server:
 
             do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = _handle
 
-        self._httpd = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+        self._httpd = _HTTPServer(("127.0.0.1", self.port), Handler)
         self._httpd.daemon_threads = True
         self.port = self._httpd.server_address[1]
         self._thread = threading.Thread(

@@ -113,7 +113,7 @@ The signatures are ECDSA today, which is not quantum-safe. The aim is to have th
 
 ## If something goes wrong
 
-`GET /api/healthz` returns `ok` when search is ready, `unconfigured` until the first-run setup is done, `index-not-ready` while the first index is still being built, and `index-corrupt` if the index file is damaged. The compose file's healthcheck on `search` calls it, so `docker compose ps` shows `healthy` once search is ready or waiting for setup.
+`GET /api/healthz` returns `ok` when search is ready, `unconfigured` until the first-run setup is done, `index-not-ready` while the first index is still being built, and `index-corrupt` if the index file is damaged. The compose file's healthcheck on `search` calls it, so `docker compose ps` shows `healthy` once search is ready, waiting for setup, or building its first index.
 
 The index can always be rebuilt from Paperless. Stop the indexer, delete `index.db` and `index.db.lock` from the `/data` volume, and start it again. Your accounts and settings, kept in `app.db`, are not touched.
 
