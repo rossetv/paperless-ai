@@ -56,3 +56,9 @@
     font-size: var(--font-size-title-1-phone);
   }
 }
+
+@media (pointer: coarse) {
+  .button {
+    min-height: var(--size-touch);
+  }
+}
