@@ -216,7 +216,7 @@ class TestEnsureSchema:
     def test_schema_version_constant_matches_latest_migration(self) -> None:
         from store.migrations import MIGRATIONS
 
-        assert SCHEMA_VERSION == 2
+        assert SCHEMA_VERSION == 3
         assert SCHEMA_VERSION == MIGRATIONS[-1][0]
 
     def test_schema_string_not_empty(self) -> None:

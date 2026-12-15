@@ -180,11 +180,12 @@ MAX_FTS_TERMS = 64
 def _token_key(term: str) -> tuple[str, ...]:
     """Return what the FTS5 default tokenizer would index *term* as, conservatively.
 
-    ``chunks_fts`` uses the default ``unicode61`` tokenizer: it lower-cases and
-    splits on every character that is not a letter or number. The tokenizer folds
+    ``chunks_fts`` tokenizes with ``unicode61``: it lower-cases and splits on
+    every character that is not a letter or number. The tokenizer folds
     diacritics (``café`` is indexed as ``cafe``), but this key does not, so terms
     that differ only by an accent keep separate keys. Combining marks stay inside
-    a token.
+    a token. The porter stemmer that wraps it is not applied here either, so
+    ``band`` and ``bands`` stay two terms that match the same rows.
     """
     tokens: list[str] = []
     current: list[str] = []

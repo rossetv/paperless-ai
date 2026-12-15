@@ -10,7 +10,7 @@ import sqlite_vec  # type: ignore[import-untyped]
 from store.migrations import run_migrations
 
 # Must equal the highest version in store.migrations.MIGRATIONS.
-SCHEMA_VERSION: int = 2
+SCHEMA_VERSION: int = 3
 
 # Every statement uses IF NOT EXISTS so applying it is idempotent.
 _SCHEMA: str = """
