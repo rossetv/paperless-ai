@@ -80,10 +80,13 @@ test('a blank install goes from the setup token to its first question', async ({
       intervals: [2_000],
     })
     .not.toBeNull();
-  await expect(page.getByRole('region', { name: 'Reading your documents' }).getByRole('status')).toHaveText(
-    /^(All [\d,]+ documents? read|[\d,]+ documents? read, [\d,]+ couldn’t be read)$/,
-    { timeout: 35_000 },
-  );
+  const finished = page.getByRole('region', { name: 'Reading your documents' }).getByRole('status');
+  await expect(finished).toHaveText(/^(All [\d,]+ documents? read|[\d,]+ documents? read, [\d,]+ couldn’t be read)$/, {
+    timeout: 35_000,
+  });
+  // The count is the index's own, not one taken part-way through the read.
+  const indexed = ((await (await page.request.get(`${fresh.url}/api/stats`)).json()) as { document_count: number }).document_count;
+  await expect(finished).toHaveText(new RegExp(`^(All )?${indexed.toLocaleString('en-GB')} documents? read`));
   await expect(page.getByRole('heading', { name: 'Paperless AI is ready' })).toBeVisible();
   await capture(page, testInfo, 'done read');
 

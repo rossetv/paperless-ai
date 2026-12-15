@@ -4,7 +4,7 @@ import { Button } from '../../../components/primitives/Button/Button';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
 import { useReadiness, type ReadinessItem } from '../../../api/readiness';
 import { useIndexLive } from '../../../api/indexStatus';
-import { queryKeys, useFailedDocuments, useIndexActivity, useStats } from '../../../api/hooks';
+import { queryKeys, useFailedDocuments, useIndexActivity } from '../../../api/hooks';
 import { getStats } from '../../../api/client';
 import type { SyncProgress } from '../../../api/types';
 import { documentCount } from '../../index/format';
@@ -112,7 +112,9 @@ function Reading({ onWatch, onIdle }: { onWatch: () => void; onIdle: () => void 
 
 /** The first read over, with the number of documents it read. */
 function ReadingDone(): React.ReactElement {
-  const count = useStats().data?.document_count;
+  // The stats in hand were fetched part-way through the read: count only from those asked after it.
+  const stats = useQuery({ queryKey: queryKeys.stats(), queryFn: getStats, refetchOnMount: 'always' });
+  const count = stats.isFetching ? undefined : stats.data?.document_count;
   const failed = useFailedDocuments().data?.documents.length ?? 0;
   const lastSync = useIndexActivity().data?.cycles.find((cycle) => cycle.kind === 'sync');
   const unread = failed + (lastSync?.summary['skipped'] ?? 0);
