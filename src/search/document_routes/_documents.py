@@ -41,10 +41,12 @@ from search.wire import (
 )
 
 from store import SchemaNotReadyError
+from store.models import DocumentSummary
 
 if TYPE_CHECKING:
     from common.config import Settings
     from common.paperless import PaperlessClient
+    from common.paperless_types import PaperlessItem
     from store.reader import StoreReader
 
 log = structlog.get_logger(__name__)
@@ -110,7 +112,8 @@ def register_document_routes(
 
         The returned summary is re-read from the search index, which only sees
         the edit after the next reconcile, so it may carry pre-edit values; the
-        frontend hides this with an optimistic update.
+        frontend hides this with an optimistic update. A document not indexed
+        yet is answered from Paperless's copy.
         """
         return await _patch_document(
             document_id,
@@ -209,15 +212,53 @@ async def _patch_document(
         await run_blocking(
             lambda: paperless.update_document_metadata(document_id, **kwargs)
         )
+        summary = await run_blocking(
+            lambda: store_reader.get_document_summary(document_id)
+        )
+        if summary is None:
+            # Not indexed yet: the edit succeeded, so answer from Paperless.
+            summary = await run_blocking(
+                lambda: _summary_from_paperless(paperless, document_id)
+            )
     finally:
         paperless.close()
-
-    summary = await run_blocking(lambda: store_reader.get_document_summary(document_id))
-    if summary is None:
-        raise HTTPException(status_code=404, detail="document not found")
     return to_document_summary_response(
         summary,
         paperless_url=f"{settings.PAPERLESS_PUBLIC_URL.rstrip('/')}/documents/{document_id}/",
+    )
+
+
+def _summary_from_paperless(
+    paperless: PaperlessClient, document_id: int
+) -> DocumentSummary:
+    """Build a summary from Paperless's own copy, resolving ids to names."""
+    doc = paperless.get_document(document_id)
+
+    def names(items: list[PaperlessItem]) -> dict[int, str]:
+        return {item["id"]: item["name"] for item in items}
+
+    correspondent_id = doc.get("correspondent")
+    type_id = doc.get("document_type")
+    correspondent = (
+        names(paperless.list_correspondents()).get(correspondent_id)
+        if correspondent_id is not None
+        else None
+    )
+    document_type = (
+        names(paperless.list_document_types()).get(type_id)
+        if type_id is not None
+        else None
+    )
+    tag_ids = doc.get("tags") or []
+    tag_names = names(paperless.list_tags()) if tag_ids else {}
+    return DocumentSummary(
+        id=document_id,
+        title=doc.get("title"),
+        correspondent=correspondent,
+        document_type=document_type,
+        tags=tuple(tag_names[t] for t in tag_ids if t in tag_names),
+        created=doc.get("created_date") or doc.get("created"),
+        page_count=doc.get("page_count"),
     )
 
 
