@@ -213,3 +213,51 @@ class TestPassages:
         )
         by_id = {s.document_id: [p.text for p in s.passages] for s in sources}
         assert by_id == {7: ["seven"], 8: ["eight"]}
+
+
+class TestPassagesFollowTheAnswer:
+    """Quotes come from the chunks holding what the answer says, trimmed to fit."""
+
+    def test_passages_are_the_chunks_holding_the_answer(self) -> None:
+        chunks = [
+            make_retrieved_chunk(
+                chunk_id=1,
+                document_id=7,
+                text="Parking permit renewal for the staff car park.",
+                rrf_score=0.9,
+            ),
+            make_retrieved_chunk(
+                chunk_id=2,
+                document_id=7,
+                text="A performance bonus of 500 pounds is paid in March.",
+                rrf_score=0.1,
+            ),
+        ]
+        sources = assemble_sources(
+            chunks,
+            _reader(make_indexed_document(document_id=7)),
+            _BASE_URL,
+            _THRESHOLDS,
+            answer="The performance bonus was 500 pounds [7].",
+        )
+
+        assert [p.text for p in sources[0].passages] == [
+            "A performance bonus of 500 pounds is paid in March."
+        ]
+
+    def test_a_long_passage_is_trimmed_around_the_answer(self) -> None:
+        filler = "lorem ipsum dolor sit amet " * 60
+        text = f"{filler}the deposit refund was 750 pounds {filler}"
+        chunks = [make_retrieved_chunk(chunk_id=1, document_id=7, text=text)]
+        sources = assemble_sources(
+            chunks,
+            _reader(make_indexed_document(document_id=7)),
+            _BASE_URL,
+            _THRESHOLDS,
+            answer="The deposit refund was 750 pounds [7].",
+        )
+
+        passage = sources[0].passages[0].text
+        assert len(passage) <= 600
+        assert not passage.startswith("…")
+        assert "deposit refund was 750 pounds" in passage

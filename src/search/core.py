@@ -379,7 +379,7 @@ class SearchCore:
           pass ran) always proceeds.
 
         A search scoped to chosen documents (``ui_filters.document_ids``) is
-        never judged: the person picked those documents.
+        never judged nor relevance-gated: the person picked those documents.
         """
         started = time.monotonic()
         tele = _Telemetry(on_event)
@@ -396,8 +396,12 @@ class SearchCore:
         if isinstance(plan_outcome, ClarifyNeeded):
             return self._clarify_result(plan_outcome.reason, budget, started, tele)
         plan = plan_outcome
-        # A follow-up's rewrite stands on its own; the raw words may not.
-        asked = plan.standalone_query or query
+        asked = query
+        if history:
+            # A follow-up's rewrite stands on its own; the raw words may not.
+            asked = plan.standalone_query or _joined_follow_up(history, query)
+            if not plan.standalone_query:
+                plan = _with_semantic_query(plan, query, asked)
         judge_on = self._settings.SEARCH_GATE_JUDGE and not _is_scoped(ui_filters)
 
         retrieved = self._retrieve_phase(
@@ -422,8 +426,10 @@ class SearchCore:
                 candidate_count=0,
             )
 
-        if self._settings.SEARCH_GATE_RELEVANCE and self._gate_rejects(
-            signal, chunks, tele, retrieved.documents_by_id
+        if (
+            self._settings.SEARCH_GATE_RELEVANCE
+            and not _is_scoped(ui_filters)
+            and self._gate_rejects(signal, chunks, tele, retrieved.documents_by_id)
         ):
             log.info(
                 "search.synth_skipped_no_relevance",
@@ -517,6 +523,7 @@ class SearchCore:
             self._settings.PAPERLESS_PUBLIC_URL,
             self._relevance_thresholds(),
             judge_scores,
+            answer=outcome.answer if isinstance(outcome, Answered) else "",
         )
         answer_text, sources = _cited_sources(sources, outcome)
         return self._build_result(
@@ -1148,6 +1155,7 @@ class SearchCore:
                 tele=tele,
                 documents_by_id=documents_by_id,
                 synthesised_ids=synthesised_ids,
+                history=history,
             )
             return outcome, previous_chunks, prior_specs
 
@@ -1172,6 +1180,7 @@ class SearchCore:
                 tele=tele,
                 documents_by_id=documents_by_id,
                 synthesised_ids=synthesised_ids,
+                history=history,
             )
             return outcome, previous_chunks, prior_specs
 
@@ -1455,6 +1464,26 @@ def _synth_labels(
         for document_id in {c.document_id for c in chunks}
         if (doc := documents_by_id.get(document_id)) is not None
     }
+
+
+def _joined_follow_up(history: tuple[tuple[str, str], ...], query: str) -> str:
+    """Return the last earlier question followed by the follow-up *query*.
+
+    Stands in for the planner's rewrite when it gave none, so "and in 2023?"
+    is still searched and judged with what it refers to.
+    """
+    return f"{history[-1][0]} {query}"
+
+
+def _with_semantic_query(plan: RetrievalPlan, query: str, asked: str) -> RetrievalPlan:
+    """Return *plan* with each search of the bare *query* made a search of *asked*."""
+    return replace(
+        plan,
+        specs=tuple(
+            replace(spec, semantic=asked) if spec.semantic == query else spec
+            for spec in plan.specs
+        ),
+    )
 
 
 def _is_scoped(ui_filters: SearchFilters | None) -> bool:
@@ -1815,8 +1844,11 @@ def _is_irrelevant(signal: RetrievalSignal, *, min_similarity: float) -> bool:
     return signal.best_vector_similarity < min_similarity and not signal.has_keyword_hit
 
 
-# An inline citation: "[12]", or several ids in one pair, "[11, 12]".
-_CITATION_MARKER = re.compile(r"(\s*)\[(\s*\d+(?:\s*[,;]\s*\d+)*\s*)\]")
+# An inline citation: "[12]", several ids in one pair, "[11, 12]", or a range,
+# "[11-12]". Only spaces and tabs around it are taken, never a line break.
+_CITATION_MARKER = re.compile(
+    r"([ \t]*)\[\s*(\d+(?:\s*[-\u2013,;]\s*\d+)*)\s*\]([ \t]*)"
+)
 
 
 def _cited_sources(
@@ -1827,23 +1859,37 @@ def _cited_sources(
 
     *sources* are the documents the last synthesis was given. A cited document
     is one marked inline or listed in the citations, and given. Each marker is
-    rewritten to one ``[n]`` per given id ("[11, 12]" becomes "[11][12]"); a
-    marker naming no given document is removed, so every ``[n]`` the client
-    sees resolves. With no usable citation every given source is returned,
-    unless the answer is ``not_found``, which shows no unrelated documents.
+    rewritten to one ``[n]`` per given id ("[11, 12]" and "[11-12]" become
+    "[11][12]"); a marker naming only ids that are not given is removed, so
+    every ``[n]`` the client sees resolves. A bracketed number that cannot be
+    a document id (see :func:`_could_be_document_id`) is prose and left as
+    written. With no usable citation every given source is returned, unless
+    the answer is ``not_found``: that shows no unrelated documents, only any
+    it cites.
     """
     if not isinstance(outcome, Answered):
         return "", sources
     given = {source.document_id for source in sources}
+    longest_id = len(str(max(given))) if given else 0
     marked: set[int] = set()
 
     def _rewrite(match: re.Match[str]) -> str:
-        ids = [int(number) for number in re.findall(r"\d+", match.group(2))]
-        kept = list(dict.fromkeys(n for n in ids if n in given))
+        text = match.string
+        ids: list[int] = []
+        for part in re.split(r"[,;]", match.group(2)):
+            ends = [int(number) for number in re.findall(r"\d+", part)]
+            if not all(
+                n in given or _could_be_document_id(n, longest_id) for n in ends
+            ):
+                return match.group(0)
+            low, high = min(ends), max(ends)
+            ids.extend(n for n in sorted(given) if low <= n <= high)
+        kept = list(dict.fromkeys(ids))
         marked.update(kept)
-        if not kept:
-            return ""
-        return match.group(1) + "".join(f"[{n}]" for n in kept)
+        if kept:
+            return match.group(1) + "".join(f"[{n}]" for n in kept) + match.group(3)
+        at_line_start = match.start() == 0 or text[match.start() - 1] == "\n"
+        return " " if match.group(3) and not at_line_start else ""
 
     answer = _CITATION_MARKER.sub(_rewrite, outcome.answer).strip()
     cited_ids = marked | (set(outcome.citations) & given)
@@ -1851,3 +1897,14 @@ def _cited_sources(
     if cited or outcome.answer_status == "not_found":
         return answer, cited
     return answer, sources
+
+
+def _could_be_document_id(number: int, longest_id: int) -> bool:
+    """Return whether a bracketed *number* that names no given document is a bad citation.
+
+    A year ("[2023]") or a number longer than every given id ("[1500]" beside
+    ids of two digits) is prose, not a citation, and is kept.
+    """
+    if 1900 <= number <= 2099:
+        return False
+    return len(str(number)) <= longest_id

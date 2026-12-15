@@ -261,6 +261,28 @@ class TestSourcesReflectCitations:
         )
         return core.answer("a query")
 
+    def test_a_failed_answer_shows_no_retrieved_documents(self) -> None:
+        llm_client = ScriptedLLMClient(
+            planner_response=planner_response_json(),
+            synthesiser_responses=["not json at all"],
+        )
+        core = build_search_core(
+            settings=make_search_settings(SEARCH_MAX_REFINEMENTS=0),
+            llm_client=llm_client,
+            store_reader=_store_reader(
+                vector_hits=[
+                    make_chunk_hit(chunk_id=1, document_id=7),
+                    make_chunk_hit(chunk_id=2, document_id=8),
+                ],
+                documents=[_indexed(document_id=7), _indexed(document_id=8)],
+            ),
+            embedding_client=_embedding_client(),
+        )
+        result = core.answer("a query")
+
+        assert result.answer_status == "not_found"
+        assert result.sources == ()
+
     def test_only_cited_documents_are_returned(self) -> None:
         """Retrieval finds 7 and 8; the answer cites only 7 → sources is {7}."""
         result = self._core_over_two_docs(citations=[7])

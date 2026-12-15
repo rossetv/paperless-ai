@@ -691,6 +691,77 @@ class TestFollowUps:
         assert "Band D [1]." in synth
         assert result.plan.standalone_query == "What was my council tax band in 2023?"
 
+    def test_a_follow_up_with_no_rewrite_is_searched_with_the_last_question(
+        self,
+    ) -> None:
+        llm_client = _UserTurns(
+            planner_response="not json",
+            synthesiser_responses=[answered_response_json("Band C [1].", [1])],
+            judge_response=judge_response_json([1]),
+        )
+        embedding_client = _embedding_client()
+        core = build_search_core(
+            settings=make_search_settings(SEARCH_GATE_JUDGE=True),
+            llm_client=llm_client,
+            store_reader=_store_reader_with_hits(),
+            embedding_client=embedding_client,
+        )
+
+        core.answer("and in 2023?", history=_HISTORY)
+
+        joined = "What was my council tax band in 2024? and in 2023?"
+        assert joined in llm_client.users["judge"][0]
+        assert f"Question: {joined}" in llm_client.users["synth"][0]
+        embedded = [call.args[0] for call in embedding_client.embed.call_args_list]
+        assert any(joined in texts for texts in embedded)
+
+    def test_a_rewrite_of_a_fresh_question_is_ignored(self) -> None:
+        llm_client = _UserTurns(
+            planner_response=_planner_with_standalone("What is my water supplier?"),
+            synthesiser_responses=[answered_response_json("Acme Gas [1].", [1])],
+        )
+
+        self._core(llm_client).answer("who supplies my gas?")
+
+        assert "Question: who supplies my gas?" in llm_client.users["synth"][0]
+
+    def test_every_refinement_answer_sees_the_history(self) -> None:
+        # The re-plan returns the same specs, so the refinement answers again
+        # on the evidence it has.
+        llm_client = _UserTurns(
+            planner_response=_planner_with_standalone("Who supplies my electricity?"),
+            synthesiser_responses=[
+                needs_more_response_json("look for an electricity bill"),
+                answered_response_json("Volt Power [1].", [1]),
+            ],
+        )
+
+        self._core(llm_client, SEARCH_MAX_REFINEMENTS=1).answer(
+            "and electricity?", history=(("Who supplies my gas?", "Acme Gas [1]."),)
+        )
+
+        assert len(llm_client.users["synth"]) == 2
+        assert all("Acme Gas [1]." in user for user in llm_client.users["synth"])
+
+    def test_a_refinement_whose_re_plan_asks_to_clarify_still_sees_the_history(
+        self,
+    ) -> None:
+        llm_client = _UserTurns(
+            planner_response=_planner_with_standalone("Who supplies my electricity?"),
+            synthesiser_responses=[
+                needs_more_response_json("look for an electricity bill"),
+                answered_response_json("Volt Power [1].", [1]),
+            ],
+            replan_response=planner_response_json(specs=[], clarify_reason="vague"),
+        )
+
+        self._core(llm_client, SEARCH_MAX_REFINEMENTS=1).answer(
+            "and electricity?", history=(("Who supplies my gas?", "Acme Gas [1]."),)
+        )
+
+        assert len(llm_client.users["synth"]) == 2
+        assert "Acme Gas [1]." in llm_client.users["synth"][1]
+
     def test_a_short_follow_up_is_planned_rather_than_shortcut(self) -> None:
         llm_client = ScriptedLLMClient(
             planner_response=_planner_with_standalone("What is my gas supplier?"),
@@ -733,3 +804,30 @@ class TestDocumentScope:
         assert result.outcome_kind == "no_match"
         for call in store_reader.vector_search.call_args_list:
             assert call.args[2].document_ids == (5,)
+
+
+def test_the_answer_step_sees_each_documents_sender_and_type() -> None:
+    llm_client = _UserTurns(
+        planner_response=planner_response_json(),
+        synthesiser_responses=[answered_response_json("£80 [1].", [1])],
+    )
+    core = build_search_core(
+        settings=make_search_settings(),
+        llm_client=llm_client,
+        store_reader=_store_reader_with_hits(
+            documents=[
+                make_indexed_document(
+                    document_id=1,
+                    correspondent="Northwind Energy",
+                    document_type="Invoice",
+                )
+            ]
+        ),
+        embedding_client=_embedding_client(),
+    )
+
+    core.answer("what was the gas bill?")
+
+    synth = llm_client.users["synth"][0]
+    assert "from: Northwind Energy" in synth
+    assert "type: Invoice" in synth
