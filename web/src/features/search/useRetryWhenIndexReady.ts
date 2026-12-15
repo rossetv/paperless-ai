@@ -9,8 +9,9 @@ import { queryKeys } from '../../api/hooks/keys';
  * `retry` once when the index status shows no sync running and the index has
  * a finished sync on record. It follows the status poll, and retries each
  * `question` once, so a retry that fails the same way does not start another.
+ * Returns whether that one retry of `question` is spent.
  */
-export function useRetryWhenIndexReady(waiting: boolean, retry: () => void, question: string): void {
+export function useRetryWhenIndexReady(waiting: boolean, retry: () => void, question: string): boolean {
   const status = useIndexStatus().data;
   const queryClient = useQueryClient();
   const retryRef = React.useRef(retry);
@@ -33,4 +34,6 @@ export function useRetryWhenIndexReady(waiting: boolean, retry: () => void, ques
       cancelled = true;
     };
   }, [waiting, idle, status, question, queryClient]);
+
+  return retried.current === question;
 }

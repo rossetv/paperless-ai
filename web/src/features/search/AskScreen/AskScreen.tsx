@@ -21,8 +21,8 @@ import { matchesMedia } from '../../../lib/motion';
 import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
 import { AskBar } from '../AskBar/AskBar';
 import { IdleView } from '../IdleView/IdleView';
-import { Turn, type TurnState } from '../Turn/Turn';
-import { hasActiveFilters } from '../filters';
+import { Turn, type IndexWork, type TurnState } from '../Turn/Turn';
+import { datesLabel, hasActiveFilters } from '../filters';
 import type { AskResponse, AskSource } from '../../../api/ask';
 import type { DocumentLinkState } from '../../document/citation';
 import { plural, scopeIds, shownSources, turnOutcome, type AskTurn } from '../ask';
@@ -38,17 +38,16 @@ interface ThreadTurn {
 }
 
 /**
- * Whether each answer stopped by the index came during the first read of the
- * archive, as it was when the answer arrived: the read finishing later does not
- * turn it into a rebuild.
+ * What the index was doing when each answer stopped by it arrived: the work
+ * finishing later does not change what the answer came during.
  */
-const cameDuringFirstSync = new WeakMap<AskResponse, boolean>();
+const indexWorkWhenAnswered = new WeakMap<AskResponse, IndexWork>();
 
-function firstSyncWhenAnswered(result: AskResponse, firstSync: boolean | null): boolean {
-  const held = cameDuringFirstSync.get(result);
+function indexWorkOf(result: AskResponse, now: IndexWork | null): IndexWork {
+  const held = indexWorkWhenAnswered.get(result);
   if (held !== undefined) return held;
-  if (firstSync !== null) cameDuringFirstSync.set(result, firstSync);
-  return firstSync ?? false;
+  if (now !== null) indexWorkWhenAnswered.set(result, now);
+  return now ?? 'rebuild';
 }
 
 /** The turns to show: the finished ones, then the current one when it belongs to this question. */
@@ -81,13 +80,15 @@ function filterLabel(filters: FilterRequest, facets: FacetsResponse | undefined)
   if (!hasActiveFilters(filters)) return null;
   const name = (list: FacetsResponse['tags'] | undefined, id: number | null | undefined): string | null =>
     id == null ? null : (list?.find((entry) => entry.id === id)?.name ?? null);
-  const parts = [
+  const dates = datesLabel(filters.date_from, filters.date_to);
+  const names = [
     name(facets?.correspondents, filters.correspondent_id),
     name(facets?.document_types, filters.document_type_id),
     ...filters.tag_ids.map((id) => name(facets?.tags, id)),
-    filters.date_from != null && filters.date_from !== '' ? `from ${filters.date_from}` : null,
-    filters.date_to != null && filters.date_to !== '' ? `to ${filters.date_to}` : null,
   ].filter((part): part is string => part !== null);
+  // Dates alone name themselves: "March 2026", "Since 1 March 2026".
+  if (names.length === 0 && dates !== null) return dates.charAt(0).toUpperCase() + dates.slice(1);
+  const parts = dates === null ? names : [...names, dates];
   return parts.length > 0 ? `Filtered by ${parts.join(' · ')}` : 'Filtered';
 }
 
@@ -118,7 +119,13 @@ export function AskScreen(): React.ReactElement {
   const documentCount = stats?.document_count ?? null;
   // The index is on its first read when no sync has finished and it is not being rebuilt; null until the stats are in.
   const rebuilding = useIndexStatus().data?.rebuilding != null;
-  const firstSync = stats === undefined ? null : !rebuilding && stats.last_reconcile_at == null;
+  const indexWork: IndexWork | null = rebuilding
+    ? 'rebuild'
+    : stats === undefined
+      ? null
+      : stats.last_reconcile_at == null
+        ? 'first-read'
+        : 'update';
   const admin = useMe().data?.user?.role === 'admin';
   const facets = useFacets().data;
 
@@ -156,7 +163,7 @@ export function AskScreen(): React.ReactElement {
     current?.state.status === 'error'
       ? current.state.error.status === 503
       : current?.state.status === 'done' && current.state.result.no_match_reason === 'index_building';
-  useRetryWhenIndexReady(waitingForIndex, retry, query);
+  const retrySpent = useRetryWhenIndexReady(waitingForIndex, retry, query);
 
   // An answer that arrives while the screen is open is revealed; a kept one is simply there.
   const [liveQuery, setLiveQuery] = React.useState<string | null>(null);
@@ -221,6 +228,13 @@ export function AskScreen(): React.ReactElement {
   // Asked again in place of the current turn, even when it finished.
   function retry(): void {
     run(query, filters, { documentIds, earlier: state.earlier, again: true });
+  }
+
+  // An older turn is asked again as a new turn, as it was first asked.
+  function askAgain(turn: ThreadTurn): void {
+    if (answering) return;
+    run(turn.question, turn.filters, { documentIds: turn.documentIds, earlier: finishedTurns(), again: true });
+    setQuery(turn.question, { filters: turn.filters, documentIds: turn.documentIds, replace: true });
   }
 
   function stopAnswering(): void {
@@ -332,11 +346,12 @@ export function AskScreen(): React.ReactElement {
                   live={isLast && liveQuery === turn.question}
                   documentCount={documentCount}
                   narrowed={scoped || hasActiveFilters(turn.filters)}
-                  firstSync={turn.state.status === 'done' ? firstSyncWhenAnswered(turn.state.result, firstSync) : (firstSync ?? false)}
+                  indexWork={turn.state.status === 'done' ? indexWorkOf(turn.state.result, indexWork) : (indexWork ?? 'rebuild')}
+                  asksAgain={isLast && !retrySpent}
                   admin={admin}
                   onOpenSource={openSource}
                   onOpenDocument={(id) => openDocument(id)}
-                  onRetry={retry}
+                  onRetry={isLast ? retry : () => askAgain(turn)}
                   onNewQuestion={newQuestion}
                   onAskAbout={askAbout}
                   onAskEverything={askEverything}
