@@ -15,7 +15,13 @@ import structlog
 
 from common.clock import normalise_paperless_timestamp, parse_paperless_timestamp
 from common.paperless import PAPERLESS_CALL_EXCEPTIONS, PaperlessDocument
-from indexer.reconciler._fanout import _index_documents, outage_seen, record_failure
+from indexer.reconciler._fanout import (
+    _index_documents,
+    is_suspect,
+    outage_seen,
+    probe_before_suspect,
+    record_failure,
+)
 from indexer.reconciler._progress import SyncProgress
 from indexer.worker import IndexOutcome
 
@@ -89,6 +95,8 @@ def _diff_light_page(
             continue
         to_fetch.append(document_id)
 
+    # The suspect is fetched last, so a Paperless worker it kills stops nothing.
+    to_fetch.sort(key=is_suspect)
     if to_fetch:
         skipped = len(page_ids) - len(to_fetch)
         log.info(
@@ -130,6 +138,7 @@ def _fetch_full_documents(
     for document_id in document_ids:
         if outage_seen():
             break
+        probe_before_suspect(document_id, "paperless")
         try:
             fetched.append(
                 cast("PaperlessDocument", paperless.get_document(document_id))
