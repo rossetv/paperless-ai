@@ -1,18 +1,29 @@
-"""Bounded failed-document retry and dead-lettering for the reconciler.
+"""Failed-document retry, backoff and dead-lettering for the reconciler.
 
-Failed documents are kept in store meta as ``str(doc_id) -> consecutive
-failures`` and retried out-of-band each cycle, so one bad document can neither
-stall the watermark nor be retried forever.
+Failed documents are kept in store meta (see :mod:`store.failures`) with their
+last error, retried out-of-band each cycle, and after
+:data:`MAX_CONSECUTIVE_DOCUMENT_FAILURES` failures dead-lettered: kept and shown,
+but retried only on a growing delay, when their content changes, or when an
+admin asks for a retry through the retry sentinel.
 """
 
 from __future__ import annotations
 
-import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import structlog
 
+from common.clock import parse_paperless_timestamp, utc_now_iso
 from common.paperless import PAPERLESS_CALL_EXCEPTIONS, PaperlessDocument
+from indexer.reconciler._fanout import pop_failure_error
+from store.failures import (
+    FAILED_DOCUMENTS_META_KEY,
+    FailureRecord,
+    dump_failures,
+    parse_failures,
+)
 
 if TYPE_CHECKING:
     from common.paperless import PaperlessClient
@@ -21,28 +32,48 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-# After this many consecutive failures a document is dead-lettered: dropped
-# from the retry map and retried only when its Paperless content next changes.
+# After this many consecutive failures a document is dead-lettered.
 MAX_CONSECUTIVE_DOCUMENT_FAILURES = 5
 
-_FAILED_DOCUMENTS_META_KEY = "failed_documents"
+# A dead-lettered document is retried after this delay, doubling with each
+# further failure up to the cap.
+_DEAD_RETRY_BASE = timedelta(hours=1)
+_DEAD_RETRY_CAP = timedelta(hours=24)
+
+# Cross-process contract: search.index_sentinel writes this file beside index.db.
+RETRY_SENTINEL_NAME = "retry.request"
+
+
+class FailedMap(dict[int, int]):
+    """Attempt counts of every kept failure, and which of them to retry now.
+
+    ``due`` is ``None`` when every id is due, as for a plain ``dict``.
+    """
+
+    due: set[int] | None = None
 
 
 def read_failed_documents(store_writer: StoreWriter) -> dict[int, int]:
-    """Read the persisted failed-document map from store meta.
+    """Read the persisted failures as ``id -> attempts``.
 
     A missing or corrupt value yields an empty map rather than crashing the
-    cycle; it self-heals as documents fail or succeed again.
+    cycle. A retry sentinel beside the index is consumed here: it revives every
+    dead-lettered document and makes every failure due this cycle.
     """
-    raw = store_writer.read_meta(_FAILED_DOCUMENTS_META_KEY)
-    if not raw:
-        return {}
-    try:
-        decoded = json.loads(raw)
-        return {int(key): int(value) for key, value in decoded.items()}
-    except (ValueError, AttributeError, TypeError):
-        log.warning("reconcile.failed_documents_unreadable", raw_value=raw)
-        return {}
+    records = parse_failures(store_writer.read_meta(FAILED_DOCUMENTS_META_KEY))
+    failed_map = FailedMap({doc_id: r.attempts for doc_id, r in records.items()})
+    if _consume_retry_sentinel(store_writer):
+        records = {
+            doc_id: FailureRecord(0, r.last_error, r.last_attempt_at)
+            for doc_id, r in records.items()
+        }
+        failed_map = FailedMap({doc_id: 0 for doc_id in records})
+        _write_records(store_writer, records)
+        log.info("reconcile.failed_documents_retry_requested", count=len(records))
+    else:
+        now = datetime.now(timezone.utc)
+        failed_map.due = {doc_id for doc_id, r in records.items() if _is_due(r, now)}
+    return failed_map
 
 
 def fetch_retry_documents(
@@ -50,15 +81,16 @@ def fetch_retry_documents(
     failed_map: dict[int, int],
     page_ids: set[int],
 ) -> list[PaperlessDocument]:
-    """Fetch every failed document not already in the watermark page *page_ids*.
+    """Fetch every due failed document not already in the watermark page *page_ids*.
 
     Ids deleted from Paperless are removed from *failed_map* in place; the
     deletion sweep prunes them from the store. A transport error on one id
     leaves its count unchanged and it is retried next cycle.
     """
-    uncovered = sorted(set(failed_map) - page_ids)
+    due = getattr(failed_map, "due", None)
+    candidates = set(failed_map) if due is None else set(failed_map) & due
     retry_documents: list[PaperlessDocument] = []
-    for document_id in uncovered:
+    for document_id in sorted(candidates - page_ids):
         try:
             if not paperless.document_exists(document_id):
                 del failed_map[document_id]
@@ -82,39 +114,75 @@ def update_failed_documents(
 ) -> int:
     """Update *failed_map* in place from a cycle's outcomes and persist it.
 
-    A success clears the id; a failure (``None``) increments its count and
-    dead-letters it at :data:`MAX_CONSECUTIVE_DOCUMENT_FAILURES`. Ids the cycle
-    did not attempt keep their count. Returns the number dead-lettered.
+    A success clears the id; a failure (``None``) increments its count, keeps
+    its error and time, and dead-letters it at
+    :data:`MAX_CONSECUTIVE_DOCUMENT_FAILURES`. Ids the cycle did not attempt
+    keep their record. Returns the number newly dead-lettered.
     """
+    stored = parse_failures(store_writer.read_meta(FAILED_DOCUMENTS_META_KEY))
+    # An id missing from the map was found deleted from Paperless.
+    records = {doc_id: r for doc_id, r in stored.items() if doc_id in failed_map}
+    now = utc_now_iso()
     given_up = 0
     for document_id, outcome in outcomes.items():
+        error = pop_failure_error(document_id)
         if outcome is not None:
             failed_map.pop(document_id, None)
+            records.pop(document_id, None)
             continue
-        new_count = failed_map.get(document_id, 0) + 1
-        if new_count >= MAX_CONSECUTIVE_DOCUMENT_FAILURES:
+        previous = records.get(document_id)
+        attempts = failed_map.get(document_id, 0) + 1
+        dead = previous is not None and previous.dead_lettered
+        if not dead and attempts >= MAX_CONSECUTIVE_DOCUMENT_FAILURES:
+            dead = True
+            given_up += 1
             log.critical(
                 "reconcile.document_given_up",
                 document_id=document_id,
-                consecutive_failures=new_count,
+                consecutive_failures=attempts,
                 advice=(
                     f"giving up on document {document_id} after "
-                    f"{new_count} consecutive indexing failures; it will "
-                    "be retried only when its content next changes"
+                    f"{attempts} consecutive indexing failures; it stays "
+                    "listed and is retried on a growing delay, when its "
+                    "content changes, or on request"
                 ),
             )
-            failed_map.pop(document_id, None)
-            given_up += 1
-        else:
-            failed_map[document_id] = new_count
+        failed_map[document_id] = attempts
+        records[document_id] = FailureRecord(
+            attempts=attempts,
+            last_error=error or (previous.last_error if previous else None),
+            last_attempt_at=now,
+            dead_lettered=dead,
+        )
 
-    _write_failed_documents(store_writer, failed_map)
+    _write_records(store_writer, records)
     return given_up
 
 
-def _write_failed_documents(
-    store_writer: StoreWriter, failed_map: dict[int, int]
+def _is_due(record: FailureRecord, now: datetime) -> bool:
+    """Whether *record*'s document is retried this cycle."""
+    if not record.dead_lettered or record.last_attempt_at is None:
+        return True
+    doublings = max(record.attempts - MAX_CONSECUTIVE_DOCUMENT_FAILURES, 0)
+    delay = min(_DEAD_RETRY_BASE * 2**doublings, _DEAD_RETRY_CAP)
+    last = parse_paperless_timestamp(record.last_attempt_at)
+    return last is None or now >= last + delay
+
+
+def _consume_retry_sentinel(store_writer: StoreWriter) -> bool:
+    """Delete the retry sentinel beside the index database; True if it existed."""
+    db_path = getattr(getattr(store_writer, "_settings", None), "INDEX_DB_PATH", None)
+    if not isinstance(db_path, str):
+        return False
+    sentinel = Path(db_path).parent / RETRY_SENTINEL_NAME
+    if not sentinel.exists():
+        return False
+    sentinel.unlink(missing_ok=True)
+    return True
+
+
+def _write_records(
+    store_writer: StoreWriter, records: dict[int, FailureRecord]
 ) -> None:
-    """Persist *failed_map* to store meta as a JSON object with string keys."""
-    payload = json.dumps({str(key): value for key, value in failed_map.items()})
-    store_writer.write_meta(_FAILED_DOCUMENTS_META_KEY, payload)
+    """Persist *records* to store meta."""
+    store_writer.write_meta(FAILED_DOCUMENTS_META_KEY, dump_failures(records))

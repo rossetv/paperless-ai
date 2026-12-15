@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
 from appdb.daemon_status import DaemonStatus
 from search.index_service import (
     KNOWN_DAEMONS,
@@ -76,3 +78,23 @@ def test_overall_health_is_down_when_all_stopped() -> None:
         _status("search", "stopped"),
     ]
     assert overall_health(statuses) == "down"
+
+
+def test_sync_state_reads_the_rebuild_start_and_progress() -> None:
+    from search.index_service import read_sync_state
+
+    meta = {
+        "rebuilding": "2026-01-01T00:00:00+00:00",
+        "sync_progress": '{"done": 3, "total": null}',
+    }
+    reader = MagicMock()
+    reader.read_meta.side_effect = meta.get
+    assert read_sync_state(reader) == ("2026-01-01T00:00:00+00:00", (3, None))
+
+
+def test_sync_state_ignores_a_malformed_progress_value() -> None:
+    from search.index_service import read_sync_state
+
+    reader = MagicMock()
+    reader.read_meta.side_effect = {"sync_progress": "{oops"}.get
+    assert read_sync_state(reader) == (None, None)

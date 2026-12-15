@@ -158,6 +158,13 @@ class StoreReader:
         """
         return _lookups.get_failed_documents(self._conn, self._query_lock)
 
+    def read_meta(self, key: str) -> str | None:
+        """Return the index meta value for *key*, or ``None`` when absent.
+
+        See :func:`store.reader._lookups.read_meta`.
+        """
+        return _lookups.read_meta(self._conn, self._query_lock, key)
+
     def quick_check(self) -> bool:
         """Run ``PRAGMA quick_check`` on the database, cached for 30 seconds.
 

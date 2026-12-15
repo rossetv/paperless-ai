@@ -3,6 +3,7 @@
 - ``GET  /api/index/status``   — per-daemon status + overall health.
 - ``GET  /api/index/activity`` — recent reconcile/sweep cycles.
 - ``GET  /api/index/failed``   — documents the indexer has failed to index.
+- ``POST /api/index/retry``    — retry every failed document (admin only).
 - ``POST /api/index/rebuild``  — the destructive index rebuild (admin only).
 
 The rebuild never touches ``index.db``, which the indexer holds an exclusive
@@ -20,8 +21,13 @@ from fastapi import APIRouter, Depends
 
 from appdb import daemon_status, reconcile_activity
 from search.deps import get_app_db, require_admin, require_api_scope
-from search.index_sentinel import request_index_rebuild
-from search.index_service import overall_health, resolve_daemon_statuses
+from search.index_sentinel import request_failed_retry, request_index_rebuild
+from search.index_service import (
+    overall_health,
+    read_failed_documents,
+    read_sync_state,
+    resolve_daemon_statuses,
+)
 from search.wire import (
     DaemonStatusResponse,
     FailedDocumentResponse,
@@ -31,6 +37,7 @@ from search.wire import (
     RebuildResponse,
     ReconcileCycleResponse,
 )
+from search.wire.index_dashboard import RetryResponse, SyncProgressResponse
 
 if TYPE_CHECKING:
     from common.config import Settings
@@ -51,7 +58,7 @@ def build_index_router(settings: Settings, store_reader: StoreReader) -> APIRout
         app_db: sqlite3.Connection = Depends(get_app_db),
     ) -> IndexStatusResponse:
         """Return every daemon's status and the overall health verdict."""
-        return _index_status(app_db)
+        return _index_status(app_db, store_reader)
 
     @router.get("/api/index/activity", dependencies=[read_access])
     def index_activity(
@@ -65,6 +72,11 @@ def build_index_router(settings: Settings, store_reader: StoreReader) -> APIRout
         """Return the documents the indexer has failed to index."""
         return _index_failed(store_reader)
 
+    @router.post("/api/index/retry", dependencies=[Depends(require_admin)])
+    def index_retry() -> RetryResponse:
+        """Ask the indexer to retry every failed document (admin-only)."""
+        return _index_retry(settings)
+
     @router.post("/api/index/rebuild", dependencies=[Depends(require_admin)])
     def index_rebuild() -> RebuildResponse:
         """Trigger the destructive index rebuild (admin-only)."""
@@ -73,11 +85,20 @@ def build_index_router(settings: Settings, store_reader: StoreReader) -> APIRout
     return router
 
 
-def _index_status(app_db: sqlite3.Connection) -> IndexStatusResponse:
+def _index_status(
+    app_db: sqlite3.Connection, store_reader: StoreReader
+) -> IndexStatusResponse:
     """Build the GET /api/index/status payload."""
     rows = daemon_status.read_statuses(app_db)
     resolved = resolve_daemon_statuses(rows)
+    rebuilding, progress = read_sync_state(store_reader)
     return IndexStatusResponse(
+        rebuilding=rebuilding,
+        sync_progress=(
+            None
+            if progress is None
+            else SyncProgressResponse(done=progress[0], total=progress[1])
+        ),
         health=overall_health(resolved),
         daemons=[
             DaemonStatusResponse(
@@ -99,7 +120,7 @@ def _index_activity(app_db: sqlite3.Connection) -> IndexActivityResponse:
         cycles=[
             ReconcileCycleResponse(
                 id=c.id,
-                kind=c.kind,
+                kind="rebuild" if "rebuilt" in c.summary else c.kind,
                 started_at=c.started_at,
                 finished_at=c.finished_at,
                 ok=c.ok,
@@ -112,27 +133,41 @@ def _index_activity(app_db: sqlite3.Connection) -> IndexActivityResponse:
 
 
 def _index_failed(store_reader: StoreReader) -> IndexFailedResponse:
-    """Build the GET /api/index/failed payload.
-
-    An index that has never been built raises
-    :class:`~store.SchemaNotReadyError`; nothing has failed yet, so that is an
-    empty list.
-    """
-    from store import SchemaNotReadyError
-
-    try:
-        failed = store_reader.get_failed_documents()
-    except SchemaNotReadyError:
-        failed = []
+    """Build the GET /api/index/failed payload."""
     return IndexFailedResponse(
         documents=[
             FailedDocumentResponse(
                 document_id=f.document_id,
                 title=f.title,
-                failure_count=f.failure_count,
+                failure_count=f.record.attempts,
+                last_error=f.record.last_error,
+                last_attempt_at=f.record.last_attempt_at,
+                dead_lettered=f.record.dead_lettered,
             )
-            for f in failed
+            for f in read_failed_documents(store_reader)
         ]
+    )
+
+
+def _index_retry(settings: Settings) -> RetryResponse:
+    """Write the retry sentinels beside index.db (503 when it is not writable)."""
+    from fastapi import HTTPException
+
+    try:
+        request_failed_retry(settings.INDEX_DB_PATH)
+    except OSError as exc:
+        log.error(
+            "api.index_retry_sentinel_write_failed",
+            error=str(exc),
+            error_type=type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="cannot write sentinel: index data directory not writable",
+        ) from exc
+    return RetryResponse(
+        accepted=True,
+        detail="Retry requested. The indexer will retry every failed document.",
     )
 
 
