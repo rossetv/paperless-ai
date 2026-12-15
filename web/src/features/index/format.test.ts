@@ -1,5 +1,5 @@
 import type { ReconcileCycle } from '../../api/types';
-import { cycleDetail, cycleOk, cycleTitle, rebuildRead, heartbeatAge, plainDetail, progressText, summaryText } from './format';
+import { cycleDetail, cycleOk, cycleTitle, durationText, failureReason, rebuildRead, heartbeatAge, plainDetail, progressText, summaryText } from './format';
 
 const NOON = new Date('2026-12-15T12:00:00Z');
 
@@ -57,7 +57,7 @@ describe('cycleDetail', () => {
   });
 
   it('falls back to the worker line, with its plural read from the count', () => {
-    expect(cycleDetail(cycle({ kind: 'sweep', detail: 'pruned 0 deleted document(s)' }))).toBe('pruned 0 deleted documents');
+    expect(cycleDetail(cycle({ kind: 'sweep', detail: 'pruned 0 deleted document(s)' }))).toBe('Nothing to remove');
   });
 });
 
@@ -65,6 +65,40 @@ describe('plainDetail', () => {
   it('reads "document(s)" as one or many from the count before it', () => {
     expect(plainDetail('processing 1 document(s)')).toBe('processing 1 document');
     expect(plainDetail('indexed 1,204 document(s)')).toBe('indexed 1,204 documents');
+  });
+});
+
+describe('plainDetail wording', () => {
+  it('says nothing was removed or added instead of counting zero', () => {
+    expect(plainDetail('pruned 0 deleted document(s)')).toBe('Nothing to remove');
+    expect(plainDetail('pruned 3 deleted document(s)')).toBe('Removed 3 documents');
+    expect(plainDetail('indexed 0 document(s)')).toBe('Nothing new to index');
+  });
+
+  it('reads a running count as a sentence, with no "0 of"', () => {
+    expect(plainDetail('rebuilding index: 0 of 623')).toBe('Rebuilding the index: 623 documents to read');
+    expect(plainDetail('rebuilding index: 12 of 623')).toBe('Rebuilding the index: 12 of 623 documents');
+    expect(plainDetail('indexing 340 of 2,412')).toBe('Indexing 340 of 2,412 documents');
+    expect(plainDetail('indexing 1 documents')).toBe('Indexing 1 document');
+  });
+});
+
+describe('durationText', () => {
+  it('uses the two largest units that are not zero', () => {
+    expect(durationText(14)).toBe('14 s');
+    expect(durationText(180)).toBe('3 min');
+    expect(durationText(3900)).toBe('1 h 5 min');
+    expect(durationText(14_400)).toBe('4 h');
+    expect(durationText(65)).toBe('1 min 5 s');
+  });
+});
+
+describe('failureReason', () => {
+  it('turns an embedding failure into a plain reason and keeps nothing else for others', () => {
+    expect(failureReason('EmbeddingError: Non-retryable embedding failure on batch 0 (1 texts)')).toBe(
+      "Couldn't be prepared for search",
+    );
+    expect(failureReason('OCR timed out after 120 s')).toBeNull();
   });
 });
 

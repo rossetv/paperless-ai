@@ -4,7 +4,7 @@ import { Button } from '../../../components/primitives/Button/Button';
 import { Card } from '../../../components/primitives/Card/Card';
 import { relativeTime } from '../../../lib/relativeTime';
 import type { FailedDocument } from '../../../api/types';
-import { formatWhen } from '../format';
+import { failureReason, formatWhen } from '../format';
 import styles from './FailedDocuments.module.css';
 
 /** Rows shown before "Show all", so a library with hundreds of failures stays a page you can scan. */
@@ -12,12 +12,16 @@ const FIRST_ROWS = 20;
 /** A reason longer than this is cut to a few lines until it is opened. */
 const LONG_REASON = 180;
 
-function Reason({ text }: { text: string }): React.ReactElement {
+function Reason({ text, quiet = false }: { text: string; quiet?: boolean }): React.ReactElement {
   const [open, setOpen] = useState(false);
   const long = text.length > LONG_REASON;
   return (
     <>
-      <p className={styles['reason']} data-clamped={long && !open ? '' : undefined}>
+      <p
+        className={styles['reason']}
+        data-clamped={long && !open ? '' : undefined}
+        data-quiet={quiet ? '' : undefined}
+      >
         {text}
       </p>
       {long && (
@@ -30,6 +34,18 @@ function Reason({ text }: { text: string }): React.ReactElement {
           {open ? 'Show less' : 'Show more'}
         </button>
       )}
+    </>
+  );
+}
+
+/** The plain reason when there is one, with the recorded text below it, quieter. */
+function FailureReason({ raw }: { raw: string }): React.ReactElement {
+  const plain = failureReason(raw);
+  if (plain === null) return <Reason text={raw} />;
+  return (
+    <>
+      <p className={styles['reason']}>{plain}</p>
+      <Reason text={raw} quiet />
     </>
   );
 }
@@ -68,7 +84,7 @@ function FailedRow({ doc, isAdmin }: { doc: FailedDocument; isAdmin: boolean }):
       </p>
       {isAdmin &&
         (doc.last_error != null && doc.last_error !== '' ? (
-          <Reason text={doc.last_error} />
+          <FailureReason raw={doc.last_error} />
         ) : (
           <p className={styles['no-reason']}>No reason recorded.</p>
         ))}

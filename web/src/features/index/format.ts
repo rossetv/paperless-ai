@@ -80,11 +80,50 @@ export function progressText(done: number, total: number | null): string {
   return total !== null ? `${done.toLocaleString('en-GB')} of ${documentCount(total)}` : `${documentCount(done)} so far`;
 }
 
-/** A worker's own line with its "document(s)" read by the count before it: "indexed 1 document". */
+/** The count with its noun read from the number: "1 document", "3 documents". */
+function counted(count: string): string {
+  return documentCount(Number(count.replace(/,/g, '')));
+}
+
+/** A worker's own line in plain words: no zero counts, no "document(s)", no "index:" prefixes. */
 export function plainDetail(text: string): string {
-  return text.replace(/(\d[\d,]*)(\s+(?:[a-z]+\s+)?)document\(s\)/gi, (_, count: string, between: string) =>
+  const line = text.trim();
+  if (/^pruned 0 deleted document\(?s?\)?$/i.test(line)) return 'Nothing to remove';
+  if (/^indexed 0 document\(s\)$/i.test(line)) return 'Nothing new to index';
+  const pruned = /^pruned ([\d,]+) deleted document\(s\)$/i.exec(line);
+  if (pruned !== null) return `Removed ${counted(pruned[1] ?? '0')}`;
+  const running = /^(rebuilding index: |indexing )([\d,]+)(?: of ([\d,]+)| documents)$/i.exec(line);
+  if (running !== null) {
+    const rebuilding = running[1]?.startsWith('rebuilding') === true;
+    const done = running[2] ?? '0';
+    const total = running[3];
+    const lead = rebuilding ? 'Rebuilding the index: ' : 'Indexing ';
+    if (total === undefined) return `${lead}${counted(done)}`;
+    if (done === '0') return rebuilding ? `${lead}${counted(total)} to read` : `Indexing ${counted(total)}`;
+    return `${lead}${done} of ${counted(total)}`;
+  }
+  return line.replace(/(\d[\d,]*)(\s+(?:[a-z]+\s+)?)document\(s\)/gi, (_, count: string, between: string) =>
     `${count}${between}${count === '1' ? 'document' : 'documents'}`,
   );
+}
+
+/** "14 s", "3 min", "1 h 5 min", "4 h": the two largest units that are not zero. */
+export function durationText(seconds: number): string {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = seconds % 60;
+  return [
+    hours > 0 ? `${hours} h` : '',
+    minutes > 0 ? `${minutes} min` : '',
+    hours === 0 && rest > 0 ? `${rest} s` : '',
+  ]
+    .filter((part) => part !== '')
+    .join(' ');
+}
+
+/** A plain reason for the failures the indexer raises most, or null to show the recorded text as it is. */
+export function failureReason(raw: string): string | null {
+  return /embedding/i.test(raw) ? "Couldn't be prepared for search" : null;
 }
 
 /**
