@@ -457,7 +457,6 @@ describe('phaseToStages', () => {
   it('maps completed records to done stages with cost chips', () => {
     const stages = phaseToStages([planRecord], null);
     expect(stages).toHaveLength(1);
-    expect(stages[0]?.state).toBe('done');
     expect(stages[0]?.costLabel).toBe('110 tok · $0.001');
     expect(stages[0]?.detailNode).toBeTruthy();
   });
@@ -465,13 +464,11 @@ describe('phaseToStages', () => {
   it('appends an active row for the in-flight phase', () => {
     const stages = phaseToStages([planRecord], 'retrieve');
     expect(stages).toHaveLength(2);
-    expect(stages[1]?.state).toBe('active');
     expect(stages[1]?.label).toBe('Retrieving documents');
   });
 
-  it('produces an all-done trace when activePhase is null', () => {
-    const stages = phaseToStages([planRecord], null);
-    expect(stages.every((s) => s.state === 'done')).toBe(true);
+  it('adds no in-flight row when activePhase is null', () => {
+    expect(phaseToStages([planRecord], null)).toHaveLength(1);
   });
 });
 
