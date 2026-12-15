@@ -654,10 +654,7 @@ function resolveBodyNode(
   return <>{blocks}</>;
 }
 
-/**
- * One row per retrieved chunk. The snippet carries the full text in data
- * attributes for the shared ChunkPopover.
- */
+/** One row per retrieved chunk; hovering the clamped snippet shows the whole passage. */
 function retrieveBodyNode(d: Record<string, unknown>): React.ReactNode {
   const chunks = objList(d, 'chunks');
   if (chunks.length === 0) {
@@ -685,10 +682,7 @@ function retrieveBodyNode(d: Record<string, unknown>): React.ReactNode {
               {snippet !== '' && (
                 <span
                   className={styles['chunk-snip']}
-                  tabIndex={0}
-                  data-title={title}
-                  data-score={scoreText}
-                  data-full={fullText}
+                  title={fullText}
                 >
                   {snippet}
                 </span>

@@ -529,4 +529,77 @@ describe('useStreamingSearch', () => {
     unmount();
     expect(abortSpy).toHaveBeenCalled();
   });
+
+  describe('a thread of questions', () => {
+    function earlierTurn(question: string) {
+      return { question, documentIds: [], result: makeResponse(`answer to ${question}`) };
+    }
+
+    it('sends the earlier turns as history and the scope as document ids', async () => {
+      mockStreamSearch.mockResolvedValue({ body: {} } as Response);
+      mockParseNdjson.mockReturnValue(neverGen());
+      const { result } = renderHook(() => useStreamingSearch(), { wrapper });
+
+      await act(async () => {
+        result.current.run('and the next one?', EMPTY_FILTERS, {
+          documentIds: [4, 5],
+          earlier: [earlierTurn('q1'), earlierTurn('q2')],
+        });
+      });
+
+      const body = mockStreamSearch.mock.calls[0]?.[0];
+      expect(body.history).toEqual([
+        { question: 'q1', answer: 'answer to q1' },
+        { question: 'q2', answer: 'answer to q2' },
+      ]);
+      expect(body.filters.document_ids).toEqual([4, 5]);
+      expect(result.current.state.earlier).toHaveLength(2);
+    });
+
+    it('does not ask again a question that is still being answered', async () => {
+      mockStreamSearch.mockResolvedValue({ body: {} } as Response);
+      mockParseNdjson.mockReturnValue(neverGen());
+      const { result } = renderHook(() => useStreamingSearch(), { wrapper });
+
+      await act(async () => {
+        result.current.run('q', EMPTY_FILTERS);
+      });
+      await act(async () => {
+        result.current.run('q', EMPTY_FILTERS);
+      });
+      expect(mockStreamSearch).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes the kept answer for the same question when asked to, without searching', async () => {
+      mockStreamSearch.mockResolvedValue({ body: {} } as Response);
+      mockParseNdjson.mockReturnValueOnce(eventsGen([{ type: 'result', seq: 1, result: makeResponse('kept') }]));
+      const first = renderHook(() => useStreamingSearch(), { wrapper });
+      await act(async () => {
+        first.result.current.run('q', EMPTY_FILTERS);
+      });
+      await waitFor(() => expect(first.result.current.state.status).toBe('done'));
+      first.unmount();
+      mockStreamSearch.mockClear();
+
+      const { result } = renderHook(() => useStreamingSearch(), { wrapper });
+      expect(result.current.kept?.result?.answer).toBe('kept');
+      await act(async () => {
+        result.current.run('q', EMPTY_FILTERS, { reuseKept: true });
+      });
+      expect(mockStreamSearch).not.toHaveBeenCalled();
+      expect(result.current.state.result?.answer).toBe('kept');
+    });
+
+    it('forgets the thread on reset', async () => {
+      mockStreamSearch.mockResolvedValue({ body: {} } as Response);
+      mockParseNdjson.mockReturnValue(neverGen());
+      const { result } = renderHook(() => useStreamingSearch(), { wrapper });
+      await act(async () => {
+        result.current.run('q', EMPTY_FILTERS, { earlier: [earlierTurn('q0')] });
+      });
+      act(() => result.current.reset());
+      expect(result.current.state.status).toBe('idle');
+      expect(result.current.state.earlier).toEqual([]);
+    });
+  });
 });

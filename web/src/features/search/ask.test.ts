@@ -1,0 +1,152 @@
+import { describe, it, expect } from 'vitest';
+import type { PhaseRecord } from '../../api/types';
+import {
+  buildAskRequest,
+  historyOf,
+  plainAnswer,
+  progressSteps,
+  readAnswer,
+  scopeIds,
+  shownSources,
+  type AskResponse,
+  type AskSource,
+  type AskTurn,
+} from './ask';
+
+const FILTERS = { tag_ids: [], correspondent_id: null, document_type_id: null, date_from: null, date_to: null };
+
+function source(id: number, title = `Document ${id}`): AskSource {
+  return { document_id: id, title, correspondent: null, document_type: null, created: null, tags: [], snippet: '', score: 1, paperless_url: '', relevance_tier: 'strong' };
+}
+
+function result(overrides: Partial<AskResponse> = {}): AskResponse {
+  return {
+    answer: 'An answer.',
+    sources: [source(7)],
+    plan: { specs: [] },
+    stats: { llm_calls: 1, latency_ms: 900, refined: false },
+    trace: { phases: [] },
+    cost: { tokens: { prompt: 0, completion: 0, reasoning: 0, total: 0 }, usd: 0, local: false, llm_calls: 1 },
+    outcome_kind: 'answered',
+    ...overrides,
+  } as AskResponse;
+}
+
+function turn(question: string, answer: string): AskTurn {
+  return { question, documentIds: [], result: result({ answer }) };
+}
+
+function record(phase: PhaseRecord['phase'], detail: Record<string, unknown> = {}): PhaseRecord {
+  return { phase, label: phase, detail, tokens: null, cost: null, ms: 1 } as unknown as PhaseRecord;
+}
+
+describe('historyOf', () => {
+  it('sends only the last three turns, oldest dropped', () => {
+    const history = historyOf([turn('q1', 'a1'), turn('q2', 'a2'), turn('q3', 'a3'), turn('q4', 'a4')]);
+    expect(history.map((h) => h.question)).toEqual(['q2', 'q3', 'q4']);
+  });
+
+  it('cuts a long answer to what the server accepts', () => {
+    const [only] = historyOf([turn('q', 'x'.repeat(9000))]);
+    expect(only?.answer).toHaveLength(8000);
+  });
+
+  it('leaves out a turn with no answer, which the server would refuse', () => {
+    expect(historyOf([turn('q1', '   '), turn('q2', 'a2')])).toEqual([{ question: 'q2', answer: 'a2' }]);
+  });
+});
+
+describe('scopeIds', () => {
+  it('keeps positive whole ids once each', () => {
+    expect(scopeIds([3, 3, 0, -2, 1.5, 9])).toEqual([3, 9]);
+  });
+
+  it('keeps at most fifty documents', () => {
+    expect(scopeIds(Array.from({ length: 80 }, (_, i) => i + 1))).toHaveLength(50);
+  });
+});
+
+describe('buildAskRequest', () => {
+  it('sends neither scope nor history when there is none, as an older server expects', () => {
+    const body = buildAskRequest('q', FILTERS, [], []);
+    expect(body).toEqual({ query: 'q', filters: FILTERS });
+  });
+
+  it('sends the scope inside the filters and the history beside them', () => {
+    const body = buildAskRequest('q', FILTERS, [4, 4, 5], [{ question: 'a', answer: 'b' }]);
+    expect(body.filters).toMatchObject({ document_ids: [4, 5] });
+    expect(body.history).toEqual([{ question: 'a', answer: 'b' }]);
+  });
+});
+
+describe('shownSources', () => {
+  it('shows no sources for an answer the documents did not hold', () => {
+    expect(shownSources(result({ answer_status: 'not_found' }))).toEqual([]);
+    expect(shownSources(result({ outcome_kind: 'no_match' }))).toEqual([]);
+    expect(shownSources(result({ outcome_kind: 'clarify' }))).toEqual([]);
+  });
+
+  it('shows the sources of a partial answer', () => {
+    expect(shownSources(result({ answer_status: 'partial' }))).toHaveLength(1);
+  });
+});
+
+describe('readAnswer', () => {
+  const sources = [source(7), source(9)];
+
+  it('numbers a citation by its source and hangs it on the word before it', () => {
+    const [units] = readAnswer('Total due 120 EUR [9].', sources);
+    const eur = units?.find((u) => u.word?.text === 'EUR');
+    expect(eur?.cites.map((c) => c.n)).toEqual([2]);
+    expect(units?.some((u) => u.word?.text.includes('['))).toBe(false);
+  });
+
+  it('reads a marker that cites several sources at once', () => {
+    const [units] = readAnswer('Both say so [7, 9]', sources);
+    expect(units?.at(-1)?.cites.map((c) => c.n)).toEqual([1, 2]);
+  });
+
+  it('keeps a marker naming no source as text, or drops it when asked', () => {
+    expect(plainAnswer('See [42] here', sources)).toBe('See [42] here');
+    expect(plainAnswer('See [42] here', sources, true)).toBe('See here');
+  });
+
+  it('marks the words inside double asterisks as bold', () => {
+    const [units] = readAnswer('The **total due** is', sources);
+    expect(units?.filter((u) => u.word?.bold).map((u) => u.word?.text)).toEqual(['total', 'due']);
+  });
+
+  it('splits paragraphs on blank lines', () => {
+    expect(readAnswer('One.\n\nTwo.', sources)).toHaveLength(2);
+  });
+});
+
+describe('progressSteps', () => {
+  it('names how many documents are searched before anything is found', () => {
+    expect(progressSteps([], 'retrieve', 2421).map((s) => s.label)).toEqual(['Searching 2,421 documents']);
+  });
+
+  it('counts what was found, then what was kept once the answer is being written', () => {
+    const steps = progressSteps(
+      [
+        record('retrieve', { chunk_count: 12, doc_count: 5 }),
+        record('judge', { verdicts: [{ keep: true }, { keep: false }, { keep: true }] }),
+      ],
+      'synthesise',
+      100,
+    );
+    expect(steps.map((s) => [s.label, s.done])).toEqual([
+      ['Found 12 passages in 5 documents', true],
+      ['Read 2 documents', true],
+      ['Writing the answer', false],
+    ]);
+  });
+
+  it('says plainly when the search found nothing', () => {
+    expect(progressSteps([record('retrieve', { chunk_count: 0, doc_count: 0 })], null, 10)[0]?.label).toBe('Found nothing that matches');
+  });
+
+  it('shows one step for an answer found from earlier', () => {
+    expect(progressSteps([record('cache')], null, 10)).toEqual([{ key: 'cache', label: 'Found this answer from earlier', done: true }]);
+  });
+});

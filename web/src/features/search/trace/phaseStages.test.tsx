@@ -900,33 +900,33 @@ describe('phaseToStages summary/body split', () => {
     expect(container.textContent).toContain('0.74');
   });
 
-  it('retrieve: the chunk popover carries the full text, not the truncated snippet', () => {
+  it('retrieve: the snippet carries the full text, not only the truncated one', () => {
     const record = makeRetrieveRecord([
       {
         chunk_id: 1,
         document_id: 1,
         title: 'Deed',
         snippet: 'truncated preview…',
-        text: 'the full untruncated chunk passage that the popover must reveal',
+        text: 'the full untruncated chunk passage that hovering must reveal',
         vector_similarity: 0.7,
       },
     ]);
     const stage = phaseToStages([record], null)[0]!;
     const { container } = render(<>{stage.body}</>);
-    const snip = container.querySelector('[data-full]');
-    expect(snip?.getAttribute('data-full')).toBe(
-      'the full untruncated chunk passage that the popover must reveal',
+    const snip = container.querySelector('[title]');
+    expect(snip?.getAttribute('title')).toBe(
+      'the full untruncated chunk passage that hovering must reveal',
     );
     expect(snip?.textContent).toBe('truncated preview…');
   });
 
-  it('retrieve: popover falls back to the snippet when an old payload omits text', () => {
+  it('retrieve: the full passage falls back to the snippet when an old payload omits text', () => {
     const record = makeRetrieveRecord([
       { chunk_id: 1, document_id: 1, title: 'Deed', snippet: 'only a snippet', vector_similarity: 0.7 },
     ]);
     const stage = phaseToStages([record], null)[0]!;
     const { container } = render(<>{stage.body}</>);
-    expect(container.querySelector('[data-full]')?.getAttribute('data-full')).toBe(
+    expect(container.querySelector('[title]')?.getAttribute('title')).toBe(
       'only a snippet',
     );
   });

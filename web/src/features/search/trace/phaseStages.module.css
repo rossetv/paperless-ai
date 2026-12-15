@@ -3,7 +3,7 @@
 }
 
 .line + .line {
-  margin-top: var(--spacing-1);
+  margin-top: var(--space-2);
 }
 
 /* A quiet emphasis one step brighter than the tertiary text, not a link colour. */
@@ -14,16 +14,16 @@
 .sublist {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-6);
+  gap: var(--space-8);
 }
 
 .subrow {
   display: flex;
   align-items: flex-start;
-  gap: var(--spacing-6);
+  gap: var(--space-8);
 }
 
-/* Hidden so all body text shares one left edge; .stage-body provides the indent. */
+/* Hidden so all body text shares one left edge. */
 .sdot {
   display: none;
 }
@@ -36,45 +36,42 @@
 }
 
 .stitle {
-  font-family: var(--font-text);
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-footnote);
   color: var(--colour-text-secondary);
 }
 
 .score {
-  margin-right: var(--spacing-4);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-nano);
+  margin-right: var(--space-4);
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
   color: var(--colour-text-tertiary);
 }
 
-/* One clamped line; the shared ChunkPopover shows the full text on hover or focus. */
+/* One clamped line; the full passage is in its title. */
 .chunk-snip {
   display: block;
-  margin-top: var(--spacing-1);
+  margin-top: var(--space-2);
   overflow: hidden;
-  font-family: var(--font-text);
-  font-size: var(--font-size-micro);
+  font-size: var(--font-size-caption);
   color: var(--colour-text-tertiary);
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: default;
 }
 
-/* Focus ring so keyboard users can see which snippet drives the popover. */
 .chunk-snip:focus-visible {
-  outline: var(--spacing-1) solid var(--colour-accent);
-  outline-offset: var(--spacing-1);
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
 }
 
 .bar {
-  margin-top: var(--spacing-3);
   width: 100%;
-  max-width: var(--width-search-narrow);
-  height: var(--spacing-3);
-  border-radius: var(--radius-pill);
-  background-color: var(--colour-border);
+  max-width: var(--width-empty);
+  height: var(--space-4);
+  margin-top: var(--space-4);
   overflow: hidden;
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-fill);
 }
 
 .bar i {
@@ -84,134 +81,104 @@
   background-color: var(--colour-accent);
 }
 
-.qblock {
-  padding: var(--spacing-7) 0;
+.qblock,
+.fblock {
+  padding: var(--space-10) 0;
 }
 
-.qblock + .qblock {
-  border-top: var(--spacing-1) solid var(--colour-border);
+.qblock + .qblock,
+.fblock + .fblock {
+  border-top: var(--space-1) solid var(--colour-line);
 }
 
 .qmeta {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: var(--spacing-6);
-  margin-bottom: var(--spacing-3);
+  align-items: center;
+  gap: var(--space-8);
+  margin-bottom: var(--space-4);
 }
 
 .qord {
-  font-size: var(--font-size-nano);
-  font-weight: var(--font-weight-micro-bold);
-  letter-spacing: var(--letter-spacing-label);
+  font-size: var(--font-size-caption);
   color: var(--colour-text-tertiary);
-  text-transform: uppercase;
 }
 
 .qmode {
-  font-size: var(--font-size-nano);
-  font-weight: var(--font-weight-micro-bold);
-  letter-spacing: var(--letter-spacing-label);
-  text-transform: uppercase;
-  padding: var(--spacing-1) var(--spacing-7);
+  padding: var(--space-1) var(--space-8);
   border-radius: var(--radius-pill);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
 }
 
 .qmode-keyword {
   background-color: var(--colour-accent-wash);
-  color: var(--colour-link);
+  color: var(--colour-accent);
 }
 
 .qmode-semantic {
-  background-color: var(--colour-status-neutral-bg);
+  background-color: var(--colour-fill);
   color: var(--colour-text-secondary);
 }
 
-.qfilter {
-  font-size: var(--font-size-nano);
-  padding: var(--spacing-1) var(--spacing-6);
-  border-radius: var(--radius-micro);
-  background-color: var(--colour-status-neutral-bg);
-  color: var(--colour-text-secondary);
-}
-
-.qfilter-key {
-  color: var(--colour-text-tertiary);
-}
-
-.qtext {
-  font-size: var(--font-size-caption);
-  color: var(--colour-text-secondary);
-}
-
-.qwhy {
-  margin-top: var(--spacing-1);
-  font-size: var(--font-size-micro);
-  color: var(--colour-text-tertiary);
-}
-
-.qhint {
-  font-size: var(--font-size-caption);
-  color: var(--colour-text-secondary);
-}
-
-.qhint + .qhint {
-  margin-top: var(--spacing-3);
-}
-
-.qhint-key {
-  color: var(--colour-text-tertiary);
-}
-
-.fblock {
-  padding: var(--spacing-7) 0;
-}
-
-.fblock + .fblock {
-  border-top: var(--spacing-1) solid var(--colour-border);
-}
-
-.fhead {
-  margin-bottom: var(--spacing-3);
-}
-
-.frow {
-  display: flex;
+.qfilter,
+.fchip {
+  display: inline-flex;
   align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--spacing-6);
-  padding: var(--spacing-1) 0;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-6);
+  border-radius: var(--radius-small);
+  background-color: var(--colour-fill);
+  font-size: var(--font-size-caption);
+  color: var(--colour-text-secondary);
 }
 
-/* Decorative; the chip styling and annotation carry the outcome too. */
-.mark {
-  flex: none;
-  font-size: var(--font-size-micro);
-  font-weight: var(--font-weight-micro-bold);
-}
-
+.qfilter-key,
+.qhint-key,
+.dim,
+.annot,
+.annot-drop,
 .mark-kept {
   color: var(--colour-text-tertiary);
 }
 
-.mark-drop {
-  color: var(--colour-status-danger-fg);
-}
-
-/* Same skin as the planning chip (.qfilter). */
-.fchip {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--spacing-2);
-  font-size: var(--font-size-nano);
-  padding: var(--spacing-1) var(--spacing-6);
-  border-radius: var(--radius-micro);
-  background-color: var(--colour-status-neutral-bg);
+.qtext,
+.qhint {
+  font-size: var(--font-size-footnote);
   color: var(--colour-text-secondary);
 }
 
-.dim {
+.qwhy {
+  margin-top: var(--space-2);
+  font-size: var(--font-size-caption);
   color: var(--colour-text-tertiary);
+}
+
+.qhint + .qhint {
+  margin-top: var(--space-4);
+}
+
+.fhead {
+  margin-bottom: var(--space-4);
+}
+
+.frow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-8);
+  padding: var(--space-1) 0;
+}
+
+/* Decorative; the chip and its note carry the outcome too. */
+.mark {
+  flex: none;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+}
+
+.mark-drop {
+  color: var(--colour-bad);
 }
 
 .val {
@@ -220,28 +187,22 @@
 
 .fchip-dropped {
   background-color: transparent;
-  border: var(--spacing-1) dashed var(--colour-status-danger-bg);
+  box-shadow: inset 0 0 0 var(--space-1) var(--colour-bad-wash-strong);
 }
 
 .fchip-dropped .val {
   color: var(--colour-text-tertiary);
   text-decoration: line-through;
-  text-decoration-color: var(--colour-status-danger-fg);
+  text-decoration-color: var(--colour-bad);
 }
 
 .annot {
-  font-size: var(--font-size-micro);
-  color: var(--colour-text-tertiary);
-}
-
-/* No alarm in the text; the chip carries the danger signal. */
-.annot-drop {
-  color: var(--colour-text-tertiary);
+  font-size: var(--font-size-caption);
 }
 
 .nofilters {
-  padding: var(--spacing-1) 0;
-  font-size: var(--font-size-micro);
-  color: var(--colour-text-tertiary);
+  padding: var(--space-1) 0;
+  font-size: var(--font-size-caption);
   font-style: italic;
+  color: var(--colour-text-tertiary);
 }
