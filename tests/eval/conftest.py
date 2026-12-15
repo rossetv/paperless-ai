@@ -35,6 +35,8 @@ class Outcome:
     result: SearchResult | None = None
     llm: RecordingLLM | None = None
     error: str | None = None
+    # (date_from, date_to) of every filter the answer path searched with.
+    answer_bounds: list[tuple[str | None, str | None]] = field(default_factory=list)
 
     @property
     def status(self) -> str:
@@ -106,7 +108,17 @@ def _run(q: Question, settings: Any, reader: StoreReader) -> Outcome:
         kwargs: dict[str, Any] = {}
         if q.history:
             kwargs["history"] = q.history
-        outcome.result = core.answer(q.query, scope, **kwargs)
+        real_vector_search = reader.vector_search
+
+        def recording_vector_search(embedding: Any, k: int, filters: Any) -> Any:
+            outcome.answer_bounds.append((filters.date_from, filters.date_to))
+            return real_vector_search(embedding, k, filters)
+
+        reader.vector_search = recording_vector_search  # type: ignore[assignment]
+        try:
+            outcome.result = core.answer(q.query, scope, **kwargs)
+        finally:
+            del reader.vector_search
     except Exception as exc:  # the case reports it; the other cases still run
         outcome.error = f"{type(exc).__name__}: {exc}"
     return outcome

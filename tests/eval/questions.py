@@ -14,7 +14,6 @@ class Question:
     query: str
     expected_ids: tuple[int, ...]
     expected_status: Status
-    expected_phrase: str
     # What the scripted planner and synthesiser reply for this question.
     semantic: str
     answer: str
@@ -33,6 +32,8 @@ class Question:
     synth_prompt_lacks: tuple[str, ...] = ()
     planner_prompt_has: tuple[str, ...] = ()
     status_reply: Status | None = field(default=None)
+    # The date bounds the answer path must search with, once resolved.
+    expected_bounds: tuple[str, str] | None = None
 
 
 QUESTIONS: tuple[Question, ...] = (
@@ -41,19 +42,19 @@ QUESTIONS: tuple[Question, ...] = (
         query="when does my boiler warranty expire?",
         expected_ids=(1,),
         expected_status="direct",
-        expected_phrase="March 2028",
         semantic="boiler warranty expiry",
         answer="Your boiler warranty is valid until March 2028 [1].",
         citations=(1,),
     ),
     Question(
         name="any-word-natural-language",
-        query="when does the warranty on my heating boiler run out",
+        # No document holds "guarantee", so only any-word matching finds it
+        # through "Aldermoor"; the vector pass alone ranks it out of the top 3.
+        query="Aldermoor guarantee",
         expected_ids=(1,),
         expected_status="direct",
-        expected_phrase="March 2028",
         semantic="boiler warranty end date",
-        keywords=("warranty", "boiler"),
+        keywords=("aldermoor", "guarantee"),
         answer="The warranty runs until March 2028 [1].",
         citations=(1,),
     ),
@@ -62,7 +63,6 @@ QUESTIONS: tuple[Question, ...] = (
         query="what was my closing balance on the current account in February?",
         expected_ids=(5,),
         expected_status="direct",
-        expected_phrase="1,388.55",
         semantic="current account statement closing balance february 2024",
         answer="The closing balance was 1,388.55 pounds [5].",
         citations=(5,),
@@ -72,7 +72,6 @@ QUESTIONS: tuple[Question, ...] = (
         query="how much is the excess on my home insurance?",
         expected_ids=(7,),
         expected_status="direct",
-        expected_phrase="250",
         semantic="home insurance excess",
         answer="The excess is 250 pounds [7].",
         citations=(7,),
@@ -82,12 +81,12 @@ QUESTIONS: tuple[Question, ...] = (
         query="how much was my electricity bill last month?",
         expected_ids=(3,),
         expected_status="direct",
-        expected_phrase="88.40",
         semantic="electricity bill total",
         # The planner resolves "last month" to a partial date; the answer step
         # also needs today's date to read relative words itself.
         date_from="2024-03",
         date_to="2024-03",
+        expected_bounds=("2024-03-01", "2024-03-31"),
         retrieval_query="electricity invoice March 2024 total due",
         answer="The March 2024 electricity bill was 88.40 pounds [3].",
         citations=(3,),
@@ -99,7 +98,6 @@ QUESTIONS: tuple[Question, ...] = (
         query="what is the serial number of my washing machine?",
         expected_ids=(),
         expected_status="not_found",
-        expected_phrase="could not find",
         semantic="washing machine serial number",
         answer="I could not find a washing machine serial number in your documents.",
         citations=(),
@@ -110,7 +108,6 @@ QUESTIONS: tuple[Question, ...] = (
         query="and for April?",
         expected_ids=(4,),
         expected_status="direct",
-        expected_phrase="79.15",
         history=(
             (
                 "how much was my electricity bill in March 2024?",
@@ -130,7 +127,6 @@ QUESTIONS: tuple[Question, ...] = (
         query="what band is this?",
         expected_ids=(9,),
         expected_status="direct",
-        expected_phrase="band D",
         document_ids=(9,),
         semantic="council tax band",
         retrieval_query="what band is this?",
@@ -143,7 +139,6 @@ QUESTIONS: tuple[Question, ...] = (
         query="what is the premium and the cover limit on my car insurance?",
         expected_ids=(8,),
         expected_status="partial",
-        expected_phrase="512.00",
         semantic="car insurance premium cover limit",
         answer="The premium is 512.00 pounds [8]; the cover limit is not stated.",
         citations=(8,),
