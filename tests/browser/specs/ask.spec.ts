@@ -27,7 +27,8 @@ test('the start offers questions from the archive, and one asks itself', async (
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'idle');
 
-  const first = (await suggestions.first().textContent()) ?? '';
+  // The row also carries a note on the right; the question is its first span.
+  const first = (await suggestions.first().locator('span').first().textContent()) ?? '';
   await suggestions.first().click();
   await expect(answers(page)).toHaveCount(1);
   await expect(answers(page).getByRole('heading', { level: 2 })).toHaveText(first);
