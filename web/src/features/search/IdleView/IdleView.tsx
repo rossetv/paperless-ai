@@ -1,10 +1,14 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { Icon } from '../../../components/primitives/Icon/Icon';
-import { useRecentSearches, useStats } from '../../../api/hooks';
+import { useDocuments, useFacets, useIndexStatus, useMe, useRecentSearches, useStats } from '../../../api/hooks';
+import type { DocumentsQuery, IndexStatusResponse } from '../../../api/types';
 import { cn } from '../../../lib/cn';
 import { relativeTime } from '../../../lib/relativeTime';
 import { plural } from '../ask';
+import { archiveIdeas, scopedIdeas } from '../ideas';
 import { useSuggestions } from '../../../api/ask';
+import { useReadiness } from '../../../api/readiness';
 import styles from './IdleView.module.css';
 
 export interface IdleViewProps {
@@ -15,11 +19,26 @@ export interface IdleViewProps {
   onOpenLast: () => void;
   /** Receives the element the ask field rests on while nothing has been asked. */
   slotRef: (element: HTMLDivElement | null) => void;
+  /** How many documents the next question is kept to; 0 for the whole archive. */
+  scopeCount: number;
 }
 
 const RECENT_SHOWN = 3;
+// The newest documents, to name the sender of an idea drawn from one.
+const NEWEST: DocumentsQuery = { page: 1, page_size: 3, sort: 'added', descending: true, tag_ids: [] };
 
-function archiveLine(documents: number | undefined, indexedAt: string | null | undefined): string | null {
+function archiveLine(
+  documents: number | undefined,
+  indexedAt: string | null | undefined,
+  index: IndexStatusResponse | undefined,
+): string | null {
+  // While the index is rebuilt its count starts again from nothing.
+  if (index?.rebuilding != null) {
+    const progress = index.sync_progress;
+    return progress?.total != null
+      ? `Rebuilding the index · ${progress.done.toLocaleString('en-GB')} of ${plural(progress.total, 'document')}`
+      : 'Rebuilding the index';
+  }
   if (documents === undefined) return null;
   const when = indexedAt != null ? relativeTime(indexedAt) : '';
   return when !== '' ? `${plural(documents, 'document')} · indexed ${when}` : plural(documents, 'document');
@@ -29,18 +48,30 @@ function archiveLine(documents: number | undefined, indexedAt: string | null | u
  * The quiet start of Ask: one heading, the field, and questions drawn from
  * the archive itself, with the person's recent ones below.
  */
-export function IdleView({ onAsk, lastQuestion, onOpenLast, slotRef }: IdleViewProps): React.ReactElement {
+export function IdleView({ onAsk, lastQuestion, onOpenLast, slotRef, scopeCount }: IdleViewProps): React.ReactElement {
   const stats = useStats().data;
+  const facets = useFacets().data;
+  const newest = useDocuments(NEWEST).data?.documents ?? [];
   const suggestions = useSuggestions().data?.suggestions ?? [];
   const recent = (useRecentSearches().data?.searches ?? []).slice(0, RECENT_SHOWN);
-  const line = archiveLine(stats?.document_count, stats?.last_reconcile_at);
+  const line = archiveLine(stats?.document_count, stats?.last_reconcile_at, useIndexStatus().data);
+  const admin = useMe().data?.user?.role === 'admin';
+  const setupLeft = useReadiness({ enabled: admin }).data?.ready === false;
+
+  const scoped = scopeCount > 0;
+  const ideas = scoped ? scopedIdeas(scopeCount) : archiveIdeas(suggestions, facets, newest);
 
   return (
     <div className={styles['idle']}>
       <div className={styles['column']}>
         <h1 className={styles['title']}>Ask your documents</h1>
-        {line !== null && <p className={cn(styles['sub'], suggestions.length === 0 && styles['sub-always'])}>{line}</p>}
+        {line !== null && <p className={cn(styles['sub'], (scoped || ideas.length === 0) && styles['sub-always'])}>{line}</p>}
         <div ref={slotRef} className={styles['slot']} aria-hidden="true" />
+        {admin && setupLeft && (
+          <p className={styles['setup']}>
+            Some of setup is still open. <Link to="/setup">Finish setup</Link>
+          </p>
+        )}
 
         {lastQuestion !== null && (
           <button type="button" className={styles['last']} onClick={onOpenLast}>
@@ -50,17 +81,18 @@ export function IdleView({ onAsk, lastQuestion, onOpenLast, slotRef }: IdleViewP
           </button>
         )}
 
-        {suggestions.length > 0 && (
+        {ideas.length > 0 && (
           <section aria-labelledby="ask-suggestions" className={styles['group']}>
             <h2 id="ask-suggestions" className={styles['group-head']}>
-              <span>From your archive</span>
-              {line !== null && <span className={styles['group-stat']}>{line}</span>}
+              <span>{scoped ? (scopeCount === 1 ? 'About this document' : 'About these documents') : 'From your archive'}</span>
+              {!scoped && line !== null && <span className={styles['group-stat']}>{line}</span>}
             </h2>
             <ul className={styles['list']}>
-              {suggestions.map((suggestion) => (
-                <li key={suggestion.question}>
-                  <button type="button" className={styles['row']} onClick={() => onAsk(suggestion.question)}>
-                    {suggestion.question}
+              {ideas.map((idea) => (
+                <li key={idea.question}>
+                  <button type="button" className={styles['row']} onClick={() => onAsk(idea.question)}>
+                    <span className={styles['row-text']}>{idea.question}</span>
+                    {idea.note !== null && <span className={styles['row-note']}>{idea.note}</span>}
                   </button>
                 </li>
               ))}

@@ -221,3 +221,19 @@
     font-size: var(--font-size-field-touch);
   }
 }
+
+.setup {
+  margin: var(--space-12) 0 0;
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
+}
+
+.setup a {
+  color: var(--colour-text-secondary);
+  text-decoration: underline;
+  text-underline-offset: var(--space-2);
+}
+
+.setup a:hover {
+  color: var(--colour-text-primary);
+}

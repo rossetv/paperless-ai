@@ -268,6 +268,7 @@ export function AskScreen(): React.ReactElement {
           lastQuestion={kept?.query ?? null}
           onOpenLast={openLast}
           slotRef={setSlot}
+          scopeCount={scope.length}
         />
       ) : (
         <>
@@ -316,6 +317,7 @@ export function AskScreen(): React.ReactElement {
         waiting={answering ? 'You can ask once this answer is in.' : null}
         onStop={answering ? stop : undefined}
         anchor={idle ? slot : null}
+        docked={!idle}
         inputRef={fieldRef}
       />
     </>
