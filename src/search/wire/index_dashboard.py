@@ -12,8 +12,12 @@ class DaemonStatusResponse(BaseModel):
         name: ``ocr``, ``classifier``, ``indexer`` or ``search``.
         state: ``running``, ``idle`` or ``stopped``.
         processed_count: A monotonic throughput counter.
+        detail: For a non-admin caller, a plain line that names no host or
+            error text.
         last_heartbeat: ISO-8601 UTC; a long-past value for a daemon that
             never ran.
+        waiting: ``retrying`` or ``paused`` while a running daemon waits out a
+            failure, else ``None``.
     """
 
     name: str
@@ -21,6 +25,7 @@ class DaemonStatusResponse(BaseModel):
     detail: str
     processed_count: int
     last_heartbeat: str
+    waiting: str | None = None
 
 
 class SyncProgressResponse(BaseModel):
