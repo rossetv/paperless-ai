@@ -52,6 +52,24 @@ test('an answer names its sources and each one can be read', async ({ page }, te
   await capture(page, testInfo, 'answer');
 });
 
+test('on a touch screen a citation can be tapped a finger wide around it', async ({ page }) => {
+  test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'a mouse needs no wider target');
+  await page.goto(askUrl(ASK.electricity));
+  const cite = answers(page).getByRole('button', { name: /^Source 1:/ });
+  await expect(cite).toBeVisible();
+  const box = await cite.boundingBox();
+  if (box === null) throw new Error('the citation has no box');
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  // A 44 px target reaches 21 px from its centre every way.
+  for (const [dx, dy] of [[-21, 0], [21, 0], [0, -21], [0, 21]] as const) {
+    const hit = await page.evaluate(
+      ([px, py]) => document.elementFromPoint(px, py)?.closest('button')?.getAttribute('aria-label') ?? null,
+      [x + dx, y + dy] as const,
+    );
+    expect(hit, `${dx},${dy} from the centre`).toMatch(/^Source 1:/);
+  }
+});
+
 test('a follow-up becomes a second turn and the same question can be asked again', async ({ page }, testInfo) => {
   await page.goto(askUrl(ASK.electricity));
   await expect(answers(page)).toHaveCount(1);
