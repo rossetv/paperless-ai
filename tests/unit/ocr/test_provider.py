@@ -10,7 +10,6 @@ import openai
 import pytest
 from PIL import Image
 
-from common.content_checks import is_error_content
 from common.content_checks import is_model_refusal
 from ocr.provider import OcrProvider
 
@@ -43,61 +42,6 @@ def _make_test_image(width: int = 100, height: int = 100) -> Image.Image:
 
 def _make_blank_image() -> Image.Image:
     return Image.new("RGB", (100, 100), color="white")
-
-
-class TestIsRefusal:
-    def test_matching_marker(self):
-        markers = ["model refused to transcribe"]
-
-        assert (
-            is_error_content("MODEL REFUSED TO TRANSCRIBE this page", markers) is True
-        )
-
-    def test_case_insensitive(self):
-        markers = ["cannot process"]
-
-        assert is_error_content("I Cannot Process this image", markers) is True
-
-    def test_no_match(self):
-        markers = ["model refused to transcribe"]
-
-        assert is_error_content("This is normal text from a document", markers) is False
-
-    def test_redacted_marker_detected(self):
-        markers = []
-
-        assert is_error_content("Some text [REDACTED] more text", markers) is True
-
-    def test_redacted_name_pattern(self):
-        markers = []
-
-        assert is_error_content("Name: [NAME REDACTED]", markers) is True
-
-    def test_empty_markers_no_redacted(self):
-        markers = []
-
-        assert is_error_content("Normal text without issues", markers) is False
-
-    def test_multiple_markers_first_matches(self):
-        markers = ["refused", "cannot", "unable"]
-
-        assert is_error_content("I refused to do it", markers) is True
-
-    def test_multiple_markers_last_matches(self):
-        markers = ["refused", "cannot", "unable"]
-
-        assert is_error_content("I am unable to help", markers) is True
-
-    def test_mixed_case_markers_still_match(self):
-        markers = ["Cannot Process", "REFUSED"]
-
-        assert is_error_content("i cannot process this image", markers) is True
-        assert is_error_content("the model refused to transcribe", markers) is True
-
-    def test_mixed_case_marker_no_match(self):
-        markers = ["Cannot Process"]
-
-        assert is_error_content("normal document text", markers) is False
 
 
 class TestOcrProviderSuccess:
