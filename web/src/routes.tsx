@@ -16,35 +16,50 @@ import { LoginPage } from './pages/LoginPage';
 import { SetupPage } from './pages/SetupPage';
 import { ErrorBoundary } from './components/layout/ErrorBoundary/ErrorBoundary';
 // Lazy: rarely-hit routes, split into separate chunks.
-const IndexPage = React.lazy(() =>
-  import('./pages/IndexPage').then((m) => ({ default: m.IndexPage })),
-);
-const UsersPage = React.lazy(() =>
-  import('./pages/UsersPage').then((m) => ({ default: m.UsersPage })),
-);
-const KeysPage = React.lazy(() =>
-  import('./pages/KeysPage').then((m) => ({ default: m.KeysPage })),
-);
-const SettingsPage = React.lazy(() =>
-  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
-);
-const LibraryPage = React.lazy(() =>
-  import('./pages/LibraryPage').then((m) => ({ default: m.LibraryPage })),
-);
+const loadIndexPage = () => import('./pages/IndexPage');
+const loadUsersPage = () => import('./pages/UsersPage');
+const loadKeysPage = () => import('./pages/KeysPage');
+const loadSettingsPage = () => import('./pages/SettingsPage');
+const loadLibraryPage = () => import('./pages/LibraryPage');
+const loadLibraryDocumentPage = () => import('./pages/LibraryDocumentPage');
+const loadDocumentPage = () => import('./pages/DocumentPage');
+const IndexPage = React.lazy(() => loadIndexPage().then((m) => ({ default: m.IndexPage })));
+const UsersPage = React.lazy(() => loadUsersPage().then((m) => ({ default: m.UsersPage })));
+const KeysPage = React.lazy(() => loadKeysPage().then((m) => ({ default: m.KeysPage })));
+const SettingsPage = React.lazy(() => loadSettingsPage().then((m) => ({ default: m.SettingsPage })));
+const LibraryPage = React.lazy(() => loadLibraryPage().then((m) => ({ default: m.LibraryPage })));
 const LibraryDocumentPage = React.lazy(() =>
-  import('./pages/LibraryDocumentPage').then((m) => ({ default: m.LibraryDocumentPage })),
+  loadLibraryDocumentPage().then((m) => ({ default: m.LibraryDocumentPage })),
 );
-const DocumentPage = React.lazy(() =>
-  import('./pages/DocumentPage').then((m) => ({ default: m.DocumentPage })),
-);
+const DocumentPage = React.lazy(() => loadDocumentPage().then((m) => ({ default: m.DocumentPage })));
+const LAZY_PAGES = [
+  loadLibraryPage,
+  loadDocumentPage,
+  loadLibraryDocumentPage,
+  loadIndexPage,
+  loadSettingsPage,
+  loadUsersPage,
+  loadKeysPage,
+];
+// Once the first screen has settled, so a later switch finds its page ready instead of a loader.
+const PRELOAD_AFTER_MS = 1500;
+
 import { FullPageLoading } from './components/layout/FullPageLoading/FullPageLoading';
 import { useSetupStatus, useMe } from './api/hooks';
 import { ApiError, Unauthenticated } from './api/client';
 import { useRouteAnnounce } from './hooks/useRouteAnnounce';
+import { AppShell } from './features/shell/AppShell/AppShell';
+import { ScreenTransition } from './features/shell/ScreenTransition/ScreenTransition';
 
 /** Renders nothing; lives inside Suspense so it acts once the new page has rendered. */
-function RouteAnnouncer({ fallback }: { fallback: React.RefObject<HTMLElement | null> }): null {
-  useRouteAnnounce(fallback);
+function RouteAnnouncer({
+  fallback,
+  pathname,
+}: {
+  fallback: React.RefObject<HTMLElement | null>;
+  pathname: string;
+}): null {
+  useRouteAnnounce(fallback, pathname);
   return null;
 }
 
@@ -179,108 +194,119 @@ function BootstrapGate({
 }
 
 /**
- * Inner route body. Reads the pathname so the `ErrorBoundary` resets on
- * navigation, isolating per-route crashes without a full reload.
+ * Inner route body: the shell around one screen at a time. The screen shown
+ * trails the URL while the old one leaves, so the guards, the error boundary
+ * and the announcer all follow the screen on view.
  */
 function RoutesBody(): React.ReactElement {
-  const location = useLocation();
   const content = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => LAZY_PAGES.forEach((load) => {
+        // A failed preload is retried when the page is opened, and reported there.
+        load().catch(() => undefined);
+      }), PRELOAD_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
   return (
-    <ErrorBoundary resetKeys={[location.pathname]}>
-      <Suspense fallback={<FullPageLoading />}>
-        <div ref={content} tabIndex={-1} style={{ outline: 'none' }}>
-          <Routes>
-            <Route
-              path="/setup"
-              element={
-                <BootstrapGate intent="setup">
-                  <SetupPage />
-                </BootstrapGate>
-              }
-            />
-            <Route
-              path="/login"
-              element={
-                <BootstrapGate intent="login">
-                  <LoginPage />
-                </BootstrapGate>
-              }
-            />
-            <Route
-              path="/"
-              element={
-                <RootRoute />
-              }
-            />
-            <Route
-              path="/index"
-              element={
-                <ProtectedRoute>
-                  <IndexPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/library"
-              element={
-                <ProtectedRoute>
-                  <LibraryPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/settings"
-              element={
-                <RequireAdmin>
-                  <SettingsPage />
-                </RequireAdmin>
-              }
-            />
-            <Route
-              path="/settings/users"
-              element={
-                <RequireAdmin>
-                  <UsersPage />
-                </RequireAdmin>
-              }
-            />
-            <Route
-              path="/settings/keys"
-              element={
-                <RequireAdmin>
-                  <KeysPage />
-                </RequireAdmin>
-              }
-            />
-            {/* Unknown /settings/* sub-paths stay within Settings rather than
-                bouncing to the Search home. */}
-            <Route
-              path="/settings/*"
-              element={<Navigate to="/settings" replace />}
-            />
-            <Route
-              path="/library/document/:id"
-              element={
-                <ProtectedRoute>
-                  <LibraryDocumentPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/document/:id"
-              element={
-                <ProtectedRoute>
-                  <DocumentPage />
-                </ProtectedRoute>
-              }
-            />
-            {/* Unknown paths fall back to the root, which re-resolves the gate. */}
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </div>
-        <RouteAnnouncer fallback={content} />
-      </Suspense>
-    </ErrorBoundary>
+    <AppShell>
+      <ScreenTransition ref={content}>
+        {(shown) => (
+          <ErrorBoundary resetKeys={[shown.pathname]}>
+            <Suspense fallback={<FullPageLoading />}>
+              <Routes location={shown}>
+                <Route
+                  path="/setup"
+                  element={
+                    <BootstrapGate intent="setup">
+                      <SetupPage />
+                    </BootstrapGate>
+                  }
+                />
+                <Route
+                  path="/login"
+                  element={
+                    <BootstrapGate intent="login">
+                      <LoginPage />
+                    </BootstrapGate>
+                  }
+                />
+                <Route
+                  path="/"
+                  element={
+                    <RootRoute />
+                  }
+                />
+                <Route
+                  path="/index"
+                  element={
+                    <ProtectedRoute>
+                      <IndexPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/library"
+                  element={
+                    <ProtectedRoute>
+                      <LibraryPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/settings"
+                  element={
+                    <RequireAdmin>
+                      <SettingsPage />
+                    </RequireAdmin>
+                  }
+                />
+                <Route
+                  path="/settings/users"
+                  element={
+                    <RequireAdmin>
+                      <UsersPage />
+                    </RequireAdmin>
+                  }
+                />
+                <Route
+                  path="/settings/keys"
+                  element={
+                    <RequireAdmin>
+                      <KeysPage />
+                    </RequireAdmin>
+                  }
+                />
+                {/* Unknown /settings/* sub-paths stay within Settings rather than
+                    bouncing to the Search home. */}
+                <Route
+                  path="/settings/*"
+                  element={<Navigate to="/settings" replace />}
+                />
+                <Route
+                  path="/library/document/:id"
+                  element={
+                    <ProtectedRoute>
+                      <LibraryDocumentPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/document/:id"
+                  element={
+                    <ProtectedRoute>
+                      <DocumentPage />
+                    </ProtectedRoute>
+                  }
+                />
+                {/* Unknown paths fall back to the root, which re-resolves the gate. */}
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+              <RouteAnnouncer fallback={content} pathname={shown.pathname} />
+            </Suspense>
+          </ErrorBoundary>
+        )}
+      </ScreenTransition>
+    </AppShell>
   );
 }
 

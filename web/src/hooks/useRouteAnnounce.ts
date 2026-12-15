@@ -5,7 +5,7 @@ const SUFFIX = 'Paperless AI Search';
 
 /** Page names match the nav labels; an unknown path keeps the document's own title. */
 export function pageName(pathname: string): string | undefined {
-  if (pathname === '/') return 'Search';
+  if (pathname === '/') return 'Ask';
   if (pathname === '/login') return 'Sign in';
   if (pathname === '/setup') return 'Set up';
   if (pathname === '/library') return 'Library';
@@ -36,13 +36,15 @@ function focusQuietly(el: HTMLElement, preventScroll: boolean): void {
  * after the first render, moves focus to the page heading (or `<main>`) so a
  * screen reader announces the new page. Pages with neither get `fallback`. A query-string change leaves focus alone.
  * Focus moves without scrolling on Back and Forward, so the page keeps the position it returns to.
+ * `shownPathname` is the path of the screen on view, when that trails the URL during a transition.
  *
  * A heading that renders late, or is replaced after it took focus, is
  * focused when it appears. That wait ends after ten seconds, on the
  * first key or pointer press, or once focus sits on something the hook did not put there.
  */
-export function useRouteAnnounce(fallback: RefObject<HTMLElement | null>): void {
-  const { pathname } = useLocation();
+export function useRouteAnnounce(fallback: RefObject<HTMLElement | null>, shownPathname?: string): void {
+  const urlPathname = useLocation().pathname;
+  const pathname = shownPathname ?? urlPathname;
   const isBackOrForward = useRef(false);
   isBackOrForward.current = useNavigationType() === 'POP';
   const baseTitle = useRef(document.title);
