@@ -48,10 +48,8 @@ const LAZY_PAGES = [
 const PRELOAD_AFTER_MS = 1500;
 
 import { FullPageLoading } from './components/layout/FullPageLoading/FullPageLoading';
-import { useQuery } from '@tanstack/react-query';
 import { useSetupStatus, useMe } from './api/hooks';
-import { queryKeys } from './api/hooks/keys';
-import { getReadiness } from './api/readiness';
+import { useReadiness } from './api/readiness';
 import { ApiError, Unauthenticated } from './api/client';
 import { useRouteAnnounce } from './hooks/useRouteAnnounce';
 import { AppShell } from './features/shell/AppShell/AppShell';
@@ -182,12 +180,7 @@ function BootstrapGate({
   const meQuery = useMe({ enabled: !setupNeeded });
   const signedIn = isSignedIn(meQuery);
   const resumable = intent === 'setup' && !setupNeeded && signedIn && meQuery.data?.user.role === 'admin';
-  const readiness = useQuery({
-    queryKey: [...queryKeys.settings(), 'readiness'],
-    queryFn: () => getReadiness(),
-    staleTime: 0,
-    enabled: resumable,
-  });
+  const readiness = useReadiness({ enabled: resumable });
   // Once the wizard is on view it stays until left: the account it makes and the settings it
   // saves flip setup-status and the checklist under it.
   const wizardShown = React.useRef(false);

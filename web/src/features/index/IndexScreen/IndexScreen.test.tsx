@@ -39,7 +39,6 @@ vi.mock('../../../api/indexStatus', () => ({
     mocks.pollingBusy = busy;
     return mocks.status;
   },
-  useFailedDocuments: () => mocks.failed,
   useRetryFailed: () => ({ isPending: false, mutate: mocks.retry }),
 }));
 
