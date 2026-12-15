@@ -59,7 +59,7 @@ def test_a_dead_lettered_document_waits_out_its_backoff(tmp_path) -> None:
     try:
         failed_map = read_failed_documents(writer)
         assert set(failed_map) == {1, 2}
-        fetched = fetch_retry_documents(_paperless(), failed_map, set())
+        fetched = fetch_retry_documents(_paperless(), failed_map, set(), {})
     finally:
         writer.close()
     assert [d["id"] for d in fetched] == [2]
@@ -70,7 +70,7 @@ def test_the_backoff_doubles_with_each_further_failure(tmp_path) -> None:
     writer = _store(tmp_path, {"1": _dead(n + 2, _ago(hours=3))})
     try:
         fetched = fetch_retry_documents(
-            _paperless(), read_failed_documents(writer), set()
+            _paperless(), read_failed_documents(writer), set(), {}
         )
     finally:
         writer.close()
@@ -84,7 +84,7 @@ def test_the_backoff_stops_at_its_cap_however_many_attempts(tmp_path) -> None:
     )
     try:
         fetched = fetch_retry_documents(
-            _paperless(), read_failed_documents(writer), set()
+            _paperless(), read_failed_documents(writer), set(), {}
         )
     finally:
         writer.close()
@@ -98,7 +98,7 @@ def test_a_retry_request_revives_every_failure_and_is_consumed(tmp_path) -> None
     sentinel.touch()
     try:
         failed_map = read_failed_documents(writer)
-        fetched = fetch_retry_documents(_paperless(), failed_map, set())
+        fetched = fetch_retry_documents(_paperless(), failed_map, set(), {})
         stored = json.loads(writer.read_meta("failure_records") or "{}")
     finally:
         writer.close()

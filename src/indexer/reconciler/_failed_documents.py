@@ -17,7 +17,7 @@ import structlog
 
 from common.clock import parse_paperless_timestamp, utc_now_iso
 from common.paperless import PAPERLESS_CALL_EXCEPTIONS, PaperlessDocument
-from indexer.reconciler._fanout import pop_failure
+from indexer.reconciler._fanout import outage_seen, pop_failure, record_failure
 from store.failures import FailureRecord, load_failures, store_failures
 
 if TYPE_CHECKING:
@@ -77,17 +77,21 @@ def fetch_retry_documents(
     paperless: PaperlessClient,
     failed_map: dict[int, int],
     page_ids: set[int],
+    outcomes: dict[int, IndexOutcome | None],
 ) -> list[PaperlessDocument]:
     """Fetch every due failed document not already in the watermark page *page_ids*.
 
     Ids deleted from Paperless are removed from *failed_map* in place; the
-    deletion sweep prunes them from the store. A transport error on one id
-    leaves its count unchanged and it is retried next cycle.
+    deletion sweep prunes them from the store. A fetch that fails is recorded
+    as a ``None`` outcome in *outcomes*, so it counts like any other failure
+    unless it is an outage, which stops the fetching.
     """
     due = getattr(failed_map, "due", None)
     candidates = set(failed_map) if due is None else set(failed_map) & due
     retry_documents: list[PaperlessDocument] = []
     for document_id in sorted(candidates - page_ids):
+        if outage_seen():
+            break
         try:
             if not paperless.document_exists(document_id):
                 del failed_map[document_id]
@@ -96,11 +100,13 @@ def fetch_retry_documents(
             retry_documents.append(
                 cast("PaperlessDocument", paperless.get_document(document_id))
             )
-        except PAPERLESS_CALL_EXCEPTIONS:
+        except PAPERLESS_CALL_EXCEPTIONS as exc:
             log.exception(
                 "reconcile.failed_document_refetch_failed",
                 document_id=document_id,
             )
+            record_failure(document_id, exc, "paperless")
+            outcomes[document_id] = None
     return retry_documents
 
 
