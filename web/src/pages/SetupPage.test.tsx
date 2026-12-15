@@ -2,13 +2,13 @@ import { render, screen } from '@testing-library/react';
 import React from 'react';
 import { SetupPage } from './SetupPage';
 
-vi.mock('../features/auth/FirstRunSetupScreen/FirstRunSetupScreen', () => ({
-  FirstRunSetupScreen: () =>
+vi.mock('../features/auth/SetupWizard/SetupWizard', () => ({
+  SetupWizard: () =>
     React.createElement('div', { 'data-testid': 'setup-screen' }, 'Setup Screen'),
 }));
 
 describe('SetupPage', () => {
-  it('renders the FirstRunSetupScreen feature', () => {
+  it('renders the setup wizard', () => {
     render(<SetupPage />);
     expect(screen.getByTestId('setup-screen')).toBeInTheDocument();
   });

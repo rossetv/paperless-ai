@@ -1,0 +1,313 @@
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { queryKeys } from '../../../api/hooks';
+import { ADMIN, FRESH_SETTINGS, bodiesOf, fakeServer, readiness, renderWizard } from './testServer';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const TOKEN_OK = { 'GET /api/setup/readiness': { json: readiness(['admin', 'paperless_token']) } };
+
+async function passToken(token = 'tok-123'): Promise<void> {
+  await userEvent.type(screen.getByLabelText('Setup token'), token);
+  await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  await screen.findByRole('heading', { name: 'Create your admin account' });
+}
+
+async function fillAccount({ name = '', email = '' } = {}): Promise<void> {
+  await userEvent.type(screen.getByLabelText('Username'), 'alex.morgan');
+  if (name !== '') await userEvent.type(screen.getByLabelText('Your name (optional)'), name);
+  if (email !== '') await userEvent.type(screen.getByLabelText('Email (optional)'), email);
+  await userEvent.type(screen.getByLabelText('Password'), 'correct-horse-battery');
+  await userEvent.type(screen.getByLabelText('Confirm password'), 'correct-horse-battery');
+}
+
+describe('SetupWizard: setup token', () => {
+  it('asks for the token before checking anything', async () => {
+    const calls = fakeServer(TOKEN_OK);
+    renderWizard();
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByText('Enter the setup token from the server log.')).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('sends the trimmed token in the setup-token header and moves to the account', async () => {
+    const calls = fakeServer(TOKEN_OK);
+    renderWizard();
+    await passToken('  tok-123 ');
+    expect(calls[0]?.headers['X-Setup-Token']).toBe('tok-123');
+    expect(screen.getByText(/Step 2 of 5/)).toBeInTheDocument();
+  });
+
+  it('says a refused token does not match and stays on the token', async () => {
+    fakeServer({ 'GET /api/setup/readiness': { status: 401, json: { detail: 'Enter the setup token shown in the server log.' } } });
+    renderWizard();
+    await userEvent.type(screen.getByLabelText('Setup token'), 'wrong');
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByText(/does not match/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Setup token')).toHaveFocus();
+  });
+});
+
+describe('SetupWizard: admin account', () => {
+  it('checks the account locally and sends nothing while it is wrong', async () => {
+    const calls = fakeServer(TOKEN_OK);
+    renderWizard();
+    await passToken();
+    await userEvent.type(screen.getByLabelText('Username'), 'ab');
+    await userEvent.type(screen.getByLabelText('Password'), 'correct-horse-battery');
+    await userEvent.type(screen.getByLabelText('Confirm password'), 'something-else-entirely');
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(screen.getByText(/between 3 and 64 characters/)).toBeInTheDocument();
+    expect(screen.getByText('The passwords do not match.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Username')).toHaveFocus();
+    expect(bodiesOf(calls, 'POST /api/setup')).toHaveLength(0);
+  });
+
+  it('leaves out an empty email and name, and sends them when given', async () => {
+    const calls = fakeServer({ ...TOKEN_OK, 'POST /api/setup': { status: 201, json: { user: ADMIN } } });
+    renderWizard();
+    await passToken();
+    await fillAccount();
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    await screen.findByRole('heading', { name: 'Connect your services' });
+    expect(bodiesOf(calls, 'POST /api/setup')[0]).toEqual({
+      token: 'tok-123',
+      username: 'alex.morgan',
+      password: 'correct-horse-battery',
+    });
+  });
+
+  it('sends the name and email when they are filled in', async () => {
+    const calls = fakeServer({ ...TOKEN_OK, 'POST /api/setup': { status: 201, json: { user: ADMIN } } });
+    renderWizard();
+    await passToken();
+    await fillAccount({ name: ' Alex Morgan ', email: 'alex@example.com' });
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(bodiesOf(calls, 'POST /api/setup')[0]).toMatchObject({ display_name: 'Alex Morgan', email: 'alex@example.com' });
+  });
+
+  it('goes back to the token when the server no longer accepts it', async () => {
+    fakeServer({ ...TOKEN_OK, 'POST /api/setup': { status: 403, json: { detail: 'Invalid setup token.' } } });
+    renderWizard();
+    await passToken();
+    await fillAccount();
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(await screen.findByRole('heading', { name: 'Set up Paperless AI' })).toBeInTheDocument();
+    expect(screen.getByText(/does not match/)).toBeInTheDocument();
+  });
+
+  it('puts a validation message from the server on the field it names', async () => {
+    fakeServer({ ...TOKEN_OK, 'POST /api/setup': { status: 422, json: { detail: 'Enter a valid email address.' } } });
+    renderWizard();
+    await passToken();
+    await fillAccount({ email: 'alex@' });
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(await screen.findByText('Enter a valid email address.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Email (optional)')).toHaveFocus();
+  });
+
+  it('skips the steps the checklist says are done once the account exists', async () => {
+    let created = false;
+    fakeServer({
+      'GET /api/setup/readiness': () => ({ json: created ? readiness(['index_built']) : readiness(['admin']) }),
+      'POST /api/setup': () => {
+        created = true;
+        return { status: 201, json: { user: ADMIN } };
+      },
+    });
+    renderWizard();
+    await passToken();
+    await fillAccount();
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(await screen.findByRole('heading', { name: 'Setup is done' })).toBeInTheDocument();
+    expect(screen.getByText(/Step 5 of 5/)).toBeInTheDocument();
+  });
+});
+
+describe('SetupWizard: connections', () => {
+  function connectionsServer(extra: Record<string, unknown> = {}) {
+    return fakeServer({
+      'GET /api/setup/readiness': { json: readiness(['paperless_token', 'paperless_reachable', 'openai_key', 'pipeline_tags']) },
+      'GET /api/settings': { json: { settings: FRESH_SETTINGS, reindex_triggered: false } },
+      'PUT /api/settings': { json: { settings: FRESH_SETTINGS, reindex_triggered: false } },
+      'GET /api/setup/pipeline-tags': { json: { tags: [] } },
+      ...(extra as Record<string, { json: unknown }>),
+    });
+  }
+
+  it('reports a passed Paperless test with its document count', async () => {
+    const calls = connectionsServer({
+      'POST /api/settings/test-connection': { json: { ok: true, document_count: 1204, detail: 'Connected to Paperless successfully.' } },
+    });
+    renderWizard({ needed: false, me: ADMIN });
+    await screen.findByRole('heading', { name: 'Connect your services' });
+    await userEvent.type(await screen.findByLabelText('Access token'), 'pl-token');
+    await userEvent.click(screen.getByRole('button', { name: 'Test Paperless' }));
+    expect(await screen.findByText('Connected · 1,204 documents')).toBeInTheDocument();
+    expect(bodiesOf(calls, 'POST /api/settings/test-connection')[0]).toMatchObject({
+      service: 'paperless',
+      paperless_url: 'http://paperless:8000',
+      paperless_token: 'pl-token',
+    });
+  });
+
+  it('shows the reason a test failed', async () => {
+    connectionsServer({
+      'POST /api/settings/test-connection': { json: { ok: false, document_count: 0, detail: 'Paperless rejected the access token (401). Check the token.' } },
+    });
+    renderWizard({ needed: false, me: ADMIN });
+    await userEvent.click(await screen.findByRole('button', { name: 'Test Paperless' }));
+    expect(await screen.findByText(/rejected the access token/)).toBeInTheDocument();
+  });
+
+  it('asks for the secrets that are not set yet before saving', async () => {
+    const calls = connectionsServer();
+    renderWizard({ needed: false, me: ADMIN });
+    await userEvent.click(await screen.findByRole('button', { name: 'Save and continue' }));
+    expect(screen.getByText('Enter a Paperless access token.')).toBeInTheDocument();
+    expect(screen.getByText('Enter your OpenAI API key.')).toBeInTheDocument();
+    expect(bodiesOf(calls, 'PUT /api/settings')).toHaveLength(0);
+  });
+
+  it('saves only what changed, with the chosen provider and its key', async () => {
+    const calls = connectionsServer();
+    renderWizard({ needed: false, me: ADMIN });
+    await userEvent.type(await screen.findByLabelText('Access token'), 'pl-token');
+    await userEvent.click(screen.getByRole('radio', { name: 'Anthropic' }));
+    await userEvent.type(screen.getByLabelText('Anthropic API key'), 'sk-ant-sample');
+    await userEvent.type(screen.getByLabelText('OpenAI API key, for search'), 'sk-sample');
+    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    expect(await screen.findByRole('heading', { name: 'Choose your tags' })).toBeInTheDocument();
+    expect(bodiesOf(calls, 'PUT /api/settings')[0]).toEqual({
+      changes: {
+        PAPERLESS_TOKEN: 'pl-token',
+        LLM_PROVIDER: 'anthropic',
+        ANTHROPIC_API_KEY: 'sk-ant-sample',
+        OPENAI_API_KEY: 'sk-sample',
+      },
+    });
+  });
+
+  it('keeps a saved secret when its field is left empty', async () => {
+    const saved = FRESH_SETTINGS.map((item) =>
+      item.key === 'PAPERLESS_TOKEN' || item.key === 'OPENAI_API_KEY' ? { ...item, value: '********' } : item,
+    );
+    const calls = connectionsServer({ 'GET /api/settings': { json: { settings: saved, reindex_triggered: false } } });
+    renderWizard({ needed: false, me: ADMIN });
+    await userEvent.click(await screen.findByRole('button', { name: 'Save and continue' }));
+    expect(await screen.findByRole('heading', { name: 'Choose your tags' })).toBeInTheDocument();
+    expect(bodiesOf(calls, 'PUT /api/settings')).toHaveLength(0);
+  });
+
+  it('shows why the server refused the settings', async () => {
+    connectionsServer({ 'PUT /api/settings': { status: 400, json: { detail: 'PAPERLESS_URL must use https://.' } } });
+    renderWizard({ needed: false, me: ADMIN });
+    await userEvent.type(await screen.findByLabelText('Access token'), 'pl-token');
+    await userEvent.type(screen.getByLabelText('OpenAI API key'), 'sk-sample');
+    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('PAPERLESS_URL must use https://.');
+    expect(screen.getByRole('heading', { name: 'Connect your services' })).toBeInTheDocument();
+  });
+});
+
+describe('SetupWizard: tags', () => {
+  function tagsServer(tags: unknown[], extra: Record<string, unknown> = {}) {
+    let nextId = 900;
+    return fakeServer({
+      'GET /api/setup/readiness': { json: readiness(['pipeline_tags', 'index_built']) },
+      'GET /api/setup/pipeline-tags': { json: { tags } },
+      'POST /api/setup/tags': (body) => ({ json: { id: nextId++, name: (body as { name: string }).name, created: true } }),
+      'PUT /api/settings': { json: { settings: [], reindex_triggered: false } },
+      ...(extra as Record<string, { json: unknown }>),
+    });
+  }
+
+  const MISSING = [
+    { setting: 'PRE_TAG_ID', tag_id: 443, exists: false, name: null },
+    { setting: 'POST_TAG_ID', tag_id: 444, exists: true, name: 'Processed' },
+    { setting: 'ERROR_TAG_ID', tag_id: 552, exists: false, name: null },
+  ];
+
+  it('resumes a signed-in admin at the first open step without the setup token', async () => {
+    const calls = tagsServer(MISSING);
+    renderWizard({ needed: false, me: ADMIN });
+    expect(await screen.findByRole('heading', { name: 'Choose your tags' })).toBeInTheDocument();
+    expect(calls[0]?.headers['X-Setup-Token']).toBeUndefined();
+  });
+
+  it('looks up or creates only the tags that changed, then saves their ids', async () => {
+    const calls = tagsServer(MISSING);
+    renderWizard({ needed: false, me: ADMIN });
+    const toRead = await screen.findByLabelText('To read');
+    expect(screen.getByLabelText('Read')).toHaveValue('Processed');
+    await userEvent.clear(toRead);
+    await userEvent.type(toRead, 'Inbox AI');
+    await userEvent.click(screen.getByRole('button', { name: 'Use these tags' }));
+    expect(await screen.findByRole('heading', { name: 'Setup is done' })).toBeInTheDocument();
+    expect(bodiesOf(calls, 'POST /api/setup/tags')).toEqual([{ name: 'Inbox AI' }, { name: 'ai-failed' }]);
+    expect(bodiesOf(calls, 'PUT /api/settings')[0]).toEqual({ changes: { PRE_TAG_ID: '900', ERROR_TAG_ID: '901' } });
+  });
+
+  it('refuses the same tag for reading and read', async () => {
+    const calls = tagsServer(MISSING);
+    renderWizard({ needed: false, me: ADMIN });
+    const toRead = await screen.findByLabelText('To read');
+    await userEvent.clear(toRead);
+    await userEvent.type(toRead, 'processed ');
+    await userEvent.click(screen.getByRole('button', { name: 'Use these tags' }));
+    expect(screen.getByText(/Use a different tag/)).toBeInTheDocument();
+    expect(bodiesOf(calls, 'POST /api/setup/tags')).toHaveLength(0);
+  });
+
+  it('can be skipped without changing anything', async () => {
+    const calls = tagsServer(MISSING);
+    renderWizard({ needed: false, me: ADMIN });
+    await userEvent.click(await screen.findByRole('button', { name: 'Skip for now' }));
+    expect(await screen.findByRole('heading', { name: 'Setup is done' })).toBeInTheDocument();
+    expect(bodiesOf(calls, 'POST /api/setup/tags')).toHaveLength(0);
+    expect(bodiesOf(calls, 'PUT /api/settings')).toHaveLength(0);
+  });
+
+  it('can still be skipped when Paperless cannot be reached', async () => {
+    tagsServer([], { 'GET /api/setup/pipeline-tags': { status: 502, json: { detail: 'Could not reach Paperless.' } } });
+    renderWizard({ needed: false, me: ADMIN });
+    expect(await screen.findByText('Could not reach Paperless.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Skip for now' }));
+    expect(await screen.findByRole('heading', { name: 'Setup is done' })).toBeInTheDocument();
+  });
+});
+
+describe('SetupWizard: done', () => {
+  it('lists what is still open and opens the app on finish', async () => {
+    fakeServer({ 'GET /api/setup/readiness': { json: readiness(['index_built']) } });
+    const client = renderWizard({ needed: false, me: ADMIN });
+    const list = await screen.findByRole('list', { name: 'Setup checklist' });
+    expect(within(list).getByText('index_built message')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Start using Paperless AI' }));
+    expect(await screen.findByText('Home')).toBeInTheDocument();
+    expect(client.getQueryData(queryKeys.me())).toEqual({ user: ADMIN });
+  });
+
+  it('signs the account it created into the app on finish', async () => {
+    let created = false;
+    fakeServer({
+      'GET /api/setup/readiness': () => ({ json: created ? readiness() : readiness(['admin']) }),
+      'POST /api/setup': () => {
+        created = true;
+        return { status: 201, json: { user: ADMIN } };
+      },
+      'GET /api/auth/me': { json: { user: ADMIN } },
+    });
+    const client = renderWizard();
+    await passToken();
+    await fillAccount();
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Start using Paperless AI' }));
+    expect(await screen.findByText('Home')).toBeInTheDocument();
+    // The gate reads both: setup no longer needed, and this admin signed in.
+    expect(client.getQueryData(queryKeys.setupStatus())).toEqual({ needed: false });
+    expect(client.getQueryData(queryKeys.me())).toEqual({ user: ADMIN });
+  });
+});
