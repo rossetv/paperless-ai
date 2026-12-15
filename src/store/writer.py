@@ -24,6 +24,21 @@ log = structlog.get_logger(__name__)
 # Ids bound per statement; SQLite caps bound variables per statement.
 _DELETE_SLICE = 500
 
+# Set by the "Rebuild index" wipe to when it began, and removed once the
+# re-index backfill that follows completes.
+REBUILDING_META_KEY = "rebuilding"
+
+# Sync state that describes the wiped index, so the wipe drops it too: the
+# watermark and backfill checkpoint (the next sync must re-fetch everything),
+# the last reconcile time, the failed-document map and in-flight progress.
+_WIPED_META_KEYS: tuple[str, ...] = (
+    "modified_watermark",
+    "backfill_checkpoint",
+    "last_reconcile_at",
+    "failed_documents",
+    "sync_progress",
+)
+
 
 class StoreWriter:
     """Write API for the SQLite search index.
@@ -85,6 +100,17 @@ class StoreWriter:
                     )
         except sqlite3.Error as exc:
             raise StoreError(f"failed to write meta key {key!r}") from exc
+
+    def delete_meta(self, *keys: str) -> None:
+        """Delete the meta keys *keys* in one transaction; absent keys are ignored."""
+        try:
+            with self._write_lock:
+                with self._conn:
+                    self._conn.executemany(
+                        "DELETE FROM meta WHERE key = ?", [(key,) for key in keys]
+                    )
+        except sqlite3.Error as exc:
+            raise StoreError(f"failed to delete meta keys {keys!r}") from exc
 
     def upsert_document(self, meta: DocumentMeta, chunks: Sequence[ChunkInput]) -> None:
         """Atomically replace one document and its chunks.
@@ -315,32 +341,40 @@ class StoreWriter:
         embedding_provider: str,
         embedding_model: str,
         embedding_dimensions: int,
+        rebuilding_since: str | None = None,
     ) -> None:
         """Empty every indexed table and stamp the identity the next reconcile uses.
 
         ``documents`` must go too: if its rows survived, the content-hash check
         would treat every document as unchanged and never re-create the chunks.
-        Clearing ``modified_watermark`` makes the next sync re-fetch everything.
-        The identity is stamped in the same transaction, so it can never disagree
-        with the chunk set.
+        Dropping the sync meta (:data:`_WIPED_META_KEYS`) makes the next sync
+        re-fetch everything. The identity, and *rebuilding_since* when given,
+        are stamped in the same transaction, so they can never disagree with
+        the chunk set.
 
         Takes the write lock and propagates ``sqlite3.Error`` for the caller to
         wrap.
         """
+        stamped = [
+            ("embedding_provider", embedding_provider),
+            ("embedding_model", embedding_model),
+            ("embedding_dimensions", str(embedding_dimensions)),
+        ]
+        if rebuilding_since is not None:
+            stamped.append((REBUILDING_META_KEY, rebuilding_since))
         with self._write_lock:
             with self._conn:
                 self._conn.execute("DELETE FROM chunks_fts")
                 self._conn.execute("DELETE FROM chunks")
                 self._conn.execute("DELETE FROM documents")
                 self._conn.execute("DELETE FROM taxonomy")
-                self._conn.execute("DELETE FROM meta WHERE key = 'modified_watermark'")
+                self._conn.executemany(
+                    "DELETE FROM meta WHERE key = ?",
+                    [(key,) for key in _WIPED_META_KEYS],
+                )
                 self._conn.executemany(
                     "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                    [
-                        ("embedding_provider", embedding_provider),
-                        ("embedding_model", embedding_model),
-                        ("embedding_dimensions", str(embedding_dimensions)),
-                    ],
+                    stamped,
                 )
 
     def rebuild_index(
@@ -356,7 +390,8 @@ class StoreWriter:
         settings: stamping the old model would make the next boot's
         ``check_embedding_model`` see a false drift and re-embed everything again.
         *embedding_provider* defaults to the boot ``EMBEDDING_PROVIDER``; if it was
-        hot-switched, the next boot's check corrects it.
+        hot-switched, the next boot's check corrects it. The wipe stamps
+        :data:`REBUILDING_META_KEY`, which the re-index backfill clears when done.
         """
         provider = (
             embedding_provider
@@ -370,6 +405,7 @@ class StoreWriter:
                 embedding_provider=provider,
                 embedding_model=embedding_model,
                 embedding_dimensions=embedding_dimensions,
+                rebuilding_since=utc_now_iso(),
             )
         except sqlite3.Error as exc:
             raise StoreError("failed to rebuild the index") from exc
