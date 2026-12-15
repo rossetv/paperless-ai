@@ -6,19 +6,20 @@ Healthz and the SEARCH_MAX_CONCURRENT cap are covered in :mod:`test_api_healthz`
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from tests.helpers.factories import (
-    make_facet_set,
     make_index_stats,
     make_search_result,
     make_search_settings,
     make_source_document,
-    make_taxonomy_entry,
 )
+from search.models import SourcePassage
+from store.models import FilterCatalog, FilterFacet
 from tests.helpers.search import mint_api_key
 from tests.unit.search.conftest import build_test_client
 
@@ -55,15 +56,11 @@ def _bearer_headers(raw_key: str) -> dict[str, str]:
 
 
 def _seeded_facets() -> object:
-    """A FacetSet with one entry of each taxonomy kind, for the facets test."""
-    return make_facet_set(
-        correspondents=(
-            make_taxonomy_entry(kind="correspondent", entry_id=1, name="ACME"),
-        ),
-        document_types=(
-            make_taxonomy_entry(kind="document_type", entry_id=2, name="Invoice"),
-        ),
-        tags=(make_taxonomy_entry(kind="tag", entry_id=3, name="important"),),
+    """A FilterCatalog with one counted entry of each kind, for the facets test."""
+    return FilterCatalog(
+        correspondents=(FilterFacet(id=1, name="ACME", count=4),),
+        document_types=(FilterFacet(id=2, name="Invoice", count=3),),
+        tags=(FilterFacet(id=3, name="important", count=2),),
         earliest="2020-01-01T00:00:00Z",
         latest="2024-12-31T00:00:00Z",
     )
@@ -220,7 +217,7 @@ def test_search_with_filters_passes_filters_to_core() -> None:
 def test_facets_returns_correctly_mapped_response() -> None:
     """GET /api/facets must return a correctly-mapped FacetsResponse."""
     store_reader = MagicMock()
-    store_reader.list_facets.return_value = _seeded_facets()
+    store_reader.list_filters_with_counts.return_value = _seeded_facets()
     store_reader.quick_check.return_value = True
     settings = _settings()
     client = build_test_client(settings, store_reader=store_reader)
@@ -231,6 +228,7 @@ def test_facets_returns_correctly_mapped_response() -> None:
     body = response.json()
     assert len(body["correspondents"]) == 1
     assert body["correspondents"][0]["name"] == "ACME"
+    assert body["correspondents"][0]["count"] == 4
     assert len(body["document_types"]) == 1
     assert body["document_types"][0]["name"] == "Invoice"
     assert len(body["tags"]) == 1
@@ -461,3 +459,62 @@ def test_paperless_401_and_403_are_logged_as_different_events(
         TestClient(app).get("/boom")
 
     assert [e["event"] for e in logs] == [event]
+
+
+def test_search_forwards_history_as_pairs_to_core() -> None:
+    core = MagicMock()
+    core.answer.return_value = make_search_result()
+    settings = _settings()
+    client = build_test_client(settings, core=core)
+    raw_key = _seed_api_key(settings)
+
+    response = client.post(
+        "/api/search",
+        json={
+            "query": "and the second?",
+            "history": [{"question": "first?", "answer": "one"}],
+        },
+        headers=_bearer_headers(raw_key),
+    )
+
+    assert response.status_code == 200
+    assert core.answer.call_args.kwargs["history"] == (("first?", "one"),)
+
+
+def test_search_response_carries_status_query_and_passages() -> None:
+    core = MagicMock()
+    source = replace(make_source_document(), passages=(SourcePassage("a quote", 2),))
+    core.answer.return_value = replace(
+        make_search_result(sources=(source,)), answer_status="partial"
+    )
+    settings = _settings()
+    client = build_test_client(settings, core=core)
+    raw_key = _seed_api_key(settings)
+
+    body = client.post(
+        "/api/search", json={"query": "q"}, headers=_bearer_headers(raw_key)
+    ).json()
+
+    assert body["answer_status"] == "partial"
+    assert "standalone_query" in body
+    assert body["sources"][0]["passages"] == [{"text": "a quote", "page_hint": 2}]
+
+
+def test_search_with_reversed_dates_is_422_and_never_reaches_core() -> None:
+    core = MagicMock()
+    settings = _settings()
+    client = build_test_client(settings, core=core)
+    raw_key = _seed_api_key(settings)
+
+    response = client.post(
+        "/api/search",
+        json={
+            "query": "q",
+            "filters": {"date_from": "2024-05-02", "date_to": "2024-05-01"},
+        },
+        headers=_bearer_headers(raw_key),
+    )
+
+    assert response.status_code == 422
+    assert "must not be after" in response.text
+    core.answer.assert_not_called()

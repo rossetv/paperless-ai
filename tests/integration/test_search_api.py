@@ -268,6 +268,26 @@ class TestFacetsIntegration:
             assert "BritishGas" in correspondent_names
             doc_type_names = [d["name"] for d in body["document_types"]]
             assert "Invoice" in doc_type_names
+            gas = next(c for c in body["correspondents"] if c["name"] == "BritishGas")
+            assert gas["count"] == 1
+        finally:
+            store_reader.close()
+
+
+class TestSuggestionsIntegration:
+    """GET /api/suggestions builds template questions from the real store."""
+
+    def test_suggestions_name_the_seeded_correspondent(self, tmp_path: Path) -> None:
+        settings = _make_settings(tmp_path)
+        _seed_store(settings)
+        store_reader = StoreReader(settings)
+        try:
+            client = _build_client(settings, store_reader)
+            raw_key = _seed_api_key(settings)
+            response = client.get("/api/suggestions", headers=_bearer(raw_key))
+            assert response.status_code == 200
+            questions = [s["question"] for s in response.json()["suggestions"]]
+            assert "What did BritishGas send me?" in questions
         finally:
             store_reader.close()
 
