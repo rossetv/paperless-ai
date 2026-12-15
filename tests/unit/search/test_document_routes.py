@@ -828,6 +828,34 @@ def test_patch_document_not_yet_indexed_returns_paperless_copy(
     assert body["page_count"] == 2
 
 
+def test_patch_document_answers_a_minimal_summary_when_the_reread_fails(
+    app_db_path, conn
+) -> None:
+    """The edit was saved, so a failed read-back is not a 5xx."""
+    paperless = PaperlessStub()
+
+    def _down(_doc_id):
+        raise httpx.ConnectError("paperless went away")
+
+    paperless.get_document = _down
+    store_reader = MagicMock()
+    store_reader.get_document_summary.return_value = None
+    app = _build_app_with_paperless_url(
+        app_db_path, paperless, "https://paperless.example", store_reader=store_reader
+    )
+    client = TestClient(
+        app, raise_server_exceptions=False, base_url="https://testserver"
+    )
+    client.cookies.set(SESSION_COOKIE_NAME, _login(conn, role="member"))
+
+    response = client.patch("/api/documents/42", json={"title": "Fresh"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["id"], body["title"], body["tags"]) == (42, "Fresh", [])
+    assert body["correspondent"] is None
+
+
 def test_patch_document_with_notes_field(app_db_path, conn) -> None:
     """PATCH with only ``notes`` passes the note text through to Paperless."""
     paperless = PaperlessStub()
