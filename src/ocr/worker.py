@@ -57,8 +57,10 @@ def outage_active() -> bool:
     return _outage_pause.active()
 
 
-def _is_server_error(exc: BaseException) -> bool:
-    return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500
+def _is_internal_server_error(exc: BaseException) -> bool:
+    # 502-504 come from a proxy in front of a restarting Paperless; only a 500
+    # says something about this document.
+    return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 500
 
 
 def _is_outage(exc: BaseException) -> bool:
@@ -95,7 +97,7 @@ class OcrProcessor:
         # of the document; either way its attempt count is settled at the end.
         self._gave_up = False
         self._not_the_documents_fault = False
-        # A 5xx on the transcription write, after Paperless served the
+        # A 500 on the transcription write, after Paperless served the
         # document's reads, is most likely about this document, so it counts.
         self._write_failed_on_server = False
 
@@ -197,7 +199,7 @@ class OcrProcessor:
                 # and spend the tokens, on every poll. Quarantine it with the
                 # transcription we have. Transient errors re-raise for a retry.
                 if not is_permanent_paperless_error(exc):
-                    self._write_failed_on_server = _is_server_error(exc)
+                    self._write_failed_on_server = _is_internal_server_error(exc)
                     raise
                 status = (
                     exc.response.status_code
@@ -415,7 +417,7 @@ class OcrProcessor:
             self.paperless_client.update_document_metadata(self.doc_id, tags=tags)
         except PAPERLESS_CALL_EXCEPTIONS as exc:
             if not is_permanent_paperless_error(exc):
-                self._write_failed_on_server = _is_server_error(exc)
+                self._write_failed_on_server = _is_internal_server_error(exc)
                 raise
             log.exception("born_digital.skip_write_rejected", doc_id=self.doc_id)
             self._finalise_with_error(

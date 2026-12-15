@@ -338,6 +338,19 @@ class TestWriteServerError:
         assert _reason(app_db_path) == "attempts_exceeded"
         assert _attempts(app_db_path) == 0
 
+    @pytest.mark.parametrize("status", [502, 503, 504])
+    def test_a_proxy_error_on_the_write_does_not_use_up_an_attempt(
+        self, app_db_path, status
+    ):
+        proc, _ = _processor(app_db_path)
+        _fail_the_transcription_write(proc, _server_error(status))
+
+        with patch("ocr.worker.open_page_source", return_value=_pages(1)):
+            with pytest.raises(httpx.HTTPStatusError):
+                proc.process()
+
+        assert _attempts(app_db_path) == 0
+
     def test_a_dropped_connection_on_the_write_does_not_use_up_an_attempt(
         self, app_db_path
     ):
@@ -358,7 +371,7 @@ class TestWriteServerError:
             b"data",
             "application/pdf",
         )
-        proc.paperless_client.update_document_metadata.side_effect = _server_error(502)
+        proc.paperless_client.update_document_metadata.side_effect = _server_error(500)
 
         with patch(
             "ocr.worker.classify_original",
