@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import openai
@@ -921,3 +922,59 @@ class TestOcrRequestPerProvider:
         page = provider.transcribe_image(_make_test_image())
 
         assert (page.text, page.model) == ("transcribed", "claude-opus-5-5")
+
+
+class TestUsageRecording:
+    @staticmethod
+    def _app_db(tmp_path) -> str:
+        from appdb.connection import connect
+        from appdb.schema import ensure_schema
+
+        path = str(tmp_path / "app.db")
+        conn = connect(path)
+        ensure_schema(conn)
+        conn.close()
+        return path
+
+    @staticmethod
+    def _reply(text: str, prompt: int, completion: int) -> MagicMock:
+        response = _make_response(text)
+        response.usage = SimpleNamespace(
+            prompt_tokens=prompt,
+            completion_tokens=completion,
+            total_tokens=prompt + completion,
+            completion_tokens_details=None,
+            prompt_tokens_details=None,
+        )
+        return response
+
+    def test_each_transcription_call_is_counted_as_ocr_usage(self, tmp_path):
+        from appdb.connection import connect
+        from appdb.llm_usage import read_usage
+
+        path = self._app_db(tmp_path)
+        provider = OcrProvider(_make_settings(APP_DB_PATH=path, OCR_MODELS=["model-a"]))
+        provider._create_completion = MagicMock(
+            side_effect=[self._reply("one", 100, 20), self._reply("two", 50, 5)]
+        )
+
+        provider.transcribe_image(_make_test_image())
+        provider.transcribe_image(_make_test_image())
+
+        conn = connect(path)
+        try:
+            rows = read_usage(conn, "2000-01-01")
+        finally:
+            conn.close()
+        assert [
+            (r.stage, r.model, r.prompt_tokens, r.completion_tokens, r.calls)
+            for r in rows
+        ] == [("ocr", "model-a", 150, 25, 2)]
+
+    def test_a_missing_app_db_is_not_created_by_usage_recording(self, tmp_path):
+        path = tmp_path / "absent.db"
+        provider = OcrProvider(_make_settings(APP_DB_PATH=str(path)))
+        provider._create_completion = MagicMock(return_value=self._reply("text", 10, 1))
+
+        assert provider.transcribe_image(_make_test_image()).text == "text"
+        assert not path.exists()
