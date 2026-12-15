@@ -10,6 +10,7 @@ deterministically. Both are stdlib only and reach nothing beyond loopback.
 
 from __future__ import annotations
 
+import calendar
 import copy
 import hashlib
 import json
@@ -26,6 +27,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 from tests.browser.sample import (
     CLARIFY_QUESTIONS,
+    FOLLOW_UPS,
     KNOWN_ANSWERS,
     UNANSWERABLE_QUESTIONS,
     UNREADABLE_MARKER,
@@ -532,6 +534,9 @@ def embed(text: str, dims: int = DEFAULT_DIMENSIONS) -> list[float]:
     return [x / norm for x in vector]
 
 
+_MONTH_FROM = re.compile(r"\bfrom ([A-Z][a-z]+) (\d{4})\b")
+
+
 def _question(user: str) -> str:
     match = re.search(r"^User query: (.*)$", user, re.M) or re.search(
         r"^Question: (.*)$", user, re.M
@@ -554,6 +559,9 @@ def _kind(system: str, schema: str | None) -> str:
 def chat_reply(system: str, user: str, schema: str | None) -> dict:
     """The JSON object a chat call returns, chosen by its schema name or system prompt."""
     question = _question(user)
+    follow_up = FOLLOW_UPS.get(normalise_question(question))
+    if follow_up is not None:
+        question = follow_up
     key = normalise_question(question)
     ids: list[int] = []
     for found in re.findall(r"^\[(\d+)\]", user, re.M):
@@ -571,13 +579,23 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
     if kind == "search_query_plan":
         if key in CLARIFY_QUESTIONS:
             return {"specs": [], "clarify": {"reason": CLARIFY_QUESTIONS[key]}}
-        no_filter = {
+        no_filter: dict[str, Any] = {
             "correspondent": None,
             "document_type": None,
             "tags": [],
             "date_from": None,
             "date_to": None,
         }
+        month = _MONTH_FROM.search(question)
+        if month:
+            try:
+                first = datetime.strptime(f"{month[1]} {month[2]}", "%B %Y")  # noqa: DTZ007
+            except ValueError:
+                first = None
+            if first:
+                last = calendar.monthrange(first.year, first.month)[1]
+                no_filter["date_from"] = first.strftime("%Y-%m-01")
+                no_filter["date_to"] = first.strftime(f"%Y-%m-{last}")
         return {
             "specs": [
                 {

@@ -74,6 +74,28 @@ test('a follow-up becomes a second turn and the same question can be asked again
   await expectNoSidewaysScroll(page);
 });
 
+test('a follow-up is read against the question before it', async ({ page }, testInfo) => {
+  await page.goto(askUrl(ASK.insurance));
+  await expect(answers(page)).toHaveCount(1);
+  await expect(answers(page)).toContainText('400 EUR');
+
+  await ask(page, 'And on the car?');
+  await expect(answers(page)).toHaveCount(2);
+  const car = answers(page).last();
+  await expect(car).toContainText('The car insurance excess is 400 EUR');
+  await expect(car.getByRole('button', { name: /^Source/ })).toHaveCount(1);
+  await expect(car.getByText('Car insurance certificate').first()).toBeVisible();
+  await capture(page, testInfo, 'follow-up-rewritten');
+});
+
+test('a question about a month only finds what was dated in it', async ({ page }) => {
+  await page.goto(askUrl('Show me my bills from April 2026'));
+  const answer = answers(page).first();
+  await expect(answer.getByText(/^Answered from \d+ documents?$/)).toBeVisible();
+  await expect(answer).toContainText('Electricity bill April 2026');
+  await expect(answer).not.toContainText('March 2026');
+});
+
 test('stopping an answer that never comes ends it and offers to ask again', async ({ page }, testInfo) => {
   await page.route(STREAM, () => new Promise<void>(() => undefined));
   await page.goto(askUrl(ASK.electricity));

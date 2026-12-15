@@ -27,7 +27,7 @@ from tests.browser.fakes import (
     FakeAI,
     FakePaperless,
 )
-from tests.browser.sample import UNREADABLE_MARKER, build_archive
+from tests.browser.sample import KNOWN_ANSWERS, UNREADABLE_MARKER, build_archive
 
 
 def _get(url: str, token: str = PAPERLESS_TOKEN) -> tuple[int, dict]:
@@ -227,6 +227,33 @@ def test_the_planner_gives_a_follow_up_as_its_own_question(ai: FakeAI) -> None:
     reply = _chat(_openai(ai), PLANNER_SYSTEM_PROMPT, user)
 
     assert reply["standalone_query"] == "When does the boiler warranty end?"
+
+
+def test_the_planner_rewrites_a_scripted_follow_up_to_stand_alone(ai: FakeAI) -> None:
+    user = build_planner_user_message(
+        "And on the car?",
+        "2026-12-15",
+        history=(("What is the excess on the home insurance?", "250 EUR [1]."),),
+    )
+
+    reply = _chat(_openai(ai), PLANNER_SYSTEM_PROMPT, user)
+
+    assert "car insurance" in reply["standalone_query"]
+    assert "car insurance" in reply["specs"][0]["semantic"]
+
+
+def test_the_planner_sets_a_date_filter_for_a_scripted_month(ai: FakeAI) -> None:
+    user = build_planner_user_message("Show me my bills from April 2026", "2026-12-15")
+
+    reply = _chat(_openai(ai), PLANNER_SYSTEM_PROMPT, user)
+
+    for spec in reply["specs"]:
+        assert spec["filter_guess"]["date_from"] == "2026-04-01"
+        assert spec["filter_guess"]["date_to"] == "2026-04-30"
+
+
+def test_the_excess_answer_states_the_car_policys_value() -> None:
+    assert "400 EUR" in KNOWN_ANSWERS["what is the excess on the home insurance"].text
 
 
 def test_quota_exhaustion_hits_openai_and_anthropic_but_not_ollama(ai: FakeAI) -> None:
