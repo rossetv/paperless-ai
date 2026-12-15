@@ -1,4 +1,5 @@
 import React from 'react';
+import { SettingsFrame } from '../../shell/SettingsFrame/SettingsFrame';
 import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader';
 import { Input } from '../../../components/primitives/Input/Input';
 import { Button } from '../../../components/primitives/Button/Button';
@@ -229,32 +230,34 @@ function PasswordSection(): React.ReactElement {
   );
 }
 
-/** The signed-in person's own details and password, open to every role. */
+/** The signed-in person's own details and password, open to every role; an admin finds it among the Settings places. */
 export function AccountScreen(): React.ReactElement {
   const me = useMe();
   const user = me.data?.user ?? null;
 
   return (
-    <div className={access['column']}>
-      <PageHeader
-        title="Your account"
-        description={user === null ? undefined : `${user.username} · ${ROLE_LABELS[user.role]}`}
-        className={access['lede-gap']}
-      />
-      {user !== null ? (
-        <>
-          <ProfileSection user={user} />
-          <PasswordSection />
-        </>
-      ) : me.isLoading ? (
-        <LoadingState label="Loading your account" />
-      ) : (
-        <ErrorState
-          message="Could not load your account."
-          onRetry={() => void me.refetch()}
-          retrying={me.isFetching}
+    <SettingsFrame>
+      <div className={access['column']}>
+        <PageHeader
+          title="Your account"
+          description={user === null ? undefined : `${user.username} · ${ROLE_LABELS[user.role]}`}
+          className={access['lede-gap']}
         />
-      )}
-    </div>
+        {user !== null ? (
+          <>
+            <ProfileSection user={user} />
+            <PasswordSection />
+          </>
+        ) : me.isLoading ? (
+          <LoadingState label="Loading your account" />
+        ) : (
+          <ErrorState
+            message="Could not load your account."
+            onRetry={() => void me.refetch()}
+            retrying={me.isFetching}
+          />
+        )}
+      </div>
+    </SettingsFrame>
   );
 }

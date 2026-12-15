@@ -93,11 +93,11 @@ test('on a phone, Settings is a list that opens each page and changes a model th
 test('Test on a connection reports what it found', async ({ page }, testInfo) => {
   await openSettings(page, 'populated', '/settings/paperless');
   await page.getByRole('button', { name: 'Test Paperless' }).click();
-  await expect(status(page, 'Paperless')).toHaveText(/^Connected · [\d,]+ documents$/);
+  await expect(status(page, 'Paperless')).toHaveText(/^Paperless: Connected · [\d,]+ documents$/);
 
   await page.goto(`${stage('populated').url}/settings/ai`);
   await page.getByRole('button', { name: 'Test OpenAI' }).click();
-  await expect(status(page, 'OpenAI')).toHaveText('Connected');
+  await expect(status(page, 'OpenAI')).toHaveText('OpenAI: Connected');
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'tested');
 });
@@ -251,4 +251,40 @@ test('leaving settings with edits asks first, and Stay keeps them', async ({ pag
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Library' }).click();
   await page.getByRole('dialog', { name: 'Leave without saving?' }).getByRole('button', { name: 'Leave' }).click();
   await expect(page).toHaveURL(/\/library/);
+});
+
+test('a tap on the pill above or below the digits lands in the number box', async ({ page }, testInfo) => {
+  await openSettings(page, 'populated', '/settings/reading');
+  const dpi = page.getByRole('spinbutton', { name: 'Scan resolution' });
+  const pill = await dpi.locator('xpath=../..').boundingBox();
+  const box = await dpi.boundingBox();
+  if (pill === null || box === null) throw new Error('the number box is not on screen');
+  for (const y of [pill.y + 2, pill.y + pill.height - 2]) {
+    await page.getByRole('heading', { level: 1 }).click();
+    await expect(dpi).not.toBeFocused();
+    await page.mouse.click(box.x + box.width / 2, y);
+    await expect(dpi).toBeFocused();
+  }
+  await capture(page, testInfo, 'focused');
+});
+
+test('a save that finds a connection down says so in the page, and leaves the way back clear', async ({ page }, testInfo) => {
+  await openSettings(page, 'paperless-down', '/settings/paperless');
+  await page.getByRole('button', { name: 'Replace' }).first().click();
+  await page.getByLabel('API token').fill('stage-paperless-token');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+
+  const alert = page.getByRole('alert').filter({ hasText: 'Could not reach Paperless' });
+  await expect(alert).toBeInViewport();
+  await expect(page.getByText('Settings saved.')).toBeVisible();
+  await expect(page.getByText(/Settings saved\..+Could not reach/)).toHaveCount(0);
+  if (isPhone(testInfo)) {
+    const back = page.getByRole('link', { name: 'Settings', exact: true }).first();
+    await expect(back).toBeInViewport();
+    await back.click({ trial: true });
+  }
+  await capture(page, testInfo, 'alert');
+
+  await alert.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(alert).toBeHidden();
 });

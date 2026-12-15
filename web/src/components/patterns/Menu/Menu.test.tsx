@@ -118,4 +118,17 @@ describe('Menu', () => {
     await userEvent.click(trigger);
     expect(screen.getByRole('menu').closest('[data-sheet]')).toBeNull();
   });
+
+  it('keeps the popover, padding included, 12px from the window edge', async () => {
+    mockPhone(false);
+    // The list is 224 wide and its padded popover 236: only the popover's width clears the edge.
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute('role') === 'menu' ? 224 : 236;
+    });
+    const { trigger } = renderMenu();
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(window.innerWidth - 60, 10, 36, 36));
+    await userEvent.click(trigger);
+    const popover = screen.getByRole('menu').parentElement as HTMLElement;
+    expect(parseFloat(popover.style.left)).toBe(window.innerWidth - 236 - 12);
+  });
 });

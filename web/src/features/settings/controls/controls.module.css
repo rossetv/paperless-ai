@@ -98,7 +98,16 @@
 .step::after {
   content: '';
   position: absolute;
-  inset: min(0%, calc((100% - var(--size-touch)) / 2)) min(0%, calc((100% - var(--size-touch)) / 4));
+  inset: min(0%, calc((100% - var(--size-touch)) / 2)) 0;
+}
+
+/* A full touch width, grown outwards only, so the tap area never covers the number between. */
+.step:first-child::after {
+  left: min(0%, calc(100% - var(--size-touch)));
+}
+
+.step:last-child::after {
+  right: min(0%, calc(100% - var(--size-touch)));
 }
 
 .step:disabled {
@@ -121,13 +130,18 @@
 
 .number-value {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
+  align-self: stretch;
   gap: var(--space-4);
+
+  /* Grows over the pill's own padding so a tap anywhere between the steppers lands on the box. */
+  margin-block: calc(var(--space-2) * -1);
   padding: 0 var(--space-4);
 }
 
 .number-input {
   min-width: 0;
+  align-self: stretch;
   border: 0;
   background: none;
   color: var(--colour-text-primary);

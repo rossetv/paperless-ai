@@ -22,6 +22,8 @@ export function StatusRow({ name, label = name, status, onTest }: StatusRowProps
       <div className={styles['status-line']}>
         <p role="status" className={cn(styles['status'], styles[status.tone])}>
           <span className={styles['dot']} aria-hidden="true" />
+          {/* Heard alone, "Connected" would not say which connection. */}
+          <span className="visually-hidden">{name}: </span>
           {/* Keyed so a new verdict fades in rather than swapping in place. */}
           <span key={status.label} className={styles['label']}>
             {status.label}

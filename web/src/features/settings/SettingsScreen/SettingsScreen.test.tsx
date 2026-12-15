@@ -221,7 +221,7 @@ describe('SettingsScreen', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Overview' })).toBeInTheDocument();
     const places = await screen.findByRole('navigation', { name: 'Settings sections' });
     expect(within(places).getAllByRole('link').map((link) => link.textContent)).toEqual([
-      'Overview', 'Paperless', 'AI', 'Reading scans', 'Sorting and tagging', 'Search and answers', 'Users', 'API keys', 'Index', 'System',
+      'Overview', 'Paperless', 'AI', 'Reading scans', 'Sorting and tagging', 'Search and answers', 'Your account', 'Users', 'API keys', 'Index', 'System',
     ]);
     const status = screen.getByRole('group', { name: 'Status' });
     expect(within(status).getByRole('link', { name: /^AI/ })).toHaveAttribute('href', '/settings/ai');
@@ -252,7 +252,7 @@ describe('SettingsScreen', () => {
       expect(within(screen.getByRole('region', { name: 'System' })).getByRole('link', { name: /^System/ })).toHaveTextContent('Logs: Info');
       const people = screen.getByRole('region', { name: 'People' });
       await waitFor(() =>
-        expect(within(people).getAllByRole('link').map((link) => link.textContent)).toEqual(['Users0 people', 'API keys0 keys']),
+        expect(within(people).getAllByRole('link').map((link) => link.textContent)).toEqual(['Your account', 'Users0 people', 'API keys0 keys']),
       );
     } finally {
       // @ts-expect-error jsdom has no matchMedia of its own
@@ -1198,7 +1198,7 @@ describe('SettingsScreen', () => {
 
     it('says the jobs are mixed and selects no provider when they differ', async () => {
       await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' });
-      const all = screen.getByRole('radiogroup', { name: /^Provider for every job, mixed/ });
+      const all = await screen.findByRole('radiogroup', { name: /^Provider for every job, mixed/ });
       expect(within(all).getAllByRole('radio').filter((r) => r.getAttribute('aria-checked') === 'true')).toHaveLength(0);
       expect(screen.getByText('Mixed: each job is set below.')).toBeInTheDocument();
     });
@@ -1305,6 +1305,44 @@ describe('SettingsScreen', () => {
       await userEvent.click(screen.getByRole('button', { name: /^save/i }));
       await waitFor(() => expect(within(anthropic).getByRole('button', { name: 'Replace' })).toBeInTheDocument());
       expect(within(anthropic).getByRole('status')).toHaveTextContent('Connected');
+    });
+
+    it('says the settings saved in a toast and, in an alert on the page, that a changed address could not be reached', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string, init?: RequestInit) => {
+          if (url.endsWith('/api/settings/test-connection')) {
+            const body = JSON.parse(String(init?.body)) as { service: string };
+            return Promise.resolve(
+              mockResponse({
+                status: 200,
+                body:
+                  body.service === 'ollama'
+                    ? { ok: false, document_count: 0, detail: 'Could not reach Ollama. Check the address and your network.' }
+                    : { ok: true, document_count: 0, detail: 'Connected.' },
+              }),
+            );
+          }
+          const side = sideResponse(url);
+          if (side !== undefined) return Promise.resolve(side);
+          return Promise.resolve(mockResponse({ status: 200, body: toSettingsBody({ ...SETTINGS, CLASSIFY_PROVIDER: 'ollama' }) }));
+        }),
+      );
+      renderScreen('/settings/ai');
+      const ollama = await screen.findByRole('region', { name: 'Ollama' });
+      const change = within(ollama).queryByRole('button', { name: 'Change address for Ollama' });
+      if (change !== null) await userEvent.click(change);
+      const address = within(ollama).getByLabelText('Address');
+      await userEvent.clear(address);
+      await userEvent.type(address, 'http://nowhere.lan:11434/v1/');
+      await userEvent.click(screen.getByRole('button', { name: /^save/i }));
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('Could not reach Ollama. Check the address and your network.');
+      expect(alert).not.toHaveTextContent('Settings saved');
+      expect(screen.getByText('Settings saved.')).toBeInTheDocument();
+      expect(within(ollama).getByRole('status')).toHaveTextContent('Ollama: Could not reach Ollama');
+      await userEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
 
     it('saves a replaced key', async () => {

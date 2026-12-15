@@ -19,8 +19,9 @@ const ENTRY_PATHS = new Set(['/login', '/setup']);
 /** Moves focus past the chrome to the screen: its heading, or its main landmark. */
 function skipToContent(event: React.MouseEvent): void {
   event.preventDefault();
-  const target = document.querySelector<HTMLElement>('main h1') ?? document.querySelector<HTMLElement>('main');
-  if (target === null) return;
+  const main = document.getElementById('main') ?? document.querySelector<HTMLElement>('main');
+  if (main === null) return;
+  const target = main.querySelector<HTMLElement>('h1') ?? main;
   if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
   target.focus();
 }
