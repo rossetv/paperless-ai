@@ -5,16 +5,18 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.routing import APIRoute
 
 from appdb import recent_searches as recent_search_store
 from appdb.connection import connect
@@ -48,7 +50,15 @@ from search.wire import (
     to_search_response,
     to_stats_response,
 )
-from search.wire.search import FILTER_ID_MAX, FILTER_ID_MIN, FilterId, LibraryDate
+from search.suggestions import register_suggestions_route
+from search.wire.search import (
+    DATE_RANGE_MESSAGE,
+    FILTER_ID_MAX,
+    FILTER_ID_MIN,
+    FilterId,
+    LibraryDate,
+    date_range_is_reversed,
+)
 from search.wire.stream import error_line, event_line, result_line
 from store import SchemaNotReadyError, StoreError
 
@@ -185,7 +195,7 @@ def build_api_router(
     is one cap across both. *current_settings* is called per request for the
     Library's Paperless links.
     """
-    router = APIRouter()
+    router = APIRouter(route_class=_PlainDateRangeRoute)
     reader_auth = Depends(require_reader)
     member_auth = Depends(require_member)
 
@@ -277,13 +287,15 @@ def build_api_router(
         """Return taxonomy facets for the filter panel; 503 while the index is
         not ready."""
         try:
-            facet_set = await run_blocking(store_reader.list_facets)
+            facet_set = await run_blocking(store_reader.list_filters_with_counts)
         except SchemaNotReadyError as exc:
             log.info("api.facets_index_not_ready")
             raise HTTPException(
                 status_code=503, detail="The search index is not ready"
             ) from exc
         return to_facets_response(facet_set)
+
+    register_suggestions_route(router, store_reader, reader_auth)
 
     @router.get("/api/stats", dependencies=[reader_auth])
     async def stats() -> StatsResponse:
@@ -363,6 +375,31 @@ def _healthz(settings: Settings, store_reader: StoreReader) -> Response:
     return _health_response(health.state)
 
 
+class _PlainDateRangeRoute(APIRoute):
+    """Answer a reversed date range with a plain-string 422 detail.
+
+    The library routes already do; pydantic's list detail would reach the user
+    as "Value error, ...". Every other validation error keeps its list.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def plain_handler(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                if any(
+                    isinstance(e.get("ctx", {}).get("error"), ValueError)
+                    and str(e["ctx"]["error"]) == DATE_RANGE_MESSAGE
+                    for e in exc.errors()
+                ):
+                    return JSONResponse({"detail": DATE_RANGE_MESSAGE}, status_code=422)
+                raise
+
+        return plain_handler
+
+
 async def _search(
     body: SearchRequest,
     core: SearchCore,
@@ -384,6 +421,7 @@ async def _search(
     like the other index-not-ready endpoints, not a 500.
     """
     ui_filters = to_search_filters(body.filters)
+    history = _history_pairs(body)
     cache_hits: list[None] = []
     spent = TokenTally()
 
@@ -397,6 +435,7 @@ async def _search(
                     query=body.query,
                     ui_filters=ui_filters,
                     asker=asker,
+                    history=history,
                     on_cache_hit=lambda: cache_hits.append(None),
                     on_usage=spent,
                 )
@@ -423,6 +462,11 @@ async def _search(
             app_db_path=app_db_path,
         )
     return to_search_response(result)
+
+
+def _history_pairs(body: SearchRequest) -> tuple[tuple[str, str], ...]:
+    """The request's earlier turns as (question, answer) pairs."""
+    return tuple((t.question, t.answer) for t in body.history)
 
 
 def _release_slot(slot: AbstractAsyncContextManager[None]) -> None:
@@ -465,6 +509,7 @@ async def _search_stream(
     frame.
     """
     ui_filters = to_search_filters(body.filters)
+    history = _history_pairs(body)
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
     sentinel = object()
@@ -483,6 +528,7 @@ async def _search_stream(
                 query=body.query,
                 ui_filters=ui_filters,
                 asker=asker,
+                history=history,
                 on_event=on_event,
                 on_cache_hit=lambda: cache_hits.append(None),
                 on_usage=spent,
@@ -629,6 +675,8 @@ async def _documents(
 ) -> DocumentListResponse:
     """Run the Library browse query off the loop; 503 while the index is not
     ready."""
+    if date_range_is_reversed(date_from, date_to):
+        raise HTTPException(status_code=422, detail=DATE_RANGE_MESSAGE)
     browse_query = to_document_browse_query(
         page=page,
         page_size=page_size,

@@ -5,11 +5,12 @@ from __future__ import annotations
 from datetime import date
 from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
 from search.dates import normalise_iso_date
-from search.models import NoMatchReason
+from search.models import MAX_HISTORY_TURNS, NoMatchReason
 from store import SearchFilters
+from store.reader._filters import MAX_DOCUMENT_IDS
 
 if TYPE_CHECKING:
     from search.models import Cost, PhaseRecord, SearchResult, TokenUsage
@@ -25,6 +26,10 @@ MIN_QUERY_LENGTH = 1
 FILTER_ID_MIN = -(2**63)
 FILTER_ID_MAX = 2**63 - 1
 FilterId = Annotated[int, Field(ge=FILTER_ID_MIN, le=FILTER_ID_MAX)]
+
+# A turn is context for the planner, not a transcript; bounds the prompt size.
+MAX_HISTORY_QUESTION_LENGTH = MAX_QUERY_LENGTH
+MAX_HISTORY_ANSWER_LENGTH = 8000
 
 
 def _readable_date(value: str | None) -> str | None:
@@ -55,6 +60,24 @@ def _library_date(value: str | None) -> str | None:
 # The Library listing's date parameter: blank means no filter.
 LibraryDate = Annotated[str | None, AfterValidator(_library_date)]
 
+DATE_RANGE_MESSAGE = "date_from must not be after date_to"
+
+
+def date_range_is_reversed(date_from: str | None, date_to: str | None) -> bool:
+    """Return True when both bounds are set and *date_from* falls after *date_to*.
+
+    Bounds are read by their leading day, as the store does; a blank or
+    unreadable bound counts as unset.
+    """
+    days: list[date | None] = []
+    for value in (date_from, date_to):
+        try:
+            days.append(date.fromisoformat(value[:10]) if value else None)
+        except ValueError:
+            days.append(None)
+    start, end = days
+    return start is not None and end is not None and start > end
+
 
 class FilterRequest(BaseModel):
     """Optional filters supplied in a search request; unknown keys are ignored."""
@@ -65,6 +88,10 @@ class FilterRequest(BaseModel):
     document_type_id: FilterId | None = None
     # Same bound as GET /api/documents: an unbounded list is cheap payload bloat.
     tag_ids: list[FilterId] = Field(default_factory=list, max_length=64)
+    # Scopes a follow-up to the documents of an earlier answer.
+    document_ids: list[FilterId] = Field(
+        default_factory=list, max_length=MAX_DOCUMENT_IDS
+    )
 
 
 def normalise_query(query: str) -> str:
@@ -84,6 +111,13 @@ def normalise_query(query: str) -> str:
     return trimmed
 
 
+class HistoryTurn(BaseModel):
+    """One earlier question and its answer, for resolving a follow-up."""
+
+    question: str = Field(min_length=1, max_length=MAX_HISTORY_QUESTION_LENGTH)
+    answer: str = Field(min_length=1, max_length=MAX_HISTORY_ANSWER_LENGTH)
+
+
 class SearchRequest(BaseModel):
     """Body for POST /api/search."""
 
@@ -91,12 +125,30 @@ class SearchRequest(BaseModel):
     # a trimmed copy is built.
     query: str = Field(max_length=MAX_QUERY_LENGTH)
     filters: FilterRequest | None = None
+    history: list[HistoryTurn] = Field(
+        default_factory=list, max_length=MAX_HISTORY_TURNS
+    )
+
+    @model_validator(mode="after")
+    def _check_date_range(self) -> SearchRequest:
+        """Refuse a date range that ends before it starts."""
+        f = self.filters
+        if f is not None and date_range_is_reversed(f.date_from, f.date_to):
+            raise ValueError(DATE_RANGE_MESSAGE)
+        return self
 
     @field_validator("query")
     @classmethod
     def _normalise_query(cls, query: str) -> str:
         """Trim the query and reject a blank one."""
         return normalise_query(query)
+
+
+class PassageResponse(BaseModel):
+    """One cited passage of a source document."""
+
+    text: str
+    page_hint: int | None = None
 
 
 class SourceDocumentResponse(BaseModel):
@@ -115,6 +167,11 @@ class SourceDocumentResponse(BaseModel):
     paperless_url: str
     score: float
     relevance_tier: str
+    passages: list[PassageResponse] = Field(default_factory=list)
+    """Quotes of the chunks holding what the answer says.
+
+    At most 3 per source, each at most 600 characters.
+    """
 
 
 class SpecResponse(BaseModel):
@@ -237,6 +294,10 @@ class SearchResponse(BaseModel):
     ``"weak_relevance"`` — the Layer-2 gate rejected the retrieved chunks.
     ``"judge_rejected"`` — the Layer-3 judge dropped every candidate.
     """
+    answer_status: Literal["direct", "partial", "not_found"] = "direct"
+    """How fully the answer is backed by the documents."""
+    standalone_query: str | None = None
+    """The follow-up rewritten to stand alone, when history was given."""
     candidate_count: int | None = None
     """Number of distinct candidate documents considered before the no-match bail.
 
@@ -257,6 +318,7 @@ def to_search_filters(filters: FilterRequest | None) -> SearchFilters | None:
         correspondent_id=filters.correspondent_id,
         document_type_id=filters.document_type_id,
         tag_ids=tuple(filters.tag_ids),
+        document_ids=tuple(filters.document_ids),
     )
 
 
@@ -306,6 +368,10 @@ def to_search_response(result: SearchResult) -> SearchResponse:
             paperless_url=src.paperless_url,
             score=src.score,
             relevance_tier=src.relevance_tier,
+            passages=[
+                PassageResponse(text=p.text, page_hint=p.page_hint)
+                for p in src.passages
+            ],
         )
         for src in result.sources
     ]
@@ -359,5 +425,7 @@ def to_search_response(result: SearchResult) -> SearchResponse:
         cost=cost,
         outcome_kind=result.outcome_kind,
         no_match_reason=result.no_match_reason,
+        answer_status=result.answer_status,
+        standalone_query=result.plan.standalone_query,
         candidate_count=result.candidate_count,
     )

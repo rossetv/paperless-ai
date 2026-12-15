@@ -162,23 +162,37 @@ def _resolve_dates(
 ) -> tuple[str | None, str | None]:
     """Resolve a spec's date guesses into a validated ``(date_from, date_to)`` pair.
 
-    Valid ISO bounds win and a malformed one is dropped, so a hallucinated date
-    never narrows the search. With no valid ISO bound, a free-text expression
-    ("last month") goes through :func:`extract_date_range`.
+    Each bound resolves on its own: a valid ISO date wins, a period ("2024",
+    "2024-03", "last month") gives its first day as a start and its last as an
+    end, and an unreadable one is dropped, so a hallucinated date never narrows
+    the search. Bounds given in the wrong order ("last month" to "2024-03") are
+    read as the two periods swapped: from the earlier one's start to the later
+    one's end.
     """
-    iso_from = (
-        normalise_iso_date(filter_guess.date_from) if filter_guess.date_from else None
-    )
-    iso_to = normalise_iso_date(filter_guess.date_to) if filter_guess.date_to else None
+    date_from = _resolve_bound(filter_guess.date_from, today, start=True)
+    date_to = _resolve_bound(filter_guess.date_to, today, start=False)
+    if date_from is not None and date_to is not None and date_from > date_to:
+        return (
+            _resolve_bound(filter_guess.date_to, today, start=True),
+            _resolve_bound(filter_guess.date_from, today, start=False),
+        )
+    # A lone period in date_from ("April 2025") names the whole period; a lone
+    # date_to means only "up to".
+    if date_to is None and not filter_guess.date_to and date_from is not None:
+        raw = filter_guess.date_from or ""
+        if normalise_iso_date(raw) is None:
+            date_to = extract_date_range(raw, today)[1]
+    return date_from, date_to
 
-    if iso_from or iso_to:
-        return iso_from, iso_to
 
-    raw_guess = filter_guess.date_from or filter_guess.date_to
-    if raw_guess:
-        return extract_date_range(raw_guess, today)
-
-    return None, None
+def _resolve_bound(raw: str | None, today: date, *, start: bool) -> str | None:
+    """Resolve one bound: ISO as is, else the start or end of the period it names."""
+    if not raw:
+        return None
+    iso = normalise_iso_date(raw)
+    if iso:
+        return iso
+    return extract_date_range(raw, today)[0 if start else 1]
 
 
 def _intersect(
@@ -188,7 +202,8 @@ def _intersect(
     """Intersect a spec's filters with the user's UI filters, which only narrow.
 
     The date window shrinks to the overlap, a UI correspondent or document type
-    overrides the spec's, and tags are the union since all are required.
+    overrides the spec's, tags are the union since all are required, and the
+    document scope keeps the documents in both (see :func:`_narrow_scope`).
     """
     if ui_filters is None:
         return spec_filters
@@ -215,7 +230,24 @@ def _intersect(
         correspondent_id=correspondent_id,
         document_type_id=document_type_id,
         tag_ids=_union_ids(spec_filters.tag_ids, ui_filters.tag_ids),
+        document_ids=_narrow_scope(spec_filters.document_ids, ui_filters.document_ids),
     )
+
+
+def _narrow_scope(
+    spec_ids: tuple[int, ...], ui_ids: tuple[int, ...]
+) -> tuple[int, ...]:
+    """Return the UI's document ids that the spec's scope also holds.
+
+    An empty tuple means no scope, so a spec scope with nothing in common falls
+    back to the user's rather than widening to every document.
+    """
+    if not spec_ids:
+        return ui_ids
+    if not ui_ids:
+        return spec_ids
+    in_spec = set(spec_ids)
+    return tuple(doc_id for doc_id in ui_ids if doc_id in in_spec) or ui_ids
 
 
 def _later_iso(left: str | None, right: str | None) -> str | None:
@@ -300,6 +332,7 @@ _EMPTY_FILTERS = SearchFilters(
     correspondent_id=None,
     document_type_id=None,
     tag_ids=(),
+    document_ids=(),
 )
 
 
@@ -326,7 +359,8 @@ def _append_unfiltered_twins(
 
     A wrong filter silently excludes the answer; the twin re-admits it, and if
     the filter was right RRF rewards the document both found. Originals always
-    survive the cap.
+    survive the cap. The twin of a spec scoped to chosen documents keeps that
+    scope: it is the user's, never a guess.
     """
     out = list(resolved)
     seen = {_retrieval_key(spec) for spec in resolved}
@@ -335,7 +369,10 @@ def _append_unfiltered_twins(
             break
         if not _has_filter(spec.filters):
             continue
-        twin = replace(spec, filters=_EMPTY_FILTERS)
+        twin = replace(
+            spec,
+            filters=replace(_EMPTY_FILTERS, document_ids=spec.filters.document_ids),
+        )
         key = _retrieval_key(twin)
         if key in seen:
             continue
@@ -378,6 +415,7 @@ def _make_safety_net_spec(
         correspondent_id=base.filters.correspondent_id,
         document_type_id=base.filters.document_type_id,
         tag_ids=base.filters.tag_ids,
+        document_ids=base.filters.document_ids,
     )
     final_filters = _intersect(date_scoped_filters, ui_filters)
 
@@ -557,8 +595,13 @@ class Retriever:
         top_doc_ids = _top_document_ids(
             fused_score, first_hit, self._settings.SEARCH_TOP_K
         )
+        scoped = any(spec.filters.document_ids for spec in specs)
         chunks = self._build_capped_chunks(
-            fused_score, first_hit, top_doc_ids, passes.vector_distance_by_chunk
+            fused_score,
+            first_hit,
+            top_doc_ids,
+            passes.vector_distance_by_chunk,
+            cap_per_doc=not scoped,
         )
 
         log.debug(
@@ -573,6 +616,9 @@ class Retriever:
     def _run_passes(self, specs: tuple[RetrievalSpec, ...]) -> _RetrievalPasses:
         """Run each spec's store search; semantic specs share one embedding call."""
         per_spec_k = self._settings.SEARCH_PER_SPEC_K
+        # The store limits chunks, not documents: fetch enough for per_spec_k
+        # documents to each fill the per-document cap.
+        fetch_k = per_spec_k * max(1, self._settings.SEARCH_MAX_CHUNKS_PER_DOC)
         ranked_lists: list[list[ChunkHit]] = []
         best_vector_distance: float | None = None
         vector_distance_by_chunk: dict[int, float] = {}
@@ -587,7 +633,7 @@ class Retriever:
         )
         # On embedding failure embeddings is [], so no vector passes run.
         for spec, embedding in zip(semantic_specs, embeddings):
-            hits = self._store_reader.vector_search(embedding, per_spec_k, spec.filters)
+            hits = self._store_reader.vector_search(embedding, fetch_k, spec.filters)
             if not hits:
                 continue
             ranked_lists.append(hits)
@@ -603,12 +649,27 @@ class Retriever:
         for spec in specs:
             if spec.mode != "keyword" or not spec.keywords:
                 continue
-            hits = self._store_reader.keyword_search(
-                list(spec.keywords), per_spec_k, spec.filters
-            )
+            terms = list(spec.keywords)
+            hits = self._store_reader.keyword_search(terms, fetch_k, spec.filters)
             if hits:
+                # Only every-word matches count: one common word is no evidence.
                 has_keyword_hit = True
                 ranked_lists.append(hits)
+            # A pass under its chunk limit holds every match, so its document
+            # count is the whole count.
+            exhausted = len(hits) < fetch_k
+            if (
+                len(terms) > 1
+                and exhausted
+                and len({h.document_id for h in hits}) < per_spec_k
+            ):
+                # Every-word matching found too few documents: add any-word
+                # matching, fused with it so documents holding every word lead.
+                any_hits = self._store_reader.keyword_search(
+                    terms, fetch_k, spec.filters, match_any=True
+                )
+                if any_hits:
+                    ranked_lists.append(any_hits)
 
         return _RetrievalPasses(
             ranked_lists=ranked_lists,
@@ -623,8 +684,14 @@ class Retriever:
         first_hit: dict[int, ChunkHit],
         top_doc_ids: set[int],
         vector_distance_by_chunk: dict[int, float],
+        *,
+        cap_per_doc: bool = True,
     ) -> list[RetrievedChunk]:
-        """Build the chunks of *top_doc_ids*, best first, capped per document."""
+        """Build the chunks of *top_doc_ids*, best first, capped per document.
+
+        With ``cap_per_doc`` false (the user chose the documents) one document may
+        fill the whole budget, but the total stays what an unscoped search allows.
+        """
         chunks = [
             RetrievedChunk(
                 chunk_id=chunk_id,
@@ -640,9 +707,11 @@ class Retriever:
             if first_hit[chunk_id].document_id in top_doc_ids
         ]
         chunks.sort(key=lambda chunk: chunk.rrf_score, reverse=True)
+        max_per_doc = self._settings.SEARCH_MAX_CHUNKS_PER_DOC
+        if not cap_per_doc:
+            return chunks[: self._settings.SEARCH_TOP_K * max_per_doc]
 
         # Already sorted best-first, so a running per-doc count keeps the best.
-        max_per_doc = self._settings.SEARCH_MAX_CHUNKS_PER_DOC
         kept_per_doc: dict[int, int] = {}
         capped: list[RetrievedChunk] = []
         for chunk in chunks:

@@ -21,13 +21,15 @@ MAX_PAGE_NUMBER = 10_000
 
 # Enforced by FastAPI's ``Query``, so an unknown value is a 422 before any
 # handler runs.
-BrowseSort = Literal["created", "title", "added"]
+BrowseSort = Literal["created", "title", "added", "sender", "type"]
 
 # Public sort name to store sort key; total over :data:`BrowseSort`.
 _BROWSE_SORT_ALIASES: dict[BrowseSort, str] = {
     "created": "created",
     "title": "title",
     "added": "indexed_at",
+    "sender": "correspondent",
+    "type": "document_type",
 }
 
 

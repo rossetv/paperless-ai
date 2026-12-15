@@ -7,6 +7,7 @@ document's title and date, and every citation reaches the sources.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from store.reader import StoreReader
@@ -167,5 +168,56 @@ class TestReconciliationPlumbing:
             source_ids = {s.document_id for s in result.sources}
             assert source_ids == {10, 11}
             assert result.answer == answer
+        finally:
+            store_reader.close()
+
+
+class TestNotFoundAnswer:
+    """A not-found answer reaches the result with its status and no sources."""
+
+    def test_not_found_shows_none_of_the_retrieved_documents(
+        self, tmp_path: Any
+    ) -> None:
+        settings = _make_settings(tmp_path)
+        store_writer = StoreWriter(settings)
+        try:
+            for document_id, month in ((21, "01"), (22, "02")):
+                _seed_document(
+                    store_writer,
+                    document_id=document_id,
+                    title=f"Example Ltd payslip {month}/2025",
+                    text="Basic pay 100.00",
+                    embedding=_AXIS,
+                    created=f"2025-{month}-05T00:00:00+00:00",
+                )
+        finally:
+            store_writer.close()
+
+        store_reader = StoreReader(settings)
+        try:
+            llm_client = ScriptedLLMClient(
+                planner_response=planner_response_json(),
+                synthesiser_responses=[
+                    json.dumps(
+                        {
+                            "outcome": "answered",
+                            "answer": "I don't have a payslip for April 2025.",
+                            "citations": [],
+                            "answer_status": "not_found",
+                        }
+                    )
+                ],
+            )
+            core = build_search_core(
+                settings=settings,
+                llm_client=llm_client,
+                store_reader=store_reader,
+                embedding_client=_make_embedding_client(_AXIS),
+            )
+            result = core.answer("What was my pay in April 2025?")
+
+            assert result.outcome_kind == "answered"
+            assert result.answer_status == "not_found"
+            assert result.sources == ()
         finally:
             store_reader.close()
