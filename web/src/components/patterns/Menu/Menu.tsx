@@ -130,15 +130,18 @@ export function Menu({
     };
   }, [open, asSheet, place]);
 
+  // A popover cannot take focus while it is still hidden, so focus waits for its position.
+  const placed = asSheet || position !== null;
+
   // Focus goes in on open: to the chosen item of a pick-one menu, else the first.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !placed) return;
     const menu = menuRef.current;
     const target =
       menu?.querySelector<HTMLElement>('[aria-checked="true"]') ??
       menu?.querySelector<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])');
     target?.focus();
-  }, [open]);
+  }, [open, placed]);
 
   useEffect(() => {
     if (!open) return undefined;
