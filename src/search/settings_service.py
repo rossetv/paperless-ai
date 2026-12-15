@@ -46,6 +46,72 @@ _STEP_LABELS = {
 }
 
 
+_ID_MAX = 2_147_483_647
+_WEEK_SECONDS = 604_800
+
+# The range a save may set for each whole-number setting: generous, but short
+# of values that only a slip of the keyboard gives. The web app's settings
+# pages use the same ranges. Only a value being changed is checked, so one stored
+# earlier or set in the environment still loads and saves beside other edits.
+SAVE_RANGES: dict[str, tuple[int, int]] = {
+    "EMBEDDING_DIMENSIONS": (1, 8192),
+    "OCR_DPI": (1, 1200),
+    "OCR_MAX_SIDE": (1, 10_000),
+    "OCR_MAX_PAGES": (0, 10_000),
+    "MAX_DOCUMENT_MB": (0, 10_000),
+    "PAGE_WORKERS": (1, 64),
+    "OCR_BORN_DIGITAL_MIN_CHARS": (1, 100_000),
+    "CLASSIFY_TAG_LIMIT": (0, 100),
+    "CLASSIFY_MAX_PAGES": (0, 10_000),
+    "CLASSIFY_TAIL_PAGES": (0, 10_000),
+    "CLASSIFY_MAX_CHARS": (0, 5_000_000),
+    "CLASSIFY_MAX_TOKENS": (0, 2_000_000),
+    "CLASSIFY_HEADERLESS_CHAR_LIMIT": (0, 5_000_000),
+    "CLASSIFY_TAXONOMY_LIMIT": (0, 10_000),
+    "CLASSIFY_PERSON_FIELD_ID": (0, _ID_MAX),
+    "PRE_TAG_ID": (0, _ID_MAX),
+    "POST_TAG_ID": (0, _ID_MAX),
+    "ERROR_TAG_ID": (0, _ID_MAX),
+    "OCR_BORN_DIGITAL_TAG_ID": (0, _ID_MAX),
+    "CLASSIFY_PRE_TAG_ID": (0, _ID_MAX),
+    "CLASSIFY_POST_TAG_ID": (0, _ID_MAX),
+    "OCR_PROCESSING_TAG_ID": (0, _ID_MAX),
+    "CLASSIFY_PROCESSING_TAG_ID": (0, _ID_MAX),
+    "SEARCH_TOP_K": (1, 100),
+    "SEARCH_MAX_REFINEMENTS": (0, 10),
+    # The indexer cuts every piece to 6000 characters whatever this says.
+    "CHUNK_SIZE": (1, 6000),
+    "CHUNK_OVERLAP": (0, 6000),
+    "RECONCILE_INTERVAL": (1, _WEEK_SECONDS),
+    "DELETION_SWEEP_INTERVAL": (1, _WEEK_SECONDS),
+    "EMBEDDING_MAX_CONCURRENT": (0, 256),
+    "DOCUMENT_WORKERS": (1, 64),
+    "LLM_MAX_CONCURRENT": (0, 256),
+    "POLL_INTERVAL": (1, 86_400),
+    "REQUEST_TIMEOUT": (1, 3600),
+    "MAX_RETRIES": (1, 50),
+    "MAX_RETRY_BACKOFF_SECONDS": (1, 3600),
+    "SEARCH_SERVER_PORT": (1, 65_535),
+    "SEARCH_MAX_CONCURRENT": (0, 256),
+    "SEARCH_SESSION_TTL": (1, 315_360_000),
+}
+
+
+def _check_save_range(key: str, value: str) -> None:
+    """Refuse a whole number outside *key*'s :data:`SAVE_RANGES` entry."""
+    bounds = SAVE_RANGES.get(key)
+    if bounds is None:
+        return
+    try:
+        number = int(value.strip())
+    except ValueError:
+        # Blank or not a whole number: the settings build has its own say.
+        return
+    low, high = bounds
+    if not low <= number <= high:
+        raise ValueError(f"{key} must be from {low} to {high}, got {number}.")
+
+
 def _step_names(keys: list[str]) -> str:
     return ", ".join(_STEP_LABELS[k] for k in keys)
 
@@ -264,6 +330,9 @@ def validate_change_set(
         raise ValueError(f"unknown configuration key(s): {', '.join(sorted(unknown))}")
     for key, value in changes.items():
         check_storable(key, value)
+    changed = _changed_keys(changes, config_table, environ)
+    for key in changed:
+        _check_save_range(key, changes[key])
 
     merged = _merged_for_build(
         config_table=config_table, environ=environ, changes=changes
@@ -331,6 +400,15 @@ def validate_change_set(
             f"Anthropic for: {_step_names(anthropic_steps)}."
         )
 
+    return changed
+
+
+def _changed_keys(
+    changes: Mapping[str, str],
+    config_table: Mapping[str, str],
+    environ: Mapping[str, str],
+) -> set[str]:
+    """Return the keys of *changes* whose value differs from the current one."""
     changed: set[str] = set()
     for key, new_value in changes.items():
         if key in config_table:
