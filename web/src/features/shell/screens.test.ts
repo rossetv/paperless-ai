@@ -1,4 +1,4 @@
-import { glowFor, screenOf, slideDirection, tabFor, tabLinks } from './screens';
+import { glowFor, screenOf, settingsPush, slideDirection, tabFor, tabLinks } from './screens';
 
 describe('tabFor', () => {
   it('keeps a document opened from an answer under Ask, and one from the library under Library', () => {
@@ -10,19 +10,19 @@ describe('tabFor', () => {
     expect(tabFor('/document/7', false, '')).toBe('library');
   });
 
-  it('puts the index under Admin for an admin and on its own tab for anyone else', () => {
-    expect(tabFor('/index', true)).toBe('admin');
+  it('puts the index under Settings for an admin and on its own tab for anyone else', () => {
+    expect(tabFor('/index', true)).toBe('settings');
     expect(tabFor('/index', false)).toBe('index');
     expect(tabLinks(false).map((link) => link.tab)).toEqual(['ask', 'library', 'index']);
   });
 
-  it('marks every admin section as Admin', () => {
-    expect(tabFor('/settings/keys', true)).toBe('admin');
+  it('marks every settings page as Settings', () => {
+    expect(tabFor('/settings/keys', true)).toBe('settings');
   });
 });
 
 describe('screenOf', () => {
-  it('treats the admin sections as one screen and each document as a screen of its own', () => {
+  it('treats the settings pages as one screen and each document as a screen of its own', () => {
     expect(screenOf('/settings/users')).toBe(screenOf('/index'));
     expect(screenOf('/library/document/1')).not.toBe(screenOf('/library'));
   });
@@ -33,6 +33,15 @@ describe('slideDirection', () => {
     expect(slideDirection('/', '/library')).toBe(1);
     expect(slideDirection('/settings', '/library')).toBe(-1);
     expect(slideDirection('/library', '/library/document/3')).toBe(0);
+  });
+});
+
+describe('settingsPush', () => {
+  it('pushes a page in from the settings list, pops back to it, and only fades between pages', () => {
+    expect(settingsPush('/settings', '/settings/ai')).toBe(1);
+    expect(settingsPush('/settings', '/index')).toBe(1);
+    expect(settingsPush('/settings/ai', '/settings')).toBe(-1);
+    expect(settingsPush('/settings/ai', '/settings/reading')).toBe(0);
   });
 });
 

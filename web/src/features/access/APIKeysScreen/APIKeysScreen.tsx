@@ -1,5 +1,5 @@
 import React from 'react';
-import { AdminNav } from '../../shell/AdminNav/AdminNav';
+import { SettingsFrame } from '../../shell/SettingsFrame/SettingsFrame';
 import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader';
 import { Button } from '../../../components/primitives/Button/Button';
 import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
@@ -95,102 +95,103 @@ export function APIKeysScreen(): React.ReactElement {
   }
 
   return (
-    <div className={access['column']}>
-      <AdminNav />
-      <PageHeader
-        title="API keys"
-        description="Let a script or an assistant use your documents without signing in."
-        className={access['lede-gap']}
-        actions={
-          <Button icon="plus" onClick={() => setCreating(true)}>
-            New key
-          </Button>
-        }
-      />
-
-      {keysQuery.isLoading ? (
-        <LoadingState label="Loading API keys" />
-      ) : failed ? (
-        <ErrorState
-          message="Could not load API keys."
-          onRetry={() => void keysQuery.refetch()}
-          retrying={keysQuery.isFetching}
+    <SettingsFrame>
+      <div className={access['column']}>
+        <PageHeader
+          title="API keys"
+          description="Let a script or an assistant use your documents without signing in."
+          className={access['lede-gap']}
+          actions={
+            <Button icon="plus" onClick={() => setCreating(true)}>
+              New key
+            </Button>
+          }
         />
-      ) : keys.length === 0 ? (
-        <EmptyState
-          message="No API keys yet"
-          description="Make one to connect a script or an assistant. You will see the key once, when you make it."
-        />
-      ) : (
-        <>
-          <div className={access['group']}>
-            <ul className={styles['list']}>
-              {keys.map((key) => {
-                const state = keyStateOf(key);
-                const isActive = state === 'active';
-                const armed = confirm.armed === key.id;
-                const action = isActive ? 'revoke' : 'delete';
-                return (
-                  <li key={key.id} className={cn(styles['item'], !isActive && styles['muted'])}>
-                    <div className={styles['main']}>
-                      <span className={styles['name']}>
-                        {key.name}
-                        {state === 'expired' && <span className={styles['aside']}> · expired</span>}
-                        {state === 'revoked' && <span className={styles['aside']}> · revoked</span>}
-                      </span>
-                      <span className={styles['line']}>
-                        <span className={styles['prefix']}>{key.key_prefix}…</span> ·{' '}
-                        {key.scopes.map(scopeLabel).join(', ')}
-                        {key.owner_id !== me?.id && ` · ${key.owner_name}`}
-                      </span>
-                      <span className={styles['line']}>{usageText(key)}</span>
-                      {isActive && <Quota apiKey={key} />}
-                    </div>
-                    <div className={styles['actions']} {...confirm.armedProps} aria-busy={armed && deleteKey.isPending ? true : undefined}>
-                      {isActive && key.owner_id === me?.id && (
-                        <Button variant="ghost" size="small" onClick={() => setEditing(key)}>
-                          Edit
-                        </Button>
-                      )}
-                      {armed ? (
-                        <Button
-                          variant="destructive"
-                          size="small"
-                          aria-label={`Confirm ${action} ${key.name}`}
-                          onClick={() => {
-                            // Not disabled while deleting: a disabled button would drop keyboard focus.
-                            if (confirm.canConfirm() && !deleteKey.isPending) void remove(key);
-                          }}
-                        >
-                          {deleteKey.isPending ? 'Working…' : 'Confirm'}
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="destructive"
-                          size="small"
-                          aria-label={`${isActive ? 'Revoke' : 'Delete'} ${key.name}`}
-                          onClick={() => confirm.arm(key.id)}
-                        >
-                          {isActive ? 'Revoke' : 'Delete'}
-                        </Button>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-          <p className={access['note']}>
-            Send a key as <code>Authorization: Bearer &lt;key&gt;</code>. Only the first characters are kept, so a lost key
-            cannot be shown again: revoke it and make a new one.
-          </p>
-        </>
-      )}
 
-      <CreateKeySheet isOpen={creating} onClose={() => setCreating(false)} />
-      <EditKeySheet apiKey={editing} onClose={() => setEditing(null)} />
+        {keysQuery.isLoading ? (
+          <LoadingState label="Loading API keys" />
+        ) : failed ? (
+          <ErrorState
+            message="Could not load API keys."
+            onRetry={() => void keysQuery.refetch()}
+            retrying={keysQuery.isFetching}
+          />
+        ) : keys.length === 0 ? (
+          <EmptyState
+            message="No API keys yet"
+            description="Make one to connect a script or an assistant. You will see the key once, when you make it."
+          />
+        ) : (
+          <>
+            <div className={access['group']}>
+              <ul className={styles['list']}>
+                {keys.map((key) => {
+                  const state = keyStateOf(key);
+                  const isActive = state === 'active';
+                  const armed = confirm.armed === key.id;
+                  const action = isActive ? 'revoke' : 'delete';
+                  return (
+                    <li key={key.id} className={cn(styles['item'], !isActive && styles['muted'])}>
+                      <div className={styles['main']}>
+                        <span className={styles['name']}>
+                          {key.name}
+                          {state === 'expired' && <span className={styles['aside']}> · expired</span>}
+                          {state === 'revoked' && <span className={styles['aside']}> · revoked</span>}
+                        </span>
+                        <span className={styles['line']}>
+                          <span className={styles['prefix']}>{key.key_prefix}…</span> ·{' '}
+                          {key.scopes.map(scopeLabel).join(', ')}
+                          {key.owner_id !== me?.id && ` · ${key.owner_name}`}
+                        </span>
+                        <span className={styles['line']}>{usageText(key)}</span>
+                        {isActive && <Quota apiKey={key} />}
+                      </div>
+                      <div className={styles['actions']} {...confirm.armedProps} aria-busy={armed && deleteKey.isPending ? true : undefined}>
+                        {isActive && key.owner_id === me?.id && (
+                          <Button variant="ghost" size="small" onClick={() => setEditing(key)}>
+                            Edit
+                          </Button>
+                        )}
+                        {armed ? (
+                          <Button
+                            variant="destructive"
+                            size="small"
+                            aria-label={`Confirm ${action} ${key.name}`}
+                            onClick={() => {
+                              // Not disabled while deleting: a disabled button would drop keyboard focus.
+                              if (confirm.canConfirm() && !deleteKey.isPending) void remove(key);
+                            }}
+                          >
+                            {deleteKey.isPending ? 'Working…' : 'Confirm'}
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="destructive"
+                            size="small"
+                            aria-label={`${isActive ? 'Revoke' : 'Delete'} ${key.name}`}
+                            onClick={() => confirm.arm(key.id)}
+                          >
+                            {isActive ? 'Revoke' : 'Delete'}
+                          </Button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+            <p className={access['note']}>
+              Send a key as <code>Authorization: Bearer &lt;key&gt;</code>. Only the first characters are kept, so a lost key
+              cannot be shown again: revoke it and make a new one.
+            </p>
+          </>
+        )}
 
-      {error !== null && <Toast message={error} variant="error" onDismiss={() => setError(null)} />}
-    </div>
+        <CreateKeySheet isOpen={creating} onClose={() => setCreating(false)} />
+        <EditKeySheet apiKey={editing} onClose={() => setEditing(null)} />
+
+        {error !== null && <Toast message={error} variant="error" onDismiss={() => setError(null)} />}
+      </div>
+    </SettingsFrame>
   );
 }

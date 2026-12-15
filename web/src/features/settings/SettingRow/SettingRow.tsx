@@ -18,6 +18,8 @@ export interface SettingRowProps {
   requiresReindex?: boolean;
   /** A switch sits at the row's end on a phone instead of under the label. */
   inline?: boolean;
+  /** The settings keys the row edits, space-separated, so each key's home can be found. */
+  keys?: string | undefined;
   children: React.ReactNode;
 }
 
@@ -29,10 +31,11 @@ export function SettingRow({
   isDefault = false,
   requiresReindex = false,
   inline = false,
+  keys,
   children,
 }: SettingRowProps): React.ReactElement {
   return (
-    <div className={cn(styles['row'], inline && styles['inline'])}>
+    <div className={cn(styles['row'], inline && styles['inline'])} data-keys={keys}>
       <div className={styles['head']}>
         {controlId !== undefined ? (
           <label htmlFor={controlId} className={styles['label']}>

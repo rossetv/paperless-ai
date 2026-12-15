@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { LlmProvider, ProviderCatalogue } from '../../api/types';
 import {
   applyGlobalProvider,
+  applyIndexProvider,
   applyStepProvider,
   describeSetup,
   summariseChanges,
 } from './providerSwitch';
+import { CATALOGUE } from './AiPage/__fixtures__/catalogue';
 
 function entry(tag: string) {
   return {
@@ -58,19 +60,31 @@ describe('applyStepProvider', () => {
 });
 
 describe('applyGlobalProvider', () => {
-  it('changes all five steps and never LLM_PROVIDER or embeddings', () => {
+  it('changes all five steps and LLM_PROVIDER, and never the search index', () => {
     const values = { LLM_PROVIDER: 'openai', EMBEDDING_PROVIDER: 'openai', EMBEDDING_MODEL: 'x' };
     const changes = applyGlobalProvider(values, 'anthropic', catalogue);
-    expect(Object.keys(changes)).toHaveLength(15);
-    expect(
-      Object.keys(changes).some((k) => k.startsWith('EMBEDDING_') || k === 'LLM_PROVIDER'),
-    ).toBe(false);
+    expect(Object.keys(changes)).toHaveLength(16);
+    expect(changes['LLM_PROVIDER']).toBe('anthropic');
+    expect(Object.keys(changes).some((k) => k.startsWith('EMBEDDING_'))).toBe(false);
     expect(changes['SEARCH_ANSWER_MODEL']).toBe('a-ans');
   });
 
   it('is empty when already fully on that provider', () => {
     const once = applyGlobalProvider({}, 'ollama', catalogue);
     expect(applyGlobalProvider(once, 'ollama', catalogue)).toEqual({});
+  });
+});
+
+describe('applyIndexProvider', () => {
+  it('moves the search index with a model and width that provider can run', () => {
+    expect(
+      applyIndexProvider({ EMBEDDING_PROVIDER: 'openai', EMBEDDING_MODEL: 'text-embedding-3-small' }, 'ollama', CATALOGUE),
+    ).toEqual({ EMBEDDING_PROVIDER: 'ollama', EMBEDDING_MODEL: 'nomic-embed-text', EMBEDDING_DIMENSIONS: '768' });
+  });
+
+  it('keeps the model chosen when the index is already on that provider', () => {
+    const values = { EMBEDDING_PROVIDER: 'openai', EMBEDDING_MODEL: 'text-embedding-3-large', EMBEDDING_DIMENSIONS: '3072' };
+    expect(applyIndexProvider(values, 'openai', CATALOGUE)).toEqual({});
   });
 });
 

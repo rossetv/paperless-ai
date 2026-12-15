@@ -10,10 +10,15 @@ export function pageName(pathname: string): string | undefined {
   if (pathname === '/setup') return 'Set up';
   if (pathname === '/library') return 'Library';
   if (pathname === '/index') return 'Index';
-  if (pathname === '/settings') return 'Connections';
-  if (pathname === '/settings/advanced') return 'Advanced';
+  if (pathname === '/settings') return 'Overview';
+  if (pathname === '/settings/paperless') return 'Paperless';
+  if (pathname === '/settings/ai') return 'AI';
+  if (pathname === '/settings/reading') return 'Reading scans';
+  if (pathname === '/settings/sorting') return 'Sorting and tagging';
+  if (pathname === '/settings/search') return 'Search and answers';
+  if (pathname === '/settings/system') return 'System';
   if (pathname === '/settings/users') return 'Users';
-  if (pathname === '/settings/keys') return 'API Keys';
+  if (pathname === '/settings/keys') return 'API keys';
   if (pathname === '/settings/account') return 'Account';
   if (/^\/(library\/)?document\/[^/]+$/.test(pathname)) return 'Document';
   return undefined;

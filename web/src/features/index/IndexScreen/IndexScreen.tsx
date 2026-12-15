@@ -9,7 +9,7 @@ import { Toast } from '../../../components/patterns/Toast/Toast';
 import { Button } from '../../../components/primitives/Button/Button';
 import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader';
 import { useAuth } from '../../../hooks/useAuth';
-import { AdminNav } from '../../shell/AdminNav/AdminNav';
+import { SettingsFrame } from '../../shell/SettingsFrame/SettingsFrame';
 import { FailedDocuments } from '../FailedDocuments/FailedDocuments';
 import { IndexOverview } from '../IndexOverview/IndexOverview';
 import { RebuildControl } from '../RebuildControl/RebuildControl';
@@ -93,88 +93,89 @@ export function IndexScreen(): React.ReactElement {
   }
 
   return (
-    <div className={styles['column']}>
-      <AdminNav />
-      <PageHeader
-        title={isAdmin ? 'Indexing' : 'Index'}
-        description="How documents are picked up and made searchable."
-        actions={
-          role !== null && role !== 'readonly' ? (
-            <Button variant="secondary" disabled={reconcile.isPending} onClick={reconcileNow}>
-              {reconcile.isPending ? 'Checking…' : 'Check Paperless now'}
-            </Button>
-          ) : undefined
-        }
-      />
-
-      {status.isLoading && <LoadingState label="Loading the index" />}
-
-      {status.isError && status.data === undefined && (
-        <ErrorState
-          message="Could not load the index."
-          detail="The search server may be unreachable."
-          onRetry={() => void status.refetch()}
-          retrying={status.isFetching}
+    <SettingsFrame>
+      <div className={styles['column']}>
+        <PageHeader
+          title="Index"
+          description="How documents are picked up and made searchable."
+          actions={
+            role !== null && role !== 'readonly' ? (
+              <Button variant="secondary" disabled={reconcile.isPending} onClick={reconcileNow}>
+                {reconcile.isPending ? 'Checking…' : 'Check Paperless now'}
+              </Button>
+            ) : undefined
+          }
         />
-      )}
 
-      {status.data !== undefined && (
-        <div className={styles['stack']}>
-          {status.isError && (
-            <p className={styles['stale']} role="status">
-              Could not refresh. Showing what was last received.
-            </p>
-          )}
-          <SyncProgress status={status.data} rebuildRequested={rebuildRequested && !rebuildSeen} />
-          <IndexOverview status={status.data} stats={stats.data} />
+        {status.isLoading && <LoadingState label="Loading the index" />}
 
-          {failed.isError && failed.data === undefined ? (
-            <ErrorState
-              message="Could not load the failed documents."
-              onRetry={() => void failed.refetch()}
-              retrying={failed.isFetching}
-            />
-          ) : (
-            failed.data !== undefined && (
-              <FailedDocuments
-                documents={failed.data.documents}
-                isAdmin={isAdmin}
-                retrying={retry.isPending}
-                onRetry={retryAll}
+        {status.isError && status.data === undefined && (
+          <ErrorState
+            message="Could not load the index."
+            detail="The search server may be unreachable."
+            onRetry={() => void status.refetch()}
+            retrying={status.isFetching}
+          />
+        )}
+
+        {status.data !== undefined && (
+          <div className={styles['stack']}>
+            {status.isError && (
+              <p className={styles['stale']} role="status">
+                Could not refresh. Showing what was last received.
+              </p>
+            )}
+            <SyncProgress status={status.data} rebuildRequested={rebuildRequested && !rebuildSeen} />
+            <IndexOverview status={status.data} stats={stats.data} />
+
+            {failed.isError && failed.data === undefined ? (
+              <ErrorState
+                message="Could not load the failed documents."
+                onRetry={() => void failed.refetch()}
+                retrying={failed.isFetching}
               />
-            )
-          )}
+            ) : (
+              failed.data !== undefined && (
+                <FailedDocuments
+                  documents={failed.data.documents}
+                  isAdmin={isAdmin}
+                  retrying={retry.isPending}
+                  onRetry={retryAll}
+                />
+              )
+            )}
 
-          {activity.isError && activity.data === undefined ? (
-            <ErrorState
-              message="Could not load the sync history."
-              onRetry={() => void activity.refetch()}
-              retrying={activity.isFetching}
-            />
-          ) : (
-            activity.data !== undefined && <SyncHistory cycles={activity.data.cycles} />
-          )}
+            {activity.isError && activity.data === undefined ? (
+              <ErrorState
+                message="Could not load the sync history."
+                onRetry={() => void activity.refetch()}
+                retrying={activity.isFetching}
+              />
+            ) : (
+              activity.data !== undefined && <SyncHistory cycles={activity.data.cycles} />
+            )}
 
-          {isAdmin && (
-            <RebuildControl
-              documentCount={stats.data?.document_count}
-              busy={rebuilding || (rebuildRequested && !rebuildSeen)}
-              onRequested={() =>
-                setRebuildAsked({ after: activity.data === undefined ? null : newestRebuild })
-              }
-            />
-          )}
-        </div>
-      )}
+            {isAdmin && (
+              <RebuildControl
+                documentCount={stats.data?.document_count}
+                busy={rebuilding || (rebuildRequested && !rebuildSeen)}
+                onRequested={() =>
+                  setRebuildAsked({ after: activity.data === undefined ? null : newestRebuild })
+                }
+              />
+            )}
+          </div>
+        )}
 
-      {notice !== null && (
-        <Toast
-          message={notice.message}
-          variant={notice.variant}
-          onDismiss={() => setNotice(null)}
-          {...(notice.variant === 'info' ? { dismissAfterMs: 6000 } : {})}
-        />
-      )}
-    </div>
+        {notice !== null && (
+          <Toast
+            message={notice.message}
+            variant={notice.variant}
+            onDismiss={() => setNotice(null)}
+            {...(notice.variant === 'info' ? { dismissAfterMs: 6000 } : {})}
+          />
+        )}
+      </div>
+    </SettingsFrame>
   );
 }

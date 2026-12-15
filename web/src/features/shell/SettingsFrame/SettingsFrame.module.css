@@ -1,0 +1,128 @@
+/* A phone shows the page alone, with the way back to the Settings list above it. */
+.sidebar {
+  display: none;
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--size-touch);
+  margin: calc(var(--space-12) * -1) 0 var(--space-4) calc(var(--space-6) * -1);
+  padding-right: var(--space-12);
+  font-size: var(--font-size-body);
+  color: var(--colour-accent);
+  text-decoration: none;
+}
+
+.back:hover {
+  color: var(--colour-accent-hover);
+  text-decoration: none;
+}
+
+.back:focus-visible {
+  border-radius: var(--radius-field);
+  outline: var(--focus-ring);
+}
+
+/* The back control belongs to the column the page sets, so it lines up with the page's title. */
+.content {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.bar {
+  width: min(100% - var(--space-40), var(--width-column));
+  margin-inline: auto;
+}
+
+/* Wide enough for a sidebar: the places stand to the left of the page and stay as it scrolls. */
+@media (width >= 700px) {
+  .frame {
+    display: grid;
+    grid-template-columns: calc(var(--width-gutter) + var(--space-20)) minmax(0, var(--width-column));
+    gap: var(--space-40);
+    justify-content: center;
+    padding-inline: var(--space-24);
+  }
+
+  .sidebar {
+    position: sticky;
+    top: calc(var(--safe-top) + var(--space-96));
+    z-index: var(--z-content);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-20);
+    align-self: start;
+    padding-top: var(--space-6);
+  }
+
+  .bar {
+    display: none;
+  }
+
+  /* The page fills the column beside the sidebar instead of centring its own. */
+  .content > * {
+    width: auto;
+    max-width: none;
+    margin-inline: 0;
+    padding-inline: 0;
+  }
+}
+
+@media (width >= 700px) and (width < 900px) {
+  .frame {
+    grid-template-columns: var(--width-gutter) minmax(0, 1fr);
+    gap: var(--space-28);
+  }
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.caption {
+  padding: 0 var(--space-12) var(--space-4);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-tertiary);
+}
+
+.link {
+  display: flex;
+  align-items: center;
+  height: var(--size-control);
+  padding: 0 var(--space-12);
+  border-radius: var(--radius-field);
+  font-size: var(--font-size-body);
+  color: var(--colour-text-secondary);
+  text-decoration: none;
+  transition:
+    background-color var(--duration-quick) var(--easing-out),
+    color var(--duration-quick) var(--easing-out);
+}
+
+.link:hover {
+  background-color: var(--colour-fill-hover);
+  color: var(--colour-text-primary);
+  text-decoration: none;
+}
+
+.link.on {
+  background-color: var(--colour-fill-strong);
+  color: var(--colour-text-primary);
+}
+
+.link:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+@media (pointer: coarse) {
+  .link {
+    height: var(--size-touch);
+  }
+}

@@ -4,6 +4,8 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SettingsScreen } from './SettingsScreen';
 import { requestSignOut } from '../signOutGuard';
+import { CATALOGUE } from '../AiPage/__fixtures__/catalogue';
+import { SETTINGS_PAGES, pageKeys } from '../fieldModel';
 
 // A complete settings payload — every key the field model references.
 const SETTINGS = {
@@ -77,6 +79,8 @@ const SETTINGS = {
   MAX_RETRIES: 20,
   MAX_RETRY_BACKOFF_SECONDS: 30,
   SELF_HOSTED_TLS_MIN_VERSION: '1.2',
+  ALLOW_INSECURE_HTTP: false,
+  OPENAI_FLEX_TIER: false,
   LOG_LEVEL: 'INFO',
   LOG_FORMAT: 'console',
 };
@@ -129,6 +133,12 @@ function mockResponse(r: { status: number; body: unknown }): object {
   };
 }
 
+const TAGS = [
+  { id: 443, name: 'ai-ocr', document_count: 3 },
+  { id: 444, name: 'ai-processed', document_count: 120 },
+  { id: 552, name: 'ai-error', document_count: 1 },
+];
+
 const READY = { ready: true, missing: [], items: [{ key: 'admin', ok: true, message: 'An admin account exists.' }] };
 const ADMIN = { user: { id: 1, username: 'admin', display_name: 'Admin', email: '', role: 'admin' } };
 
@@ -138,6 +148,11 @@ const ADMIN = { user: { id: 1, username: 'admin', display_name: 'Admin', email: 
  */
 function sideResponse(url: string): object | undefined {
   if (url.endsWith('/api/settings/providers')) return mockResponse({ status: 404, body: null });
+  if (url.endsWith('/api/index/status')) return mockResponse({ status: 200, body: { health: 'ok', daemons: [] } });
+  if (url.endsWith('/api/tags')) return mockResponse({ status: 200, body: TAGS });
+  if (url.endsWith('/api/users')) return mockResponse({ status: 200, body: { users: [] } });
+  if (url.endsWith('/api/api-keys')) return mockResponse({ status: 200, body: { keys: [] } });
+  if (url.endsWith('/api/settings/test-connection')) return mockResponse({ status: 200, body: { ok: true, document_count: 0, detail: 'Connected.' } });
   if (url.endsWith('/api/setup/readiness')) return mockResponse({ status: 200, body: READY });
   if (url.endsWith('/api/auth/me')) return mockResponse({ status: 200, body: ADMIN });
   return undefined;
@@ -163,19 +178,13 @@ function saveBarMessage(pattern: RegExp) {
     !Array.from(el.children).some((child) => pattern.test(child.textContent ?? ''));
 }
 
-/** A connection's status line, which sits beside its Test in the Status card. */
-function connectionStatus(name: string): HTMLElement {
-  const line = screen.getByRole('button', { name: `Test ${name}` }).parentElement;
-  if (line === null) throw new Error(`no status line for ${name}`);
-  return within(line).getByRole('status');
-}
+const PAGES = ['/settings', '/settings/paperless', '/settings/ai', '/settings/reading', '/settings/sorting', '/settings/search', '/settings/system'];
 
-function renderScreen(path = '/settings/advanced', client = newClient()) {
+function renderScreen(path = '/settings/search', client = newClient()) {
   // useBlocker needs a data router; /library stands in for any other in-app page.
   const router = createMemoryRouter(
     [
-      { path: '/settings', element: <SettingsScreen /> },
-      { path: '/settings/advanced', element: <SettingsScreen /> },
+      ...PAGES.map((page) => ({ path: page, element: <SettingsScreen /> })),
       { path: '/library', element: <p>Library page</p> },
       { path: '/login', element: <p>Login page</p> },
       { path: '/setup', element: <p>Setup wizard</p> },
@@ -206,45 +215,47 @@ describe('SettingsScreen', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/loading settings/i);
   });
 
-  it('opens on Connections: Paperless and the AI provider, and none of the other sections', async () => {
+  it('opens on an overview of each part, with every settings page beside it', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen('/settings');
-    const paperless = await screen.findByRole('group', { name: 'Paperless' });
-    expect(screen.getByRole('heading', { level: 1, name: 'Connections' })).toBeInTheDocument();
-    expect(await screen.findByRole('navigation', { name: 'Admin sections' })).toBeInTheDocument();
-    expect(within(paperless).getByRole('textbox', { name: 'Address' })).toHaveValue('http://paperless.lan:8000');
-    expect(within(paperless).getByRole('button', { name: 'Replace' })).toBeInTheDocument();
-    expect(within(paperless).getByRole('button', { name: 'Test Paperless' })).toBeInTheDocument();
-    const ai = screen.getByRole('group', { name: 'AI provider' });
-    expect(within(ai).getByRole('radiogroup', { name: 'AI provider' })).toBeInTheDocument();
-    expect(within(ai).getByRole('combobox', { name: 'Answer model' })).toBeInTheDocument();
-    expect(within(ai).getByLabelText('API key')).toBeInTheDocument();
-    expect(within(ai).getByRole('button', { name: 'Test OpenAI' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
-    expect(screen.queryByRole('navigation', { name: 'Settings sections' })).toBeNull();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Overview' })).toBeInTheDocument();
+    const places = await screen.findByRole('navigation', { name: 'Settings sections' });
+    expect(within(places).getAllByRole('link').map((link) => link.textContent)).toEqual([
+      'Overview', 'Paperless', 'AI', 'Reading scans', 'Sorting and tagging', 'Search and answers', 'Users', 'API keys', 'Index', 'System',
+    ]);
+    const status = screen.getByRole('group', { name: 'Status' });
+    expect(within(status).getByRole('link', { name: /^AI/ })).toHaveAttribute('href', '/settings/ai');
+    expect(within(status).getByRole('link', { name: /^Index/ })).toHaveAttribute('href', '/index');
+    const people = within(status).getByRole('link', { name: /^People/ });
+    expect(people).toHaveAttribute('href', '/settings/users');
+    await waitFor(() => expect(people).toHaveTextContent('0 people · 0 API keys'));
   });
 
-  it('puts every other setting under Advanced, in seven titled sections', async () => {
-    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
-    renderScreen();
-    await screen.findByRole('heading', { level: 2, name: 'Services' });
-    expect(screen.getByRole('heading', { level: 1, name: 'Advanced' })).toBeInTheDocument();
-    expect(screen.getByRole('navigation', { name: 'Settings sections' })).toBeInTheDocument();
-    // No "AI providers" heading: provider choice lives on each step's card.
-    for (const name of [
-      'Services',
-      'Reading scans',
-      'Sorting and tagging',
-      'Search index',
-      'Answers',
-      'Background work',
-      'Logs',
-    ]) {
-      expect(screen.getByRole('heading', { level: 2, name })).toBeInTheDocument();
+  it('on a phone opens on the list of places, each with its state, and no overview', async () => {
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query.includes('700px'),
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+      renderScreen('/settings');
+      expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+      expect(screen.queryByRole('group', { name: 'Status' })).toBeNull();
+      const documents = await screen.findByRole('region', { name: 'Documents' });
+      expect(within(documents).getAllByRole('link').map((link) => link.textContent)).toEqual([
+        'Reading scansgpt-5.4-mini',
+        'Sorting and taggingUp to 5 tags',
+        'Search and answers10 documents per answer',
+      ]);
+      expect(within(screen.getByRole('region', { name: 'Connections' })).getByRole('link', { name: /^AI/ })).toHaveTextContent('OpenAI for everything');
+      expect(within(screen.getByRole('region', { name: 'System' })).getByRole('link', { name: /^System/ })).toHaveTextContent('Logs: Info');
+      // The people are not fetched for the list alone.
+      expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some(([url]) => String(url).endsWith('/api/users'))).toBe(false);
+    } finally {
+      // @ts-expect-error jsdom has no matchMedia of its own
+      delete window.matchMedia;
     }
-    expect(
-      screen.queryByRole('heading', { level: 2, name: 'AI providers' }),
-    ).toBeNull();
   });
 
   it('shows plain words and Try again when the fetch fails, never the server detail', async () => {
@@ -261,7 +272,7 @@ describe('SettingsScreen', () => {
       { status: 500, body: { detail: 'boom' } },
     ]);
     const client = newClient();
-    renderScreen('/settings/advanced', client);
+    renderScreen('/settings/search', client);
     await screen.findByRole('spinbutton', { name: 'Documents per answer' });
     await client.invalidateQueries();
     await waitFor(() =>
@@ -269,17 +280,6 @@ describe('SettingsScreen', () => {
     );
     expect(screen.queryByText(/could not load/i)).not.toBeInTheDocument();
     expect(screen.getByRole('spinbutton', { name: 'Documents per answer' })).toBeInTheDocument();
-  });
-
-  it('scrolls to the section named in the url once the settings have loaded', async () => {
-    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
-    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
-    const client = newClient();
-    renderScreen('/settings/advanced#search', client);
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    expect(scrollTo).toHaveBeenCalledTimes(1);
-    expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'instant' }));
-    scrollTo.mockRestore();
   });
 
   it('binds a field to its fetched value', async () => {
@@ -291,7 +291,7 @@ describe('SettingsScreen', () => {
   it('shows no unsaved-changes count and a hidden SaveBar initially', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('heading', { level: 2, name: 'Services' });
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
     // The SaveBar stays in the DOM, hidden via inert + CSS transform.
     const message = screen.queryByText(/unsaved change/i);
     if (message !== null) {
@@ -422,7 +422,7 @@ describe('SettingsScreen', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByText('Settings saved.');
-    expect(screen.getByRole('heading', { level: 1, name: 'Advanced' })).toHaveFocus();
+    expect(screen.getByRole('heading', { level: 1, name: 'Search and answers' })).toHaveFocus();
   });
 
   it('falls back to the heading when no field was focused, without scrolling the page', async () => {
@@ -437,7 +437,7 @@ describe('SettingsScreen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     fireEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByText('Settings saved.');
-    const heading = screen.getByRole('heading', { level: 1, name: 'Advanced' });
+    const heading = screen.getByRole('heading', { level: 1, name: 'Search and answers' });
     expect(heading).toHaveFocus();
     const headingCall = focus.mock.contexts.findIndex((el) => el === heading);
     expect(focus.mock.calls[headingCall]).toEqual([{ preventScroll: true }]);
@@ -542,7 +542,7 @@ describe('SettingsScreen', () => {
     increase.setAttribute('disabled', '');
     finish();
     await screen.findByText('Settings saved.');
-    expect(screen.getByRole('heading', { level: 1, name: 'Advanced' })).toHaveFocus();
+    expect(screen.getByRole('heading', { level: 1, name: 'Search and answers' })).toHaveFocus();
   });
 
   it('clears the saved notice when a later save fails', async () => {
@@ -629,7 +629,7 @@ describe('SettingsScreen', () => {
       expect(within(dialog).getByText('Your changes to settings will be lost.')).toBeInTheDocument();
       // The dialog moves focus on the next frame.
       await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Stay' })).toHaveFocus());
-      expect(router.state.location.pathname).toBe('/settings/advanced');
+      expect(router.state.location.pathname).toBe('/settings/search');
     });
 
     it('keeps the edits and the place on Stay, and on Escape', async () => {
@@ -639,13 +639,13 @@ describe('SettingsScreen', () => {
       await act(() => router.navigate('/library'));
       await userEvent.click(await screen.findByRole('button', { name: 'Stay' }));
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(router.state.location.pathname).toBe('/settings/advanced');
+      expect(router.state.location.pathname).toBe('/settings/search');
       expect(topK).toHaveValue(11);
       await act(() => router.navigate('/library'));
       await screen.findByRole('dialog');
       await userEvent.keyboard('{Escape}');
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(router.state.location.pathname).toBe('/settings/advanced');
+      expect(router.state.location.pathname).toBe('/settings/search');
       expect(topK).toHaveValue(11);
     });
 
@@ -692,28 +692,20 @@ describe('SettingsScreen', () => {
       expect(router.state.location.pathname).toBe('/login');
     });
 
-    it('never asks for a section change within Settings', async () => {
+    it('never asks when moving to another settings page, and keeps the edits made on each', async () => {
       mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
-      const router = renderScreen();
-      await editTopK();
-      await act(() => router.navigate('/settings/advanced#logging'));
+      const router = renderScreen('/settings/reading');
+      await userEvent.click(await screen.findByRole('button', { name: 'Increase Scan resolution' }));
+      await act(() => router.navigate('/settings/ai'));
+      expect(await screen.findByRole('heading', { level: 1, name: 'AI' })).toBeInTheDocument();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(router.state.location.hash).toBe('#logging');
+      await userEvent.click(screen.getByRole('switch', { name: 'Cheaper, slower processing' }));
+      expect(screen.getByText(/2 unsaved changes/)).toBeInTheDocument();
+      await act(() => router.navigate('/settings/reading'));
+      expect(await screen.findByRole('spinbutton', { name: 'Scan resolution' })).toHaveValue(301);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
-    it('never asks between Connections and Advanced, and keeps the edits made on either', async () => {
-      mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
-      const router = renderScreen();
-      await editTopK();
-      await act(() => router.navigate('/settings'));
-      const address = await screen.findByRole('textbox', { name: 'Address' });
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      await userEvent.type(address, '/x');
-      expect(screen.getByText(/2 unsaved changes/)).toBeInTheDocument();
-      await act(() => router.navigate('/settings/advanced'));
-      expect(await screen.findByRole('spinbutton', { name: 'Documents per answer' })).toHaveValue(11);
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    });
   });
 
   it('shows no re-indexing toast when the save does not trigger one', async () => {
@@ -738,117 +730,6 @@ describe('SettingsScreen', () => {
       expect(put).toBeDefined();
     });
     expect(screen.queryByText(/re-indexing every document/i)).toBeNull();
-  });
-
-  it('gives every connection its own Test, whichever provider runs the steps', async () => {
-    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
-    renderScreen();
-    await screen.findByRole('heading', { level: 2, name: 'Services' });
-    // Every AI service is shown under Advanced regardless of LLM_PROVIDER.
-    expect(screen.getByRole('button', { name: 'Test OpenAI' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Test Anthropic' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Test Ollama' })).toBeInTheDocument();
-  });
-
-  it('keeps a key Connected after saving the value it was tested on', async () => {
-    let saved = false;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((url: string, init?: RequestInit) => {
-        const side = sideResponse(url);
-        if (side !== undefined) return Promise.resolve(side);
-        if (url.endsWith('/api/settings/test-connection')) {
-          return Promise.resolve(mockResponse({ status: 200, body: { ok: true } }));
-        }
-        if (init?.method === 'PUT') saved = true;
-        const settings = saved ? { ...SETTINGS, ANTHROPIC_API_KEY: '********' } : SETTINGS;
-        return Promise.resolve(mockResponse({ status: 200, body: toSettingsBody(settings) }));
-      }),
-    );
-    renderScreen();
-    await screen.findByRole('group', { name: 'Anthropic' });
-    await userEvent.type(screen.getByLabelText('Anthropic API key'), 'sk-ant-new');
-    await userEvent.click(screen.getByRole('button', { name: 'Test Anthropic' }));
-    await waitFor(() => expect(connectionStatus('Anthropic')).toHaveTextContent('Connected'));
-
-    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
-
-    await waitFor(() => expect(screen.getByLabelText('Anthropic API key')).toHaveValue('********'));
-    expect(connectionStatus('Anthropic')).toHaveTextContent('Connected');
-  });
-
-  it('co-locates a Provider radiogroup on each pipeline step (no separate AI providers section)', async () => {
-    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
-    renderScreen();
-    await screen.findByRole('heading', { level: 2, name: 'Reading scans' });
-
-    // OCR, Classification and Indexing each carry a "Provider" radiogroup.
-    const ocrRegion = screen.getByRole('region', { name: 'Reading scans' });
-    expect(
-      within(ocrRegion).getByRole('radiogroup', { name: 'Provider' }),
-    ).toBeInTheDocument();
-    const indexingRegion = screen.getByRole('region', { name: 'Search index' });
-    expect(
-      within(indexingRegion).getByRole('radiogroup', { name: 'Provider' }),
-    ).toBeInTheDocument();
-
-    // Search has an independent provider radiogroup per sub-step.
-    const searchRegion = screen.getByRole('region', { name: 'Answers' });
-    for (const name of ['Question reader provider', 'Document checker provider', 'Answer writer provider']) {
-      expect(
-        within(searchRegion).getByRole('radiogroup', { name }),
-      ).toBeInTheDocument();
-    }
-  });
-
-  it('cross-section conditional: EMBEDDING_PROVIDER=openai renders a combobox for Embedding model', async () => {
-    // SETTINGS seeds EMBEDDING_PROVIDER='openai', so the Indexing control resolves to a select.
-    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
-    renderScreen();
-    await screen.findByRole('heading', { level: 2, name: 'Search index' });
-    expect(screen.getByRole('combobox', { name: 'Embedding model' })).toBeInTheDocument();
-  });
-
-  it('cross-section conditional: EMBEDDING_PROVIDER=ollama renders a textbox for Embedding model', async () => {
-    // With 'ollama' the Indexing control falls back to free text.
-    const ollamaSettings = { ...SETTINGS, EMBEDDING_PROVIDER: 'ollama' };
-    mockFetchSequence([{ status: 200, body: toSettingsBody(ollamaSettings) }]);
-    renderScreen();
-    await screen.findByRole('heading', { level: 2, name: 'Search index' });
-    expect(screen.getByRole('textbox', { name: 'Embedding model' })).toBeInTheDocument();
-  });
-
-  it('reindex pill is present inside the Indexing region for the Embeddings card', async () => {
-    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
-    renderScreen();
-    // EMBEDDING_PROVIDER is a reindex key in the Indexing region, so the amber pill appears there.
-    const indexingRegion = await screen.findByRole('region', { name: 'Search index' });
-    const pills = Array.from(indexingRegion.querySelectorAll('*')).filter(
-      (el) => el.textContent?.match(/re-indexes on save/i),
-    );
-    expect(pills.length).toBeGreaterThan(0);
-  });
-
-  it("shows the OCR reasoning-effort row when OCR is on OpenAI", async () => {
-    mockFetchSequence([
-      { status: 200, body: toSettingsBody({ ...SETTINGS, OCR_PROVIDER: 'openai' }) },
-    ]);
-    renderScreen();
-    const ocrRegion = await screen.findByRole('region', { name: 'Reading scans' });
-    expect(
-      within(ocrRegion).getByRole('radiogroup', { name: 'Reasoning effort' }),
-    ).toBeInTheDocument();
-  });
-
-  it("hides the OCR reasoning-effort row when OCR is on Ollama (OpenAI-only param)", async () => {
-    mockFetchSequence([
-      { status: 200, body: toSettingsBody({ ...SETTINGS, OCR_PROVIDER: 'ollama' }) },
-    ]);
-    renderScreen();
-    const ocrRegion = await screen.findByRole('region', { name: 'Reading scans' });
-    expect(
-      within(ocrRegion).queryByRole('radiogroup', { name: 'Reasoning effort' }),
-    ).toBeNull();
   });
 
   it('shows a reindex pill on a re-index key', async () => {
@@ -883,7 +764,7 @@ describe('SettingsScreen', () => {
       },
     ]);
     renderScreen();
-    await screen.findByRole('heading', { level: 2, name: 'Answers' });
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
     expect(screen.getByText('Default')).toBeInTheDocument();
   });
 
@@ -894,7 +775,7 @@ describe('SettingsScreen', () => {
     );
     mockFetchSequence([{ status: 200, body }]);
     renderScreen();
-    await screen.findByRole('heading', { level: 2, name: 'Answers' });
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
     expect(screen.getByText('Default')).toBeInTheDocument();
   });
 
@@ -950,46 +831,7 @@ describe('SettingsScreen', () => {
     expect(within(saveBar).getByRole('button', { name: 'Save' })).toBeInTheDocument();
   });
 
-  describe('anthropic provider', () => {
-    const CATALOGUE_MODELS = [
-      { id: 'claude-opus-4-1', label: 'Claude Opus 4.1', in: 15, out: 75, current: false },
-      { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', in: 8, out: 40, current: true },
-      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', in: 4, out: 20, current: true },
-      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', in: 2, out: 10, current: true },
-      { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', in: 0.1, out: 0.5, current: true },
-    ].map((m) => ({
-      id: m.id,
-      label: m.label,
-      input_per_mtok: m.in,
-      output_per_mtok: m.out,
-      cache_read_per_mtok: null,
-      current: m.current,
-    }));
-
-    function defaults(tag: string, model: string, effort: string) {
-      return {
-        ocr: { models: [model], effort },
-        classify: { models: [model], effort },
-        planner: { model, effort },
-        judge: { model, effort },
-        answer: { model, effort },
-      };
-    }
-
-    const CATALOGUE = {
-      providers: {
-        openai: { defaults: defaults('o', 'gpt-6-luna', 'low'), models: [] },
-        anthropic: {
-          defaults: {
-            ...defaults('a', 'claude-sonnet-5-5', 'none'),
-            answer: { model: 'claude-opus-5-5', effort: 'medium' },
-          },
-          models: CATALOGUE_MODELS,
-        },
-        ollama: { defaults: defaults('l', 'gemma3:12b', 'none'), models: [] },
-      },
-    };
-
+  describe('the AI page', () => {
     /** Serves settings and the catalogue by URL, and a plain echo for a save. */
     function mockApi(
       settings: Record<string, unknown> = SETTINGS,
@@ -1003,224 +845,33 @@ describe('SettingsScreen', () => {
           }
           const side = sideResponse(url);
           if (side !== undefined) return Promise.resolve(side);
-          // A Claude key is stored, so switching a step to Anthropic can be saved.
+          // A Claude key is stored, so moving a job to Anthropic can be saved.
           const body = toSettingsBody({ ANTHROPIC_API_KEY: '********', ...settings }, opts);
           return Promise.resolve(mockResponse({ status: 200, body }));
         }),
       );
     }
 
-    /** Renders the screen and waits for settings and the catalogue to land. */
+    /** Renders a page and waits for settings and the catalogue to land. */
     async function renderApi(
       settings: Record<string, unknown> = SETTINGS,
       opts: Parameters<typeof toSettingsBody>[1] = {},
-      path = '/settings/advanced',
-    ): Promise<void> {
+      path = '/settings/ai',
+    ) {
       mockApi(settings, opts);
       const client = newClient();
-      renderScreen(path, client);
-      await (path === '/settings'
-        ? screen.findByRole('group', { name: 'AI provider' })
-        : screen.findByRole('region', { name: 'Answers' }));
+      const router = renderScreen(path, client);
+      await screen.findByRole('heading', { level: 1 });
       await waitFor(() => expect(client.isFetching()).toBe(0));
+      return router;
     }
 
-    async function openSearch(settings?: Record<string, unknown>) {
-      await renderApi(settings);
-      return screen.getByRole('region', { name: 'Answers' });
+    /** Opens a job's editor by its row and returns the row. */
+    async function openJob(name: string): Promise<HTMLElement> {
+      const head = await screen.findByRole('button', { name: new RegExp(`^${name}`) });
+      if (head.getAttribute('aria-expanded') !== 'true') await userEvent.click(head);
+      return head.parentElement as HTMLElement;
     }
-
-    it('locks the step provider switch and says why when the catalogue cannot load', async () => {
-      vi.stubGlobal(
-        'fetch',
-        vi.fn((url: string) =>
-          Promise.resolve(
-            url.endsWith('/api/settings/providers')
-              ? mockResponse({ status: 500, body: { detail: 'boom' } })
-              : (sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody(SETTINGS) })),
-          ),
-        ),
-      );
-      renderScreen('/settings/advanced', newClient());
-      const ocr = await screen.findByRole('region', { name: 'Reading scans' });
-      await waitFor(() =>
-        expect(within(ocr).getByText(/provider list failed to load/)).toBeInTheDocument(),
-      );
-      const anthropic = within(ocr).getByRole('radio', { name: 'Anthropic' });
-      expect(anthropic).toBeDisabled();
-      await userEvent.click(anthropic);
-      expect(screen.getByText(/^0 unsaved changes/)).toBeInTheDocument();
-    });
-
-    it('lets the step provider switch once the catalogue has loaded', async () => {
-      await renderApi();
-      const ocr = screen.getByRole('region', { name: 'Reading scans' });
-      const anthropic = within(ocr).getByRole('radio', { name: 'Anthropic' });
-      expect(anthropic).toBeEnabled();
-      await userEvent.click(anthropic);
-      expect(
-        await screen.findByText(saveBarMessage(/^[1-9]\d* unsaved changes? · 1 provider/)),
-      ).toBeInTheDocument();
-      expect(screen.queryByText(/^0 unsaved changes/)).toBeNull();
-      const list = await within(ocr).findByRole('list', { name: 'Models, in order items' });
-      expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-        expect.stringContaining('Claude Sonnet 5.5'),
-      ]);
-    });
-
-    it('locks the Ollama provider option until OLLAMA_BASE_URL is configured', async () => {
-      await renderApi({ ...SETTINGS, OLLAMA_BASE_URL: '' });
-      const ocrRegion = screen.getByRole('region', { name: 'Reading scans' });
-      const providerGroup = within(ocrRegion).getByRole('radiogroup', { name: 'Provider' });
-      expect(within(providerGroup).getByRole('radio', { name: 'Ollama' })).toBeDisabled();
-      // OpenAI stays selectable: only the unconfigured provider is locked.
-      expect(within(providerGroup).getByRole('radio', { name: 'OpenAI' })).toBeEnabled();
-    });
-
-    it('unlocks the Ollama provider option once OLLAMA_BASE_URL is set', async () => {
-      await renderApi();
-      const ocrRegion = screen.getByRole('region', { name: 'Reading scans' });
-      const providerGroup = within(ocrRegion).getByRole('radiogroup', { name: 'Provider' });
-      expect(within(providerGroup).getByRole('radio', { name: 'Ollama' })).toBeEnabled();
-    });
-
-    const optionTexts = (select: HTMLElement): string[] =>
-      within(select)
-        .getAllByRole('option')
-        .map((o) => o.textContent ?? '');
-
-    it('lists Claude models current first with prices, the default marked, then older, then Other', async () => {
-      const region = await openSearch({
-        ...SETTINGS,
-        SEARCH_ANSWER_PROVIDER: 'anthropic',
-        SEARCH_ANSWER_MODEL: 'claude-opus-5-5',
-        SEARCH_ANSWER_REASONING_EFFORT: 'medium',
-      });
-      const select = await within(region).findByRole('combobox', { name: 'Answer writer model' });
-      await waitFor(() => expect(optionTexts(select)).toHaveLength(6));
-      expect(optionTexts(select)).toEqual([
-        'Fable 5.2 · $8/$40',
-        'Opus 5.5 · $4/$20 · default',
-        'Sonnet 5.5 · $2/$10',
-        'Haiku 5.5 · $0.10/$0.50',
-        'Opus 4.1 · $15/$75',
-        'Other model ID…',
-      ]);
-      expect(select).toHaveValue('claude-opus-5-5');
-    });
-
-    it('lets the owner type any model id under Other model ID', async () => {
-      const region = await openSearch({
-        ...SETTINGS,
-        SEARCH_ANSWER_PROVIDER: 'anthropic',
-        SEARCH_ANSWER_MODEL: 'claude-opus-5-5',
-      });
-      const select = await within(region).findByRole('combobox', { name: 'Answer writer model' });
-      await waitFor(() => expect(optionTexts(select)).toHaveLength(6));
-      expect(within(region).queryByRole('textbox', { name: 'Answer writer model ID' })).toBeNull();
-      await userEvent.selectOptions(select, 'Other model ID…');
-      const box = within(region).getByRole('textbox', { name: 'Answer writer model ID' });
-      await userEvent.clear(box);
-      await userEvent.type(box, 'claude-next-9');
-      expect(screen.getByText(/1 unsaved change/)).toBeInTheDocument();
-      expect(box).toHaveValue('claude-next-9');
-    });
-
-    it('shows a stored id the catalogue does not list under Other with its id', async () => {
-      const region = await openSearch({
-        ...SETTINGS,
-        SEARCH_ANSWER_PROVIDER: 'anthropic',
-        SEARCH_ANSWER_MODEL: 'claude-private-1',
-      });
-      const box = await within(region).findByRole('textbox', { name: 'Answer writer model ID' });
-      expect(box).toHaveValue('claude-private-1');
-      expect(screen.getByText(/unsaved change/).closest('[inert]')).not.toBeNull();
-    });
-
-    it('offers Claude effort levels on an Anthropic step and OpenAI levels on OpenAI', async () => {
-      const region = await openSearch({
-        ...SETTINGS,
-        SEARCH_ANSWER_PROVIDER: 'anthropic',
-        SEARCH_ANSWER_MODEL: 'claude-sonnet-5-5',
-        SEARCH_ANSWER_REASONING_EFFORT: 'medium',
-      });
-      const claude = within(region).getByRole('radiogroup', { name: 'Answer writer reasoning effort' });
-      expect(within(claude).getAllByRole('radio').map((r) => r.textContent)).toEqual([
-        'Low, thinking off',
-        'Low',
-        'Medium',
-        'High',
-        'Extra high',
-        'Max',
-      ]);
-      const openai = within(region).getByRole('radiogroup', { name: 'Question reader reasoning effort' });
-      expect(within(openai).getAllByRole('radio').map((r) => r.textContent)).toEqual([
-        'None',
-        'Low',
-        'Medium',
-        'High',
-        'XHigh',
-      ]);
-    });
-
-    it('switching a step to Anthropic resets its model and effort and itemises the save bar', async () => {
-      const region = await openSearch();
-      const group = within(region).getByRole('radiogroup', { name: 'Question reader provider' });
-      await userEvent.click(within(group).getByRole('radio', { name: 'Anthropic' }));
-      expect(
-        await screen.findByText(saveBarMessage(/^3 unsaved changes · 1 provider, 1 model, 1 effort$/)),
-      ).toBeInTheDocument();
-      expect(within(region).getByRole('combobox', { name: 'Question reader model' })).toHaveValue(
-        'claude-sonnet-5-5',
-      );
-      const effort = within(region).getByRole('radiogroup', { name: 'Question reader reasoning effort' });
-      expect(within(effort).getByRole('radio', { name: 'Low, thinking off' })).toBeChecked();
-    });
-
-    it('switching an OCR step to Anthropic replaces its model list with the Claude default', async () => {
-      await renderApi();
-      const ocr = screen.getByRole('region', { name: 'Reading scans' });
-      await userEvent.click(
-        within(within(ocr).getByRole('radiogroup', { name: 'Provider' })).getByRole('radio', {
-          name: 'Anthropic',
-        }),
-      );
-      const list = await within(ocr).findByRole('list', { name: 'Models, in order items' });
-      expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-        expect.stringContaining('Claude Sonnet 5.5'),
-      ]);
-      expect(within(list).queryByText('gpt-5.4-mini')).toBeNull();
-    });
-
-    it('switching a step to Ollama sets the Ollama default model and hides effort', async () => {
-      const region = await openSearch();
-      await within(region).findByRole('combobox', { name: 'Document checker model' });
-      await userEvent.click(
-        within(within(region).getByRole('radiogroup', { name: 'Document checker provider' })).getByRole(
-          'radio',
-          { name: 'Ollama' },
-        ),
-      );
-      expect(await within(region).findByRole('textbox', { name: 'Document checker model' })).toHaveValue(
-        'gemma3:12b',
-      );
-      expect(within(region).queryByRole('radiogroup', { name: 'Document checker reasoning effort' })).toBeNull();
-    });
-
-    it('switching to Anthropic and back to a step already on its defaults leaves nothing unsaved', async () => {
-      const region = await openSearch({
-        ...SETTINGS,
-        SEARCH_PLANNER_MODEL: 'gpt-6-luna',
-        SEARCH_PLANNER_REASONING_EFFORT: 'low',
-      });
-      const group = within(region).getByRole('radiogroup', { name: 'Question reader provider' });
-      await userEvent.click(within(group).getByRole('radio', { name: 'Anthropic' }));
-      await screen.findByText(/3 unsaved changes/);
-      await userEvent.click(within(group).getByRole('radio', { name: 'OpenAI' }));
-      await waitFor(() =>
-        expect(screen.getByText(/unsaved change/).closest('[inert]')).not.toBeNull(),
-      );
-    });
 
     function savedChanges(): Record<string, string> {
       const calls = (fetch as ReturnType<typeof vi.fn>).mock.calls;
@@ -1238,26 +889,176 @@ describe('SettingsScreen', () => {
       'SEARCH_ANSWER_PROVIDER',
     ];
 
-    it("shows the server's resolved default for unset steps and moves them all to OpenAI on save", async () => {
+    const optionTexts = (select: HTMLElement): string[] =>
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent ?? '');
+
+    it('is the only page with a provider, model or thinking choice', async () => {
+      const router = await renderApi();
+      expect(screen.getAllByRole('radiogroup', { name: /provider/i }).length).toBeGreaterThan(0);
+      for (const path of ['/settings', '/settings/paperless', '/settings/reading', '/settings/sorting', '/settings/search', '/settings/system']) {
+        await act(() => router.navigate(path));
+        await screen.findByRole('heading', { level: 1 });
+        expect(screen.queryByRole('radiogroup', { name: /provider|thinking/i })).toBeNull();
+        expect(screen.queryByRole('combobox', { name: /model/i })).toBeNull();
+      }
+    });
+
+    it('names the model a page runs on, and its Change opens that job on the AI page', async () => {
+      const router = await renderApi(SETTINGS, {}, '/settings/reading');
+      const change = screen.getByRole('link', { name: /^AI model/ });
+      expect(change).toHaveTextContent('OpenAI · gpt-5.4-mini, then gpt-5.4 · thinking low');
+      await userEvent.click(change);
+      expect(router.state.location.pathname).toBe('/settings/ai');
+      expect(await screen.findByRole('button', { name: /^Reading scans/ })).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('button', { name: /^Sorting and tagging/ })).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it('locks the provider switches and says why when the catalogue cannot load', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string) =>
+          Promise.resolve(
+            url.endsWith('/api/settings/providers')
+              ? mockResponse({ status: 500, body: { detail: 'boom' } })
+              : (sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody(SETTINGS) })),
+          ),
+        ),
+      );
+      renderScreen('/settings/ai', newClient());
+      const ocr = await openJob('Reading scans');
+      await waitFor(() => expect(within(ocr).getByText(/list of models failed to load/)).toBeInTheDocument());
+      const anthropic = within(ocr).getByRole('radio', { name: 'Anthropic' });
+      expect(anthropic).toBeDisabled();
+      await userEvent.click(anthropic);
+      expect(screen.getByText(/^0 unsaved changes/)).toBeInTheDocument();
+      expect(within(screen.getByRole('radiogroup', { name: 'Provider for every job' })).getByRole('radio', { name: 'Anthropic' })).toBeDisabled();
+    });
+
+    it('moves a job to Anthropic at its recommended model and thinking, and itemises the save bar', async () => {
+      await renderApi();
+      const ocr = await openJob('Reading scans');
+      await userEvent.click(within(ocr).getByRole('radio', { name: 'Anthropic' }));
+      expect(
+        await screen.findByText(saveBarMessage(/^2 unsaved changes · 1 provider, 1 model$/)),
+      ).toBeInTheDocument();
+      expect(within(ocr).getByRole('combobox', { name: 'Reading scans model' })).toHaveValue('claude-sonnet-5-5');
+      expect(within(ocr).queryByRole('combobox', { name: /backup/ })).toBeNull();
+      const thinking = within(ocr).getByRole('radiogroup', { name: 'Reading scans thinking' });
+      expect(within(thinking).getByRole('radio', { name: 'Low' })).toBeChecked();
+      expect(screen.getByRole('button', { name: /^Reading scans/ })).toHaveTextContent('Anthropic · Claude Sonnet 5.5 · thinking low');
+    });
+
+    it('never locks Ollama: choosing it with no address opens the address and holds the save', async () => {
+      await renderApi({ ...SETTINGS, OLLAMA_BASE_URL: '' });
+      const ocr = await openJob('Reading scans');
+      await userEvent.click(within(ocr).getByRole('radio', { name: 'Ollama' }));
+      const ollama = screen.getByRole('region', { name: 'Ollama' });
+      await waitFor(() => expect(within(ollama).getByRole('textbox', { name: 'Address' })).toHaveFocus());
+      await userEvent.click(screen.getByRole('button', { name: /^save/i }));
+      expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
+      expect(screen.getByRole('button', { name: 'Ollama needs an address' })).toBeInTheDocument();
+      await userEvent.type(within(ollama).getByRole('textbox', { name: 'Address' }), 'http://ollama.lan:11434/v1/');
+      expect(screen.queryByRole('button', { name: 'Ollama needs an address' })).toBeNull();
+    });
+
+    it('offers one picker for every job: current models first with prices, the recommended one marked, then Other', async () => {
+      await renderApi({
+        ...SETTINGS,
+        SEARCH_ANSWER_PROVIDER: 'anthropic',
+        SEARCH_ANSWER_MODEL: 'claude-opus-5-5',
+        SEARCH_ANSWER_REASONING_EFFORT: 'medium',
+      });
+      const answer = await openJob('Writing answers');
+      const select = within(answer).getByRole('combobox', { name: 'Writing answers model' });
+      expect(optionTexts(select)).toEqual([
+        'Opus 5.5 · $4 / $20 · recommended',
+        'Sonnet 5.5 · $2 / $10',
+        'Claude 3 Old',
+        'Other model…',
+      ]);
+      expect(select).toHaveValue('claude-opus-5-5');
+      const ollama = await openJob('Understanding questions');
+      await userEvent.click(within(ollama).getByRole('radio', { name: 'Ollama' }));
+      // An Ollama that lists nothing: the id is typed.
+      expect(within(ollama).getByRole('textbox', { name: 'Understanding questions model' })).toHaveValue('gemma3:27b');
+    });
+
+    it('lets the owner type any model id under Other model', async () => {
+      await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' });
+      const answer = await openJob('Writing answers');
+      expect(within(answer).queryByRole('textbox', { name: 'Writing answers model, model ID' })).toBeNull();
+      await userEvent.selectOptions(within(answer).getByRole('combobox', { name: 'Writing answers model' }), 'Other model…');
+      const box = within(answer).getByRole('textbox', { name: 'Writing answers model, model ID' });
+      await userEvent.clear(box);
+      await userEvent.type(box, 'claude-next-9');
+      expect(screen.getByText(/1 unsaved change/)).toBeInTheDocument();
+      expect(box).toHaveValue('claude-next-9');
+    });
+
+    it('shows a stored id the catalogue does not list under Other, unchanged', async () => {
+      await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-private-1' });
+      const answer = await openJob('Writing answers');
+      expect(within(answer).getByRole('textbox', { name: 'Writing answers model, model ID' })).toHaveValue('claude-private-1');
+      expect(screen.getByText(/unsaved change/).closest('[inert]')).not.toBeNull();
+    });
+
+    it('offers Claude thinking on Anthropic, OpenAI levels on OpenAI, and none on Ollama', async () => {
+      await renderApi({
+        ...SETTINGS,
+        SEARCH_ANSWER_PROVIDER: 'anthropic',
+        SEARCH_ANSWER_MODEL: 'claude-sonnet-5-5',
+        SEARCH_ANSWER_REASONING_EFFORT: 'medium',
+        SEARCH_JUDGE_PROVIDER: 'ollama',
+        SEARCH_JUDGE_MODEL: 'gemma3:12b',
+      });
+      const claude = within(await openJob('Writing answers')).getByRole('radiogroup', { name: 'Writing answers thinking' });
+      expect(within(claude).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Off', 'Low', 'Medium', 'High', 'Extra high', 'Max']);
+      const openai = within(await openJob('Understanding questions')).getByRole('radiogroup', { name: 'Understanding questions thinking' });
+      expect(within(openai).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Off', 'Low', 'Medium', 'High', 'XHigh']);
+      expect(within(await openJob('Checking documents')).queryByRole('radiogroup', { name: /thinking/ })).toBeNull();
+    });
+
+    it('leaves nothing unsaved after moving a job away and back to the same models', async () => {
+      await renderApi({ ...SETTINGS, SEARCH_PLANNER_MODEL: 'gpt-6.1-terra', SEARCH_PLANNER_REASONING_EFFORT: 'medium' });
+      const planner = await openJob('Understanding questions');
+      await userEvent.click(within(planner).getByRole('radio', { name: 'Anthropic' }));
+      await screen.findByText(/2 unsaved changes/);
+      await userEvent.click(within(planner).getByRole('radio', { name: 'OpenAI' }));
+      await waitFor(() => expect(screen.getByText(/unsaved change/).closest('[inert]')).not.toBeNull());
+    });
+
+    it('moves every job, and LLM_PROVIDER, with the one switch, and shows a mix as no choice', async () => {
       const unset = new Set(STEP_PROVIDER_KEYS);
       const defaultValues = Object.fromEntries(STEP_PROVIDER_KEYS.map((k) => [k, 'ollama']));
-      await renderApi({ ...SETTINGS, LLM_PROVIDER: 'ollama' }, { defaultKeys: unset, defaultValues }, '/settings');
-      const card = screen.getByRole('radiogroup', { name: 'AI provider' });
-      expect(within(card).getByRole('radio', { name: 'Ollama' })).toHaveAttribute('aria-checked', 'true');
-      await userEvent.click(within(card).getByRole('radio', { name: 'OpenAI' }));
-      expect(screen.queryByText(/^0 unsaved changes/)).toBeNull();
+      await renderApi({ ...SETTINGS, LLM_PROVIDER: 'ollama' }, { defaultKeys: unset, defaultValues });
+      const all = screen.getByRole('radiogroup', { name: 'Provider for every job' });
+      expect(within(all).getByRole('radio', { name: 'Ollama' })).toHaveAttribute('aria-checked', 'true');
+      await userEvent.click(within(all).getByRole('radio', { name: 'OpenAI' }));
+      // The table of what changes stays folded while the switch is unsaved.
+      expect(screen.getByText('What changes for each job').closest('details')).not.toHaveAttribute('open');
       await userEvent.click(screen.getByRole('button', { name: /^save/i }));
       await waitFor(() => {
         const changes = savedChanges();
         for (const key of STEP_PROVIDER_KEYS) expect(changes[key]).toBe('openai');
+        expect(changes['LLM_PROVIDER']).toBe('openai');
+        expect(changes).not.toHaveProperty('EMBEDDING_PROVIDER');
       });
     });
 
-    it('keeps an unset judge where it is shown when only the planner provider changes', async () => {
+    it('says the jobs are mixed and selects no provider when they differ', async () => {
+      await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' });
+      const all = screen.getByRole('radiogroup', { name: /^Provider for every job, mixed/ });
+      expect(within(all).getAllByRole('radio').filter((r) => r.getAttribute('aria-checked') === 'true')).toHaveLength(0);
+      expect(screen.getByText('Mixed: each job is set below.')).toBeInTheDocument();
+    });
+
+    it('keeps an unset judge where it is shown when only the question job moves', async () => {
       const judgeKeys = ['SEARCH_JUDGE_PROVIDER', 'SEARCH_JUDGE_MODEL', 'SEARCH_JUDGE_REASONING_EFFORT'];
-      const region = await openSearchWith(judgeKeys);
-      const group = within(region).getByRole('radiogroup', { name: 'Question reader provider' });
-      await userEvent.click(within(group).getByRole('radio', { name: 'Anthropic' }));
+      await renderApi({ ...SETTINGS, SEARCH_JUDGE_MODEL: 'gpt-6-luna', SEARCH_JUDGE_REASONING_EFFORT: 'none' }, { defaultKeys: new Set(judgeKeys) });
+      expect(within(await openJob('Checking documents')).getByText(/Follows Understanding questions/)).toBeInTheDocument();
+      await userEvent.click(within(await openJob('Understanding questions')).getByRole('radio', { name: 'Anthropic' }));
       await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
       await waitFor(() =>
         expect(savedChanges()).toMatchObject({
@@ -1269,66 +1070,124 @@ describe('SettingsScreen', () => {
       );
     });
 
-    it('leaves a judge saved on its own provider out of a planner-only save', async () => {
-      const region = await openSearchWith([]);
-      const group = within(region).getByRole('radiogroup', { name: 'Question reader provider' });
-      await userEvent.click(within(group).getByRole('radio', { name: 'Anthropic' }));
+    it('leaves a judge saved on its own provider out of a question-job-only save', async () => {
+      await renderApi({ ...SETTINGS, SEARCH_JUDGE_MODEL: 'gpt-6-luna', SEARCH_JUDGE_REASONING_EFFORT: 'none' });
+      await userEvent.click(within(await openJob('Understanding questions')).getByRole('radio', { name: 'Anthropic' }));
       await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
       await waitFor(() => expect(savedChanges()).not.toHaveProperty('SEARCH_JUDGE_PROVIDER'));
     });
 
-    async function openSearchWith(defaultKeys: string[]) {
-      await renderApi(
-        {
-          ...SETTINGS,
-          SEARCH_JUDGE_MODEL: 'gpt-6-luna',
-          SEARCH_JUDGE_REASONING_EFFORT: 'none',
-        },
-        { defaultKeys: new Set(defaultKeys) },
-      );
-      return screen.getByRole('region', { name: 'Answers' });
-    }
-
-    it('never offers Anthropic for embeddings, and a step switch leaves them alone', async () => {
+    it('never offers Anthropic for the search index, and the switch leaves the index alone', async () => {
       await renderApi();
-      const indexing = screen.getByRole('region', { name: 'Search index' });
-      const group = within(indexing).getByRole('radiogroup', { name: 'Provider' });
-      expect(within(group).getAllByRole('radio').map((r) => r.textContent)).toEqual([
-        'OpenAI',
-        'Ollama',
-      ]);
-      const ocr = screen.getByRole('region', { name: 'Reading scans' });
-      await userEvent.click(
-        within(within(ocr).getByRole('radiogroup', { name: 'Provider' })).getByRole('radio', {
-          name: 'Anthropic',
+      const index = await openJob('Search index');
+      const group = within(index).getByRole('radiogroup', { name: 'Search index provider' });
+      expect(within(group).getAllByRole('radio').map((r) => r.textContent)).toEqual(['OpenAI', 'Ollama']);
+      await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Provider for every job' })).getByRole('radio', { name: 'Anthropic' }));
+      expect(within(group).getByRole('radio', { name: 'OpenAI' })).toBeChecked();
+    });
+
+    it('moves the search index to Ollama with a model and width it can run, in one save the server takes', async () => {
+      await renderApi();
+      const index = await openJob('Search index');
+      await userEvent.click(within(index).getByRole('radio', { name: 'Ollama' }));
+      expect(within(index).getByRole('combobox', { name: 'Search index model' })).toHaveValue('nomic-embed-text');
+      expect(within(index).getByText('768')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: /^save and re-index/i }));
+      await waitFor(() =>
+        expect(savedChanges()).toEqual({
+          EMBEDDING_PROVIDER: 'ollama',
+          EMBEDDING_MODEL: 'nomic-embed-text',
+          EMBEDDING_DIMENSIONS: '768',
         }),
       );
-      await screen.findByText(/unsaved change/);
-      expect(within(group).getByRole('radio', { name: 'OpenAI' })).toBeChecked();
-      expect(screen.getByText(saveBarMessage(/unsaved changes · 1 provider, 1 model, 1 effort/))).toBeInTheDocument();
+    });
+
+    it('asks for the dimensions of a search index model it does not know', async () => {
+      await renderApi({ ...SETTINGS, EMBEDDING_PROVIDER: 'ollama', EMBEDDING_MODEL: 'nomic-embed-text', EMBEDDING_DIMENSIONS: 768 });
+      const index = await openJob('Search index');
+      await userEvent.selectOptions(within(index).getByRole('combobox', { name: 'Search index model' }), 'Other model…');
+      const box = within(index).getByRole('textbox', { name: 'Search index model, model ID' });
+      await userEvent.clear(box);
+      await userEvent.type(box, 'mxbai-embed-large');
+      expect(within(index).getByRole('spinbutton', { name: 'Search index dimensions' })).toHaveValue(768);
     });
 
     it('names the provider now chosen in the save bar, not the one whose key was just replaced', async () => {
-      vi.stubGlobal(
-        'fetch',
-        vi.fn((url: string) => {
-          if (url.endsWith('/api/settings/providers')) {
-            return Promise.resolve(mockResponse({ status: 200, body: CATALOGUE }));
-          }
-          const side = sideResponse(url);
-          if (side !== undefined) return Promise.resolve(side);
-          const body = toSettingsBody({ ...SETTINGS, ANTHROPIC_API_KEY: '' });
-          return Promise.resolve(mockResponse({ status: 200, body }));
-        }),
-      );
-      renderScreen('/settings');
-      const ai = await screen.findByRole('group', { name: 'AI provider' });
-      await userEvent.click(within(ai).getByRole('button', { name: 'Replace' }));
-      await waitFor(() => expect(within(ai).getByRole('radio', { name: 'Anthropic' })).toBeEnabled());
-      await userEvent.click(within(ai).getByRole('radio', { name: 'Anthropic' }));
+      await renderApi({ ...SETTINGS, ANTHROPIC_API_KEY: '' });
+      await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Provider for every job' })).getByRole('radio', { name: 'Anthropic' }));
       expect(await screen.findByRole('button', { name: 'Anthropic needs an API key' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'OpenAI needs an API key' })).toBeNull();
     });
+
+    it('lists each provider with what it is used for, and opens an unused one to add its key', async () => {
+      await renderApi({ ...SETTINGS, ANTHROPIC_API_KEY: '' });
+      const openai = screen.getByRole('region', { name: 'OpenAI' });
+      expect(within(openai).getByText('Used for: reading scans, sorting, answers, search index')).toBeInTheDocument();
+      expect(within(openai).getByRole('button', { name: 'Test OpenAI' })).toBeInTheDocument();
+      const anthropic = screen.getByRole('region', { name: 'Anthropic' });
+      expect(within(anthropic).getByText('Not used')).toBeInTheDocument();
+      await userEvent.click(within(anthropic).getByRole('button', { name: 'Add Anthropic key' }));
+      expect(within(anthropic).getByLabelText('API key')).toHaveFocus();
+      expect(within(anthropic).getByRole('button', { name: 'Test Anthropic' })).toBeInTheDocument();
+    });
+
+    it('keeps a key Connected after saving the value it was tested on', async () => {
+      let saved = false;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string, init?: RequestInit) => {
+          if (url.endsWith('/api/settings/providers')) return Promise.resolve(mockResponse({ status: 200, body: CATALOGUE }));
+          if (url.endsWith('/api/settings/test-connection')) {
+            return Promise.resolve(mockResponse({ status: 200, body: { ok: true } }));
+          }
+          const side = sideResponse(url);
+          if (side !== undefined) return Promise.resolve(side);
+          if (init?.method === 'PUT') saved = true;
+          const settings = saved ? { ...SETTINGS, ANTHROPIC_API_KEY: '********' } : SETTINGS;
+          return Promise.resolve(mockResponse({ status: 200, body: toSettingsBody(settings) }));
+        }),
+      );
+      renderScreen('/settings/ai');
+      const anthropic = await screen.findByRole('region', { name: 'Anthropic' });
+      await userEvent.click(within(anthropic).getByRole('button', { name: 'Add Anthropic key' }));
+      await userEvent.type(within(anthropic).getByLabelText('API key'), 'sk-ant-new');
+      await userEvent.click(within(anthropic).getByRole('button', { name: 'Test Anthropic' }));
+      await waitFor(() => expect(within(anthropic).getByRole('status')).toHaveTextContent('Connected'));
+      await userEvent.click(screen.getByRole('button', { name: /^save/i }));
+      await waitFor(() => expect(within(anthropic).getByRole('button', { name: 'Replace' })).toBeInTheDocument());
+      expect(within(anthropic).getByRole('status')).toHaveTextContent('Connected');
+    });
+
+    it('opens the job named in the address and brings it into view', async () => {
+      const scroll = vi.fn();
+      Element.prototype.scrollIntoView = scroll;
+      await renderApi(SETTINGS, {}, '/settings/ai#job-answer');
+      expect(screen.getByRole('button', { name: /^Writing answers/ })).toHaveAttribute('aria-expanded', 'true');
+      await waitFor(() => expect(scroll).toHaveBeenCalled());
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    });
+  });
+
+  it('renders each of the 79 keys on exactly one page, and every AI choice on the AI page alone', async () => {
+    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+    const router = renderScreen('/settings');
+    await screen.findByRole('heading', { level: 1, name: 'Overview' });
+    const homes = new Map<string, string[]>();
+    for (const page of SETTINGS_PAGES) {
+      await act(() => router.navigate(page.path));
+      await screen.findByRole('heading', { level: 1, name: page.title });
+      const shown = Array.from(document.querySelectorAll('[data-keys]')).flatMap((el) =>
+        (el.getAttribute('data-keys') ?? '').split(' '),
+      );
+      expect(new Set(shown).size).toBe(shown.length);
+      expect([...shown].sort()).toEqual([...pageKeys(page)].sort());
+      for (const key of shown) homes.set(key, [...(homes.get(key) ?? []), page.id]);
+    }
+    expect(homes.size).toBe(79);
+    for (const [key, pages] of homes) {
+      expect(pages, key).toHaveLength(1);
+      if (/^(OCR|CLASSIFY|SEARCH_[A-Z]+|EMBEDDING)_(PROVIDER|MODELS?|REASONING_EFFORT)$/.test(key)) expect(pages).toEqual(['ai']);
+    }
   });
 
   describe('the address for links', () => {
@@ -1338,12 +1197,12 @@ describe('SettingsScreen', () => {
         defaultValues: { PAPERLESS_PUBLIC_URL: 'http://paperless:8000' },
       });
       mockFetchSequence([{ status: 200, body }]);
-      renderScreen('/settings/advanced');
+      renderScreen('/settings/paperless');
       const field = await screen.findByRole('textbox', { name: 'Address for links' });
       expect(field).toHaveValue('');
       expect(field).toHaveAttribute('placeholder', 'http://paperless.lan:8000');
       expect(screen.queryByText('Default', { selector: 'span' })).toBeNull();
-      await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+      await userEvent.click(screen.getByRole('switch', { name: 'Allow unencrypted connections' }));
       await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
       const put = (fetch as ReturnType<typeof vi.fn>).mock.calls.find(
         (c) => (c[1] as RequestInit | undefined)?.method === 'PUT',
@@ -1404,18 +1263,18 @@ describe('SettingsScreen', () => {
 
     it('reads as not set, with nothing to replace, and its connection as not configured', async () => {
       mockFetchSequence([{ status: 200, body: withClearedOpenAiKey() }]);
-      renderScreen();
-      const card = await screen.findByRole('group', { name: 'OpenAI' });
-      const key = within(card).getByLabelText('OpenAI API key');
+      renderScreen('/settings/ai');
+      const card = await screen.findByRole('region', { name: 'OpenAI' });
+      const key = within(card).getByLabelText('API key');
       expect(key).toHaveValue('');
       expect(key).toHaveAttribute('placeholder', 'Not set');
       expect(within(card).queryByRole('button', { name: 'Replace' })).toBeNull();
-      expect(connectionStatus('OpenAI')).toHaveTextContent('No API key yet');
+      expect(within(card).getByRole('status')).toHaveTextContent('No API key yet');
     });
 
-    it('stops a save while steps still run on that provider, and leads to the key', async () => {
+    it('stops a save while jobs still run on that provider, and Fix leads to the key from any page', async () => {
       mockFetchSequence([{ status: 200, body: withClearedOpenAiKey() }]);
-      renderScreen();
+      const router = renderScreen('/settings/search');
       await screen.findByRole('spinbutton', { name: 'Documents per answer' });
       await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
       await userEvent.click(screen.getByRole('button', { name: /^save/i }));
@@ -1424,24 +1283,30 @@ describe('SettingsScreen', () => {
       );
       expect(puts).toHaveLength(0);
       await userEvent.click(screen.getByRole('button', { name: 'OpenAI needs an API key' }));
-      expect(screen.getByLabelText('OpenAI API key')).toHaveFocus();
+      expect(router.state.location.pathname).toBe('/settings/ai');
+      const card = await screen.findByRole('region', { name: 'OpenAI' });
+      await waitFor(() => expect(within(card).getByLabelText('API key')).toHaveFocus());
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      await userEvent.type(within(card).getByLabelText('API key'), 'sk-sample');
+      // The edit made before is still there beside the key.
+      expect(screen.getByText(/2 unsaved changes/)).toBeInTheDocument();
     });
 
-    it('leads from Connections to the key under Advanced when only search indexing needs it', async () => {
+    it('leads to the key on the AI page itself when only the search index needs it', async () => {
       const body = withClearedOpenAiKey();
       body.settings = body.settings.map((item) =>
         item.key.endsWith('_PROVIDER') && item.key !== 'EMBEDDING_PROVIDER' ? { ...item, value: 'anthropic' } : item,
       );
       body.settings.push({ ...body.settings[0]!, key: 'ANTHROPIC_API_KEY', value: '********', is_secret: true });
       mockFetchSequence([{ status: 200, body }]);
-      const router = renderScreen('/settings');
-      const address = await screen.findByRole('textbox', { name: 'Address' });
-      expect(screen.queryByLabelText('OpenAI API key')).toBeNull();
-      await userEvent.type(address, '/x');
+      const router = renderScreen('/settings/ai');
+      const openai = await screen.findByRole('region', { name: 'OpenAI' });
+      expect(within(openai).getByText('Used for: search index')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('switch', { name: 'Cheaper, slower processing' }));
+      (document.activeElement as HTMLElement | null)?.blur();
       await userEvent.click(screen.getByRole('button', { name: 'OpenAI needs an API key' }));
-      await waitFor(() => expect(screen.getByLabelText('OpenAI API key')).toHaveFocus());
-      expect(router.state.location.pathname).toBe('/settings/advanced');
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      await waitFor(() => expect(within(openai).getByLabelText('API key')).toHaveFocus());
+      expect(router.state.location.pathname).toBe('/settings/ai');
     });
   });
 
@@ -1459,7 +1324,7 @@ describe('SettingsScreen', () => {
     );
     const client = newClient();
     renderScreen('/settings', client);
-    await screen.findByRole('group', { name: 'Paperless' });
+    await screen.findByRole('group', { name: 'Status' });
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(screen.queryByRole('heading', { name: 'Setup' }) !== null).toBe(shown);
   });
@@ -1529,7 +1394,7 @@ describe('SettingsScreen', () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     const client = newClient();
     renderScreen('/settings', client);
-    await screen.findByRole('group', { name: 'Paperless' });
+    await screen.findByRole('group', { name: 'Status' });
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(screen.queryByRole('heading', { name: 'Setup' })).not.toBeInTheDocument();
     expect(screen.queryByText(/set up/)).not.toBeInTheDocument();

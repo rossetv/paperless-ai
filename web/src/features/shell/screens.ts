@@ -1,6 +1,6 @@
 import type { IconName } from '../../components/primitives/Icon/Icon';
 
-export type Tab = 'ask' | 'library' | 'admin' | 'index';
+export type Tab = 'ask' | 'library' | 'settings' | 'index';
 
 export interface TabLink {
   tab: Tab;
@@ -11,12 +11,12 @@ export interface TabLink {
 
 const ASK: TabLink = { tab: 'ask', to: '/', label: 'Ask', icon: 'ask' };
 const LIBRARY: TabLink = { tab: 'library', to: '/library', label: 'Library', icon: 'library' };
-const ADMIN: TabLink = { tab: 'admin', to: '/settings', label: 'Admin', icon: 'admin' };
+const SETTINGS: TabLink = { tab: 'settings', to: '/settings', label: 'Settings', icon: 'admin' };
 const INDEX: TabLink = { tab: 'index', to: '/index', label: 'Index', icon: 'index' };
 
-/** The nav's tabs. Admins reach the index from Admin; everyone else has it as a tab of its own. */
+/** The nav's tabs. Admins reach the index from Settings; everyone else has it as a tab of its own. */
 export function tabLinks(isAdmin: boolean): TabLink[] {
-  return [ASK, LIBRARY, isAdmin ? ADMIN : INDEX];
+  return [ASK, LIBRARY, isAdmin ? SETTINGS : INDEX];
 }
 
 export function isDocumentPath(pathname: string): boolean {
@@ -31,23 +31,33 @@ export function tabFor(pathname: string, isAdmin: boolean, search = ''): Tab | n
   if (pathname.startsWith('/document/')) return new URLSearchParams(search).has('q') ? 'ask' : 'library';
   if (pathname === '/') return 'ask';
   if (pathname === '/library' || pathname.startsWith('/library/')) return 'library';
-  if (pathname === '/index') return isAdmin ? 'admin' : 'index';
-  if (pathname === '/settings' || pathname.startsWith('/settings/')) return isAdmin ? 'admin' : null;
+  if (pathname === '/index') return isAdmin ? 'settings' : 'index';
+  if (pathname === '/settings' || pathname.startsWith('/settings/')) return isAdmin ? 'settings' : null;
   return null;
 }
 
 /** Screens in the nav's order, so a switch slides the way the highlight moves. */
-const SCREEN_ORDER = ['ask', 'library', 'admin'];
+const SCREEN_ORDER = ['ask', 'library', 'settings'];
 
 /**
  * The screen a path shows. Paths on one screen swap without the screen
- * leaving (the admin sections, a filter in the URL); a new screen replaces the old one.
+ * leaving (the settings pages, a filter in the URL); a new screen replaces the old one.
  */
 export function screenOf(pathname: string): string {
   if (pathname === '/') return 'ask';
   if (pathname === '/library') return 'library';
-  if (pathname === '/index' || pathname === '/settings' || pathname.startsWith('/settings/')) return 'admin';
+  if (pathname === '/index' || pathname === '/settings' || pathname.startsWith('/settings/')) return 'settings';
   return pathname;
+}
+
+/**
+ * On a phone, Settings is a list whose rows push their pages: 1 for opening a page from the list,
+ * -1 for going back to it, 0 for any other move.
+ */
+export function settingsPush(from: string, to: string): number {
+  if (screenOf(from) !== 'settings' || screenOf(to) !== 'settings' || from === to) return 0;
+  if (from === '/settings') return 1;
+  return to === '/settings' ? -1 : 0;
 }
 
 /** -1 or 1 for a switch between two tabs, by their order in the nav; 0 for anything else. */

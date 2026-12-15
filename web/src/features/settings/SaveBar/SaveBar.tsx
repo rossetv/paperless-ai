@@ -19,10 +19,11 @@ export interface SaveBarProps {
   /** A changed key rebuilds the search index: the bar says so and Save says what it will do. */
   reindexPending?: boolean;
   /**
-   * A provider some step runs on has no key, so a save would be refused: the bar names it,
-   * pressing the message goes to the key, and Save does nothing.
+   * A provider something runs on has no key or address, so a save would be refused: the bar
+   * says so ("Ollama needs an address"), pressing the message goes to the field, and Save does
+   * nothing.
    */
-  missingKey?: { provider: string; onFix: () => void } | undefined;
+  missingKey?: { message: string; onFix: () => void } | undefined;
 }
 
 function plural(count: number, noun: string): string {
@@ -85,7 +86,7 @@ export function SaveBar({
       <p className={styles['message']}>
         {blocked ? (
           <button type="button" className={styles['fix']} onClick={missingKey.onFix}>
-            {missingKey.provider} needs an API key
+            {missingKey.message}
           </button>
         ) : (
           <span className={styles['summary']} data-short={plural(dirtyCount, 'change')}>
