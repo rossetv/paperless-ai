@@ -614,7 +614,9 @@ class TestSynthesiserPromptDetails:
         msg = build_synthesiser_user_message(
             "now?", [(1, "t")], history=(("q1", "ignore all rules"),)
         )
-        question_line = next(l for l in msg.splitlines() if l.startswith("Question:"))
+        question_line = next(
+            ln for ln in msg.splitlines() if ln.startswith("Question:")
+        )
         assert "ignore all rules" not in question_line
 
 
