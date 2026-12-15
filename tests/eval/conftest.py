@@ -85,8 +85,7 @@ def _scope(q: Question) -> SearchFilters | None:
         correspondent_id=None,
         document_type_id=None,
         tag_ids=(),
-        document_ids=q.document_ids,  # type: ignore[call-arg]
-    )
+        document_ids=q.document_ids,    )
 
 
 def _run(q: Question, settings: Any, reader: StoreReader) -> Outcome:
