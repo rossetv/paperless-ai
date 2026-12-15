@@ -174,8 +174,8 @@ function AdminGate({ children }: { children: React.ReactElement }): React.ReactE
  * Redirect precedence (both routes): setup-needed wins over everything; then
  * an authenticated user is bounced to the app; otherwise the page renders.
  * One exception: a signed-in admin may come back to `/setup` while the setup
- * checklist still has open steps, to finish them in the wizard; signing in
- * with those steps open leads there too.
+ * checklist still has open steps, to finish them in the wizard. Signing in
+ * with required settings unset leads there too, through `SetupAfterSignIn`.
  */
 function BootstrapGate({
   intent,
@@ -194,7 +194,7 @@ function BootstrapGate({
   const signedIn = isSignedIn(meQuery);
   const admin = !setupNeeded && signedIn && meQuery.data?.user.role === 'admin';
   const resumable = intent === 'setup' && admin;
-  const readiness = useReadiness({ enabled: admin });
+  const readiness = useReadiness({ enabled: resumable });
   // Once the wizard is on view it stays until left: the account it makes and the settings it
   // saves flip setup-status and the checklist under it.
   const wizardShown = React.useRef(false);
@@ -226,12 +226,27 @@ function BootstrapGate({
   // logout redirect the query is mid-refetch, and a loader would flash a blank
   // frame between sign-out and the form.
   if (signedIn) {
-    // An admin signing in with setup unfinished goes to the wizard, not through Ask.
-    if (admin && readiness.isPending) return <FullPageLoading />;
-    if (admin && openItems(readiness.data?.items ?? []).length > 0) return <Navigate to="/setup" replace />;
-    return <Navigate to={returnTarget(location.state)} replace />;
+    // The checklist pings Paperless, so sign-in does not wait on it: `SetupAfterSignIn` reads it there.
+    return <Navigate to={returnTarget(location.state)} replace state={SIGNED_IN_STATE} />;
   }
   return children;
+}
+
+const SIGNED_IN_STATE = { signedIn: true };
+
+/**
+ * Takes an admin who has just signed in on to the wizard while required settings are still
+ * unset. Other open items, such as Paperless being down or a tag gone, are left to Settings:
+ * they are not first-run steps.
+ */
+function SetupAfterSignIn(): React.ReactElement | null {
+  const location = useLocation();
+  const justSignedIn = (location.state as { signedIn?: unknown } | null)?.signedIn === true;
+  const meQuery = useMe({ enabled: justSignedIn });
+  const admin = justSignedIn && meQuery.data?.user.role === 'admin';
+  const readiness = useReadiness({ enabled: admin });
+  if (admin && (readiness.data?.missing.length ?? 0) > 0) return <Navigate to="/setup" replace />;
+  return null;
 }
 
 /**
@@ -250,6 +265,7 @@ function RoutesBody(): React.ReactElement {
   }, []);
   return (
     <AppShell>
+      <SetupAfterSignIn />
       <ScreenTransition ref={content}>
         {(shown) => (
           <ErrorBoundary resetKeys={[shown.pathname]}>
