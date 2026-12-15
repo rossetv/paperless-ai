@@ -118,7 +118,8 @@ _SHORT_QUERY_REASON = "query below SEARCH_MIN_QUERY_CHARS"
 # the rejection.
 _CLARIFY_ANSWER = (
     "That search is a bit too broad for me to answer well. "
-    "Add a detail or two, or use the filters to pick a correspondent or document type."
+    "Add a detail or two to your question, such as the sender, "
+    "the document type or a date."
 )
 
 
