@@ -2,7 +2,7 @@ import React from 'react';
 import { Input } from '../../../components/primitives/Input/Input';
 import { Button } from '../../../components/primitives/Button/Button';
 import { Unauthenticated } from '../../../api/client';
-import { getReadiness } from './setupApi';
+import { getReadiness } from '../../../api/readiness';
 import entry from '../entry.module.css';
 
 export interface TokenStepProps {

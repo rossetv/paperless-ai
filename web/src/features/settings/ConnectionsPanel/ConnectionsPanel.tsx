@@ -63,7 +63,7 @@ interface CardDef {
 
 const SERVICES: readonly ServiceName[] = ['paperless', 'openai', 'anthropic', 'ollama'];
 
-const EMBEDDINGS_HINT = 'Used for embeddings even when another provider runs the AI steps.';
+const EMBEDDINGS_HINT = 'Embeddings use OpenAI, so it needs a key even when answers use another provider.';
 
 const CARD_DEFS: readonly CardDef[] = [
   { service: 'paperless', groupId: 'paperless' },
@@ -111,8 +111,9 @@ function toStrings(values: SettingsDraft): Record<string, string> {
 /** The OpenAI key says it still serves embeddings once the AI steps move elsewhere. */
 function withConnectionHints(field: SettingsField, values: SettingsDraft): SettingsField {
   if (field.key !== 'OPENAI_API_KEY') return field;
-  const embeddings = stringValue(values, 'EMBEDDING_PROVIDER') || stringValue(values, 'LLM_PROVIDER');
-  if (embeddings !== '' && embeddings !== 'openai') return field;
+  // Embeddings are independent of the chat provider and default to OpenAI.
+  const embeddings = stringValue(values, 'EMBEDDING_PROVIDER') || 'openai';
+  if (embeddings !== 'openai') return field;
   return { ...field, hint: `${field.hint} ${EMBEDDINGS_HINT}` };
 }
 

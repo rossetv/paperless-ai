@@ -2,8 +2,8 @@ import React from 'react';
 import { cn } from '../../../lib/cn';
 import { ApiError, errorDetail } from '../../../api/client';
 import { SettingsGroup } from '../SettingsGroup/SettingsGroup';
-import { useReadiness } from './useReadiness';
-import type { ReadinessItem } from './useReadiness';
+import { useReadiness } from '../../../api/readiness';
+import type { ReadinessItem } from '../../../api/readiness';
 import styles from './ReadinessChecklist.module.css';
 
 function Check({ item }: { item: ReadinessItem }): React.ReactElement {

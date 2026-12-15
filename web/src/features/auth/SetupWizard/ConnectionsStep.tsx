@@ -313,8 +313,8 @@ function ConnectionsForm({ items, onSaved }: { items: SettingItem[]; onSaved: ()
         {provider !== 'openai' &&
           needsOpenai &&
           openaiField(
-            'OpenAI API key, for search',
-            'Search uses OpenAI to match questions to your documents. Settings can move this to Ollama later.',
+            'OpenAI API key, for embeddings',
+            'Embeddings use OpenAI, so it needs a key even when answers use another provider. Settings can move embeddings to Ollama.',
           )}
       </section>
 

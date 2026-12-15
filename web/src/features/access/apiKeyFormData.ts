@@ -30,12 +30,6 @@ export function expiryIso(days: number | null): string | null {
   return d.toISOString();
 }
 
-/** A key as the list returns it: the daily token use and limit are newer fields (a limit of 0 means none). */
-export type KeyWithUsage = ApiKey & {
-  tokens_used_today?: number;
-  daily_token_quota?: number;
-};
-
 export type KeyState = 'active' | 'expired' | 'revoked';
 
 export function keyStateOf(key: ApiKey, now: number = Date.now()): KeyState {

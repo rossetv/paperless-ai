@@ -1,4 +1,4 @@
-import type { Readiness } from './setupApi';
+import type { Readiness } from '../../../api/readiness';
 
 export type StepId = 'token' | 'account' | 'connections' | 'tags' | 'done';
 

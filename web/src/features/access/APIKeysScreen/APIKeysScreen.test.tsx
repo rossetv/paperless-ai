@@ -153,8 +153,41 @@ describe('New key', () => {
     expect(writeText).toHaveBeenCalledWith('sk-pls-aF82C-the-whole-secret');
     expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await userEvent.click(screen.getByRole('button', { name: "Done, I've copied it" }));
     await waitFor(() => expect(screen.queryByTestId('key-secret')).not.toBeInTheDocument());
+  });
+
+  it('asks before the x closes a key that was not copied', async () => {
+    setup([], { 'POST /api/api-keys': { status: 201, json: { api_key: key(), secret: 'sk-pls-unread' } } });
+    await open();
+    await userEvent.type(screen.getByLabelText('Name'), 'Plain');
+    await userEvent.click(submit());
+    await screen.findByTestId('key-secret');
+
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    expect(screen.getByTestId('key-secret')).toBeInTheDocument();
+    expect(screen.getByText(/cannot be shown again/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Keep it open' }));
+    expect(screen.queryByText(/Close without copying/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('key-secret')).toBeInTheDocument();
+
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Close anyway' }));
+    await waitFor(() => expect(screen.queryByTestId('key-secret')).not.toBeInTheDocument());
+  });
+
+  it('shows the daily limit the server set on the new key', async () => {
+    setup([], {
+      'POST /api/api-keys': {
+        status: 201,
+        json: { api_key: { ...key(), daily_token_quota: 50000, tokens_used_today: 0 }, secret: 'sk-pls-q' },
+      },
+    });
+    await open();
+    await userEvent.type(screen.getByLabelText('Name'), 'Plain');
+    await userEvent.click(submit());
+    expect(await screen.findByText('Daily limit: 50,000 tokens.')).toBeInTheDocument();
   });
 
   it('cannot be closed while the key is being made, so its secret is never lost', async () => {
@@ -193,7 +226,7 @@ describe('New key', () => {
     await userEvent.type(screen.getByLabelText('Name'), 'Plain');
     await userEvent.click(submit());
     await screen.findByTestId('key-secret');
-    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await userEvent.click(screen.getByRole('button', { name: "Done, I've copied it" }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
     // A secret shown for a single commit is gone before any check runs, but the

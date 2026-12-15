@@ -5,9 +5,9 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { UseMutationResult } from '@tanstack/react-query';
-import { BASE_URL, request } from '../../api/client';
-import { queryKeys } from '../../api/hooks';
-import type { MeResponse } from '../../api/types';
+import { BASE_URL, request } from './client';
+import { queryKeys } from './hooks/keys';
+import type { ApiKey, MeResponse } from './types';
 
 /** Body for PATCH /api/auth/me. A field left out stays; `email: ""` removes the email. */
 export interface UpdateOwnAccountRequest {
@@ -56,3 +56,9 @@ export function useUpdateOwnAccount(): UseMutationResult<MeResponse, Error, Upda
 export function useChangeOwnPassword(): UseMutationResult<void, Error, ChangeOwnPasswordRequest> {
   return useMutation({ mutationFn: changeOwnPassword });
 }
+
+/** A key as the server returns it: the daily token use and limit are newer fields (a limit of 0 means none). */
+export type KeyWithUsage = ApiKey & {
+  tokens_used_today?: number;
+  daily_token_quota?: number;
+};

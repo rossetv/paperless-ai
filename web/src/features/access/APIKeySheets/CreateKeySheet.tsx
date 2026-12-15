@@ -5,6 +5,7 @@ import { cn } from '../../../lib/cn';
 import { readDurationToken } from '../../../lib/motion';
 import { errorDetail } from '../../../api/client';
 import { useCreateApiKey } from '../../../api/hooks';
+import type { KeyWithUsage } from '../../../api/account';
 import { KeyFields } from './KeyFields';
 import { useKeyForm } from './useKeyForm';
 import access from '../access.module.css';
@@ -16,7 +17,7 @@ function CreateKeyForm({
   onCreated,
   onBusyChange,
 }: {
-  onCreated: (secret: string) => void;
+  onCreated: (created: { secret: string; quota: number }) => void;
   onBusyChange: (busy: boolean) => void;
 }): React.ReactElement {
   const createKey = useCreateApiKey();
@@ -40,7 +41,7 @@ function CreateKeyForm({
         // Nothing picked means a key that never expires.
         expires_at: form.expiresAt(),
       });
-      onCreated(result.secret);
+      onCreated({ secret: result.secret, quota: (result.api_key as KeyWithUsage).daily_token_quota ?? 0 });
     } catch (error) {
       setServerError(errorDetail(error, 'Could not create the key. Try again.'));
     }
@@ -68,7 +69,20 @@ function CreateKeyForm({
   );
 }
 
-function Reveal({ secret }: { secret: string }): React.ReactElement {
+function Reveal({
+  secret,
+  quota,
+  askingToClose,
+  onKeepOpen,
+  onCloseAnyway,
+}: {
+  secret: string;
+  /** Daily token limit the server set for the key; 0 or absent means none. */
+  quota: number;
+  askingToClose: boolean;
+  onKeepOpen: () => void;
+  onCloseAnyway: () => void;
+}): React.ReactElement {
   const [copied, setCopied] = React.useState(false);
   const [copyFailed, setCopyFailed] = React.useState(false);
   const copyRef = React.useRef<HTMLButtonElement>(null);
@@ -109,6 +123,20 @@ function Reveal({ secret }: { secret: string }): React.ReactElement {
       <span role="status" className="visually-hidden">
         {copied ? 'Key copied to the clipboard.' : ''}
       </span>
+      {quota > 0 && <p className={styles['note']}>Daily limit: {quota.toLocaleString()} tokens.</p>}
+      {askingToClose && (
+        <div className={styles['sure']} role="alertdialog" aria-label="Close without copying">
+          <p>Close without copying? The key cannot be shown again.</p>
+          <div className={styles['sure-actions']}>
+            <Button variant="secondary" size="small" onClick={onKeepOpen}>
+              Keep it open
+            </Button>
+            <Button variant="destructive" size="small" onClick={onCloseAnyway}>
+              Close anyway
+            </Button>
+          </div>
+        </div>
+      )}
       {copyFailed && (
         <p className={access['error']} role="alert">
           Could not copy. Select the key above and copy it yourself before you close this.
@@ -128,26 +156,29 @@ export interface CreateKeySheetProps {
  * dismissed except with Done, so it is not lost by a stray click.
  */
 export function CreateKeySheet({ isOpen, onClose }: CreateKeySheetProps): React.ReactElement {
-  const [secret, setSecret] = React.useState<string | null>(null);
+  const [created, setCreated] = React.useState<{ secret: string; quota: number } | null>(null);
+  const [askingToClose, setAskingToClose] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
 
   // The secret stays while the sheet leaves, then goes, so it is never in memory
   // or on screen past the sheet that showed it.
   React.useEffect(() => {
     if (isOpen) return undefined;
-    const timer = setTimeout(() => setSecret(null), readDurationToken('--duration-exit', 160));
+    const timer = setTimeout(() => setCreated(null), readDurationToken('--duration-exit', 160));
     return () => clearTimeout(timer);
   }, [isOpen]);
   // Reopened before the exit finished: start from the form, not the old secret.
   const [wasOpen, setWasOpen] = React.useState(isOpen);
   if (isOpen !== wasOpen) {
     setWasOpen(isOpen);
-    if (isOpen) setSecret(null);
+    if (isOpen) setCreated(null);
+    setAskingToClose(false);
   }
 
   // While the key is being made the sheet stays, or its one-time secret would arrive unseen.
-  const close = busy ? () => undefined : onClose;
-  const revealing = secret !== null;
+  // The x on the key's reveal asks first: closing it unread loses the key for good.
+  const revealing = created !== null;
+  const close = busy ? () => undefined : revealing ? () => setAskingToClose(true) : onClose;
   return (
     <Modal
       isOpen={isOpen}
@@ -161,7 +192,7 @@ export function CreateKeySheet({ isOpen, onClose }: CreateKeySheetProps): React.
       onClose={close}
       footer={
         revealing ? (
-          <Button onClick={onClose}>Done</Button>
+          <Button onClick={onClose}>Done, I&apos;ve copied it</Button>
         ) : (
           <>
             <Button variant="ghost" disabled={busy} onClick={onClose}>
@@ -174,7 +205,17 @@ export function CreateKeySheet({ isOpen, onClose }: CreateKeySheetProps): React.
         )
       }
     >
-      {revealing ? <Reveal secret={secret} /> : <CreateKeyForm onCreated={setSecret} onBusyChange={setBusy} />}
+      {revealing ? (
+        <Reveal
+          secret={created.secret}
+          quota={created.quota}
+          askingToClose={askingToClose}
+          onKeepOpen={() => setAskingToClose(false)}
+          onCloseAnyway={onClose}
+        />
+      ) : (
+        <CreateKeyForm onCreated={setCreated} onBusyChange={setBusy} />
+      )}
     </Modal>
   );
 }

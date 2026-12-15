@@ -6,7 +6,7 @@ import { LoadingState } from '../../../components/patterns/LoadingState/LoadingS
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
 import { useUpdateSettings } from '../../../api/hooks';
 import { errorDetail } from '../../../api/client';
-import { ensureTag, getPipelineTags, type PipelineTagStatus } from './setupApi';
+import { ensureTag, getPipelineTags, type PipelineTagStatus } from '../../../api/setup';
 import entry from '../entry.module.css';
 
 interface Role {

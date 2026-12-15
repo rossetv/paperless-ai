@@ -5,7 +5,7 @@ import { ApiError } from '../../../api/client';
 import type { User } from '../../../api/types';
 import { validateUsername, validatePassword } from '../../../lib/credentials';
 import { PasswordInput } from '../PasswordInput/PasswordInput';
-import { createAdmin, type CreateAdminRequest } from './setupApi';
+import { useCreateAdmin, type CreateAdminRequest } from '../../../api/setup';
 import entry from '../entry.module.css';
 
 export interface AccountStepProps {
@@ -47,7 +47,9 @@ export function AccountStep({
   });
   const [errors, setErrors] = React.useState<Errors>({});
   const [alert, setAlert] = React.useState<string | null>(null);
-  const [creating, setCreating] = React.useState(false);
+  const createAdmin = useCreateAdmin();
+  // Stays set once made: the wizard is still reading the checklist before it moves on.
+  const creating = createAdmin.isPending || createAdmin.isSuccess;
   // The field to focus once the form is enabled again after a refusal.
   const [focusTarget, setFocusTarget] = React.useState<{ field: Field } | null>(null);
 
@@ -80,11 +82,9 @@ export function AccountStep({
     if (name !== '') body.display_name = name;
     if (email !== '') body.email = email;
 
-    setCreating(true);
     try {
-      onCreated(await createAdmin(body));
+      onCreated(await createAdmin.mutateAsync(body));
     } catch (e) {
-      setCreating(false);
       if (e instanceof ApiError && e.status === 403) {
         onTokenRejected();
         return;
