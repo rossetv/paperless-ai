@@ -35,12 +35,18 @@ services:
       - "127.0.0.1:8080:8080"
     healthcheck:
       # The image has no curl. Healthy on any 200, including "unconfigured"
-      # before first-run setup; unhealthy while the first index is being built.
+      # before first-run setup, and on the 503 "index-not-ready" while the
+      # first index is built; any other answer is unhealthy.
       test:
         - CMD
         - python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/healthz', timeout=5)"
+        - |
+          import urllib.error, urllib.request
+          try:
+              urllib.request.urlopen('http://127.0.0.1:8080/api/healthz', timeout=5)
+          except urllib.error.HTTPError as e:
+              raise SystemExit(0 if e.code == 503 and b'index-not-ready' in e.read() else 1)
       interval: 30s
       timeout: 10s
       retries: 3
