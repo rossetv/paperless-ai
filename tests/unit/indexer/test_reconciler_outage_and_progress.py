@@ -3,12 +3,14 @@
 An outage (Paperless or the embedding provider unreachable or failing) is not
 the document's fault: it keeps the document listed with its reason but never
 grows its attempt count, so a long outage dead-letters nothing. It also stops
-the cycle early instead of failing every remaining document.
+the cycle early instead of failing every remaining document. An error that only
+looks like an outage, while the service answers a probe, is the document's own.
 """
 
 from __future__ import annotations
 
 import json
+from unittest.mock import MagicMock
 
 import httpx
 import openai
@@ -27,13 +29,19 @@ from tests.unit.indexer.conftest import (
 _WATERMARK = "2024-05-01T00:00:00+00:00"
 
 
-def _sync(paperless, store_writer):
+def _sync(paperless, store_writer, embedding_client=None):
     return Reconciler(
         make_settings_obj(DOCUMENT_WORKERS=1),
         paperless,
         store_writer,
-        make_mock_embedding_client(),
+        embedding_client or make_mock_embedding_client(),
     ).incremental_sync()
+
+
+def _provider_down() -> MagicMock:
+    client = make_mock_embedding_client()
+    client.embed.side_effect = _connection_refused()
+    return client
 
 
 def _records(store_writer) -> dict[str, dict]:
@@ -83,7 +91,7 @@ def test_an_outage_never_dead_letters_a_document(
     monkeypatch.setattr("indexer.worker.DocumentIndexer.index_document", _fail)
 
     for _ in range(MAX_CONSECUTIVE_DOCUMENT_FAILURES + 1):
-        report = _sync(paperless, store_writer)
+        report = _sync(paperless, store_writer, _provider_down())
 
     assert report.given_up == 0
     record = _records(store_writer)["1"]
@@ -124,7 +132,7 @@ def test_an_outage_mid_cycle_keeps_an_earlier_count_as_it_was(
     monkeypatch.setattr("indexer.worker.DocumentIndexer.index_document", _fail)
 
     _sync(paperless, store_writer)
-    _sync(paperless, store_writer)
+    _sync(paperless, store_writer, _provider_down())
 
     record = _records(store_writer)["1"]
     assert record["attempts"] == 1
@@ -146,7 +154,7 @@ def test_an_outage_stops_the_cycle_and_holds_the_watermark(
 
     monkeypatch.setattr("indexer.worker.DocumentIndexer.index_document", _fail)
 
-    report = _sync(paperless, store_writer)
+    report = _sync(paperless, store_writer, _provider_down())
 
     assert tried == [1]
     assert report.failed == 5
@@ -185,7 +193,7 @@ def test_an_outage_in_a_backfill_stops_paging_and_keeps_the_backfill_open(
 
     monkeypatch.setattr("indexer.worker.DocumentIndexer.index_document", _fail)
 
-    _sync(paperless, store_writer)
+    _sync(paperless, store_writer, _provider_down())
 
     assert len(paged) <= 100
     assert "modified_watermark" not in store_writer._meta
@@ -228,3 +236,121 @@ def test_a_cycle_drops_progress_a_killed_run_left_behind(
     _sync(paperless, store_writer)
 
     assert during == [None]
+
+
+def test_a_document_that_times_out_while_the_provider_answers_is_given_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paperless = make_reconciler_paperless(documents=_docs(3))
+    paperless.document_exists.return_value = True
+    store_writer = make_reconciler_store_writer(watermark=_WATERMARK)
+    embedding_client = make_mock_embedding_client()
+    indexed: list[int] = []
+
+    def _index(_self: object, doc: dict, existing: IndexState | None) -> IndexOutcome:
+        if doc["id"] == 2:
+            raise openai.APITimeoutError(
+                request=httpx.Request("POST", "http://ai.invalid/v1/embeddings")
+            )
+        indexed.append(doc["id"])
+        return IndexOutcome.INDEXED
+
+    monkeypatch.setattr("indexer.worker.DocumentIndexer.index_document", _index)
+
+    reports = [
+        _sync(paperless, store_writer, embedding_client)
+        for _ in range(MAX_CONSECUTIVE_DOCUMENT_FAILURES)
+    ]
+
+    assert indexed[:2] == [1, 3]
+    assert store_writer._meta["modified_watermark"] != _WATERMARK
+    assert reports[-1].given_up == 1
+    record = _records(store_writer)["2"]
+    assert record["attempts"] == MAX_CONSECUTIVE_DOCUMENT_FAILURES
+    assert record["dead_lettered"] is True
+    # One probe per cycle, not one per failure.
+    assert embedding_client.embed.call_count == MAX_CONSECUTIVE_DOCUMENT_FAILURES
+
+
+def test_a_document_paperless_cannot_serve_while_it_answers_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    documents = _docs(3)
+    paperless = make_reconciler_paperless(documents=documents)
+    paperless.document_exists.return_value = True
+
+    def _get(doc_id: int) -> dict:
+        if doc_id == 2:
+            raise _server_error(500)
+        return documents[doc_id - 1]
+
+    paperless.get_document.side_effect = _get
+    store_writer = make_reconciler_store_writer(watermark=_WATERMARK)
+    monkeypatch.setattr(
+        "indexer.worker.DocumentIndexer.index_document",
+        lambda _self, doc, existing: IndexOutcome.INDEXED,
+    )
+
+    report = _sync(paperless, store_writer)
+
+    assert report.indexed == 2
+    assert _records(store_writer)["2"]["attempts"] == 1
+    assert store_writer._meta["modified_watermark"] != _WATERMARK
+    paperless.ping.assert_called_once()
+
+
+def test_a_retried_document_paperless_cannot_serve_counts_toward_giving_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paperless = make_reconciler_paperless(documents=[])
+    paperless.document_exists.return_value = True
+    paperless.get_document.side_effect = _server_error(500)
+    store_writer = make_reconciler_store_writer(watermark=_WATERMARK)
+    store_writer._meta["failure_records"] = json.dumps({"99": {"attempts": 1}})
+
+    for _ in range(MAX_CONSECUTIVE_DOCUMENT_FAILURES - 1):
+        report = _sync(paperless, store_writer)
+
+    assert report.given_up == 1
+    assert _records(store_writer)["99"]["dead_lettered"] is True
+
+
+def test_a_paperless_outage_counts_nothing_and_holds_the_watermark(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paperless = make_reconciler_paperless(documents=_docs(5))
+    paperless.get_document.side_effect = _server_error(503)
+    paperless.ping.side_effect = _server_error(503)
+    store_writer = make_reconciler_store_writer(watermark=_WATERMARK)
+
+    _sync(paperless, store_writer)
+
+    assert store_writer._meta["modified_watermark"] == _WATERMARK
+    assert _records(store_writer)["1"]["attempts"] == 0
+    assert paperless.get_document.call_count == 1
+
+
+def test_documents_fetched_before_a_paperless_outage_are_still_indexed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    documents = _docs(5)
+    paperless = make_reconciler_paperless(documents=documents)
+
+    def _get(doc_id: int) -> dict:
+        if doc_id >= 3:
+            raise httpx.ConnectError("refused")
+        return documents[doc_id - 1]
+
+    paperless.get_document.side_effect = _get
+    paperless.ping.side_effect = httpx.ConnectError("refused")
+    store_writer = make_reconciler_store_writer(watermark=_WATERMARK)
+    monkeypatch.setattr(
+        "indexer.worker.DocumentIndexer.index_document",
+        lambda _self, doc, existing: IndexOutcome.INDEXED,
+    )
+
+    report = _sync(paperless, store_writer)
+
+    assert report.indexed == 2
+    assert store_writer._meta["modified_watermark"] == _WATERMARK
+    assert _records(store_writer)["3"]["attempts"] == 0

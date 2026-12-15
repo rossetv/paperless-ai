@@ -11,7 +11,8 @@ that indexes documents keeps its progress there while it runs.
 
 An outage stops the cycle early: the watermark (or, in a backfill, the
 checkpoint) stays where it was, so the documents not reached are picked up by
-the next cycle.
+the next cycle. A failure is an outage only when the service it came from also
+fails a probe (see ``_fanout``).
 """
 
 from __future__ import annotations
@@ -36,9 +37,10 @@ from indexer.reconciler import _failed_documents
 from indexer.reconciler._fanout import (
     _WORKER_THREAD_PREFIX,
     _index_documents,
-    clear_failure_errors,
     outage_seen,
+    start_cycle,
 )
+from indexer.reconciler._health import embedding_failure, paperless_failure
 from indexer.reconciler._light_diff import (
     _LIGHT_DIFF_FIELDS,
     _LightDocumentRow,
@@ -55,6 +57,7 @@ from store.models import TaxonomyEntry
 from store.writer import REBUILDING_META_KEY
 
 if TYPE_CHECKING:
+    from common.embeddings import EmbeddingClient
     from common.paperless import PaperlessClient
     from indexer.worker import DocumentIndexer
     from store.models import IndexState
@@ -106,6 +109,7 @@ def run_incremental_sync(
     store_writer: StoreWriter,
     indexer: DocumentIndexer,
     worker_count: int,
+    embedding_client: EmbeddingClient,
 ) -> SyncReport:
     """Index every document modified since the watermark, plus failed retries.
 
@@ -118,7 +122,9 @@ def run_incremental_sync(
     # Progress a killed run left behind would show a count that is not moving.
     drop_progress(store_writer)
     try:
-        return _run_cycle(paperless, store_writer, indexer, worker_count)
+        return _run_cycle(
+            paperless, store_writer, indexer, worker_count, embedding_client
+        )
     finally:
         drop_progress(store_writer)
 
@@ -128,10 +134,16 @@ def _run_cycle(
     store_writer: StoreWriter,
     indexer: DocumentIndexer,
     worker_count: int,
+    embedding_client: EmbeddingClient,
 ) -> SyncReport:
     watermark = store_writer.read_meta(_WATERMARK_META_KEY)
     log.info("reconcile.incremental_started", watermark=watermark)
-    clear_failure_errors()
+    start_cycle(
+        {
+            "paperless": lambda: paperless_failure(paperless) is None,
+            "provider": lambda: embedding_failure(embedding_client) is None,
+        }
+    )
 
     # Before document work, so a rename lands even on a cycle that indexes
     # nothing.
@@ -196,7 +208,7 @@ def _run_cycle(
             []
             if outage
             else _failed_documents.fetch_retry_documents(
-                paperless, failed_map, page_ids
+                paperless, failed_map, page_ids, outcomes
             )
         )
         for batch in _batched(retry_documents, _WATERMARK_PAGE_BATCH_SIZE):

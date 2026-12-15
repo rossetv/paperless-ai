@@ -70,7 +70,8 @@ def _diff_light_page(
     Every row, skipped or not, feeds the running ``modified`` maximum, or a
     skipped boundary document would re-enter forever. *progress* counts the
     changed documents as they finish. An outage stops the fetching, leaving
-    the rest for the next cycle. Returns ``(outcomes, page_ids,
+    the rest for the next cycle; documents already fetched are still indexed
+    unless the provider is the one out. Returns ``(outcomes, page_ids,
     latest_modified)``; skipped ids are absent from *outcomes*.
     """
     outcomes: dict[int, IndexOutcome | None] = {}
@@ -137,7 +138,7 @@ def _fetch_full_documents(
             log.exception(
                 "reconcile.changed_document_fetch_failed", document_id=document_id
             )
-            record_failure(document_id, exc)
+            record_failure(document_id, exc, "paperless")
             outcomes[document_id] = None
             progress.advance()
     return fetched
