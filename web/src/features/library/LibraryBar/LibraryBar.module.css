@@ -113,3 +113,11 @@
     padding: 0 var(--space-12);
   }
 }
+
+/* Under a finger the icon-only order still takes a full tap. */
+@media (pointer: coarse) {
+  .tool {
+    justify-content: center;
+    min-width: var(--size-touch);
+  }
+}
