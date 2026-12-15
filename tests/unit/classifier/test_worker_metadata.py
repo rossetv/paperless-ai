@@ -364,3 +364,43 @@ class TestPipelineTagsNeverAdded:
         ]
         assert 1080 not in final_tags
         assert 301 in final_tags
+
+
+class TestFutureCreatedDate:
+    """Paperless can take an expiry date as the created date at upload."""
+
+    @patch("classifier.worker.claim_processing_tag", return_value=True)
+    @patch("classifier.worker.release_processing_tag")
+    def test_classifier_date_replaces_a_future_created_date(
+        self, mock_release, mock_claim
+    ):
+        doc = make_doc_with_content("Membership card. Expiry Date: 15/06/2031")
+        doc["created"] = "2031-06-15"
+        proc = make_processor(doc=doc)
+        proc.paperless_client.get_document.return_value = doc
+        proc.classifier.classify_text.return_value = (
+            make_classification_result(document_date="2025-06-15"),
+            "model",
+        )
+
+        proc.process()
+
+        update_call = proc.paperless_client.update_document_metadata.call_args
+        assert update_call.kwargs["document_date"] == "2025-06-15"
+
+    @patch("classifier.worker.claim_processing_tag", return_value=True)
+    @patch("classifier.worker.release_processing_tag")
+    def test_future_created_date_gives_no_year_tag(self, mock_release, mock_claim):
+        doc = make_doc_with_content("Membership card. Expiry Date: 15/06/2031")
+        doc["created"] = "2031-06-15"
+        proc = make_processor(doc=doc)
+        proc.paperless_client.get_document.return_value = doc
+        proc.classifier.classify_text.return_value = (
+            make_classification_result(document_date="", tags=()),
+            "model",
+        )
+
+        proc.process()
+
+        tag_names = proc.taxonomy_cache.get_or_create_tag_ids.call_args.args[0]
+        assert "2028" not in tag_names
