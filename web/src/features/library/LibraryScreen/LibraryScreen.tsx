@@ -170,9 +170,16 @@ export function LibraryScreen(): React.ReactElement {
     date_to: query.date_to ?? null,
   };
 
+  // Placeholder data is still in the order it was fetched in: group and label it by that order
+  // until the new one arrives, or its headings would not match its rows.
+  const [settledSort, setSettledSort] = useState(query.sort);
+  if (documents.data !== undefined && !documents.isPlaceholderData && settledSort !== query.sort) {
+    setSettledSort(query.sort);
+  }
+  const shownSort = documents.isPlaceholderData ? settledSort : query.sort;
   const groups = useMemo(
-    () => groupDocuments(documents.data?.documents ?? [], query.sort),
-    [documents.data, query.sort],
+    () => groupDocuments(documents.data?.documents ?? [], shownSort),
+    [documents.data, shownSort],
   );
 
   function body(): React.ReactNode {
@@ -255,7 +262,7 @@ export function LibraryScreen(): React.ReactElement {
                     document={doc}
                     to={`/library/document/${doc.id}${searchString}`}
                     view={view}
-                    sort={query.sort}
+                    sort={shownSort}
                   />
                 ))}
               </div>

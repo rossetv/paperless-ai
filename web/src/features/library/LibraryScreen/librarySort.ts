@@ -81,18 +81,27 @@ function headingFor(doc: LibraryDocument, sort: SortKey): Heading | null {
   return null;
 }
 
-/** Runs of neighbours under one heading. The list arrives sorted, so a heading never recurs. */
+/**
+ * Runs of neighbours under one heading. A list sorted by `sort` never repeats a heading,
+ * but a list in another order can, and a repeat still gets a key of its own.
+ */
 export function groupDocuments(documents: LibraryDocument[], sort: SortKey): LedgerGroup[] {
   const groups: LedgerGroup[] = [];
+  const seen = new Map<string, number>();
+  let lastHeading: string | undefined;
   for (const doc of documents) {
     const heading = headingFor(doc, sort);
+    const headingKey = heading?.key ?? 'all';
     const last = groups[groups.length - 1];
-    const key = heading?.key ?? 'all';
-    if (last !== undefined && last.key === key) {
+    if (last !== undefined && lastHeading === headingKey) {
       last.documents.push(doc);
-    } else {
-      groups.push({ key, label: heading?.label ?? null, sub: heading?.sub ?? null, documents: [doc] });
+      continue;
     }
+    const times = seen.get(headingKey) ?? 0;
+    seen.set(headingKey, times + 1);
+    const key = times === 0 ? headingKey : `${headingKey}#${times}`;
+    groups.push({ key, label: heading?.label ?? null, sub: heading?.sub ?? null, documents: [doc] });
+    lastHeading = headingKey;
   }
   return groups;
 }

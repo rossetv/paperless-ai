@@ -226,7 +226,9 @@ describe('LibraryScreen', () => {
       await userEvent.click(await screen.findByRole('menuitemradio', { name }));
     }
 
-    beforeEach(() => mockUseDocuments.mockReturnValue(documentsResult(page([makeDoc(1, 'One')]))));
+    beforeEach(() => {
+      mockUseDocuments.mockReturnValue(documentsResult(page([makeDoc(1, 'One')])));
+    });
 
     it('starts on Newest', () => {
       renderScreen();
@@ -250,6 +252,46 @@ describe('LibraryScreen', () => {
       expect(lastQuery().sort).toBe('sender');
       await pickSort('Type Z to A');
       expect(lastQuery()).toMatchObject({ sort: 'type', descending: true });
+    });
+
+    it('keeps the old list under its old headings while the new order loads, then shows only the new order', async () => {
+      const newest = page([
+        makeDoc(1, 'One', { created: '2026-12-04', correspondent: 'Lumen Fibre' }),
+        makeDoc(2, 'Two', { created: '2026-12-01', correspondent: 'Brightwave Energy' }),
+        makeDoc(3, 'Three', { created: '2026-11-27', correspondent: 'Lumen Fibre' }),
+      ]);
+      const bySender = page([
+        makeDoc(2, 'Two', { created: '2026-12-01', correspondent: 'Brightwave Energy' }),
+        makeDoc(1, 'One', { created: '2026-12-04', correspondent: 'Lumen Fibre' }),
+        makeDoc(3, 'Three', { created: '2026-11-27', correspondent: 'Lumen Fibre' }),
+      ]);
+      let senderLoaded = false;
+      mockUseDocuments.mockImplementation((q: { sort: string }) =>
+        q.sort === 'created'
+          ? documentsResult(newest)
+          : senderLoaded
+            ? documentsResult(bySender)
+            : { ...documentsResult(newest), isPlaceholderData: true },
+      );
+      const view = renderScreen();
+      const headings = () => screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
+      const titles = () => screen.getAllByRole('link').map((a) => within(a).getByText(/^(One|Two|Three)$/).textContent);
+
+      await pickSort('Sender A to Z');
+      expect(headings()).toEqual(['December 2026', 'November 2026']);
+
+      senderLoaded = true;
+      view.rerender(
+        <MemoryRouter initialEntries={['/library']}>
+          <Routes>
+            <Route path="*" element={<LibraryScreen />} />
+          </Routes>
+          <LocationProbe />
+          <NavTypeProbe />
+        </MemoryRouter>,
+      );
+      expect(headings()).toEqual(['Brightwave Energy', 'Lumen Fibre']);
+      expect(titles()).toEqual(['Two', 'One', 'Three']);
     });
 
     it('goes back to the first page when the order changes', async () => {
@@ -320,7 +362,9 @@ describe('LibraryScreen', () => {
   });
 
   describe('search and the other filters', () => {
-    beforeEach(() => mockUseDocuments.mockReturnValue(documentsResult(page([makeDoc(1, 'One')]))));
+    beforeEach(() => {
+      mockUseDocuments.mockReturnValue(documentsResult(page([makeDoc(1, 'One')])));
+    });
 
     it('searches on Enter from the first page', async () => {
       renderScreen('/library?page=2');
