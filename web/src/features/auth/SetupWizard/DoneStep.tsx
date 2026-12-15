@@ -3,6 +3,7 @@ import { Button } from '../../../components/primitives/Button/Button';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
 import { useReadiness, type ReadinessItem } from '../../../api/readiness';
 import { useIndexLive } from '../../../api/indexStatus';
+import { useStats } from '../../../api/hooks';
 import type { SyncProgress } from '../../../api/types';
 import { documentCount } from '../../index/format';
 import type { FailedConnection, Service } from './ConnectionsStep';
@@ -62,24 +63,24 @@ function split(
   return { todo, done };
 }
 
-function readCount(progress: SyncProgress | null | undefined): string {
-  if (progress == null) return 'Starting in a moment.';
+function readCount(progress: SyncProgress | null): string {
+  if (progress === null) return 'Starting in a moment.';
   return progress.total !== null
     ? `${progress.done.toLocaleString('en-GB')} of ${documentCount(progress.total)} read`
     : `${documentCount(progress.done)} read so far`;
 }
 
 /** The first read of the archive, counted as it goes, with the way to the index to watch it. */
-function Reading({ onWatch }: { onWatch: () => void }): React.ReactElement {
-  const progress = useIndexLive().data?.sync_progress;
+function Reading({ onWatch, onIdle }: { onWatch: () => void; onIdle: () => void }): React.ReactElement {
+  const live = useIndexLive();
+  const progress = live.data?.sync_progress ?? null;
+  const idle = live.data !== undefined && progress === null;
+  // The status only says whether a run is going; the checklist says whether the first read is over.
+  React.useEffect(() => {
+    if (idle) onIdle();
+  }, [idle, live.dataUpdatedAt, onIdle]);
   return (
-    <section className={entry['group']} aria-labelledby="setup-reading-title">
-      <h2 id="setup-reading-title" className={entry['group-title']}>
-        Reading your documents
-      </h2>
-      <p className={styles['reading']} role="status">
-        {readCount(progress)}
-      </p>
+    <ReadingGroup text={readCount(progress)}>
       <a
         href="/index"
         className={styles['watch']}
@@ -90,6 +91,26 @@ function Reading({ onWatch }: { onWatch: () => void }): React.ReactElement {
       >
         Watch progress
       </a>
+    </ReadingGroup>
+  );
+}
+
+/** The first read over, with the number of documents it read. */
+function ReadingDone(): React.ReactElement {
+  const count = useStats().data?.document_count;
+  return <ReadingGroup text={count === undefined ? 'All your documents are read.' : `All ${documentCount(count)} read`} />;
+}
+
+function ReadingGroup({ text, children }: { text: string; children?: React.ReactNode }): React.ReactElement {
+  return (
+    <section className={entry['group']} aria-labelledby="setup-reading-title">
+      <h2 id="setup-reading-title" className={entry['group-title']}>
+        Reading your documents
+      </h2>
+      <p className={styles['reading']} role="status">
+        {text}
+      </p>
+      {children}
     </section>
   );
 }
@@ -134,6 +155,11 @@ export function DoneStep({
   const setUp = data !== undefined && todo.length === 0;
   const reading = data !== undefined && data.items.some((item) => INDEX_ITEMS.has(item.key) && !item.ok);
   const ready = setUp && !reading;
+  // Once the read was on view it stays, to say when it is over.
+  const [readSeen, setReadSeen] = React.useState(false);
+  if (reading && !readSeen) setReadSeen(true);
+  const { refetch } = readiness;
+  const recheck = React.useCallback(() => void refetch(), [refetch]);
 
   return (
     <>
@@ -150,7 +176,8 @@ export function DoneStep({
       <div className={entry['form']}>
         {readiness.isPending && <LoadingState label="Checking your setup" layout="inline" />}
         <CheckList label="Still to do" checks={todo} ok={false} />
-        {reading && <Reading onWatch={() => onFinish('/index')} />}
+        {reading && <Reading onWatch={() => onFinish('/index')} onIdle={recheck} />}
+        {readSeen && !reading && <ReadingDone />}
         <CheckList label="Done" checks={done} ok={true} />
         <div className={entry['actions']}>
           <Button variant="ghost" size="large" onClick={onBack}>
