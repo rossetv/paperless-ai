@@ -21,8 +21,8 @@ function Check({ item }: { item: ReadinessItem }): React.ReactElement {
 }
 
 /**
- * What is set up and what is left, as the server sees it. When everything passes it folds to
- * one line; what is still to do comes first, with a way back into the setup wizard.
+ * What is left to set up, as the server sees it, with a way back into the setup wizard. Shown
+ * only while something is left or the first sync runs; once everything passes it says nothing.
  */
 export function ReadinessChecklist(): React.ReactElement | null {
   const query = useReadiness();
@@ -51,17 +51,12 @@ export function ReadinessChecklist(): React.ReactElement | null {
       </div>
     );
   } else if (data === undefined) {
-    body = (
-      <p className={styles['line']} role="status">
-        <span className={cn(styles['dot'], styles['dot-wait'])} aria-hidden="true" />
-        <span className={styles['message']}>Checking the setup…</span>
-      </p>
-    );
+    return null;
   } else {
     const todo = openItems(data.items);
     const syncing = data.items.filter((item) => !item.ok && isFirstSync(item));
     const done = data.items.filter((item) => item.ok);
-    const folded = todo.length === 0 && syncing.length === 0 && !showAll;
+    if (todo.length === 0 && syncing.length === 0) return null;
     body = (
       <>
         <div className={styles['line']}>
@@ -93,23 +88,21 @@ export function ReadinessChecklist(): React.ReactElement | null {
             </button>
           )}
         </div>
-        {!folded && (
-          <ul className={styles['list']} aria-label="Setup checks">
-            {todo.map((item) => (
-              <Check key={item.key} item={item} />
-            ))}
-            {syncing.map((item) => (
-              <Check key={item.key} item={item} />
-            ))}
-            {showAll && done.map((item) => <Check key={item.key} item={item} />)}
-          </ul>
-        )}
+        <ul className={styles['list']} aria-label="Setup checks">
+          {todo.map((item) => (
+            <Check key={item.key} item={item} />
+          ))}
+          {syncing.map((item) => (
+            <Check key={item.key} item={item} />
+          ))}
+          {showAll && done.map((item) => <Check key={item.key} item={item} />)}
+        </ul>
       </>
     );
   }
 
   return (
-    <SettingsGroup title="Setup" subtitle="What this server still needs before it can index and answer.">
+    <SettingsGroup title="Setup">
       {body}
     </SettingsGroup>
   );

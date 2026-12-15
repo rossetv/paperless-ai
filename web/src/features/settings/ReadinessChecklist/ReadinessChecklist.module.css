@@ -33,22 +33,6 @@
   background-color: var(--colour-bad);
 }
 
-.dot-wait {
-  animation: pulse var(--duration-pulse) var(--easing-standard) infinite alternate;
-}
-
-@keyframes pulse {
-  to {
-    opacity: 0.3;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dot-wait {
-    animation: none;
-  }
-}
-
 .action {
   position: relative;
   flex: none;

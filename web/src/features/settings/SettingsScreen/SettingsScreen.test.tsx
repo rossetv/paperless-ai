@@ -170,11 +170,12 @@ function connectionStatus(name: string): HTMLElement {
   return within(line).getByRole('status');
 }
 
-function renderScreen(path = '/settings', client = newClient()) {
+function renderScreen(path = '/settings/advanced', client = newClient()) {
   // useBlocker needs a data router; /library stands in for any other in-app page.
   const router = createMemoryRouter(
     [
       { path: '/settings', element: <SettingsScreen /> },
+      { path: '/settings/advanced', element: <SettingsScreen /> },
       { path: '/library', element: <p>Library page</p> },
       { path: '/login', element: <p>Login page</p> },
       { path: '/setup', element: <p>Setup wizard</p> },
@@ -205,21 +206,39 @@ describe('SettingsScreen', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/loading settings/i);
   });
 
-  it('renders the Settings title and all seven section headings', async () => {
+  it('opens on Connections: Paperless and the AI provider, and none of the other sections', async () => {
+    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+    renderScreen('/settings');
+    const paperless = await screen.findByRole('group', { name: 'Paperless' });
+    expect(screen.getByRole('heading', { level: 1, name: 'Connections' })).toBeInTheDocument();
+    expect(await screen.findByRole('navigation', { name: 'Admin sections' })).toBeInTheDocument();
+    expect(within(paperless).getByRole('textbox', { name: 'Address' })).toHaveValue('http://paperless.lan:8000');
+    expect(within(paperless).getByRole('button', { name: 'Replace' })).toBeInTheDocument();
+    expect(within(paperless).getByRole('button', { name: 'Test Paperless' })).toBeInTheDocument();
+    const ai = screen.getByRole('group', { name: 'AI provider' });
+    expect(within(ai).getByRole('radiogroup', { name: 'AI provider' })).toBeInTheDocument();
+    expect(within(ai).getByRole('combobox', { name: 'Answer model' })).toBeInTheDocument();
+    expect(within(ai).getByLabelText('API key')).toBeInTheDocument();
+    expect(within(ai).getByRole('button', { name: 'Test OpenAI' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Settings sections' })).toBeNull();
+  });
+
+  it('puts every other setting under Advanced, in seven titled sections', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('heading', { level: 2, name: 'Connections' });
-    expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
-    expect(await screen.findByRole('navigation', { name: 'Admin sections' })).toBeInTheDocument();
+    await screen.findByRole('heading', { level: 2, name: 'Services' });
+    expect(screen.getByRole('heading', { level: 1, name: 'Advanced' })).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Settings sections' })).toBeInTheDocument();
     // No "AI providers" heading: provider choice lives on each step's card.
     for (const name of [
-      'Connections',
-      'OCR',
-      'Classification',
-      'Indexing',
-      'Search',
-      'Automation & Daemons',
-      'Logging',
+      'Services',
+      'Reading scans',
+      'Sorting and tagging',
+      'Search index',
+      'Answers',
+      'Background work',
+      'Logs',
     ]) {
       expect(screen.getByRole('heading', { level: 2, name })).toBeInTheDocument();
     }
@@ -242,22 +261,22 @@ describe('SettingsScreen', () => {
       { status: 500, body: { detail: 'boom' } },
     ]);
     const client = newClient();
-    renderScreen('/settings', client);
-    await screen.findByRole('spinbutton', { name: 'Top K' });
+    renderScreen('/settings/advanced', client);
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
     await client.invalidateQueries();
     await waitFor(() =>
       expect(client.getQueryCache().findAll().some((q) => q.state.status === 'error')).toBe(true),
     );
     expect(screen.queryByText(/could not load/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('spinbutton', { name: 'Top K' })).toBeInTheDocument();
+    expect(screen.getByRole('spinbutton', { name: 'Documents per answer' })).toBeInTheDocument();
   });
 
   it('scrolls to the section named in the url once the settings have loaded', async () => {
     const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     const client = newClient();
-    renderScreen('/settings#search', client);
-    await screen.findByRole('spinbutton', { name: 'Top K' });
+    renderScreen('/settings/advanced#search', client);
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
     expect(scrollTo).toHaveBeenCalledTimes(1);
     expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'instant' }));
     scrollTo.mockRestore();
@@ -266,13 +285,13 @@ describe('SettingsScreen', () => {
   it('binds a field to its fetched value', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    expect(await screen.findByRole('spinbutton', { name: 'Top K' })).toHaveValue(10);
+    expect(await screen.findByRole('spinbutton', { name: 'Documents per answer' })).toHaveValue(10);
   });
 
   it('shows no unsaved-changes count and a hidden SaveBar initially', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('heading', { level: 2, name: 'Connections' });
+    await screen.findByRole('heading', { level: 2, name: 'Services' });
     // The SaveBar stays in the DOM, hidden via inert + CSS transform.
     const message = screen.queryByText(/unsaved change/i);
     if (message !== null) {
@@ -283,8 +302,8 @@ describe('SettingsScreen', () => {
   it('shows an unsaved-changes count in the SaveBar after an edit', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     expect(screen.getByText(/1 unsaved change/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^save/i })).toBeEnabled();
   });
@@ -292,8 +311,8 @@ describe('SettingsScreen', () => {
   it('Discard reverts every edit', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    const topK = await screen.findByRole('spinbutton', { name: 'Top K' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    const topK = await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     await userEvent.click(screen.getByRole('button', { name: /discard/i }));
     expect(topK).toHaveValue(10);
     const message = screen.queryByText(/unsaved change/i);
@@ -308,8 +327,8 @@ describe('SettingsScreen', () => {
       { status: 200, body: toSettingsBody({ ...SETTINGS, SEARCH_TOP_K: 11 }) },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await waitFor(() => {
       const calls = (fetch as ReturnType<typeof vi.fn>).mock.calls;
@@ -327,8 +346,8 @@ describe('SettingsScreen', () => {
       { status: 200, body: toSettingsBody({ ...SETTINGS, SEARCH_TOP_K: 11 }) },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await waitFor(() => {
       const message = screen.queryByText(/unsaved change/i);
@@ -350,8 +369,8 @@ describe('SettingsScreen', () => {
       },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     // Match the toast-only phrase, not the per-field "re-indexes on save" notes.
     expect(
@@ -386,11 +405,11 @@ describe('SettingsScreen', () => {
       { status: 200, body: toSettingsBody({ ...SETTINGS, SEARCH_TOP_K: 11 }) },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     await saveWithKeyboard();
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Increase Top K' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Increase Documents per answer' })).toHaveFocus();
   });
 
   it('puts focus on the heading, not the field, after a pointer save so no keyboard opens', async () => {
@@ -399,11 +418,11 @@ describe('SettingsScreen', () => {
       { status: 200, body: toSettingsBody({ ...SETTINGS, SEARCH_TOP_K: 11 }) },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByText('Settings saved.');
-    expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toHaveFocus();
+    expect(screen.getByRole('heading', { level: 1, name: 'Advanced' })).toHaveFocus();
   });
 
   it('falls back to the heading when no field was focused, without scrolling the page', async () => {
@@ -413,12 +432,12 @@ describe('SettingsScreen', () => {
     ]);
     const focus = vi.spyOn(HTMLElement.prototype, 'focus');
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
     // fireEvent does not move focus, so no field is remembered and focus rests on the body.
-    fireEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     fireEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByText('Settings saved.');
-    const heading = screen.getByRole('heading', { level: 1, name: 'Settings' });
+    const heading = screen.getByRole('heading', { level: 1, name: 'Advanced' });
     expect(heading).toHaveFocus();
     const headingCall = focus.mock.contexts.findIndex((el) => el === heading);
     expect(focus.mock.calls[headingCall]).toEqual([{ preventScroll: true }]);
@@ -428,8 +447,8 @@ describe('SettingsScreen', () => {
   it('keeps focus on Save while a save is pending and sends only one request', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     let resolvePut: (value: object) => void = () => {};
     const put = new Promise((resolve) => {
       resolvePut = resolve;
@@ -457,8 +476,8 @@ describe('SettingsScreen', () => {
   it('keeps focus on an enabled Save while the save runs and after it fails', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     let rejectPut: (value: object) => void = () => {};
     const put = new Promise((resolve) => {
       rejectPut = resolve;
@@ -487,18 +506,18 @@ describe('SettingsScreen', () => {
       },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     await saveWithKeyboard();
     await screen.findByText(/re-indexing every document/i);
-    expect(screen.getByRole('button', { name: 'Increase Top K' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Increase Documents per answer' })).toHaveFocus();
   });
 
   it('leaves focus on an element outside the settings the person moved to while a slow save finishes', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     const finish = holdSave();
     await saveWithKeyboard();
     await screen.findByText('Saving…');
@@ -514,8 +533,8 @@ describe('SettingsScreen', () => {
   it('falls back to the heading when the remembered field is disabled before the save finishes', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
-    const increase = screen.getByRole('button', { name: 'Increase Top K' });
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    const increase = screen.getByRole('button', { name: 'Increase Documents per answer' });
     await userEvent.click(increase);
     const finish = holdSave();
     await saveWithKeyboard();
@@ -523,7 +542,7 @@ describe('SettingsScreen', () => {
     increase.setAttribute('disabled', '');
     finish();
     await screen.findByText('Settings saved.');
-    expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toHaveFocus();
+    expect(screen.getByRole('heading', { level: 1, name: 'Advanced' })).toHaveFocus();
   });
 
   it('clears the saved notice when a later save fails', async () => {
@@ -532,14 +551,14 @@ describe('SettingsScreen', () => {
       { status: 200, body: toSettingsBody({ ...SETTINGS, SEARCH_TOP_K: 11 }) },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByText('Settings saved.');
     (fetch as ReturnType<typeof vi.fn>).mockImplementation((url: string) =>
       Promise.resolve(sideResponse(url) ?? mockResponse({ status: 422, body: { detail: 'SEARCH_TOP_K is out of range' } })),
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByRole('alert');
     expect(screen.queryByText('Settings saved.')).not.toBeInTheDocument();
@@ -554,14 +573,14 @@ describe('SettingsScreen', () => {
       },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByText(/re-indexing every document/i);
     (fetch as ReturnType<typeof vi.fn>).mockImplementation((url: string) =>
       Promise.resolve(sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody({ ...SETTINGS, SEARCH_TOP_K: 12 }) })),
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByText('Settings saved.');
     expect(screen.queryByText(/re-indexing every document/i)).not.toBeInTheDocument();
@@ -570,8 +589,8 @@ describe('SettingsScreen', () => {
   it('shows the server error in a toast and keeps the edit when the save fails', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    const topK = await screen.findByRole('spinbutton', { name: 'Top K' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    const topK = await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     // Later calls (the PUT) fail; the first (GET) already resolved.
     (fetch as ReturnType<typeof vi.fn>).mockImplementation((url: string) =>
       Promise.resolve(sideResponse(url) ?? mockResponse({ status: 422, body: { detail: 'SEARCH_TOP_K is out of range' } })),
@@ -584,11 +603,11 @@ describe('SettingsScreen', () => {
   it('warns before unload only while there are unsaved changes', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
     const fire = (): boolean =>
       window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
     expect(fire()).toBe(true);
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     expect(fire()).toBe(false);
     await userEvent.click(screen.getByRole('button', { name: /discard/i }));
     expect(fire()).toBe(true);
@@ -596,8 +615,8 @@ describe('SettingsScreen', () => {
 
   describe('leaving with unsaved changes', () => {
     async function editTopK(): Promise<HTMLElement> {
-      const topK = await screen.findByRole('spinbutton', { name: 'Top K' });
-      await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+      const topK = await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+      await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
       return topK;
     }
 
@@ -610,7 +629,7 @@ describe('SettingsScreen', () => {
       expect(within(dialog).getByText('Your changes to settings will be lost.')).toBeInTheDocument();
       // The dialog moves focus on the next frame.
       await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Stay' })).toHaveFocus());
-      expect(router.state.location.pathname).toBe('/settings');
+      expect(router.state.location.pathname).toBe('/settings/advanced');
     });
 
     it('keeps the edits and the place on Stay, and on Escape', async () => {
@@ -620,13 +639,13 @@ describe('SettingsScreen', () => {
       await act(() => router.navigate('/library'));
       await userEvent.click(await screen.findByRole('button', { name: 'Stay' }));
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(router.state.location.pathname).toBe('/settings');
+      expect(router.state.location.pathname).toBe('/settings/advanced');
       expect(topK).toHaveValue(11);
       await act(() => router.navigate('/library'));
       await screen.findByRole('dialog');
       await userEvent.keyboard('{Escape}');
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(router.state.location.pathname).toBe('/settings');
+      expect(router.state.location.pathname).toBe('/settings/advanced');
       expect(topK).toHaveValue(11);
     });
 
@@ -677,9 +696,23 @@ describe('SettingsScreen', () => {
       mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
       const router = renderScreen();
       await editTopK();
-      await act(() => router.navigate('/settings#logging'));
+      await act(() => router.navigate('/settings/advanced#logging'));
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(router.state.location.hash).toBe('#logging');
+    });
+
+    it('never asks between Connections and Advanced, and keeps the edits made on either', async () => {
+      mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+      const router = renderScreen();
+      await editTopK();
+      await act(() => router.navigate('/settings'));
+      const address = await screen.findByRole('textbox', { name: 'Address' });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      await userEvent.type(address, '/x');
+      expect(screen.getByText(/2 unsaved changes/)).toBeInTheDocument();
+      await act(() => router.navigate('/settings/advanced'));
+      expect(await screen.findByRole('spinbutton', { name: 'Documents per answer' })).toHaveValue(11);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
   });
 
@@ -695,8 +728,8 @@ describe('SettingsScreen', () => {
       },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await waitFor(() => {
       const put = (fetch as ReturnType<typeof vi.fn>).mock.calls.find(
@@ -710,10 +743,10 @@ describe('SettingsScreen', () => {
   it('gives every connection its own Test, whichever provider runs the steps', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('heading', { level: 2, name: 'Connections' });
-    // All three services are shown regardless of LLM_PROVIDER.
-    expect(screen.getByRole('button', { name: 'Test Paperless-ngx' })).toBeInTheDocument();
+    await screen.findByRole('heading', { level: 2, name: 'Services' });
+    // Every AI service is shown under Advanced regardless of LLM_PROVIDER.
     expect(screen.getByRole('button', { name: 'Test OpenAI' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Test Anthropic' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Test Ollama' })).toBeInTheDocument();
   });
 
@@ -747,21 +780,21 @@ describe('SettingsScreen', () => {
   it('co-locates a Provider radiogroup on each pipeline step (no separate AI providers section)', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('heading', { level: 2, name: 'OCR' });
+    await screen.findByRole('heading', { level: 2, name: 'Reading scans' });
 
     // OCR, Classification and Indexing each carry a "Provider" radiogroup.
-    const ocrRegion = screen.getByRole('region', { name: 'OCR' });
+    const ocrRegion = screen.getByRole('region', { name: 'Reading scans' });
     expect(
       within(ocrRegion).getByRole('radiogroup', { name: 'Provider' }),
     ).toBeInTheDocument();
-    const indexingRegion = screen.getByRole('region', { name: 'Indexing' });
+    const indexingRegion = screen.getByRole('region', { name: 'Search index' });
     expect(
       within(indexingRegion).getByRole('radiogroup', { name: 'Provider' }),
     ).toBeInTheDocument();
 
     // Search has an independent provider radiogroup per sub-step.
-    const searchRegion = screen.getByRole('region', { name: 'Search' });
-    for (const name of ['Planner provider', 'Judge provider', 'Answer provider']) {
+    const searchRegion = screen.getByRole('region', { name: 'Answers' });
+    for (const name of ['Question reader provider', 'Document checker provider', 'Answer writer provider']) {
       expect(
         within(searchRegion).getByRole('radiogroup', { name }),
       ).toBeInTheDocument();
@@ -772,7 +805,7 @@ describe('SettingsScreen', () => {
     // SETTINGS seeds EMBEDDING_PROVIDER='openai', so the Indexing control resolves to a select.
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('heading', { level: 2, name: 'Indexing' });
+    await screen.findByRole('heading', { level: 2, name: 'Search index' });
     expect(screen.getByRole('combobox', { name: 'Embedding model' })).toBeInTheDocument();
   });
 
@@ -781,7 +814,7 @@ describe('SettingsScreen', () => {
     const ollamaSettings = { ...SETTINGS, EMBEDDING_PROVIDER: 'ollama' };
     mockFetchSequence([{ status: 200, body: toSettingsBody(ollamaSettings) }]);
     renderScreen();
-    await screen.findByRole('heading', { level: 2, name: 'Indexing' });
+    await screen.findByRole('heading', { level: 2, name: 'Search index' });
     expect(screen.getByRole('textbox', { name: 'Embedding model' })).toBeInTheDocument();
   });
 
@@ -789,7 +822,7 @@ describe('SettingsScreen', () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
     // EMBEDDING_PROVIDER is a reindex key in the Indexing region, so the amber pill appears there.
-    const indexingRegion = await screen.findByRole('region', { name: 'Indexing' });
+    const indexingRegion = await screen.findByRole('region', { name: 'Search index' });
     const pills = Array.from(indexingRegion.querySelectorAll('*')).filter(
       (el) => el.textContent?.match(/re-indexes on save/i),
     );
@@ -801,7 +834,7 @@ describe('SettingsScreen', () => {
       { status: 200, body: toSettingsBody({ ...SETTINGS, OCR_PROVIDER: 'openai' }) },
     ]);
     renderScreen();
-    const ocrRegion = await screen.findByRole('region', { name: 'OCR' });
+    const ocrRegion = await screen.findByRole('region', { name: 'Reading scans' });
     expect(
       within(ocrRegion).getByRole('radiogroup', { name: 'Reasoning effort' }),
     ).toBeInTheDocument();
@@ -812,7 +845,7 @@ describe('SettingsScreen', () => {
       { status: 200, body: toSettingsBody({ ...SETTINGS, OCR_PROVIDER: 'ollama' }) },
     ]);
     renderScreen();
-    const ocrRegion = await screen.findByRole('region', { name: 'OCR' });
+    const ocrRegion = await screen.findByRole('region', { name: 'Reading scans' });
     expect(
       within(ocrRegion).queryByRole('radiogroup', { name: 'Reasoning effort' }),
     ).toBeNull();
@@ -836,7 +869,7 @@ describe('SettingsScreen', () => {
       },
     ]);
     renderScreen();
-    expect(await screen.findByRole('spinbutton', { name: 'Top K' })).toHaveValue(10);
+    expect(await screen.findByRole('spinbutton', { name: 'Documents per answer' })).toHaveValue(10);
   });
 
   it('shows a default badge on a key whose source is default', async () => {
@@ -850,7 +883,7 @@ describe('SettingsScreen', () => {
       },
     ]);
     renderScreen();
-    await screen.findByRole('heading', { level: 2, name: 'Search' });
+    await screen.findByRole('heading', { level: 2, name: 'Answers' });
     expect(screen.getByText('Default')).toBeInTheDocument();
   });
 
@@ -861,7 +894,7 @@ describe('SettingsScreen', () => {
     );
     mockFetchSequence([{ status: 200, body }]);
     renderScreen();
-    await screen.findByRole('heading', { level: 2, name: 'Search' });
+    await screen.findByRole('heading', { level: 2, name: 'Answers' });
     expect(screen.getByText('Default')).toBeInTheDocument();
   });
 
@@ -876,10 +909,10 @@ describe('SettingsScreen', () => {
       },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     expect(screen.queryByText('Default')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Decrease Top K' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Decrease Documents per answer' }));
     expect(screen.getByText('Default')).toBeInTheDocument();
   });
 
@@ -890,17 +923,17 @@ describe('SettingsScreen', () => {
     );
     mockFetchSequence([{ status: 200, body }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
     expect(screen.queryByText('Default')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Decrease Top K' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Decrease Documents per answer' }));
     expect(screen.getByText('Default')).toBeInTheDocument();
   });
 
   it('warns in the save bar, and on Save, when a reindex key is edited', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Chunk size' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Chunk size' }));
+    await screen.findByRole('spinbutton', { name: 'Piece size' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Piece size' }));
     // Scope to the SaveBar (the aria-live region) to avoid matching the per-field marks.
     const saveBar = document.querySelector('[data-save-bar]') as HTMLElement;
     expect(saveBar.textContent).toMatch(/re-indexes every document/i);
@@ -910,8 +943,8 @@ describe('SettingsScreen', () => {
   it('gives no re-index warning when only a non-reindex key is edited', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
     const saveBar = document.querySelector('[data-save-bar]') as HTMLElement;
     expect(saveBar.textContent).not.toMatch(/re-index/i);
     expect(within(saveBar).getByRole('button', { name: 'Save' })).toBeInTheDocument();
@@ -981,17 +1014,20 @@ describe('SettingsScreen', () => {
     async function renderApi(
       settings: Record<string, unknown> = SETTINGS,
       opts: Parameters<typeof toSettingsBody>[1] = {},
+      path = '/settings/advanced',
     ): Promise<void> {
       mockApi(settings, opts);
       const client = newClient();
-      renderScreen('/settings', client);
-      await screen.findByRole('region', { name: 'Search' });
+      renderScreen(path, client);
+      await (path === '/settings'
+        ? screen.findByRole('group', { name: 'AI provider' })
+        : screen.findByRole('region', { name: 'Answers' }));
       await waitFor(() => expect(client.isFetching()).toBe(0));
     }
 
     async function openSearch(settings?: Record<string, unknown>) {
       await renderApi(settings);
-      return screen.getByRole('region', { name: 'Search' });
+      return screen.getByRole('region', { name: 'Answers' });
     }
 
     it('locks the step provider switch and says why when the catalogue cannot load', async () => {
@@ -1005,8 +1041,8 @@ describe('SettingsScreen', () => {
           ),
         ),
       );
-      renderScreen('/settings', newClient());
-      const ocr = await screen.findByRole('region', { name: 'OCR' });
+      renderScreen('/settings/advanced', newClient());
+      const ocr = await screen.findByRole('region', { name: 'Reading scans' });
       await waitFor(() =>
         expect(within(ocr).getByText(/provider list failed to load/)).toBeInTheDocument(),
       );
@@ -1018,7 +1054,7 @@ describe('SettingsScreen', () => {
 
     it('lets the step provider switch once the catalogue has loaded', async () => {
       await renderApi();
-      const ocr = screen.getByRole('region', { name: 'OCR' });
+      const ocr = screen.getByRole('region', { name: 'Reading scans' });
       const anthropic = within(ocr).getByRole('radio', { name: 'Anthropic' });
       expect(anthropic).toBeEnabled();
       await userEvent.click(anthropic);
@@ -1026,7 +1062,7 @@ describe('SettingsScreen', () => {
         await screen.findByText(saveBarMessage(/^[1-9]\d* unsaved changes? · 1 provider/)),
       ).toBeInTheDocument();
       expect(screen.queryByText(/^0 unsaved changes/)).toBeNull();
-      const list = await within(ocr).findByRole('list', { name: 'Model fallback chain items' });
+      const list = await within(ocr).findByRole('list', { name: 'Models, in order items' });
       expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
         expect.stringContaining('Claude Sonnet 5.5'),
       ]);
@@ -1034,7 +1070,7 @@ describe('SettingsScreen', () => {
 
     it('locks the Ollama provider option until OLLAMA_BASE_URL is configured', async () => {
       await renderApi({ ...SETTINGS, OLLAMA_BASE_URL: '' });
-      const ocrRegion = screen.getByRole('region', { name: 'OCR' });
+      const ocrRegion = screen.getByRole('region', { name: 'Reading scans' });
       const providerGroup = within(ocrRegion).getByRole('radiogroup', { name: 'Provider' });
       expect(within(providerGroup).getByRole('radio', { name: 'Ollama' })).toBeDisabled();
       // OpenAI stays selectable: only the unconfigured provider is locked.
@@ -1043,7 +1079,7 @@ describe('SettingsScreen', () => {
 
     it('unlocks the Ollama provider option once OLLAMA_BASE_URL is set', async () => {
       await renderApi();
-      const ocrRegion = screen.getByRole('region', { name: 'OCR' });
+      const ocrRegion = screen.getByRole('region', { name: 'Reading scans' });
       const providerGroup = within(ocrRegion).getByRole('radiogroup', { name: 'Provider' });
       expect(within(providerGroup).getByRole('radio', { name: 'Ollama' })).toBeEnabled();
     });
@@ -1060,7 +1096,7 @@ describe('SettingsScreen', () => {
         SEARCH_ANSWER_MODEL: 'claude-opus-5-5',
         SEARCH_ANSWER_REASONING_EFFORT: 'medium',
       });
-      const select = await within(region).findByRole('combobox', { name: 'Answer model' });
+      const select = await within(region).findByRole('combobox', { name: 'Answer writer model' });
       await waitFor(() => expect(optionTexts(select)).toHaveLength(6));
       expect(optionTexts(select)).toEqual([
         'Fable 5.2 · $8/$40',
@@ -1079,11 +1115,11 @@ describe('SettingsScreen', () => {
         SEARCH_ANSWER_PROVIDER: 'anthropic',
         SEARCH_ANSWER_MODEL: 'claude-opus-5-5',
       });
-      const select = await within(region).findByRole('combobox', { name: 'Answer model' });
+      const select = await within(region).findByRole('combobox', { name: 'Answer writer model' });
       await waitFor(() => expect(optionTexts(select)).toHaveLength(6));
-      expect(within(region).queryByRole('textbox', { name: 'Answer model ID' })).toBeNull();
+      expect(within(region).queryByRole('textbox', { name: 'Answer writer model ID' })).toBeNull();
       await userEvent.selectOptions(select, 'Other model ID…');
-      const box = within(region).getByRole('textbox', { name: 'Answer model ID' });
+      const box = within(region).getByRole('textbox', { name: 'Answer writer model ID' });
       await userEvent.clear(box);
       await userEvent.type(box, 'claude-next-9');
       expect(screen.getByText(/1 unsaved change/)).toBeInTheDocument();
@@ -1096,7 +1132,7 @@ describe('SettingsScreen', () => {
         SEARCH_ANSWER_PROVIDER: 'anthropic',
         SEARCH_ANSWER_MODEL: 'claude-private-1',
       });
-      const box = await within(region).findByRole('textbox', { name: 'Answer model ID' });
+      const box = await within(region).findByRole('textbox', { name: 'Answer writer model ID' });
       expect(box).toHaveValue('claude-private-1');
       expect(screen.getByText(/unsaved change/).closest('[inert]')).not.toBeNull();
     });
@@ -1108,7 +1144,7 @@ describe('SettingsScreen', () => {
         SEARCH_ANSWER_MODEL: 'claude-sonnet-5-5',
         SEARCH_ANSWER_REASONING_EFFORT: 'medium',
       });
-      const claude = within(region).getByRole('radiogroup', { name: 'Answer reasoning effort' });
+      const claude = within(region).getByRole('radiogroup', { name: 'Answer writer reasoning effort' });
       expect(within(claude).getAllByRole('radio').map((r) => r.textContent)).toEqual([
         'Low, thinking off',
         'Low',
@@ -1117,7 +1153,7 @@ describe('SettingsScreen', () => {
         'Extra high',
         'Max',
       ]);
-      const openai = within(region).getByRole('radiogroup', { name: 'Planner reasoning effort' });
+      const openai = within(region).getByRole('radiogroup', { name: 'Question reader reasoning effort' });
       expect(within(openai).getAllByRole('radio').map((r) => r.textContent)).toEqual([
         'None',
         'Low',
@@ -1129,27 +1165,27 @@ describe('SettingsScreen', () => {
 
     it('switching a step to Anthropic resets its model and effort and itemises the save bar', async () => {
       const region = await openSearch();
-      const group = within(region).getByRole('radiogroup', { name: 'Planner provider' });
+      const group = within(region).getByRole('radiogroup', { name: 'Question reader provider' });
       await userEvent.click(within(group).getByRole('radio', { name: 'Anthropic' }));
       expect(
         await screen.findByText(saveBarMessage(/^3 unsaved changes · 1 provider, 1 model, 1 effort$/)),
       ).toBeInTheDocument();
-      expect(within(region).getByRole('combobox', { name: 'Planner model' })).toHaveValue(
+      expect(within(region).getByRole('combobox', { name: 'Question reader model' })).toHaveValue(
         'claude-sonnet-5-5',
       );
-      const effort = within(region).getByRole('radiogroup', { name: 'Planner reasoning effort' });
+      const effort = within(region).getByRole('radiogroup', { name: 'Question reader reasoning effort' });
       expect(within(effort).getByRole('radio', { name: 'Low, thinking off' })).toBeChecked();
     });
 
     it('switching an OCR step to Anthropic replaces its model list with the Claude default', async () => {
       await renderApi();
-      const ocr = screen.getByRole('region', { name: 'OCR' });
+      const ocr = screen.getByRole('region', { name: 'Reading scans' });
       await userEvent.click(
         within(within(ocr).getByRole('radiogroup', { name: 'Provider' })).getByRole('radio', {
           name: 'Anthropic',
         }),
       );
-      const list = await within(ocr).findByRole('list', { name: 'Model fallback chain items' });
+      const list = await within(ocr).findByRole('list', { name: 'Models, in order items' });
       expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
         expect.stringContaining('Claude Sonnet 5.5'),
       ]);
@@ -1158,17 +1194,17 @@ describe('SettingsScreen', () => {
 
     it('switching a step to Ollama sets the Ollama default model and hides effort', async () => {
       const region = await openSearch();
-      await within(region).findByRole('combobox', { name: 'Judge model' });
+      await within(region).findByRole('combobox', { name: 'Document checker model' });
       await userEvent.click(
-        within(within(region).getByRole('radiogroup', { name: 'Judge provider' })).getByRole(
+        within(within(region).getByRole('radiogroup', { name: 'Document checker provider' })).getByRole(
           'radio',
           { name: 'Ollama' },
         ),
       );
-      expect(await within(region).findByRole('textbox', { name: 'Judge model' })).toHaveValue(
+      expect(await within(region).findByRole('textbox', { name: 'Document checker model' })).toHaveValue(
         'gemma3:12b',
       );
-      expect(within(region).queryByRole('radiogroup', { name: 'Judge reasoning effort' })).toBeNull();
+      expect(within(region).queryByRole('radiogroup', { name: 'Document checker reasoning effort' })).toBeNull();
     });
 
     it('switching to Anthropic and back to a step already on its defaults leaves nothing unsaved', async () => {
@@ -1177,7 +1213,7 @@ describe('SettingsScreen', () => {
         SEARCH_PLANNER_MODEL: 'gpt-6-luna',
         SEARCH_PLANNER_REASONING_EFFORT: 'low',
       });
-      const group = within(region).getByRole('radiogroup', { name: 'Planner provider' });
+      const group = within(region).getByRole('radiogroup', { name: 'Question reader provider' });
       await userEvent.click(within(group).getByRole('radio', { name: 'Anthropic' }));
       await screen.findByText(/3 unsaved changes/);
       await userEvent.click(within(group).getByRole('radio', { name: 'OpenAI' }));
@@ -1205,7 +1241,7 @@ describe('SettingsScreen', () => {
     it("shows the server's resolved default for unset steps and moves them all to OpenAI on save", async () => {
       const unset = new Set(STEP_PROVIDER_KEYS);
       const defaultValues = Object.fromEntries(STEP_PROVIDER_KEYS.map((k) => [k, 'ollama']));
-      await renderApi({ ...SETTINGS, LLM_PROVIDER: 'ollama' }, { defaultKeys: unset, defaultValues });
+      await renderApi({ ...SETTINGS, LLM_PROVIDER: 'ollama' }, { defaultKeys: unset, defaultValues }, '/settings');
       const card = screen.getByRole('radiogroup', { name: 'AI provider' });
       expect(within(card).getByRole('radio', { name: 'Ollama' })).toHaveAttribute('aria-checked', 'true');
       await userEvent.click(within(card).getByRole('radio', { name: 'OpenAI' }));
@@ -1220,7 +1256,7 @@ describe('SettingsScreen', () => {
     it('keeps an unset judge where it is shown when only the planner provider changes', async () => {
       const judgeKeys = ['SEARCH_JUDGE_PROVIDER', 'SEARCH_JUDGE_MODEL', 'SEARCH_JUDGE_REASONING_EFFORT'];
       const region = await openSearchWith(judgeKeys);
-      const group = within(region).getByRole('radiogroup', { name: 'Planner provider' });
+      const group = within(region).getByRole('radiogroup', { name: 'Question reader provider' });
       await userEvent.click(within(group).getByRole('radio', { name: 'Anthropic' }));
       await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
       await waitFor(() =>
@@ -1235,7 +1271,7 @@ describe('SettingsScreen', () => {
 
     it('leaves a judge saved on its own provider out of a planner-only save', async () => {
       const region = await openSearchWith([]);
-      const group = within(region).getByRole('radiogroup', { name: 'Planner provider' });
+      const group = within(region).getByRole('radiogroup', { name: 'Question reader provider' });
       await userEvent.click(within(group).getByRole('radio', { name: 'Anthropic' }));
       await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
       await waitFor(() => expect(savedChanges()).not.toHaveProperty('SEARCH_JUDGE_PROVIDER'));
@@ -1250,18 +1286,18 @@ describe('SettingsScreen', () => {
         },
         { defaultKeys: new Set(defaultKeys) },
       );
-      return screen.getByRole('region', { name: 'Search' });
+      return screen.getByRole('region', { name: 'Answers' });
     }
 
     it('never offers Anthropic for embeddings, and a step switch leaves them alone', async () => {
       await renderApi();
-      const indexing = screen.getByRole('region', { name: 'Indexing' });
+      const indexing = screen.getByRole('region', { name: 'Search index' });
       const group = within(indexing).getByRole('radiogroup', { name: 'Provider' });
       expect(within(group).getAllByRole('radio').map((r) => r.textContent)).toEqual([
         'OpenAI',
         'Ollama',
       ]);
-      const ocr = screen.getByRole('region', { name: 'OCR' });
+      const ocr = screen.getByRole('region', { name: 'Reading scans' });
       await userEvent.click(
         within(within(ocr).getByRole('radiogroup', { name: 'Provider' })).getByRole('radio', {
           name: 'Anthropic',
@@ -1277,8 +1313,8 @@ describe('SettingsScreen', () => {
     it('holds the sign-out and asks, with Stay focused', async () => {
       mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
       renderScreen();
-      await screen.findByRole('spinbutton', { name: 'Top K' });
-      await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+      await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+      await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
       const signOut = vi.fn();
       act(() => requestSignOut(signOut));
       const dialog = await screen.findByRole('dialog', { name: 'Sign out without saving?' });
@@ -1290,8 +1326,8 @@ describe('SettingsScreen', () => {
     it('keeps the edits on Stay and signs out on Sign out', async () => {
       mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
       renderScreen();
-      const topK = await screen.findByRole('spinbutton', { name: 'Top K' });
-      await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+      const topK = await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+      await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
       const signOut = vi.fn();
       act(() => requestSignOut(signOut));
       await userEvent.click(await screen.findByRole('button', { name: 'Stay' }));
@@ -1305,7 +1341,7 @@ describe('SettingsScreen', () => {
     it('lets a sign-out straight through when nothing is unsaved', async () => {
       mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
       renderScreen();
-      await screen.findByRole('spinbutton', { name: 'Top K' });
+      await screen.findByRole('spinbutton', { name: 'Documents per answer' });
       const signOut = vi.fn();
       act(() => requestSignOut(signOut));
       expect(signOut).toHaveBeenCalledTimes(1);
@@ -1331,14 +1367,14 @@ describe('SettingsScreen', () => {
       expect(key).toHaveValue('');
       expect(key).toHaveAttribute('placeholder', 'Not set');
       expect(within(card).queryByRole('button', { name: 'Replace' })).toBeNull();
-      expect(connectionStatus('OpenAI')).toHaveTextContent('Not configured');
+      expect(connectionStatus('OpenAI')).toHaveTextContent('No API key yet');
     });
 
     it('stops a save while steps still run on that provider, and leads to the key', async () => {
       mockFetchSequence([{ status: 200, body: withClearedOpenAiKey() }]);
       renderScreen();
-      await screen.findByRole('spinbutton', { name: 'Top K' });
-      await userEvent.click(screen.getByRole('button', { name: 'Increase Top K' }));
+      await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+      await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
       await userEvent.click(screen.getByRole('button', { name: /^save/i }));
       const puts = (fetch as ReturnType<typeof vi.fn>).mock.calls.filter(
         (c) => (c[1] as RequestInit | undefined)?.method === 'PUT',
@@ -1346,6 +1382,23 @@ describe('SettingsScreen', () => {
       expect(puts).toHaveLength(0);
       await userEvent.click(screen.getByRole('button', { name: 'OpenAI needs an API key' }));
       expect(screen.getByLabelText('OpenAI API key')).toHaveFocus();
+    });
+
+    it('leads from Connections to the key under Advanced when only search indexing needs it', async () => {
+      const body = withClearedOpenAiKey();
+      body.settings = body.settings.map((item) =>
+        item.key.endsWith('_PROVIDER') && item.key !== 'EMBEDDING_PROVIDER' ? { ...item, value: 'anthropic' } : item,
+      );
+      body.settings.push({ ...body.settings[0]!, key: 'ANTHROPIC_API_KEY', value: '********', is_secret: true });
+      mockFetchSequence([{ status: 200, body }]);
+      const router = renderScreen('/settings');
+      const address = await screen.findByRole('textbox', { name: 'Address' });
+      expect(screen.queryByLabelText('OpenAI API key')).toBeNull();
+      await userEvent.type(address, '/x');
+      await userEvent.click(screen.getByRole('button', { name: 'OpenAI needs an API key' }));
+      await waitFor(() => expect(screen.getByLabelText('OpenAI API key')).toHaveFocus());
+      expect(router.state.location.pathname).toBe('/settings/advanced');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
   });
 
@@ -1361,9 +1414,10 @@ describe('SettingsScreen', () => {
           : (sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody(SETTINGS) })),
       ),
     );
-    renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Top K' });
-    await waitFor(() => expect(screen.queryByText(/checking the setup/i)).toBeNull());
+    const client = newClient();
+    renderScreen('/settings', client);
+    await screen.findByRole('group', { name: 'Paperless' });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(screen.queryByRole('heading', { name: 'Setup' }) !== null).toBe(shown);
   });
 
@@ -1376,7 +1430,7 @@ describe('SettingsScreen', () => {
           : (sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody(SETTINGS) })),
       ),
     );
-    renderScreen();
+    renderScreen('/settings');
     expect(await screen.findByText(/could not check the setup/i)).toBeInTheDocument();
     expect(screen.queryByText(/boom/)).not.toBeInTheDocument();
   });
@@ -1397,7 +1451,7 @@ describe('SettingsScreen', () => {
           : (sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody(SETTINGS) })),
       ),
     );
-    renderScreen();
+    renderScreen('/settings');
     await userEvent.click(await screen.findByRole('link', { name: 'Continue setup' }));
     expect(await screen.findByText('Setup wizard')).toBeInTheDocument();
   });
@@ -1422,16 +1476,20 @@ describe('SettingsScreen', () => {
           : (sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody(SETTINGS) })),
       ),
     );
-    renderScreen();
+    renderScreen('/settings');
     await screen.findByText('Everything is set up. First sync running.');
     expect(screen.queryByRole('link', { name: 'Continue setup' })).not.toBeInTheDocument();
     expect(screen.getAllByText(/In progress:/, { selector: 'span' })).toHaveLength(2);
   });
 
-  it('offers no Continue setup once everything is set up', async () => {
+  it('says nothing about the setup once everything is set up', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
-    renderScreen();
-    await screen.findByText('Everything is set up.');
+    const client = newClient();
+    renderScreen('/settings', client);
+    await screen.findByRole('group', { name: 'Paperless' });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.queryByRole('heading', { name: 'Setup' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/set up/)).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Continue setup' })).not.toBeInTheDocument();
   });
 
@@ -1454,7 +1512,7 @@ describe('SettingsScreen', () => {
           : (sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody(SETTINGS) })),
       ),
     );
-    renderScreen();
+    renderScreen('/settings');
     const checks = await screen.findByRole('list', { name: 'Setup checks' });
     expect(screen.getByText('1 thing left to set up.')).toBeInTheDocument();
     expect(within(checks).getAllByRole('listitem').map((li) => li.textContent)).toEqual([

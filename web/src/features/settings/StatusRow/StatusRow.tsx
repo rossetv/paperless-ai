@@ -9,14 +9,16 @@ export type StatusTone = 'ok' | 'err' | 'off' | 'untested' | 'testing';
 export interface StatusRowProps {
   /** The service, as its card names it; the Test button says which it tests. */
   name: string;
+  /** The row's label, when not the service's name. */
+  label?: string | undefined;
   status: { tone: StatusTone; label: string };
   onTest: () => void;
 }
 
 /** One connection's line: whether it answers, in words, and a Test that checks it now. */
-export function StatusRow({ name, status, onTest }: StatusRowProps): React.ReactElement {
+export function StatusRow({ name, label = name, status, onTest }: StatusRowProps): React.ReactElement {
   return (
-    <SettingRow label={name}>
+    <SettingRow label={label}>
       <div className={styles['status-line']}>
         <p role="status" className={cn(styles['status'], styles[status.tone])}>
           <span className={styles['dot']} aria-hidden="true" />
@@ -25,7 +27,13 @@ export function StatusRow({ name, status, onTest }: StatusRowProps): React.React
             {status.label}
           </span>
         </p>
-        <Button size="small" variant="secondary" aria-label={`Test ${name}`} onClick={onTest}>
+        <Button
+          size="small"
+          variant="secondary"
+          aria-label={`Test ${name}`}
+          onClick={onTest}
+          className={styles['test']}
+        >
           Test
         </Button>
       </div>

@@ -23,9 +23,16 @@ describe('AdminNav', () => {
       '/settings/users',
       '/settings/keys',
       '/index',
+      '/settings/advanced',
     ]);
     expect(screen.getByRole('link', { name: 'Users' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('link', { name: 'Settings' })).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('link', { name: 'Connections' })).not.toHaveAttribute('aria-current');
+  });
+
+  it('marks Advanced, and not Connections, on the advanced settings', () => {
+    renderAt('/settings/advanced', 'admin');
+    expect(screen.getByRole('link', { name: 'Advanced' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Connections' })).not.toHaveAttribute('aria-current');
   });
 
   it('shows nothing to a member', () => {

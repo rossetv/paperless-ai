@@ -36,6 +36,6 @@ div.first {
 
 @media (width < 700px) {
   .screen {
-    padding: 0 var(--space-20) calc(var(--size-bar-phone) + var(--space-40));
+    padding: 0 var(--space-20) calc(var(--size-touch) + var(--space-8) * 2 + var(--space-40));
   }
 }

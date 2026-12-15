@@ -23,7 +23,7 @@
 }
 
 /* The 32px row is still a 44px target. */
-@media (pointer: coarse) {
+@media (pointer: coarse), (width < 700px) {
   .link {
     height: var(--size-touch);
   }

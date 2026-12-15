@@ -5,6 +5,13 @@
   gap: var(--space-8) var(--space-12);
 }
 
+/* A full-size target on a phone, pressed by a finger. */
+@media (width < 700px) {
+  .segments.segments {
+    height: calc(var(--size-touch) + var(--space-2) * 2);
+  }
+}
+
 .mixed {
   font-size: var(--font-size-footnote);
   color: var(--colour-text-tertiary);
@@ -61,23 +68,25 @@
   outline-offset: var(--focus-offset);
 }
 
-/* Where each step runs: a compact two-column list. */
-.summary {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
-  gap: var(--space-8) var(--space-16);
-  width: 100%;
-  padding: var(--space-8) 0;
+/* The review of an unsaved switch, folded at the foot of the card. */
+.review {
+  position: relative;
 }
 
-.summary-item dt {
-  font-size: var(--font-size-footnote);
-  color: var(--colour-text-tertiary);
+.review::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--space-16);
+  border-top: var(--space-1) solid var(--colour-line);
 }
 
-.summary-item dd {
-  font-size: var(--font-size-body);
-  color: var(--colour-text-primary);
+.review > summary {
+  padding: 0 var(--space-16);
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+  font-size: var(--font-size-callout);
+  color: var(--colour-text-secondary);
 }
 
 .preview {
@@ -172,4 +181,8 @@
     width: calc(var(--space-96) + var(--space-8));
     color: var(--colour-text-tertiary);
   }
+}
+
+.review .preview {
+  padding: var(--space-6) var(--space-16) var(--space-12);
 }

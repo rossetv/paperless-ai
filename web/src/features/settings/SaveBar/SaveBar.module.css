@@ -107,7 +107,7 @@
     bottom: calc(var(--safe-bottom) + var(--space-10) + var(--size-touch) + var(--space-16) + var(--space-10));
     left: var(--space-12);
     max-width: none;
-    height: var(--size-bar-phone);
+    height: calc(var(--size-touch) + var(--space-8) * 2);
     padding-left: var(--space-16);
     translate: none;
   }
@@ -131,6 +131,12 @@
   /* Drawn, not in the text: the full count above is what is read out. */
   .summary::before {
     content: attr(data-short) / '';
+  }
+
+  /* Full-size targets, pressed by a finger. */
+  .discard.discard,
+  .save.save {
+    height: var(--size-touch);
   }
 
   /* No room beside the buttons: the count says enough, and Save already says it re-indexes. */
