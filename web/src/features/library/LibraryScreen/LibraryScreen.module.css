@@ -89,7 +89,7 @@
 /* Every card keeps a line above it, so a heading over a group's first card leaves its row level. */
 .labelled .cell {
   position: relative;
-  padding-top: var(--space-28);
+  padding-top: var(--space-44);
 }
 
 .mark {
@@ -103,8 +103,9 @@
   line-height: var(--line-height-snug);
   letter-spacing: var(--letter-spacing-headline);
   color: var(--colour-text-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 
 .mark .sub {

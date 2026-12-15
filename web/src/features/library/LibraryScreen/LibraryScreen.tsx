@@ -273,7 +273,7 @@ export function LibraryScreen(): React.ReactElement {
       <LibraryEntry key={doc.id} document={doc} to={`/library/document/${doc.id}${searchString}`} view={view} sort={shownSort} />
     );
     const heading = (group: LedgerGroup, className: string | undefined): React.ReactElement => (
-      <h2 tabIndex={-1} className={className}>
+      <h2 tabIndex={-1} className={className} title={group.sub === null ? group.label ?? undefined : `${group.label} ${group.sub}`}>
         {group.label}
         {group.sub !== null && (
           <>
