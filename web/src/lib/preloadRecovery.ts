@@ -8,6 +8,7 @@
  * fresh files are fetched. A second failure within the cooldown is thrown as it is.
  */
 const RELOAD_AFTER_MS = 1000;
+const STILL_HERE_AFTER_MS = 4000;
 const RELOADED_KEY = 'preload-reloaded-at';
 const RELOAD_COOLDOWN_MS = 30_000;
 
@@ -27,19 +28,27 @@ export function recoverPageLoad<T>(load: () => Promise<T>): Promise<T> {
       } catch {
         throw error;
       }
-      window.setTimeout(() => {
-        // The person moved on (an abandoned load is the usual cause): reloading would cost them
-        // what they typed, and the next visit to that page loads it afresh.
-        if (window.location.pathname === failedAt) {
-          window.location.reload();
-          return;
-        }
-        try {
-          window.sessionStorage.removeItem(RELOADED_KEY);
-        } catch {
-          // The mark only limits reloads; leaving it is harmless.
-        }
-      }, RELOAD_AFTER_MS);
-      return new Promise<T>(() => undefined);
+      return new Promise<T>((resolve, reject) => {
+        window.setTimeout(() => {
+          if (window.location.pathname === failedAt) {
+            window.location.reload();
+            // A reload that was called but left the page here (a cancelled leave prompt) must
+            // not strand the loader: the error screen has its own Reload button.
+            window.setTimeout(() => reject(error), STILL_HERE_AFTER_MS);
+            return;
+          }
+          // The person moved on: reloading would cost them what they typed. React.lazy keeps
+          // this promise for the session, so settle it by trying the file once more.
+          try {
+            window.sessionStorage.removeItem(RELOADED_KEY);
+          } catch {
+            // The mark only limits reloads; leaving it is harmless.
+          }
+          load().then(
+            (module) => (module === undefined ? reject(error) : resolve(module)),
+            () => reject(error),
+          );
+        }, RELOAD_AFTER_MS);
+      });
     });
 }

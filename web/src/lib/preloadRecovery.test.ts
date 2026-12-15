@@ -69,4 +69,38 @@ describe('recoverPageLoad', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(reload).not.toHaveBeenCalled();
   });
+
+  it('settles with the module when the person left before the reload was due and the file loads on a second try', async () => {
+    where.pathname = '/library';
+    const load = vi.fn().mockRejectedValueOnce(new Error('aborted')).mockResolvedValueOnce({ page: 2 });
+    const settled = vi.fn();
+    const result = recoverPageLoad(load);
+    result.then(settled, settled);
+    await vi.advanceTimersByTimeAsync(500);
+    where.pathname = '/';
+    await vi.advanceTimersByTimeAsync(600);
+    await expect(result).resolves.toEqual({ page: 2 });
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('rejects with the first error when the person left and the second try fails too', async () => {
+    where.pathname = '/library';
+    const load = vi.fn().mockRejectedValueOnce(new Error('first')).mockRejectedValueOnce(new Error('second'));
+    const result = recoverPageLoad(load);
+    const caught = result.catch((e: Error) => e.message);
+    await vi.advanceTimersByTimeAsync(500);
+    where.pathname = '/';
+    await vi.advanceTimersByTimeAsync(600);
+    await expect(caught).resolves.toBe('first');
+  });
+
+  it('rejects with the error when the reload was called but the page is still here, so the error screen shows and not an endless loader', async () => {
+    const result = recoverPageLoad(() => Promise.reject(new Error('stuck')));
+    const caught = result.catch((e: Error) => e.message);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(reload).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(caught).resolves.toBe('stuck');
+  });
 });
