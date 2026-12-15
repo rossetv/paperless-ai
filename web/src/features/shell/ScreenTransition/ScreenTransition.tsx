@@ -55,6 +55,9 @@ export function ScreenTransition({ children, ref }: ScreenTransitionProps): Reac
   const [leaving, setLeaving] = useState(false);
   const element = useRef<HTMLDivElement | null>(null);
   const latest = useRef({ location, navigationType });
+  /** The key of the screen on view, and the scroll each key was left at. */
+  const placed = useRef(view.location.key);
+  const scrolls = useRef(new Map<string, number>());
 
   useLayoutEffect(() => {
     latest.current = { location, navigationType };
@@ -89,14 +92,33 @@ export function ScreenTransition({ children, ref }: ScreenTransitionProps): Reac
     return () => controller.abort();
   }, [leaving]);
 
+  // The browser would restore scroll while the old, shorter screen is still on view and be cut short.
+  useEffect(() => {
+    const before = history.scrollRestoration;
+    history.scrollRestoration = 'manual';
+    const remember = (): void => {
+      scrolls.current.set(placed.current, window.scrollY);
+    };
+    window.addEventListener('scroll', remember, { passive: true });
+    return () => {
+      history.scrollRestoration = before;
+      window.removeEventListener('scroll', remember);
+    };
+  }, []);
+
   useLayoutEffect(() => {
     const el = element.current;
-    if (el === null || !canAnimate()) return;
+    if (el === null) return;
+    const key = view.location.key;
+    if (key !== placed.current) {
+      placed.current = key;
+      // Back returns to the place the screen was left at; a new screen starts at its top.
+      if (latest.current.navigationType === 'POP') window.scrollTo(0, scrolls.current.get(key) ?? 0);
+      else if (view.enter !== null) window.scrollTo(0, 0);
+    }
+    if (!canAnimate()) return;
     el.getAnimations().forEach((animation) => animation.cancel());
-    if (view.enter === null) return;
-    // A screen reached by Back keeps the place it is returned to; a new one starts at its top.
-    if (latest.current.navigationType !== 'POP') window.scrollTo(0, 0);
-    playEnter(el, view.enter);
+    if (view.enter !== null) playEnter(el, view.enter);
   }, [view]);
 
   const setRef = (node: HTMLDivElement | null): void => {

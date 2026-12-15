@@ -151,6 +151,7 @@ export function useLiquidHighlight(
     el.addEventListener('pointerleave', onLeave);
     el.addEventListener('pointerdown', onDown);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     // A new width (fonts loaded, phone turned) moves the tabs; follow them without animating.
     let width = el.offsetWidth;
     const resize =
@@ -170,6 +171,7 @@ export function useLiquidHighlight(
       el.removeEventListener('pointerleave', onLeave);
       el.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       resize?.disconnect();
     };
   }, [container, blob, activeKey]);

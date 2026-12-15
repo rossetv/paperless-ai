@@ -4,8 +4,8 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { NavPill } from './NavPill';
 
 function Where(): React.ReactElement {
-  const { pathname, search } = useLocation();
-  return <output>{pathname + search}</output>;
+  const { pathname, search, key } = useLocation();
+  return <output data-key={key}>{pathname + search}</output>;
 }
 
 function renderAt(path: string, isAdmin: boolean): void {
@@ -51,7 +51,9 @@ describe('NavPill', () => {
   it('scrolls the current page to its top instead of reloading it', async () => {
     window.scrollTo = vi.fn();
     renderAt('/library', true);
+    const before = screen.getByRole('status').getAttribute('data-key');
     await userEvent.click(screen.getByRole('link', { name: 'Library' }));
+    expect(screen.getByRole('status').getAttribute('data-key')).toBe(before);
     expect(window.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 0 }));
   });
 });

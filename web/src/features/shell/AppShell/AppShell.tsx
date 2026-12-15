@@ -68,8 +68,9 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
   return (
     <>
       <Background glow={glowFor(pathname, search)} />
-      {children}
+      {/* First, so the nav and the account menu come first in Tab order; all of it is position: fixed. */}
       {user !== undefined && !entry && <Chrome user={user} onDocument={isDocumentPath(pathname)} />}
+      {children}
     </>
   );
 }
