@@ -7,6 +7,7 @@ synthesiser calls by the system prompt, so one driver serves the whole pipeline.
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock
 
 from search.core import _spec_search_key, _specs_equal
@@ -22,6 +23,7 @@ from tests.helpers.llm import (
     ScriptedLLMClient,
     _make_spec,
     answered_response_json,
+    judge_response_json,
     make_chat_completion,
     needs_more_response_json,
     planner_response_json,
@@ -629,3 +631,105 @@ class TestSpecsEqual:
         spec_a = _make_retrieval_spec(rationale="rationale A")
         spec_b = _make_retrieval_spec(rationale="rationale B")
         assert _spec_search_key(spec_a) == _spec_search_key(spec_b)
+
+
+_HISTORY = (("What was my council tax band in 2024?", "Band D [1]."),)
+
+
+def _planner_with_standalone(standalone: str | None) -> str:
+    plan = json.loads(planner_response_json())
+    plan["standalone_query"] = standalone
+    return json.dumps(plan)
+
+
+class _UserTurns(ScriptedLLMClient):
+    """Records the user turn of each planner, judge and synthesiser call."""
+
+    def __init__(self, *args, **kwargs) -> None:  # type: ignore[no-untyped-def]
+        super().__init__(*args, **kwargs)
+        self.users: dict[str, list[str]] = {"plan": [], "judge": [], "synth": []}
+
+    def route(self, *, model, messages, **kw):  # type: ignore[no-untyped-def]
+        system = next((m["content"] for m in messages if m["role"] == "system"), "")
+        user = next((m["content"] for m in messages if m["role"] == "user"), "")
+        if "search-query planning engine" in system:
+            self.users["plan"].append(user)
+        elif "document-relevance judge" in system:
+            self.users["judge"].append(user)
+        else:
+            self.users["synth"].append(user)
+        return super().route(model=model, messages=messages, **kw)
+
+
+class TestFollowUps:
+    """A follow-up is planned with its history and answered as a standalone question."""
+
+    def _core(self, llm_client: ScriptedLLMClient, **overrides):  # type: ignore[no-untyped-def]
+        return build_search_core(
+            settings=make_search_settings(**overrides),
+            llm_client=llm_client,
+            store_reader=_store_reader_with_hits(),
+            embedding_client=_embedding_client(),
+        )
+
+    def test_judge_and_answer_get_the_standalone_question(self) -> None:
+        llm_client = _UserTurns(
+            planner_response=_planner_with_standalone(
+                "What was my council tax band in 2023?"
+            ),
+            synthesiser_responses=[answered_response_json("Band C [1].", [1])],
+            judge_response=judge_response_json([1]),
+        )
+        result = self._core(llm_client, SEARCH_GATE_JUDGE=True).answer(
+            "and in 2023?", history=_HISTORY
+        )
+
+        assert "What was my council tax band in 2024?" in llm_client.users["plan"][0]
+        assert "What was my council tax band in 2023?" in llm_client.users["judge"][0]
+        synth = llm_client.users["synth"][0]
+        assert "Question: What was my council tax band in 2023?" in synth
+        assert "Band D [1]." in synth
+        assert result.plan.standalone_query == "What was my council tax band in 2023?"
+
+    def test_a_short_follow_up_is_planned_rather_than_shortcut(self) -> None:
+        llm_client = ScriptedLLMClient(
+            planner_response=_planner_with_standalone("What is my gas supplier?"),
+            synthesiser_responses=[answered_response_json("Acme Gas [1].", [1])],
+        )
+        core = self._core(llm_client, SEARCH_SKIP_PLANNER_FOR_TRIVIAL=True)
+
+        core.answer("gas supplier")
+        assert llm_client.planner_calls == 0
+        core.answer("gas supplier", history=_HISTORY)
+        assert llm_client.planner_calls == 1
+
+
+class TestDocumentScope:
+    """A search scoped to chosen documents never leaves them."""
+
+    def test_an_empty_scoped_retrieval_is_not_retried_without_filters(self) -> None:
+        store_reader = _store_reader_with_hits(vector_hits=[])
+        llm_client = ScriptedLLMClient(
+            planner_response=planner_response_json(),
+            synthesiser_responses=[answered_response_json("unreachable", [])],
+        )
+        core = build_search_core(
+            settings=make_search_settings(),
+            llm_client=llm_client,
+            store_reader=store_reader,
+            embedding_client=_embedding_client(),
+        )
+        scope = SearchFilters(
+            date_from=None,
+            date_to=None,
+            correspondent_id=None,
+            document_type_id=None,
+            tag_ids=(),
+            document_ids=(5,),
+        )
+
+        result = core.answer("what does it say about the deposit?", ui_filters=scope)
+
+        assert result.outcome_kind == "no_match"
+        for call in store_reader.vector_search.call_args_list:
+            assert call.args[2].document_ids == (5,)

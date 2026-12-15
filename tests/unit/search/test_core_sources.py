@@ -5,6 +5,7 @@ The ``answer()`` refinement contract is covered in :mod:`test_core`.
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock
 
 from common.embeddings import EmbeddingError
@@ -326,7 +327,7 @@ class TestSourcesReflectCitations:
 
 
 class _RejudgingLLM(ScriptedLLMClient):
-    """Keeps document 7 on the first judge call and only document 8 after it."""
+    """Keeps document 7 on the first judge call and document 8 after it."""
 
     def route(self, *, model, messages, **kwargs):  # type: ignore[no-untyped-def]
         system = next((m["content"] for m in messages if m["role"] == "system"), "")
@@ -342,7 +343,7 @@ class TestSynthesisedDocumentIds:
     """A result names every document whose text a synthesiser call was given."""
 
     def test_a_document_only_an_earlier_pass_was_given_is_named(self) -> None:
-        """Pass 1 reads document 7; the refinement finds 8 and the judge drops 7."""
+        """Pass 1 reads document 7; the refinement finds 8; the answer cites only 8."""
         llm_client = _RejudgingLLM(
             planner_response=planner_response_json(),
             replan_response=planner_response_json(
@@ -467,3 +468,123 @@ class TestEmbeddingFailure:
         assert isinstance(result, SearchResult)
         assert result.sources == ()
         assert result.stats.llm_calls == 0
+
+
+def _answer_over(
+    synthesiser_response: str, *doc_ids: int, query: str = "a query"
+) -> SearchResult:
+    """Answer *query* over one retrieved chunk per id in *doc_ids*."""
+    llm_client = ScriptedLLMClient(
+        planner_response=planner_response_json(),
+        synthesiser_responses=[synthesiser_response],
+    )
+    core = build_search_core(
+        settings=make_search_settings(),
+        llm_client=llm_client,
+        store_reader=_store_reader(
+            vector_hits=[
+                make_chunk_hit(
+                    chunk_id=doc_id * 10,
+                    document_id=doc_id,
+                    text=f"Text  of\n{doc_id}",
+                    page_hint=2,
+                    score=0.1 * index,
+                )
+                for index, doc_id in enumerate(doc_ids)
+            ],
+            documents=[_indexed(document_id=doc_id) for doc_id in doc_ids],
+        ),
+        embedding_client=_embedding_client(),
+    )
+    return core.answer(query)
+
+
+class TestSourcesFromInlineMarkers:
+    """Sources are the documents the answer marks inline or lists, that it was given."""
+
+    def test_an_inline_marker_missing_from_the_list_still_names_its_source(
+        self,
+    ) -> None:
+        result = _answer_over(
+            answered_response_json("Paid in March [11] and April [12].", [11]),
+            11,
+            12,
+            13,
+        )
+        assert {s.document_id for s in result.sources} == {11, 12}
+
+    def test_a_grouped_marker_is_split_into_single_markers(self) -> None:
+        result = _answer_over(
+            answered_response_json("Both bills went up [11, 12].", [11, 12]), 11, 12
+        )
+        assert result.answer == "Both bills went up [11][12]."
+
+    def test_a_marker_for_a_document_not_given_is_removed(self) -> None:
+        result = _answer_over(
+            answered_response_json("It was £40 [11] or £45 [99].", [11, 99]), 11
+        )
+        assert result.answer == "It was £40 [11] or £45."
+        assert [s.document_id for s in result.sources] == [11]
+
+    def test_a_grouped_marker_keeps_only_given_documents(self) -> None:
+        result = _answer_over(
+            answered_response_json("Both went up [11, 99].", [11]), 11, 12
+        )
+        assert result.answer == "Both went up [11]."
+
+
+class TestAnswerStatusOnResult:
+    """The answer's status reaches the result; not found shows no unrelated sources."""
+
+    def test_a_partial_answer_reports_partial(self) -> None:
+        response = json.dumps(
+            {
+                "outcome": "answered",
+                "answer": "Only March is listed [11].",
+                "citations": [11],
+                "answer_status": "partial",
+            }
+        )
+        result = _answer_over(response, 11, 12)
+        assert result.answer_status == "partial"
+        assert result.outcome_kind == "answered"
+
+    def test_a_not_found_answer_without_citations_has_no_sources(self) -> None:
+        response = json.dumps(
+            {
+                "outcome": "answered",
+                "answer": "I don't have a payslip for April 2025.",
+                "citations": [],
+                "answer_status": "not_found",
+            }
+        )
+        result = _answer_over(response, 11, 12, 13)
+        assert result.answer_status == "not_found"
+        assert result.outcome_kind == "answered"
+        assert result.sources == ()
+
+    def test_a_not_found_answer_keeps_only_what_it_cites(self) -> None:
+        response = json.dumps(
+            {
+                "outcome": "answered",
+                "answer": "No April payslip; the latest is March [12].",
+                "citations": [12],
+                "answer_status": "not_found",
+            }
+        )
+        result = _answer_over(response, 11, 12, 13)
+        assert [s.document_id for s in result.sources] == [12]
+
+    def test_an_answer_without_citations_still_shows_what_it_read(self) -> None:
+        result = _answer_over(answered_response_json("An answer.", []), 11, 12)
+        assert result.answer_status == "direct"
+        assert {s.document_id for s in result.sources} == {11, 12}
+
+
+class TestCitedPassages:
+    """A cited source carries the text it was given, for the viewer to highlight."""
+
+    def test_a_cited_source_carries_its_chunk_as_a_passage(self) -> None:
+        result = _answer_over(answered_response_json("Yes [11].", [11]), 11, 12)
+        [source] = result.sources
+        assert [(p.text, p.page_hint) for p in source.passages] == [("Text of 11", 2)]
