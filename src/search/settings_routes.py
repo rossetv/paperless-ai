@@ -248,6 +248,15 @@ def _read_settings(
     return SettingsResponse(settings=items, reindex_triggered=reindex_triggered)
 
 
+def _environ_without_blank_secrets() -> dict[str, str]:
+    """The environment with each blank secret dropped.
+
+    Compose passes an unset secret as an empty string; validation must see it
+    as missing, as it does when the variable is absent.
+    """
+    return {k: v for k, v in os.environ.items() if k not in SECRET_KEYS or v.strip()}
+
+
 def _put_settings(
     body: UpdateSettingsRequest, app_db: sqlite3.Connection, settings: Settings
 ) -> SettingsResponse:
@@ -285,7 +294,7 @@ def _put_settings(
                 changed = validate_change_set(
                     changes=body.changes,
                     config_table=config_table,
-                    environ=os.environ,
+                    environ=_environ_without_blank_secrets(),
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -295,7 +304,9 @@ def _put_settings(
             # rebuild sentinel before committing, so the new value can never
             # persist without its wipe scheduled; the indexer does the wipe.
             if changed and reindex_required(
-                changes=body.changes, config_table=config_table, environ=os.environ
+                changes=body.changes,
+                config_table=config_table,
+                environ=_environ_without_blank_secrets(),
             ):
                 try:
                     request_index_rebuild(settings.INDEX_DB_PATH)
@@ -413,7 +424,7 @@ def _test_connection(
     fills ``document_count``.
     """
     config_table = config_store.get_all(app_db)
-    merged: dict[str, str] = dict(os.environ)
+    merged = _environ_without_blank_secrets()
     merged.update(config_table)
     # An empty override means "keep the stored value".
     if body.paperless_url:
@@ -429,12 +440,10 @@ def _test_connection(
     if body.allow_insecure_http is not None:
         merged["ALLOW_INSECURE_HTTP"] = "true" if body.allow_insecure_http else "false"
     # build_settings requires every SECRET_KEY; fill the missing ones so
-    # validation passes whichever service is probed. Compose passes an unset
-    # secret as an empty string, which counts as missing.
+    # validation passes whichever service is probed.
     _SENTINEL = "__test_connection_placeholder__"
     for req in SECRET_KEYS:
-        if not merged.get(req):
-            merged[req] = _SENTINEL
+        merged.setdefault(req, _SENTINEL)
 
     # Check the merged dict, not the built Settings: build_settings discards
     # values by LLM_PROVIDER (OLLAMA_BASE_URL is None when it is openai).
