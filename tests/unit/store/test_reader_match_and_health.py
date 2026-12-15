@@ -197,3 +197,12 @@ def test_quick_check_reports_a_corrupt_keyword_index(populated_db: str) -> None:
 
     assert reader.quick_check() is False
     reader.close()
+
+
+def test_quick_check_of_a_missing_file_fails_without_creating_it(tmp_path) -> None:
+    missing = tmp_path / "absent.db"
+
+    with pytest.raises(StoreError):
+        _lookups.quick_check(str(missing))
+
+    assert not missing.exists()

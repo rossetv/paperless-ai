@@ -7,6 +7,7 @@ Each migration runs in its own transaction, which also advances
 from __future__ import annotations
 
 import sqlite3
+import time
 from collections.abc import Callable
 
 import structlog
@@ -121,35 +122,65 @@ def run_migrations(conn: sqlite3.Connection) -> None:
         current_version = version
 
 
-def ensure_stemmed_fts(conn: sqlite3.Connection) -> None:
-    """Rebuild ``chunks_fts`` with the porter stemmer unless it already uses it.
+# Second keyword index over the same chunk text, with the porter stemmer over
+# the same unicode61 tokenizer, so "bands" can find "band". Kept outside the
+# versioned migrations: the release before it neither knows nor needs it, so
+# the store stays at the same schema_version and that release still opens it.
+STEMMED_FTS_TABLE = "chunks_fts_stem"
 
-    Porter wraps the same ``unicode61`` tokenizer (diacritics still folded), so
-    "bands" finds "band". The tokenizer is read from the table's own DDL rather
-    than from a schema_version bump, so a store stays readable and writable by
-    the release before it. The new index is filled from ``chunks`` alone:
-    nothing is re-fetched or re-embedded. The rebuild is one transaction, so an
-    interrupted run leaves the old index and is redone at the next start, and
-    WAL readers keep searching the old index until it commits.
-    """
+
+def stemmed_fts_exists(conn: sqlite3.Connection) -> bool:
+    """Return whether the stemmed keyword index table exists."""
     row = conn.execute(
-        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chunks_fts'"
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+        (STEMMED_FTS_TABLE,),
     ).fetchone()
-    if row is not None and "porter" in row[0].lower():
-        return
-    log.info("store.fts_rebuild_started", tokenizer="porter unicode61")
+    return row is not None
+
+
+def sync_stemmed_fts(conn: sqlite3.Connection) -> None:
+    """Build the stemmed keyword index from ``chunks`` if it is missing or lags.
+
+    A release that predates it changes ``chunks_fts`` only, so after a rollback
+    the stemmed index can disagree with ``chunks``; a differing row count or
+    highest rowid triggers a rebuild. The rebuild reads only the stored chunk
+    text (nothing is re-fetched or re-embedded) and is one transaction, so an
+    interrupted run leaves the previous state and is redone at the next start.
+    """
+    exists = stemmed_fts_exists(conn)
+    if exists:
+        # The docsize shadow table holds one small row per indexed chunk, so
+        # this does not read the indexed text.
+        stemmed = conn.execute(
+            f"SELECT count(*), max(id) FROM {STEMMED_FTS_TABLE}_docsize"  # nosec B608 - fixed table name
+        ).fetchone()
+        chunks = conn.execute("SELECT count(*), max(id) FROM chunks").fetchone()
+        if tuple(stemmed) == tuple(chunks):
+            return
+    log.info(
+        "store.stemmed_fts_rebuild_started", reason="lagging" if exists else "missing"
+    )
+    started = time.monotonic()
     conn.execute("BEGIN")
     try:
-        conn.execute("DROP TABLE IF EXISTS chunks_fts")
+        conn.execute(f"DROP TABLE IF EXISTS {STEMMED_FTS_TABLE}")
         conn.execute(
-            "CREATE VIRTUAL TABLE chunks_fts USING fts5 "
+            f"CREATE VIRTUAL TABLE {STEMMED_FTS_TABLE} USING fts5 "
             "(text, tokenize = 'porter unicode61')"
         )
-        conn.execute("INSERT INTO chunks_fts (rowid, text) SELECT id, text FROM chunks")
+        rows = conn.execute(
+            f"INSERT INTO {STEMMED_FTS_TABLE} (rowid, text) SELECT id, text FROM chunks"  # nosec B608 - fixed table name
+        ).rowcount
         conn.commit()
     except BaseException:
         conn.rollback()
         raise
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    log.info(
+        "store.stemmed_fts_rebuild_completed",
+        rows=rows,
+        duration_s=round(time.monotonic() - started, 3),
+    )
 
 
 def _read_schema_version(conn: sqlite3.Connection) -> int:
