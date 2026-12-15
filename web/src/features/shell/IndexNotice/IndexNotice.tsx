@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { useIndexStatus } from '../../../api/hooks';
 import { Unauthenticated } from '../../../api/client';
+import { indexHealth } from '../../../api/indexStatus';
 import { cn } from '../../../lib/cn';
 import glass from '../../../styles/glass.module.css';
 import motion from '../../../styles/motion.module.css';
@@ -10,8 +11,9 @@ import styles from './IndexNotice.module.css';
 /** What is wrong with the index in a few words, or null when there is nothing to say. */
 export function indexProblem(status: ReturnType<typeof useIndexStatus>): string | null {
   if (status.data !== undefined && !status.isError) {
-    if (status.data.health === 'down') return 'Index offline';
-    if (status.data.health === 'degraded') return 'Some workers stopped';
+    const health = indexHealth(status.data);
+    if (health === 'down') return 'Index offline';
+    if (health === 'degraded') return 'Some workers stopped';
     return null;
   }
   // A lapsed session is handled by sign-in, not reported as an index fault.
@@ -19,19 +21,40 @@ export function indexProblem(status: ReturnType<typeof useIndexStatus>): string 
   return null;
 }
 
+/** How far a running rebuild has got, as "42%", or null when it is not running or has not counted yet. */
+export function rebuildProgress(status: ReturnType<typeof useIndexStatus>): string | null | undefined {
+  const data = status.isError ? undefined : status.data;
+  if (data?.rebuilding == null) return undefined;
+  const progress = data.sync_progress;
+  if (progress == null || progress.total == null || progress.total <= 0) return null;
+  return `${Math.min(100, Math.floor((progress.done / progress.total) * 100))}%`;
+}
+
 /**
  * The index's state beside the account button. It stays out of the way while
- * the index is healthy and says plainly when it is not, linking to the index page.
+ * the index is healthy, says calmly when it is being rebuilt and plainly when
+ * something is wrong, linking to the index page.
  */
 export function IndexNotice({ className }: { className?: string | undefined }): React.ReactElement {
-  const problem = indexProblem(useIndexStatus());
+  const status = useIndexStatus();
+  const problem = indexProblem(status);
+  const rebuild = rebuildProgress(status);
+  const pill = cn(styles['notice'], glass['glass'], glass['regular'], motion['fade-in']);
   return (
     <div role="status" className={className}>
-      {problem !== null && (
-        <Link to="/index" className={cn(styles['notice'], glass['glass'], glass['regular'], motion['fade-in'])}>
+      {problem !== null ? (
+        <Link to="/index" className={pill}>
           <span className={styles['dot']} aria-hidden="true" />
           {problem}
         </Link>
+      ) : (
+        rebuild !== undefined && (
+          <Link to="/index" className={pill}>
+            <span className={cn(styles['dot'], styles['busy'])} aria-hidden="true" />
+            Rebuilding index{rebuild !== null && ' '}
+            {rebuild !== null && <span className={styles['quiet']}>{rebuild}</span>}
+          </Link>
+        )
       )}
     </div>
   );

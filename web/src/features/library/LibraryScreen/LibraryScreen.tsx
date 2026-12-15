@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../../../api/client';
-import { useDocuments, useFacets, useStats } from '../../../api/hooks';
+import { useDocuments, useFacets, useIndexStatus, useStats } from '../../../api/hooks';
 import type { FacetsResponse, TaxonomyEntry } from '../../../api/types';
 import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
@@ -108,6 +108,7 @@ export function LibraryScreen(): React.ReactElement {
   const documents = useDocuments(query);
   const facets = useFacets().data;
   const totalIndexed = useStats().data?.document_count;
+  const rebuilding = useIndexStatus().data?.rebuilding != null;
 
   const urlText = query.query ?? '';
   const [searchText, setSearchText] = useState(urlText);
@@ -220,6 +221,8 @@ export function LibraryScreen(): React.ReactElement {
             </Button>
           }
         />
+      ) : rebuilding ? (
+        <EmptyState message="The index is being rebuilt." description="Documents come back here as they are indexed again." />
       ) : (
         <EmptyState message="The library is empty." description="Documents appear here once they have been indexed." />
       );

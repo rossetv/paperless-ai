@@ -34,7 +34,8 @@ vi.mock('../../../api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../api/client')>()),
   documentPdfUrl: (id: number) => `https://paperless-ai.example/base/api/documents/${id}/pdf`,
 }));
-vi.mock('../../../api/indexStatus', () => ({
+vi.mock('../../../api/indexStatus', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../api/indexStatus')>()),
   useIndexLive: (busy?: boolean) => {
     mocks.pollingBusy = busy;
     return mocks.status;
@@ -294,7 +295,42 @@ describe('IndexScreen', () => {
     load();
     view();
     expect(screen.queryByText('Retrying')).not.toBeInTheDocument();
-    expect(screen.getByText('syncing')).toBeInTheDocument();
+    expect(screen.getByText(/^syncing · Heartbeat/)).toBeInTheDocument();
+  });
+
+  it('names every worker state the same way, a capitalised word, with the detail below it', () => {
+    load({
+      status: {
+        daemons: [
+          { name: 'classifier', state: 'idle', detail: 'idle', processed_count: 0, last_heartbeat: NOW },
+          { name: 'indexer', state: 'running', detail: 'indexed 3 document(s)', processed_count: 3, last_heartbeat: NOW },
+        ],
+      },
+    });
+    view();
+    const workers = within(screen.getByRole('region', { name: 'Workers' }));
+    expect(workers.getByText('Idle')).toBeInTheDocument();
+    expect(workers.getByText('Working')).toBeInTheDocument();
+    expect(workers.queryByText('idle')).not.toBeInTheDocument();
+    expect(workers.getByText(/^indexed 3 document\(s\) · Heartbeat/)).toBeInTheDocument();
+  });
+
+  it('shows a worker that has never reported as not started, not stopped, and keeps the index working', () => {
+    load({
+      status: {
+        health: 'degraded',
+        daemons: [
+          { name: 'ocr', state: 'stopped', detail: 'no heartbeat recorded', processed_count: 0, last_heartbeat: '1970-01-01T00:00:00+00:00' },
+          { name: 'search', state: 'running', detail: 'serving search requests', processed_count: 0, last_heartbeat: NOW },
+        ],
+      },
+    });
+    view();
+    const workers = within(screen.getByRole('region', { name: 'Workers' }));
+    expect(workers.getByText('Not started')).toBeInTheDocument();
+    expect(workers.queryByText('Stopped')).not.toBeInTheDocument();
+    expect(workers.getByText('No heartbeat yet')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Index' })).getByText('Working')).toBeInTheDocument();
   });
 
   it('shows nothing about progress when nothing is running', () => {

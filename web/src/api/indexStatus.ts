@@ -8,7 +8,25 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query';
 import { BASE_URL, getIndexStatus, request } from './client';
 import { queryKeys } from './hooks/keys';
-import type { IndexStatusResponse, RebuildResponse } from './types';
+import type { DaemonStatus, IndexHealthStatus, IndexStatusResponse, RebuildResponse } from './types';
+
+/** Whether a worker has ever reported: the server dates one that never has to the epoch. */
+export function hasReported(daemon: DaemonStatus): boolean {
+  const at = new Date(daemon.last_heartbeat).getTime();
+  return Number.isNaN(at) || at > 0;
+}
+
+/**
+ * The index's health with the workers that have not reported yet left out: on a
+ * fresh install they start after the server, and have not stopped.
+ */
+export function indexHealth(status: IndexStatusResponse): IndexHealthStatus {
+  const reported = status.daemons.filter(hasReported);
+  if (status.health === 'ok' || reported.length === 0) return status.health;
+  const stopped = reported.filter((daemon) => daemon.state === 'stopped').length;
+  if (stopped === 0) return 'ok';
+  return stopped === reported.length ? 'down' : 'degraded';
+}
 
 const STATUS_POLL_MS = 5_000;
 /** Polled quicker while a sync runs so the count moves. */

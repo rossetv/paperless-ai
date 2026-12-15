@@ -31,3 +31,13 @@
   border-radius: var(--radius-circle);
   background-color: var(--colour-bad);
 }
+
+/* A rebuild is work under way, not a fault. */
+.busy {
+  background-color: var(--colour-accent);
+}
+
+.quiet {
+  color: var(--colour-text-secondary);
+  font-variant-numeric: tabular-nums;
+}

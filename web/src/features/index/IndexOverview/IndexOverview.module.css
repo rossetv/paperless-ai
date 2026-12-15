@@ -45,6 +45,13 @@
   overflow-wrap: anywhere;
 }
 
+/* The state, then what the worker last said on a line of its own, the same for every worker. */
+.worker {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
 .quiet {
   color: var(--colour-text-tertiary);
   font-size: var(--font-size-callout);
