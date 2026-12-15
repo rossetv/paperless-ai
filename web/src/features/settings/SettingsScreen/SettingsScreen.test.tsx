@@ -221,7 +221,7 @@ describe('SettingsScreen', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Overview' })).toBeInTheDocument();
     const places = await screen.findByRole('navigation', { name: 'Settings sections' });
     expect(within(places).getAllByRole('link').map((link) => link.textContent)).toEqual([
-      'Overview', 'Paperless', 'AI', 'Reading scans', 'Sorting and tagging', 'Search and answers', 'Users', 'API keys', 'Index', 'System',
+      'Overview', 'Paperless', 'AI', 'Reading scans', 'Sorting and tagging', 'Search and answers', 'Your account', 'Users', 'API keys', 'Index', 'System',
     ]);
     const status = screen.getByRole('group', { name: 'Status' });
     expect(within(status).getByRole('link', { name: /^AI/ })).toHaveAttribute('href', '/settings/ai');
@@ -252,7 +252,7 @@ describe('SettingsScreen', () => {
       expect(within(screen.getByRole('region', { name: 'System' })).getByRole('link', { name: /^System/ })).toHaveTextContent('Logs: Info');
       const people = screen.getByRole('region', { name: 'People' });
       await waitFor(() =>
-        expect(within(people).getAllByRole('link').map((link) => link.textContent)).toEqual(['Users0 people', 'API keys0 keys']),
+        expect(within(people).getAllByRole('link').map((link) => link.textContent)).toEqual(['Your account', 'Users0 people', 'API keys0 keys']),
       );
     } finally {
       // @ts-expect-error jsdom has no matchMedia of its own
