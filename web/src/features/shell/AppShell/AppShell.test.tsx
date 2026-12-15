@@ -54,6 +54,15 @@ describe('AppShell', () => {
     expect(screen.getByRole('button', { name: /account menu/ })).toHaveTextContent('SR');
   });
 
+  it('puts the nav and the account menu ahead of the screen in Tab order', () => {
+    renderAt('/library');
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    const menu = screen.getByRole('button', { name: /account menu/ });
+    const page = screen.getByText('screen');
+    expect(nav.compareDocumentPosition(page) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(menu.compareDocumentPosition(page) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('gives sign-in only the background', () => {
     renderAt('/login');
     expect(screen.getByTestId('background')).toBeInTheDocument();

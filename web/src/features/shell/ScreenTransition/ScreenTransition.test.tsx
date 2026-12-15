@@ -33,6 +33,7 @@ function Go(): React.ReactElement {
   return (
     <>
       <button onClick={() => navigate('/library')}>library</button>
+      <button onClick={() => navigate(-1)}>back</button>
       <button onClick={() => navigate('/?q=rent')}>ask about rent</button>
       <button onClick={() => navigate('/settings/users')}>users</button>
     </>
@@ -118,5 +119,48 @@ describe('ScreenTransition', () => {
     await userEvent.click(screen.getByRole('button', { name: 'library' }));
 
     expect(screen.getByText('screen /library')).toBeInTheDocument();
+  });
+
+  describe('scroll', () => {
+    function scrollTo(y: number): void {
+      Object.defineProperty(window, 'scrollY', { value: y, configurable: true });
+      window.dispatchEvent(new Event('scroll'));
+    }
+
+    async function leaveAndReturn(): Promise<void> {
+      renderAt('/');
+      scrollTo(279);
+      await userEvent.click(screen.getByRole('button', { name: 'library' }));
+      await act(async () => animations[0]?.finish());
+      scrollTo(0);
+      await userEvent.click(screen.getByRole('button', { name: 'back' }));
+      await act(async () => animations[animations.length - 1]?.finish());
+    }
+
+    afterEach(() => scrollTo(0));
+
+    it('starts a new screen at its top and returns Back to where the old one was left', async () => {
+      await leaveAndReturn();
+
+      expect(screen.getByText('screen /')).toBeInTheDocument();
+      expect(window.scrollTo).toHaveBeenNthCalledWith(1, 0, 0);
+      expect(window.scrollTo).toHaveBeenLastCalledWith(0, 279);
+    });
+
+    it('takes over scroll restoration from the browser while mounted', () => {
+      renderAt('/');
+      expect(history.scrollRestoration).toBe('manual');
+    });
+
+    it('returns Back to the place it was left under reduced motion too', async () => {
+      window.matchMedia = vi.fn((query: string) => ({ matches: query.includes('reduce') })) as unknown as typeof window.matchMedia;
+      try {
+        await leaveAndReturn();
+        expect(window.scrollTo).toHaveBeenLastCalledWith(0, 279);
+      } finally {
+        // @ts-expect-error jsdom has no matchMedia of its own
+        delete window.matchMedia;
+      }
+    });
   });
 });
