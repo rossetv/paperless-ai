@@ -41,7 +41,9 @@ function focusQuietly(el: HTMLElement, preventScroll: boolean): void {
  *
  * A heading that renders late, or is replaced after it took focus, is
  * focused when it appears. That wait ends after ten seconds, on the
- * first key or pointer press, or once focus sits on something the hook did not put there.
+ * first key or pointer press, once focus sits on something the hook did not put there,
+ * or once the URL has moved to another page. Focus a screen gave one of its own
+ * controls on arrival stays there.
  */
 export function useRouteAnnounce(fallback: RefObject<HTMLElement | null>, shownPathname?: string): void {
   const urlPathname = useLocation().pathname;
@@ -50,6 +52,11 @@ export function useRouteAnnounce(fallback: RefObject<HTMLElement | null>, shownP
   isBackOrForward.current = useNavigationType() === 'POP';
   const baseTitle = useRef(document.title);
   const previous = useRef(pathname);
+  const url = useRef(urlPathname);
+  url.current = urlPathname;
+  // Read before the new screen commits, so focus it moves on arrival can be told from focus it found.
+  const focusBefore = useRef<Element | null>(null);
+  focusBefore.current = document.activeElement;
 
   useEffect(() => {
     const name = pageName(pathname);
@@ -58,7 +65,12 @@ export function useRouteAnnounce(fallback: RefObject<HTMLElement | null>, shownP
     if (previous.current === pathname) return;
     previous.current = pathname;
 
+    const root = fallback.current ?? document.body;
+    const active = document.activeElement;
+    if (active !== null && active !== root && active !== focusBefore.current && root.contains(active)) return;
+
     const preventScroll = isBackOrForward.current;
+    const startedAt = url.current;
     let focused: HTMLElement | null = null;
     const focusTarget = (): void => {
       const target = document.querySelector<HTMLElement>('h1') ?? document.querySelector<HTMLElement>('main') ?? fallback.current;
@@ -68,7 +80,6 @@ export function useRouteAnnounce(fallback: RefObject<HTMLElement | null>, shownP
     };
     focusTarget();
 
-    const root = fallback.current ?? document.body;
     const stop = (): void => {
       observer.disconnect();
       window.clearTimeout(timer);
@@ -76,6 +87,11 @@ export function useRouteAnnounce(fallback: RefObject<HTMLElement | null>, shownP
       document.removeEventListener('pointerdown', stop, true);
     };
     const observer = new MutationObserver(() => {
+      // A page Back or a link has already left would otherwise focus with that page's own scrolling.
+      if (url.current !== startedAt) {
+        stop();
+        return;
+      }
       const active = document.activeElement;
       if (active !== document.body && active !== fallback.current && active !== focused) {
         stop();
