@@ -54,6 +54,7 @@ test('a blank install goes from the setup token to its first question', async ({
   await page.getByRole('button', { name: 'Use these tags' }).click();
   await expect(page.getByRole('heading', { name: 'Setup is done' })).toBeVisible();
   await expect(page.getByRole('list', { name: 'Done', exact: true })).toContainText('An admin account exists');
+  await expect(page.getByRole('region', { name: 'Reading your documents' }).getByRole('link', { name: 'Watch progress' })).toBeVisible();
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'done');
 
@@ -79,11 +80,29 @@ test('a blank install goes from the setup token to its first question', async ({
   await capture(page, testInfo, 'first question');
 });
 
-test('a setup left unfinished picks up at the step still open', async ({ page }, testInfo) => {
+test('a setup left unfinished says so on Ask and the index, and picks up at the step still open', async ({ page, problems }, testInfo) => {
+  // Search refuses with a 503 until the services are connected.
+  problems.allow(/status of 503/);
   const fresh = stage(freshFor(testInfo, 1));
 
   await enterToken(page, fresh);
   await createAccount(page);
+  await expect(page.getByRole('heading', { name: 'Connect your services' })).toBeVisible();
+
+  await page.goto(`${fresh.url}/index`);
+  const workers = page.getByRole('region', { name: 'Workers' });
+  await expect(workers.getByText('Waiting for setup').first()).toBeVisible({ timeout: 30_000 });
+  await expect(workers).not.toContainText('Working');
+  await expect(page.getByText(/PAPERLESS_TOKEN|OPENAI_API_KEY/)).toHaveCount(0);
+  await capture(page, testInfo, 'index before setup');
+
+  await page.goto(fresh.url);
+  await page.getByRole('textbox', { name: 'Ask a question' }).fill('When does the boiler warranty end?');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText("Setup isn't finished.")).toBeVisible();
+  await expect(page.getByText(/initialising/)).toHaveCount(0);
+  await capture(page, testInfo, 'ask before setup');
+  await page.getByRole('button', { name: 'Finish setup' }).click();
   await expect(page.getByRole('heading', { name: 'Connect your services' })).toBeVisible();
 
   await page.goto(`${fresh.url}/setup`);
