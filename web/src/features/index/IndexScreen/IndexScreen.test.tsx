@@ -334,6 +334,7 @@ describe('IndexScreen', () => {
         health: 'degraded',
         daemons: [
           { name: 'ocr', state: 'stopped', detail: 'no heartbeat recorded', processed_count: 0, last_heartbeat: '1970-01-01T00:00:00+00:00' },
+          { name: 'indexer', state: 'idle', detail: 'idle', processed_count: 0, last_heartbeat: NOW },
           { name: 'search', state: 'running', detail: 'serving search requests', processed_count: 0, last_heartbeat: NOW },
         ],
       },
@@ -346,14 +347,18 @@ describe('IndexScreen', () => {
     expect(within(screen.getByRole('region', { name: 'Index' })).getByText('Working')).toBeInTheDocument();
   });
 
-  it('says the index is starting, not working, while no worker has reported', () => {
+  it('says the index is starting, not working, while no pipeline worker has reported', () => {
     const never = '1970-01-01T00:00:00+00:00';
     load({
       status: {
         health: 'ok',
-        daemons: ['ocr', 'classifier', 'indexer'].map((name) => ({
-          name, state: 'running', detail: '', processed_count: 0, last_heartbeat: never,
-        })),
+        daemons: [
+          ...['ocr', 'classifier', 'indexer'].map((name) => ({
+            name, state: 'running' as const, detail: '', processed_count: 0, last_heartbeat: never,
+          })),
+          // The search server always reports, so it cannot be what ends "Starting".
+          { name: 'search', state: 'running', detail: 'serving search requests', processed_count: 0, last_heartbeat: NOW },
+        ],
       },
     });
     view();
