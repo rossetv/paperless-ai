@@ -11,13 +11,16 @@ from store.reader._filters import build_browse_where
 from store.reader._lookups import _names_for_tag_ids, _parse_tag_ids, _resolve_tag_names
 
 # A column name cannot be bound as a ``?`` parameter, so the sort key is mapped
-# through this whitelist. The date sorts are index-backed; ``title`` is rarely
-# used and falls back to a table sort.
+# through this whitelist. The date sorts are index-backed; the text sorts fold
+# case and accents and put missing values last, at the cost of a table sort.
 _SORT_COLUMNS: dict[str, str] = {
     "created": "d.created",
     "title": "d.title",
+    "correspondent": "corr.name",
+    "document_type": "dtype.name",
     "indexed_at": "d.indexed_at",
 }
+_TEXT_SORTS = frozenset({"title", "correspondent", "document_type"})
 
 
 def _order_by(sort: str, descending: bool) -> str:
@@ -35,6 +38,10 @@ def _order_by(sort: str, descending: bool) -> str:
         allowed = ", ".join(sorted(_SORT_COLUMNS))
         raise ValueError(f"unknown sort column {sort!r}; expected one of {allowed}")
     direction = "DESC" if descending else "ASC"
+    if sort in _TEXT_SORTS:
+        # Missing and empty values sort last in both directions.
+        missing = f"({column} IS NULL OR {column} = '')"
+        return f"{missing}, fold({column}) {direction}, d.id {direction}"
     # The tiebreak follows the primary direction so paging stays monotonic.
     return f"{column} {direction}, d.id {direction}"
 
