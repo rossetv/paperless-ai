@@ -30,6 +30,7 @@ from appdb.connection import connect as connect_app_db
 from appdb.model_pricing import load_cached_prices, save_cached_prices
 from appdb.schema import ensure_schema as ensure_app_db_schema
 from common.concurrency import llm_limiter
+from common.config import current_settings_or_placeholder
 from common.heartbeat import Heartbeat, run_heartbeat_ticker
 from common.redaction import describe_error
 from common.library_setup import setup_libraries
@@ -85,6 +86,17 @@ else:
 _SEARCH_HEARTBEAT_INTERVAL_SECONDS = 30
 
 
+def _search_heartbeat_detail(app_db_path: str) -> str:
+    """Say whether search is serving or waiting for the secrets to be saved."""
+    try:
+        _, missing = current_settings_or_placeholder(app_db_path)
+    except Exception:  # noqa: BLE001 - a settings fault also means not serving
+        missing = ["settings"]
+    if missing:
+        return "waiting for configuration; search answers 503 until it is saved"
+    return "serving search requests"
+
+
 def _start_search_heartbeat(settings: Settings) -> Callable[[], None]:
     """Start the search server's heartbeat thread; return its stop callable.
 
@@ -109,7 +121,7 @@ def _start_search_heartbeat(settings: Settings) -> Callable[[], None]:
         try:
             run_heartbeat_ticker(
                 heartbeat,
-                detail_fn=lambda: "serving search requests",
+                detail_fn=lambda: _search_heartbeat_detail(settings.APP_DB_PATH),
                 interval_seconds=_SEARCH_HEARTBEAT_INTERVAL_SECONDS,
                 should_stop=lambda: stop_event.is_set() or is_shutdown_requested(),
                 sleep=_stop_aware_sleep,
