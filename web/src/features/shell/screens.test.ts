@@ -2,8 +2,12 @@ import { glowFor, screenOf, slideDirection, tabFor, tabLinks } from './screens';
 
 describe('tabFor', () => {
   it('keeps a document opened from an answer under Ask, and one from the library under Library', () => {
-    expect(tabFor('/document/7', false)).toBe('ask');
+    expect(tabFor('/document/7', false, '?q=rent')).toBe('ask');
     expect(tabFor('/library/document/7', false)).toBe('library');
+  });
+
+  it('puts a document linked to directly, with no question, under Library, where its bar leads back to', () => {
+    expect(tabFor('/document/7', false, '')).toBe('library');
   });
 
   it('puts the index under Admin for an admin and on its own tab for anyone else', () => {

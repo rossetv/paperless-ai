@@ -23,9 +23,13 @@ export function isDocumentPath(pathname: string): boolean {
   return /^\/(library\/)?document\/[^/]+\/?$/.test(pathname);
 }
 
-/** The tab a path belongs to: a document opened from an answer is still under Ask. */
-export function tabFor(pathname: string, isAdmin: boolean): Tab | null {
-  if (pathname === '/' || pathname.startsWith('/document/')) return 'ask';
+/**
+ * The tab a path belongs to: a document opened from an answer is still under Ask, and one
+ * linked to with no question is under Library, where its bar leads back to.
+ */
+export function tabFor(pathname: string, isAdmin: boolean, search = ''): Tab | null {
+  if (pathname.startsWith('/document/')) return new URLSearchParams(search).has('q') ? 'ask' : 'library';
+  if (pathname === '/') return 'ask';
   if (pathname === '/library' || pathname.startsWith('/library/')) return 'library';
   if (pathname === '/index') return isAdmin ? 'admin' : 'index';
   if (pathname === '/settings' || pathname.startsWith('/settings/')) return isAdmin ? 'admin' : null;

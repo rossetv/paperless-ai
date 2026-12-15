@@ -21,7 +21,7 @@ export interface NavPillProps {
  */
 export function NavPill({ isAdmin, dense = false, className }: NavPillProps): React.ReactElement {
   const { pathname, search } = useLocation();
-  const active = tabFor(pathname, isAdmin);
+  const active = tabFor(pathname, isAdmin, search);
   const nav = useRef<HTMLElement>(null);
   const blob = useRef<HTMLSpanElement>(null);
   useLiquidHighlight(nav, blob, active);
