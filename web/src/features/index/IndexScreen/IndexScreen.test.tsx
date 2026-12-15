@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import type { StatsResponse } from '../../../api/types';
@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   failed: {} as Record<string, unknown>,
   activity: {} as Record<string, unknown>,
   stats: {} as Record<string, unknown>,
+  pollingBusy: false as boolean | undefined,
   rebuild: vi.fn(),
   retry: vi.fn(),
   reconcile: vi.fn(),
@@ -29,8 +30,15 @@ vi.mock('../../../api/hooks', () => ({
     mutateAsync: mocks.rebuild,
   }),
 }));
+vi.mock('../../../api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../api/client')>()),
+  documentPdfUrl: (id: number) => `https://paperless-ai.example/base/api/documents/${id}/pdf`,
+}));
 vi.mock('../indexApi', () => ({
-  useIndexLive: () => mocks.status,
+  useIndexLive: (busy?: boolean) => {
+    mocks.pollingBusy = busy;
+    return mocks.status;
+  },
   useFailedItems: () => mocks.failed,
   useRetryFailed: () => ({ isPending: false, mutate: mocks.retry }),
 }));
@@ -92,12 +100,33 @@ function load(
   mocks.stats = { data: STATS };
 }
 
-function view(): void {
-  render(
+/** Renders the page; the returned function renders it again, as a fresh poll would. */
+function view(): () => void {
+  // A new element each time, or React skips the render.
+  const ui = (): React.ReactElement => (
     <MemoryRouter>
       <IndexScreen />
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+  const { rerender } = render(ui());
+  return () => rerender(ui());
+}
+
+const REBUILD_CYCLE = {
+  kind: 'sync',
+  started_at: '2026-12-15T09:00:00Z',
+  finished_at: '2026-12-15T09:00:01Z',
+  ok: true,
+  summary: { rebuilt: 1 },
+  detail: 'index rebuilt — re-indexing the whole archive',
+};
+
+async function requestRebuild(user = userEvent.setup()): Promise<void> {
+  await user.click(screen.getByRole('button', { name: /Rebuild the index/ }));
+  const dialog = await screen.findByRole('dialog');
+  await user.type(within(dialog).getByLabelText(/Type REBUILD/), 'REBUILD');
+  await user.click(within(dialog).getByRole('button', { name: 'Rebuild now' }));
+  await screen.findByRole('button', { name: 'Rebuild running' });
 }
 
 beforeEach(() => {
@@ -114,6 +143,15 @@ describe('IndexScreen', () => {
     expect(screen.getByRole('button', { name: 'Retry all' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Rebuild the index/ })).toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: 'Admin sections' })).toBeInTheDocument();
+  });
+
+  it('opens a failed document\'s PDF through the API base URL', () => {
+    load();
+    view();
+    expect(screen.getByRole('link', { name: /View PDF of document 7/ })).toHaveAttribute(
+      'href',
+      'https://paperless-ai.example/base/api/documents/7/pdf',
+    );
   });
 
   it('gives a member the failed documents without the reason or any admin action', () => {
@@ -182,6 +220,48 @@ describe('IndexScreen', () => {
     view();
     expect(screen.getByRole('heading', { name: 'Rebuilding the index' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Rebuild running' })).toBeDisabled();
+  });
+
+  it('polls quickly once a rebuild is asked for, so a short one is not missed', async () => {
+    load();
+    view();
+    expect(mocks.pollingBusy).toBeFalsy();
+    await requestRebuild();
+    expect(mocks.pollingBusy).toBe(true);
+  });
+
+  it('frees the rebuild once the history shows a rebuild newer than the request', async () => {
+    load({ cycles: [{ ...REBUILD_CYCLE, id: 4 }] });
+    const refresh = view();
+    await requestRebuild();
+
+    // The rebuild that was already there before the request does not count.
+    refresh();
+    expect(screen.getByRole('button', { name: 'Rebuild running' })).toBeDisabled();
+
+    mocks.activity = { isError: false, data: { cycles: [{ ...REBUILD_CYCLE, id: 5 }, { ...REBUILD_CYCLE, id: 4 }] } };
+    refresh();
+    expect(screen.getByRole('button', { name: /Rebuild the index/ })).toBeEnabled();
+  });
+
+  it('frees the rebuild after a while even when no poll ever saw it', async () => {
+    // Testing Library's waits never fire under Vitest's fake timers, so this one drives events by hand.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      load();
+      view();
+      fireEvent.click(screen.getByRole('button', { name: /Rebuild the index/ }));
+      const dialog = screen.getByRole('dialog');
+      fireEvent.change(within(dialog).getByLabelText(/Type REBUILD/), { target: { value: 'REBUILD' } });
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Rebuild now' }));
+      });
+      expect(screen.getByRole('button', { name: 'Rebuild running' })).toBeDisabled();
+      act(() => vi.advanceTimersByTime(3 * 60_000));
+      expect(screen.getByRole('button', { name: /Rebuild the index/ })).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows nothing about progress when nothing is running', () => {

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { documentPdfUrl } from '../../../api/client';
 import { Button } from '../../../components/primitives/Button/Button';
 import { Card } from '../../../components/primitives/Card/Card';
 import { relativeTime } from '../../../lib/relativeTime';
@@ -42,7 +43,7 @@ function FailedRow({ doc, isAdmin }: { doc: FailedItem; isAdmin: boolean }): Rea
         <span className={styles['name']}>{name}</span>
         <a
           className={styles['view']}
-          href={`/api/documents/${doc.document_id}/pdf`}
+          href={documentPdfUrl(doc.document_id)}
           target="_blank"
           rel="noopener noreferrer"
           aria-label={`View PDF of document ${doc.document_id}: ${name}`}
