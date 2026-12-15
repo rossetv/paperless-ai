@@ -19,6 +19,10 @@ SearchMode = Literal["exploratory", "final"]
 #: judge dropped every candidate).
 NoMatchReason = Literal["empty_retrieval", "weak_relevance", "judge_rejected"]
 
+#: How fully the answer answers the question: ``"direct"`` (answered),
+#: ``"partial"`` (some of it), ``"not_found"`` (the documents do not hold it).
+AnswerStatus = Literal["direct", "partial", "not_found"]
+
 
 @dataclass(frozen=True, slots=True)
 class FilterCandidates:
@@ -75,10 +79,15 @@ class RetrievalSpec:
 
 @dataclass(frozen=True, slots=True)
 class RetrievalPlan:
-    """The planner's structured output: scoped searches, or a clarify signal."""
+    """The planner's structured output: scoped searches, or a clarify signal.
+
+    ``standalone_query`` is a follow-up question rewritten to stand on its own
+    (earlier turns folded in); ``None`` when there was no history to fold.
+    """
 
     specs: tuple[PlannedSpec, ...]
     clarify: ClarifyNeeded | None = None
+    standalone_query: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +111,14 @@ class RetrievedChunk:
 
 
 @dataclass(frozen=True, slots=True)
+class SourcePassage:
+    """A whitespace-normalised quote of one chunk the answer drew on."""
+
+    text: str
+    page_hint: int | None
+
+
+@dataclass(frozen=True, slots=True)
 class SourceDocument:
     """A ranked source document in the final search result.
 
@@ -120,6 +137,7 @@ class SourceDocument:
     paperless_url: str
     score: float
     relevance_tier: RelevanceTier = "good"
+    passages: tuple[SourcePassage, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +241,8 @@ class SearchResult:
     plan: RetrievalPlan
     stats: SearchStats
     outcome_kind: Literal["answered", "clarify", "no_match"] = "answered"
+    answer_status: AnswerStatus = "direct"
+    """How fully an ``"answered"`` result answers; ``"not_found"`` carries no sources."""
     no_match_reason: NoMatchReason | None = None
     """Why the result is a no-match — ``None`` for ``"answered"`` and ``"clarify"`` results.
 
@@ -255,6 +275,7 @@ class Answered:
 
     answer: str
     citations: tuple[int, ...]
+    answer_status: AnswerStatus = "direct"
 
 
 @dataclass(frozen=True, slots=True)
