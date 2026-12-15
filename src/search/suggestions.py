@@ -1,6 +1,6 @@
 """``GET /api/suggestions``: starter questions drawn from the archive itself.
 
-Built from template sentences over the biggest facets and the newest documents,
+Built from fixed sentences over the biggest facets and the newest documents,
 so it costs no LLM call and never invents a name the archive does not hold.
 """
 
@@ -37,10 +37,14 @@ _FILENAME_LIKE = re.compile(r"\.[A-Za-z0-9]{2,4}$")
 
 
 class SuggestionResponse(BaseModel):
-    """One suggested question."""
+    """One suggested question, with what it was drawn from for a side note."""
 
     question: str
     kind: SuggestionKind
+    # The sender of the document a ``recent`` question is about.
+    sender: str | None = None
+    # How many documents the facet a question names holds.
+    count: int | None = None
 
 
 class SuggestionsResponse(BaseModel):
@@ -52,7 +56,7 @@ class SuggestionsResponse(BaseModel):
 def build_suggestions(
     catalog: FilterCatalog, recent: tuple[DocumentSummary, ...]
 ) -> list[SuggestionResponse]:
-    """Fill question templates from the busiest facets and the newest documents.
+    """Ask about the busiest facets and the newest documents in a person's words.
 
     Entries with no documents are skipped. Kinds interleave, so a catalogue
     dominated by one kind still offers variety within :data:`MAX_SUGGESTIONS`.
@@ -60,24 +64,32 @@ def build_suggestions(
     by_kind: list[list[SuggestionResponse]] = [
         [
             SuggestionResponse(
-                question=f"What did {f.name} send me?", kind="correspondent"
+                question=f"What was the last thing {f.name} sent me?",
+                kind="correspondent",
+                count=f.count,
             )
             for f in _busiest(catalog.correspondents)
         ],
         [
             SuggestionResponse(
-                question=f"Show me my {f.name} documents", kind="document_type"
+                question=f"What\u2019s in my latest {_in_sentence(f.name)}?",
+                kind="document_type",
+                count=f.count,
             )
             for f in _busiest(catalog.document_types)
         ],
         [
             SuggestionResponse(
-                question=f"Which documents are tagged {f.name}?", kind="tag"
+                question=f"What\u2019s filed under {f.name}?", kind="tag", count=f.count
             )
             for f in _busiest(catalog.tags)
         ],
         [
-            SuggestionResponse(question=f"What is {d.title} about?", kind="recent")
+            SuggestionResponse(
+                question=f"What does \u201c{d.title.strip()}\u201d say?",
+                kind="recent",
+                sender=d.correspondent,
+            )
             for d in recent
             if d.title and _is_askable(d.title)
         ],
@@ -91,6 +103,15 @@ def build_suggestions(
                 seen.add(group[i].question)
                 out.append(group[i])
     return out[:MAX_SUGGESTIONS]
+
+
+def _in_sentence(name: str) -> str:
+    """Lower-case a type's first letter mid-sentence ("Letter" -> "letter"),
+    but keep a name such as "NHS letter" or "HMRC" as written."""
+    name = name.strip()
+    if len(name) > 1 and name[1] == name[1].lower():
+        return name[0].lower() + name[1:]
+    return name
 
 
 def _fits(text: str) -> bool:
