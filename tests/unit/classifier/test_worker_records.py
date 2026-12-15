@@ -114,6 +114,30 @@ class TestEditsDuringTheModelCall:
         assert {"field": 3, "value": "user note"} in kwargs["custom_fields"]
         assert {"field": 7, "value": "Jane Roe"} in kwargs["custom_fields"]
 
+    def test_a_tag_and_field_the_user_removes_meanwhile_stay_removed(self):
+        doc = {
+            **make_doc_with_content("Invoice 7 from Acme, 10 EUR.", tags=[443, 999]),
+            "custom_fields": [{"field": 3, "value": "user note"}],
+        }
+        edited = {**doc, "tags": [443], "custom_fields": []}
+        proc = make_processor(
+            doc=doc, settings_overrides={"CLASSIFY_PERSON_FIELD_ID": 7}
+        )
+        reads = [doc, edited]
+        proc.paperless_client.get_document.side_effect = lambda _id: (
+            reads.pop(0) if len(reads) > 1 else reads[0]
+        )
+        proc.classifier.classify_text.return_value = (
+            make_classification_result(person="Jane Roe"),
+            "model",
+        )
+
+        assert proc.process() is WriteBackOutcome.SAVED
+
+        kwargs = proc.paperless_client.update_document_metadata.call_args.kwargs
+        assert 999 not in kwargs["tags"]
+        assert [f["field"] for f in kwargs["custom_fields"]] == [7]
+
     @pytest.mark.parametrize(
         ("result", "write_status"),
         [
