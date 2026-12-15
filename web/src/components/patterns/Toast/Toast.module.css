@@ -1,7 +1,7 @@
 /* Wide, the nav and the account button fill the top bar's row, so the toast sits just under it, at
    the account button's right edge. */
 .toast {
-  /* Narrow enough that a long message wraps short of the page title at the left of it. */
+  /* A long message wraps within this, so it stays right of a title and clear of the nav. */
   --toast-width: 320px;
 
   position: fixed;
@@ -23,6 +23,14 @@
   animation:
     toast-fade var(--duration-standard) var(--easing-out) both,
     toast-drop var(--duration-standard) var(--easing-spring) both;
+}
+
+/* The page title runs further right than the toast's left edge until the window is about 1100px
+   wide: the toast steps down past the title's row instead. */
+@media (700px <= width < 1100px) {
+  .toast {
+    top: calc(var(--safe-top) + var(--space-96) + var(--space-64));
+  }
 }
 
 /* On a phone the nav is at the bottom and the top row holds only the wordmark and the account
