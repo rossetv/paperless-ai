@@ -8,7 +8,7 @@ import { relativeTime } from '../../../lib/relativeTime';
 import { plural } from '../ask';
 import { archiveIdeas, scopedIdeas } from '../ideas';
 import { useSuggestions } from '../../../api/ask';
-import { useReadiness } from '../../../api/readiness';
+import { openItems, useReadiness, type Readiness } from '../../../api/readiness';
 import styles from './IdleView.module.css';
 
 export interface IdleViewProps {
@@ -24,6 +24,15 @@ export interface IdleViewProps {
 }
 
 const RECENT_SHOWN = 3;
+
+// These two fail whenever a configured Paperless does not answer; setup cannot fix that.
+const CONNECTION_KEYS = new Set(['paperless_reachable', 'pipeline_tags']);
+
+function setupCanFix(readiness: Readiness | undefined): boolean {
+  if (readiness === undefined) return false;
+  // Without a token the reachability line is a setup step too, and the token line fails beside it.
+  return openItems(readiness.items).some((item) => !CONNECTION_KEYS.has(item.key));
+}
 
 function archiveLine(
   documents: number | undefined,
@@ -52,7 +61,7 @@ export function IdleView({ onAsk, lastQuestion, onOpenLast, slotRef, scopeCount 
   const recent = (useRecentSearches().data?.searches ?? []).slice(0, RECENT_SHOWN);
   const line = archiveLine(stats?.document_count, stats?.last_reconcile_at, useIndexStatus().data);
   const admin = useMe().data?.user?.role === 'admin';
-  const setupLeft = useReadiness({ enabled: admin }).data?.ready === false;
+  const setupLeft = setupCanFix(useReadiness({ enabled: admin }).data);
 
   const scoped = scopeCount > 0;
   const ideas = scoped ? scopedIdeas(scopeCount) : archiveIdeas(suggestions);

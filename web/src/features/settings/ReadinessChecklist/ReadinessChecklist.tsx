@@ -3,16 +3,17 @@ import { Link } from 'react-router-dom';
 import { cn } from '../../../lib/cn';
 import { ApiError } from '../../../api/client';
 import { SettingsGroup } from '../SettingsGroup/SettingsGroup';
-import { useReadiness } from '../../../api/readiness';
+import { isFirstSync, openItems, useReadiness } from '../../../api/readiness';
 import type { ReadinessItem } from '../../../api/readiness';
 import styles from './ReadinessChecklist.module.css';
 
 function Check({ item }: { item: ReadinessItem }): React.ReactElement {
+  const syncing = !item.ok && isFirstSync(item);
   return (
-    <li className={cn(styles['item'], item.ok ? styles['ok'] : styles['todo'])}>
+    <li className={cn(styles['item'], item.ok ? styles['ok'] : syncing ? styles['wait'] : styles['todo'])}>
       <span className={styles['dot']} aria-hidden="true" />
       <span className={styles['message']}>
-        <span className="visually-hidden">{item.ok ? 'Done: ' : 'To do: '}</span>
+        <span className="visually-hidden">{item.ok ? 'Done: ' : syncing ? 'In progress: ' : 'To do: '}</span>
         {item.message}
       </span>
     </li>
@@ -57,9 +58,10 @@ export function ReadinessChecklist(): React.ReactElement | null {
       </p>
     );
   } else {
-    const todo = data.items.filter((item) => !item.ok);
+    const todo = openItems(data.items);
+    const syncing = data.items.filter((item) => !item.ok && isFirstSync(item));
     const done = data.items.filter((item) => item.ok);
-    const folded = todo.length === 0 && !showAll;
+    const folded = todo.length === 0 && syncing.length === 0 && !showAll;
     body = (
       <>
         <div className={styles['line']}>
@@ -69,7 +71,9 @@ export function ReadinessChecklist(): React.ReactElement | null {
           />
           <span className={styles['message']}>
             {todo.length === 0
-              ? 'Everything is set up.'
+              ? syncing.length > 0
+                ? 'Everything is set up. First sync running.'
+                : 'Everything is set up.'
               : `${todo.length} ${todo.length === 1 ? 'thing' : 'things'} left to set up.`}
           </span>
           {todo.length > 0 && (
@@ -92,6 +96,9 @@ export function ReadinessChecklist(): React.ReactElement | null {
         {!folded && (
           <ul className={styles['list']} aria-label="Setup checks">
             {todo.map((item) => (
+              <Check key={item.key} item={item} />
+            ))}
+            {syncing.map((item) => (
               <Check key={item.key} item={item} />
             ))}
             {showAll && done.map((item) => <Check key={item.key} item={item} />)}
