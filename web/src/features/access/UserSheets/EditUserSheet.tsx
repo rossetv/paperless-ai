@@ -242,7 +242,7 @@ export function EditUserSheet({ user, activeKeyCount, onClose, onDone }: EditUse
     <Modal
       isOpen={user !== null}
       title="Edit user"
-      description={current === null ? undefined : `Username ${current.username}`}
+      description={current === null ? undefined : `Signs in as ${current.username}`}
       onClose={onClose}
       footer={
         <>

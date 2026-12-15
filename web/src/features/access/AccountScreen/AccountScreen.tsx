@@ -128,6 +128,8 @@ function PasswordSection(): React.ReactElement {
   const [problem, setProblem] = React.useState<string | null>(null);
   const [done, setDone] = React.useState(false);
 
+  const filled = current !== '' && next !== '' && confirm !== '';
+
   function clear(key: keyof PasswordErrors): void {
     setErrors((prev) => ({ ...prev, [key]: undefined }));
     setDone(false);
@@ -208,7 +210,7 @@ function PasswordSection(): React.ReactElement {
           />
         </div>
         <div className={styles['after']}>
-          <Button type="submit" aria-busy={change.isPending || undefined}>
+          <Button type="submit" disabled={!filled} aria-busy={change.isPending || undefined}>
             {change.isPending ? 'Changing…' : 'Change password'}
           </Button>
           {done && (

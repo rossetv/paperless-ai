@@ -127,7 +127,6 @@ export function UsersScreen(): React.ReactElement {
                       <button
                         type="button"
                         className={styles['row']}
-                        aria-label={`Edit ${userLabel(user)}`}
                         onClick={() => setEditing(user)}
                       >
                         {content}
