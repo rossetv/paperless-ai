@@ -4,7 +4,7 @@ import { Card } from '../../../components/primitives/Card/Card';
 import { StatusBadge } from '../../../components/primitives/StatusBadge/StatusBadge';
 import { relativeTime } from '../../../lib/relativeTime';
 import type { ReconcileCycle, SyncProgress } from '../../../api/types';
-import { cycleDetail, cycleOk, cycleSeconds, cycleTitle, formatWhen, progressText } from '../format';
+import { cycleDetail, cycleOk, cycleSeconds, cycleTitle, formatWhen, progressText, rebuildFinishedAt } from '../format';
 import styles from './SyncHistory.module.css';
 
 const FIRST_ROWS = 5;
@@ -62,7 +62,9 @@ export function SyncHistory({ cycles: recorded, rebuilding = null, progress = nu
             {rebuilding !== null && <RunningRebuild started={rebuilding} progress={progress} />}
             {shown.map((cycle) => {
               const ok = cycleOk(cycle);
-              const seconds = cycleSeconds(cycle);
+              // A finished rebuild is dated, and timed, by when it ended, not by when the index was cleared.
+              const when = cycle.kind === 'rebuild' && ok ? rebuildFinishedAt(cycle, recorded) : cycle.started_at;
+              const seconds = cycleSeconds(when === cycle.started_at ? cycle : { ...cycle, finished_at: when });
               return (
                 <li key={cycle.id} className={styles['item']}>
                   <div className={styles['top']}>
@@ -71,10 +73,10 @@ export function SyncHistory({ cycles: recorded, rebuilding = null, progress = nu
                     </StatusBadge>
                     <time
                       className={styles['when']}
-                      dateTime={cycle.started_at}
-                      title={formatWhen(cycle.started_at)}
+                      dateTime={when}
+                      title={formatWhen(when)}
                     >
-                      {relativeTime(cycle.started_at)}
+                      {relativeTime(when)}
                     </time>
                   </div>
                   <p className={styles['detail']}>

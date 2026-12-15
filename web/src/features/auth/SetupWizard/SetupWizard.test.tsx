@@ -1,7 +1,7 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { queryKeys } from '../../../api/hooks';
-import { ADMIN, FRESH_SETTINGS, bodiesOf, fakeServer, readiness, renderWizard, setting } from './testServer';
+import { ADMIN, FRESH_SETTINGS, bodiesOf, type Call, fakeServer, readiness, renderWizard, setting } from './testServer';
 import { CATALOGUE } from '../../settings/AiPage/__fixtures__/catalogue';
 import { applyGlobalProvider } from '../../settings/providerSwitch';
 
@@ -477,18 +477,21 @@ describe('SetupWizard: done', () => {
 });
 
 describe('SetupWizard: the first read ending on the last step', () => {
+
   const STATS = { chunk_count: 900, last_reconcile_at: '2026-12-16T09:00:00Z', embedding_model: 'm' };
   const IDLE = { health: 'ok', daemons: [], sync_progress: null };
 
   /** The server as the first read ends: the checklist says so once `read` is set. */
-  function serve(documents: number, firstStatus: unknown): { finish: () => void } {
+  function serve(documents: number, firstStatus: unknown, more: Record<string, { json: unknown }> = {}): { finish: () => void; calls: Call[] } {
     let read = false;
-    fakeServer({
+    const calls = fakeServer({
       'GET /api/setup/readiness': () => ({ json: read ? readiness() : readiness(['index_built', 'embeddings_ready']) }),
-      'GET /api/index/status': () => ({ json: read ? IDLE : firstStatus }),
+      // The indexer's own count of documents handled moves as it reads them.
+      'GET /api/index/status': () => ({ json: read ? { ...IDLE, daemons: [{ name: 'reconcile', state: 'up', processed_count: documents }] } : firstStatus }),
       'GET /api/stats': { json: { ...STATS, document_count: documents } },
+      ...more,
     });
-    return { finish: () => { read = true; } };
+    return { finish: () => { read = true; }, calls };
   }
 
   it('says every document is read when a small archive is read before any count shows', async () => {
@@ -509,6 +512,33 @@ describe('SetupWizard: the first read ending on the last step', () => {
     await client.refetchQueries({ queryKey: queryKeys.indexStatus() });
     expect(await screen.findByText('All 2,412 documents read')).toBeInTheDocument();
     expect(screen.queryByText(/Starting in a moment/)).not.toBeInTheDocument();
+  });
+
+  it('does not ask for the checklist again on every status poll while the indexer sits idle', async () => {
+    const server = serve(0, { health: 'ok', daemons: [], sync_progress: null });
+    const client = renderWizard({ needed: false, me: ADMIN });
+    await screen.findByRole('heading', { name: 'Reading your documents' });
+    const checklistCalls = () => server.calls.filter((call) => call.route === 'GET /api/setup/readiness').length;
+    await waitFor(() => expect(server.calls.filter((call) => call.route === 'GET /api/index/status').length).toBeGreaterThan(0));
+    const before = checklistCalls();
+    for (let poll = 0; poll < 3; poll++) await client.refetchQueries({ queryKey: queryKeys.indexStatus() });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(checklistCalls()).toBe(before);
+  });
+
+  it('says how many could not be read instead of that all were', async () => {
+    const server = serve(9, { health: 'ok', daemons: [], sync_progress: null }, {
+      'GET /api/index/failed': { json: { documents: [{ document_id: 7, title: 'Scan', failure_count: 3 }] } },
+      'GET /api/index/activity': {
+        json: { cycles: [{ id: 2, kind: 'sync', started_at: '2026-12-16T09:00:00Z', finished_at: '2026-12-16T09:05:00Z', ok: true, summary: { indexed: 8, skipped: 2 }, detail: '' }] },
+      },
+    });
+    const client = renderWizard({ needed: false, me: ADMIN });
+    await screen.findByRole('heading', { name: 'Reading your documents' });
+    server.finish();
+    await client.refetchQueries({ queryKey: queryKeys.indexStatus() });
+    expect(await screen.findByText('9 documents read, 3 couldn’t be read')).toBeInTheDocument();
+    expect(screen.queryByText(/^All /)).not.toBeInTheDocument();
   });
 });
 
