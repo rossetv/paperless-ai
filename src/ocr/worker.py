@@ -12,6 +12,7 @@ import structlog
 
 from appdb.connection import connect as connect_app_db
 from appdb.document_attempts import clear_attempts, forget_attempt, record_attempt
+from appdb.document_errors import clear_error
 from common.claims import claim_processing_tag
 from common.config import Settings
 from common.llm import RETRYABLE_PROVIDER_EXCEPTIONS, OutagePause, ProviderUnavailable
@@ -30,7 +31,7 @@ from common.tags import (
     get_latest_tags,
     release_processing_tag,
 )
-from common.content_checks import contains_redacted_marker, is_model_refusal
+from common.content_checks import is_model_refusal, is_redaction_dominant
 from .born_digital import classify_original
 from .image_converter import ImageConversionError, PageSource, open_page_source
 from .provider import OcrProvider
@@ -42,9 +43,22 @@ log = structlog.get_logger(__name__)
 # error-tagged on the next start instead of being tried again.
 MAX_OCR_ATTEMPTS = 3
 
+# How many times one page is sent for transcription before the document is
+# error-tagged; each try after the first may pay for the page again.
+PAGE_TRIES = 2
+
 # Set when the OCR provider is down or out of credit, so the rest of the queue
 # waits for the next poll instead of each document finding that out again.
 _outage_pause = OutagePause()
+
+
+def outage_active() -> bool:
+    """True while documents are held back after an OCR provider outage."""
+    return _outage_pause.active()
+
+
+def _is_server_error(exc: BaseException) -> bool:
+    return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500
 
 
 def _is_outage(exc: BaseException) -> bool:
@@ -81,6 +95,9 @@ class OcrProcessor:
         # of the document; either way its attempt count is settled at the end.
         self._gave_up = False
         self._not_the_documents_fault = False
+        # A 5xx on the transcription write, after Paperless served the
+        # document's reads, is most likely about this document, so it counts.
+        self._write_failed_on_server = False
 
     def process(self) -> WriteBackOutcome | None:
         """Run the OCR workflow for one document.
@@ -100,6 +117,7 @@ class OcrProcessor:
         success = False
         self._gave_up = False
         self._not_the_documents_fault = False
+        self._write_failed_on_server = False
         try:
             document = self.paperless_client.get_document(self.doc_id)
             self.doc = document
@@ -134,7 +152,10 @@ class OcrProcessor:
                     doc_id=self.doc_id,
                     attempts=attempts - 1,
                 )
-                self._finalise_with_error()
+                self._finalise_with_error(
+                    reason="attempts_exceeded",
+                    detail=f"OCR started {attempts - 1} times without finishing.",
+                )
                 return None
 
             stop, outcome = self._try_skip_born_digital(document)
@@ -154,19 +175,21 @@ class OcrProcessor:
                 pages.close()
 
             if failed_pages:
-                log.warning(
-                    "OCR failed on some pages; marking document as error",
-                    doc_id=self.doc_id,
-                    failed_pages=failed_pages,
-                )
+                self._give_up_on_failed_pages(failed_pages, page_count)
+                return None
 
+            redacted_page = any(
+                is_redaction_dominant(page.text) for page in page_results
+            )
             full_text, models_used = assemble_full_text(
                 page_count,
                 page_results,
                 include_page_models=self.settings.OCR_INCLUDE_PAGE_MODELS,
             )
             try:
-                outcome = self._update_paperless_document(full_text, models_used)
+                outcome = self._update_paperless_document(
+                    full_text, models_used, redacted_page=redacted_page
+                )
                 success = outcome is WriteBackOutcome.SAVED
                 return outcome
             except PAPERLESS_CALL_EXCEPTIONS as exc:
@@ -174,19 +197,25 @@ class OcrProcessor:
                 # and spend the tokens, on every poll. Quarantine it with the
                 # transcription we have. Transient errors re-raise for a retry.
                 if not is_permanent_paperless_error(exc):
+                    self._write_failed_on_server = _is_server_error(exc)
                     raise
+                status = (
+                    exc.response.status_code
+                    if isinstance(exc, httpx.HTTPStatusError)
+                    else None
+                )
                 log.error(
                     "Paperless rejected OCR write; quarantining document to "
                     "break the re-OCR loop",
                     doc_id=self.doc_id,
                     error=type(exc).__name__,
-                    status=(
-                        exc.response.status_code
-                        if isinstance(exc, httpx.HTTPStatusError)
-                        else None
-                    ),
+                    status=status,
                 )
-                self._finalise_with_error(content=full_text)
+                self._finalise_with_error(
+                    content=full_text,
+                    reason="paperless_rejected_4xx",
+                    detail=f"Paperless rejected the transcription (HTTP {status}).",
+                )
                 return WriteBackOutcome.QUARANTINED
         except ProviderUnavailable as exc:
             self._not_the_documents_fault = True
@@ -210,11 +239,16 @@ class OcrProcessor:
                 doc_id=self.doc_id,
                 limit_mb=exc.limit_mb,
             )
-            self._finalise_with_error()
+            self._finalise_with_error(
+                reason="too_large",
+                detail=f"The file is larger than the {exc.limit_mb} MB download limit.",
+            )
             return None
         except BaseException as exc:
             # A signal or SystemExit is not an Exception.
-            if _is_outage(exc) or not isinstance(exc, Exception):
+            if not isinstance(exc, Exception) or (
+                _is_outage(exc) and not self._write_failed_on_server
+            ):
                 self._not_the_documents_fault = True
             raise
         finally:
@@ -259,7 +293,8 @@ class OcrProcessor:
         """Close out this run's attempt and the ``app.db`` connection.
 
         A finished document, or one the worker error-tagged, starts afresh if
-        it is queued again. A run that failed through no fault of the document
+        it is queued again; a finished one also loses any recorded error
+        reason. A run that failed through no fault of the document
         (an outage, a signal, a shutdown that left it queued) takes its attempt
         back. Any other failure leaves the attempt counted.
         """
@@ -268,7 +303,10 @@ class OcrProcessor:
             return
         self._attempts_db = None
         try:
-            if success or self._gave_up:
+            if success:
+                clear_attempts(conn, self.doc_id)
+                clear_error(conn, self.doc_id)
+            elif self._gave_up:
                 clear_attempts(conn, self.doc_id)
             elif self._not_the_documents_fault or is_shutdown_requested():
                 forget_attempt(conn, self.doc_id)
@@ -280,20 +318,56 @@ class OcrProcessor:
             conn.close()
 
     def _finalise_with_error(
-        self, tags: set[int] | None = None, content: str | None = None
+        self,
+        tags: set[int] | None = None,
+        content: str | None = None,
+        *,
+        reason: str,
+        detail: str,
     ) -> None:
         """Error-tag the document, replacing its content only when *content* is given.
 
-        *tags* defaults to the document's latest tags.
+        *tags* defaults to the document's latest tags. *reason* and *detail* are
+        recorded for the UI, so *detail* never quotes the document.
         """
         if tags is None:
             tags = get_latest_tags(
                 self.paperless_client, self.doc_id, fallback_doc=self.doc
             )
         finalise_document_with_error(
-            self.paperless_client, self.doc_id, tags, self.settings, content=content
+            self.paperless_client,
+            self.doc_id,
+            tags,
+            self.settings,
+            content=content,
+            reason=reason,
+            stage="ocr",
+            detail=detail,
         )
         self._gave_up = True
+
+    def _give_up_on_failed_pages(
+        self, failed_pages: list[int], page_count: int
+    ) -> None:
+        """Error-tag the document for pages that failed every try, keeping its content."""
+        if is_shutdown_requested():
+            log.warning(
+                "OCR failed on some pages during shutdown; leaving document queued",
+                doc_id=self.doc_id,
+            )
+            return
+        failed = ", ".join(str(page) for page in sorted(failed_pages))
+        log.warning(
+            "OCR failed on some pages; marking document as error",
+            doc_id=self.doc_id,
+            failed_pages=sorted(failed_pages),
+        )
+        self._finalise_with_error(
+            reason="page_failed",
+            detail=(
+                f"OCR failed on page {failed} of {page_count} after {PAGE_TRIES} tries."
+            ),
+        )
 
     def _try_skip_born_digital(
         self, document: dict
@@ -341,9 +415,13 @@ class OcrProcessor:
             self.paperless_client.update_document_metadata(self.doc_id, tags=tags)
         except PAPERLESS_CALL_EXCEPTIONS as exc:
             if not is_permanent_paperless_error(exc):
+                self._write_failed_on_server = _is_server_error(exc)
                 raise
             log.exception("born_digital.skip_write_rejected", doc_id=self.doc_id)
-            self._finalise_with_error()
+            self._finalise_with_error(
+                reason="paperless_rejected_4xx",
+                detail="Paperless rejected the born-digital tag update.",
+            )
             return (True, WriteBackOutcome.QUARANTINED)
         log.info(
             "born_digital.skipped",
@@ -374,7 +452,11 @@ class OcrProcessor:
                 "Unable to convert document to images; marking error",
                 doc_id=self.doc_id,
             )
-            self._finalise_with_error(current_tags)
+            self._finalise_with_error(
+                current_tags,
+                reason="unreadable_file",
+                detail="The file could not be turned into page images.",
+            )
             return None
 
         max_pages = self.settings.OCR_MAX_PAGES
@@ -385,6 +467,11 @@ class OcrProcessor:
                 pages=pages.expected_pages,
                 max_pages=max_pages,
             )
+            reason = "too_many_pages"
+            detail = (
+                f"The document has {pages.expected_pages} pages, "
+                f"over the {max_pages} page OCR limit."
+            )
         elif len(pages) == 0 or len(pages) < pages.expected_pages:
             log.warning(
                 "Not every page of the document rendered; marking error",
@@ -392,10 +479,14 @@ class OcrProcessor:
                 rendered=len(pages),
                 expected=pages.expected_pages,
             )
+            reason = "render_incomplete"
+            detail = (
+                f"Only {len(pages)} of {pages.expected_pages} pages could be rendered."
+            )
         else:
             return pages
         pages.close()
-        self._finalise_with_error(current_tags)
+        self._finalise_with_error(current_tags, reason=reason, detail=detail)
         return None
 
     def _ocr_pages_in_parallel(
@@ -422,27 +513,40 @@ class OcrProcessor:
                         pending.cancel()
                     raise
                 except Exception:
-                    # One page's failure becomes an error-marked page so the
-                    # rest still assemble.
-                    log.exception("OCR failed on page", page_num=index + 1)
-                    failed_pages.append(index + 1)
-                    results[index] = PageResult(
-                        text=f"{OCR_ERROR_MARKER} Failed to OCR page {index + 1}.",
-                        model="",
+                    log.exception(
+                        "OCR failed on page", doc_id=self.doc_id, page_num=index + 1
                     )
+                    failed_pages.append(index + 1)
             return results, failed_pages
 
     def _ocr_one_page(self, pages: PageSource, index: int) -> PageResult:
-        """Load page *index*, transcribe it, and free its bitmap.
+        """Load page *index*, transcribe it up to ``PAGE_TRIES`` times, free its bitmap.
 
         Loading inside the worker thread bounds resident pages to the pool size.
+        The page is loaded once: loading deletes its file, so only the
+        transcription is tried again.
         """
         image = pages.load_page(index)
         try:
-            with self.ocr_provider.raise_if_provider_unavailable():
-                return self.ocr_provider.transcribe_image(
-                    image, doc_id=self.doc_id, page_num=index + 1
-                )
+            tries = 1
+            while True:
+                try:
+                    with self.ocr_provider.raise_if_provider_unavailable():
+                        return self.ocr_provider.transcribe_image(
+                            image, doc_id=self.doc_id, page_num=index + 1
+                        )
+                except ProviderUnavailable:
+                    raise
+                except Exception:
+                    if tries >= PAGE_TRIES or is_shutdown_requested():
+                        raise
+                    log.warning(
+                        "OCR failed on page; trying again",
+                        doc_id=self.doc_id,
+                        page_num=index + 1,
+                        exc_info=True,
+                    )
+                    tries += 1
         finally:
             try:
                 image.close()
@@ -450,23 +554,16 @@ class OcrProcessor:
                 log.warning("Failed to close image", doc_id=self.doc_id, exc_info=True)
 
     def _update_paperless_document(
-        self, full_text: str, models_used: set[str]
+        self, full_text: str, models_used: set[str], *, redacted_page: bool = False
     ) -> WriteBackOutcome | None:
         """Write *full_text* back to Paperless and swap the pipeline tags.
 
-        Returns ``None`` for bad content (empty, refusal, OCR error marker),
-        which the circuit breaker must not count as a success.
+        Returns ``None`` for bad content (empty, refusal, OCR error marker, a
+        page that is only a redaction marker when *redacted_page*), which the
+        circuit breaker must not count as a success.
         """
-        if (
-            not full_text.strip()
-            or OCR_ERROR_MARKER in full_text
-            or contains_redacted_marker(full_text)
-            or is_model_refusal(
-                full_text,
-                self.settings.OCR_REFUSAL_MARKERS,
-                self.settings.REFUSAL_MARK,
-            )
-        ):
+        bad = self._bad_content(full_text, redacted_page)
+        if bad is not None:
             if is_shutdown_requested():
                 # A shutdown-aborted flex-capacity wait fills pages with the
                 # refusal sentinel; error-tagging would quarantine a healthy
@@ -476,15 +573,13 @@ class OcrProcessor:
                     doc_id=self.doc_id,
                 )
                 return None
-            reason = (
-                "no text" if not full_text.strip() else "error/refusal/redacted markers"
-            )
+            reason, detail = bad
             log.warning(
                 "OCR produced error content; marking error",
                 doc_id=self.doc_id,
                 reason=reason,
             )
-            self._finalise_with_error(content=full_text)
+            self._finalise_with_error(content=full_text, reason=reason, detail=detail)
             return None
 
         current_tags = get_latest_tags(
@@ -501,6 +596,25 @@ class OcrProcessor:
             added_tag=self.settings.POST_TAG_ID,
         )
         return WriteBackOutcome.SAVED
+
+    def _bad_content(
+        self, full_text: str, redacted_page: bool
+    ) -> tuple[str, str] | None:
+        """Return the reason code and detail when *full_text* must not be saved."""
+        if not full_text.strip():
+            return ("empty_text", "OCR found no text on any page.")
+        if redacted_page:
+            return (
+                "redacted_marker",
+                "A page came back as nothing but a redaction marker.",
+            )
+        if is_model_refusal(
+            full_text, self.settings.OCR_REFUSAL_MARKERS, self.settings.REFUSAL_MARK
+        ):
+            return ("refusal", "The model refused to transcribe the document.")
+        if OCR_ERROR_MARKER in full_text:
+            return ("error_marker", "The transcription holds an OCR error marker.")
+        return None
 
     def _log_ocr_stats(self) -> None:
         stats = self.ocr_provider.get_stats()

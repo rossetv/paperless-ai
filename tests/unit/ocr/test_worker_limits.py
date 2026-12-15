@@ -14,13 +14,14 @@ import pytest
 
 from appdb.connection import connect
 from appdb.document_attempts import get_attempts, record_attempt
+from appdb.document_errors import get_error, record_error
 from appdb.schema import ensure_schema
 from common.paperless import DocumentTooLargeError
 from common.per_document import WriteBackOutcome
 from ocr.born_digital import BornDigitalDecision
 from ocr.image_converter import PageSource
 from ocr.text_assembly import OCR_ERROR_MARKER, PageResult
-from ocr.worker import MAX_OCR_ATTEMPTS, OcrProcessor
+from ocr.worker import MAX_OCR_ATTEMPTS, PAGE_TRIES, OcrProcessor
 from tests.helpers.factories import make_document, make_settings_obj
 from tests.helpers.mocks import make_mock_ocr_provider, make_stateful_paperless
 from tests.unit.ocr.conftest import make_image
@@ -63,6 +64,35 @@ def _attempts(app_db_path: str) -> int:
         return get_attempts(conn, DOC_ID)
     finally:
         conn.close()
+
+
+def _reason(app_db_path: str) -> str | None:
+    conn = connect(app_db_path)
+    try:
+        error = get_error(conn, DOC_ID)
+    finally:
+        conn.close()
+    return error.reason if error is not None else None
+
+
+def _server_error(status: int) -> httpx.HTTPStatusError:
+    return httpx.HTTPStatusError(
+        f"{status}",
+        request=httpx.Request("PATCH", "http://paperless/"),
+        response=httpx.Response(status),
+    )
+
+
+def _fail_the_transcription_write(proc: OcrProcessor, error: Exception) -> None:
+    """Make the transcription write raise *error*; the error-tag write still lands."""
+    save = proc.paperless_client.update_document.side_effect
+
+    def write(doc_id, content, tags):
+        if POST_TAG in tags:
+            raise error
+        save(doc_id, content, tags)
+
+    proc.paperless_client.update_document.side_effect = write
 
 
 def _pages(count: int, expected: int | None = None) -> PageSource:
@@ -287,3 +317,198 @@ class TestDownloadLimit:
         assert ERROR_TAG in state["tags"]
         proc.paperless_client.update_document.assert_not_called()
         proc.ocr_provider.transcribe_image.assert_not_called()
+
+
+class TestWriteServerError:
+    def test_a_server_error_on_the_write_uses_up_an_attempt(self, app_db_path):
+        proc, state = _processor(app_db_path)
+        _fail_the_transcription_write(proc, _server_error(500))
+
+        with patch(
+            "ocr.worker.open_page_source", side_effect=lambda *a, **k: _pages(1)
+        ):
+            for _ in range(MAX_OCR_ATTEMPTS):
+                with pytest.raises(httpx.HTTPStatusError):
+                    proc.process()
+            assert ERROR_TAG not in state["tags"]
+
+            assert proc.process() is None
+
+        assert ERROR_TAG in state["tags"]
+        assert _reason(app_db_path) == "attempts_exceeded"
+        assert _attempts(app_db_path) == 0
+
+    def test_a_dropped_connection_on_the_write_does_not_use_up_an_attempt(
+        self, app_db_path
+    ):
+        proc, _ = _processor(app_db_path)
+        _fail_the_transcription_write(proc, httpx.ConnectError("refused"))
+
+        with patch("ocr.worker.open_page_source", return_value=_pages(1)):
+            with pytest.raises(httpx.ConnectError):
+                proc.process()
+
+        assert _attempts(app_db_path) == 0
+
+    def test_a_server_error_on_the_born_digital_tag_write_uses_up_an_attempt(
+        self, app_db_path
+    ):
+        proc, _ = _processor(app_db_path, OCR_SKIP_BORN_DIGITAL=True)
+        proc.paperless_client.download_original.return_value = (
+            b"data",
+            "application/pdf",
+        )
+        proc.paperless_client.update_document_metadata.side_effect = _server_error(502)
+
+        with patch(
+            "ocr.worker.classify_original",
+            return_value=BornDigitalDecision(True, "born-digital", {}),
+        ):
+            with pytest.raises(httpx.HTTPStatusError):
+                proc.process()
+
+        assert _attempts(app_db_path) == 1
+
+
+class TestFailingPages:
+    def test_a_page_that_fails_once_is_retried_and_the_document_saved(
+        self, app_db_path
+    ):
+        proc, state = _processor(app_db_path)
+        proc.ocr_provider.transcribe_image.side_effect = [
+            RuntimeError("page broke"),
+            PageResult("Page text", "m"),
+        ]
+
+        with patch("ocr.worker.open_page_source", return_value=_pages(1)):
+            outcome = proc.process()
+
+        assert outcome is WriteBackOutcome.SAVED
+        assert ERROR_TAG not in state["tags"]
+        assert "Page text" in proc.paperless_client.update_document.call_args[0][1]
+
+    def test_a_page_that_keeps_failing_error_tags_and_keeps_the_old_content(
+        self, app_db_path
+    ):
+        proc, state = _processor(app_db_path, PAGE_WORKERS=1)
+        proc.ocr_provider.transcribe_image.side_effect = [
+            PageResult("Page one", "m"),
+            *[RuntimeError("page broke")] * PAGE_TRIES,
+        ]
+
+        with patch("ocr.worker.open_page_source", return_value=_pages(2)):
+            outcome = proc.process()
+
+        assert outcome is None
+        assert ERROR_TAG in state["tags"]
+        proc.paperless_client.update_document.assert_not_called()
+        assert proc.ocr_provider.transcribe_image.call_count == 1 + PAGE_TRIES
+        assert _reason(app_db_path) == "page_failed"
+
+    def test_a_failing_page_during_shutdown_leaves_the_document_queued(
+        self, app_db_path
+    ):
+        proc, state = _processor(app_db_path)
+        proc.ocr_provider.transcribe_image.side_effect = RuntimeError("page broke")
+
+        with (
+            patch("ocr.worker.open_page_source", return_value=_pages(1)),
+            patch("ocr.worker.is_shutdown_requested", return_value=True),
+        ):
+            assert proc.process() is None
+
+        assert ERROR_TAG not in state["tags"]
+        assert proc.ocr_provider.transcribe_image.call_count == 1
+        assert _attempts(app_db_path) == 0
+
+
+class TestRedactedPages:
+    def test_a_page_that_quotes_a_redaction_marker_is_saved(self, app_db_path):
+        proc, state = _processor(app_db_path)
+        proc.ocr_provider.transcribe_image.return_value = PageResult(
+            "Account holder: [REDACTED] at the address below", "m"
+        )
+
+        with patch("ocr.worker.open_page_source", return_value=_pages(1)):
+            outcome = proc.process()
+
+        assert outcome is WriteBackOutcome.SAVED
+        assert ERROR_TAG not in state["tags"]
+
+    def test_a_page_that_is_only_a_redaction_marker_is_error_tagged(self, app_db_path):
+        proc, state = _processor(app_db_path, PAGE_WORKERS=1)
+        proc.ocr_provider.transcribe_image.side_effect = [
+            PageResult("Page one text", "m"),
+            PageResult(" [REDACTED] ", "m"),
+        ]
+
+        with patch("ocr.worker.open_page_source", return_value=_pages(2)):
+            outcome = proc.process()
+
+        assert outcome is None
+        assert ERROR_TAG in state["tags"]
+        assert _reason(app_db_path) == "redacted_marker"
+
+
+class TestErrorReasons:
+    @pytest.mark.parametrize(
+        ("pages", "overrides", "reason"),
+        [
+            (
+                PageSource(images=[make_image()], expected_pages=3),
+                {},
+                "render_incomplete",
+            ),
+            (None, {"OCR_MAX_PAGES": 1}, "too_many_pages"),
+        ],
+        ids=["render", "pages"],
+    )
+    def test_a_document_that_cannot_be_paged_records_why(
+        self, app_db_path, pages, overrides, reason
+    ):
+        proc, _ = _processor(app_db_path, **overrides)
+        source = pages if pages is not None else _pages(2)
+
+        with patch("ocr.worker.open_page_source", return_value=source):
+            proc.process()
+
+        assert _reason(app_db_path) == reason
+
+    def test_an_oversized_download_records_why(self, app_db_path):
+        proc, _ = _processor(app_db_path)
+        proc.paperless_client.download_content.side_effect = DocumentTooLargeError(5)
+
+        proc.process()
+
+        assert _reason(app_db_path) == "too_large"
+
+    def test_a_refused_transcription_records_why(self, app_db_path):
+        proc, _ = _processor(app_db_path, REFUSAL_MARK="MODEL REFUSED TO TRANSCRIBE")
+        proc.ocr_provider.transcribe_image.return_value = PageResult(
+            "MODEL REFUSED TO TRANSCRIBE", ""
+        )
+
+        with patch("ocr.worker.open_page_source", return_value=_pages(1)):
+            proc.process()
+
+        assert _reason(app_db_path) == "refusal"
+
+    def test_a_rejected_write_records_why(self, app_db_path):
+        proc, _ = _processor(app_db_path)
+        _fail_the_transcription_write(proc, _server_error(400))
+
+        with patch("ocr.worker.open_page_source", return_value=_pages(1)):
+            assert proc.process() is WriteBackOutcome.QUARANTINED
+
+        assert _reason(app_db_path) == "paperless_rejected_4xx"
+
+    def test_a_saved_document_forgets_an_earlier_reason(self, app_db_path):
+        conn = connect(app_db_path)
+        record_error(conn, DOC_ID, "ocr", "page_failed")
+        conn.close()
+        proc, _ = _processor(app_db_path)
+
+        with patch("ocr.worker.open_page_source", return_value=_pages(1)):
+            assert proc.process() is WriteBackOutcome.SAVED
+
+        assert _reason(app_db_path) is None

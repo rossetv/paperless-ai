@@ -27,7 +27,7 @@ from common.logging_config import configure_logging
 from common.paperless import PaperlessClient
 from common.per_document import WriteBackOutcome, run_per_document
 from .provider import OcrProvider
-from .worker import OcrProcessor
+from .worker import OcrProcessor, outage_active
 
 log = structlog.get_logger(__name__)
 
@@ -155,6 +155,11 @@ def main() -> None:
         poll_in_flight.clear()
         if outcome.halted:
             heartbeat.beat(detail=HALTED_DETAIL)
+        elif outage_active():
+            heartbeat.beat(
+                detail="paused: OCR provider unavailable, retrying next poll",
+                processed_delta=outcome.processed,
+            )
         elif outcome.idle:
             heartbeat.beat_idle()
         else:
