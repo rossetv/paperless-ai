@@ -11,6 +11,10 @@ export interface PageProps {
   onChange: (key: string, value: ConfigValue | null) => void;
   /** Several changes at once, each a wire string as the save would send it. */
   onChangeMany: (changes: Record<string, string>) => void;
+  /** Numbers typed out of range, by key: kept out of `values`, and Save waits until each is put right. */
+  rejected: Readonly<Record<string, string>>;
+  /** A number box's text out of range, or `null` once it is back in range. */
+  onReject: (key: string, text: string | null) => void;
   /** Keys whose change rebuilds the search index. */
   reindexKeys: ReadonlySet<string>;
   /** Keys whose shown value is their default. */

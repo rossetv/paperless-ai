@@ -1,3 +1,4 @@
+import React from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { FieldControl } from './FieldControl';
@@ -54,13 +55,15 @@ const listField: SettingsField = {
 
 function noop(_key: string, _value: ConfigValue | null) {}
 
+const UNREJECTED = { rejected: {}, onReject: () => undefined };
+
 describe('FieldControl', () => {
   it('renders a text input for kind=text', () => {
     render(
       <FieldControl
         field={textField}
         value="hello"
-        onChange={noop}
+        onChange={noop} {...UNREJECTED}
         controlId="setting-MY_TEXT"
       />,
     );
@@ -72,7 +75,7 @@ describe('FieldControl', () => {
       <FieldControl
         field={numberField}
         value={42}
-        onChange={noop}
+        onChange={noop} {...UNREJECTED}
         controlId="setting-MY_NUMBER"
       />,
     );
@@ -84,7 +87,7 @@ describe('FieldControl', () => {
       <FieldControl
         field={toggleField}
         value={true}
-        onChange={noop}
+        onChange={noop} {...UNREJECTED}
       />,
     );
     expect(screen.getByRole('switch', { name: 'Toggle field' })).toHaveAttribute('aria-checked', 'true');
@@ -95,7 +98,7 @@ describe('FieldControl', () => {
       <FieldControl
         field={segmentedField}
         value="a"
-        onChange={noop}
+        onChange={noop} {...UNREJECTED}
       />,
     );
     expect(screen.getByRole('radio', { name: 'Option A' })).toHaveAttribute('aria-checked', 'true');
@@ -103,7 +106,7 @@ describe('FieldControl', () => {
   });
 
   it('selects the segmented option whose value differs only in case', () => {
-    render(<FieldControl field={segmentedField} value="B" onChange={noop} />);
+    render(<FieldControl field={segmentedField} value="B" onChange={noop} {...UNREJECTED} />);
     expect(screen.getByRole('radio', { name: 'Option B' })).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByRole('radio', { name: 'Option A' })).toHaveAttribute('aria-checked', 'false');
   });
@@ -113,7 +116,7 @@ describe('FieldControl', () => {
       <FieldControl
         field={secretField}
         value="********"
-        onChange={noop}
+        onChange={noop} {...UNREJECTED}
         controlId="setting-MY_SECRET"
       />,
     );
@@ -125,7 +128,7 @@ describe('FieldControl', () => {
       <FieldControl
         field={listField}
         value={['x', 'y']}
-        onChange={noop}
+        onChange={noop} {...UNREJECTED}
         controlId="setting-MY_LIST"
       />,
     );
@@ -142,6 +145,7 @@ describe('FieldControl', () => {
         field={textField}
         value="hello"
         onChange={onChange}
+        {...UNREJECTED}
         controlId="setting-MY_TEXT"
       />,
     );
@@ -151,7 +155,20 @@ describe('FieldControl', () => {
 
   it('says the range and keeps an out-of-range number out of the settings, without changing what was typed', async () => {
     const onChange = vi.fn();
-    render(<FieldControl field={numberField} value={42} onChange={onChange} controlId="setting-MY_NUMBER" />);
+    function Host(): React.ReactElement {
+      const [rejected, setRejected] = React.useState<Record<string, string>>({});
+      return (
+        <FieldControl
+          field={numberField}
+          value={42}
+          onChange={onChange}
+          rejected={rejected}
+          onReject={(key, text) => setRejected(text === null ? {} : { [key]: text })}
+          controlId="setting-MY_NUMBER"
+        />
+      );
+    }
+    render(<Host />);
     const box = screen.getByRole('spinbutton', { name: 'Number field' });
     await userEvent.clear(box);
     onChange.mockClear();
@@ -161,6 +178,7 @@ describe('FieldControl', () => {
     expect(box).toHaveAccessibleDescription(/0 to 100/);
     expect(onChange).not.toHaveBeenCalledWith('MY_NUMBER', 150);
     expect(onChange).not.toHaveBeenCalledWith('MY_NUMBER', 100);
+    expect(onChange).toHaveBeenLastCalledWith('MY_NUMBER', 42);
     await userEvent.clear(box);
     await userEvent.type(box, '15');
     expect(box).not.toHaveAttribute('aria-invalid');

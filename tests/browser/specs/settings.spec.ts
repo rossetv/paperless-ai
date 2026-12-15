@@ -160,6 +160,35 @@ test('Fix in the save bar lands on the key that is missing, from another setting
   await expect(page.getByText(/needs a key/)).toBeHidden();
 });
 
+test('a number typed out of range is never saved from another page, and Fix number leads back to it', async ({ page }, testInfo) => {
+  await openSettings(page, 'populated', '/settings/search');
+  const closest = page.getByRole('spinbutton', { name: 'Closest match needed' });
+  const original = await closest.inputValue();
+  await closest.selectText();
+  await closest.pressSequentially('1.5');
+  await expect(closest).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByText('Number out of range', { exact: true })).toBeVisible();
+
+  if (isPhone(testInfo)) {
+    await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
+    await page.getByRole('link', { name: /^Reading scans/ }).click();
+  } else {
+    await sidebar(page).getByRole('link', { name: 'Reading scans' }).click();
+  }
+  await expect(page.getByRole('heading', { name: 'Reading scans', level: 1 })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Save/ })).toHaveCount(0);
+  await capture(page, testInfo, 'out of range elsewhere');
+  await page.getByRole('button', { name: 'Fix number' }).click();
+  await expect(page).toHaveURL(/\/settings\/search/);
+  await expect(closest).toBeFocused();
+  await expect(closest).toHaveValue('1.5');
+
+  await page.getByRole('button', { name: 'Discard' }).click();
+  await expect(closest).toHaveValue(original);
+  await expect(closest).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByText(/out of range|unsaved change/)).toBeHidden();
+});
+
 test('the AI page fits the screen with Anthropic chosen and its job editors open', async ({ page }, testInfo) => {
   await openSettings(page, 'populated', '/settings/ai');
   await page.getByRole('radiogroup', { name: 'Provider for every job' }).getByRole('radio', { name: 'Anthropic' }).click();

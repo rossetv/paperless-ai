@@ -9,16 +9,19 @@ export interface TagFieldProps {
   /** The tag's ID in Paperless; 0 for none. */
   value: number;
   onChange: (value: number) => void;
+  /** A tag ID typed out of range, while the ID is typed by hand. */
+  rejected: string | undefined;
+  onReject: (text: string | null) => void;
 }
 
 /**
  * A Paperless tag, picked by its name from Paperless's own list, with None for no tag. The ID is
  * typed by hand only when the list cannot be loaded.
  */
-export function TagField({ id, label, value, onChange }: TagFieldProps): React.ReactElement {
+export function TagField({ id, label, value, onChange, rejected, onReject }: TagFieldProps): React.ReactElement {
   const tags = useTags();
   if (tags.isError) {
-    return <NumberField label={label} value={value} min={0} onChange={onChange} />;
+    return <NumberField id={id} label={label} value={value} min={0} onChange={onChange} rejected={rejected} onReject={onReject} />;
   }
   const known = tags.data ?? [];
   const listed = known.some((tag) => tag.id === value);

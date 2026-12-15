@@ -46,7 +46,7 @@ interface EditorProps extends PageProps {
 }
 
 /** The provider, models and thinking of one job, edited in place. */
-function JobEditor({ job, values, onChange, onChangeMany, reindexKeys, unsetKeys, saved, catalogue, catalogueFailed, onChoseOllama }: EditorProps): React.ReactElement {
+function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, reindexKeys, unsetKeys, saved, catalogue, catalogueFailed, onChoseOllama }: EditorProps): React.ReactElement {
   const def = jobDef(job);
   const provider = providersByJob(toStrings(values))[job];
   const models = modelIds(values[def.model]);
@@ -209,12 +209,15 @@ function JobEditor({ job, values, onChange, onChangeMany, reindexKeys, unsetKeys
       )}
       {index && (
         <SettingRow label="Dimensions" hint={widthHint}>
-          {knownWidth !== dimensions ? (
+          {knownWidth !== dimensions || rejected['EMBEDDING_DIMENSIONS'] !== undefined ? (
             <NumberField
+              id="setting-EMBEDDING_DIMENSIONS"
               label="Search index dimensions"
               value={dimensions}
               min={1}
               onChange={(next) => onChange('EMBEDDING_DIMENSIONS', next)}
+              rejected={rejected['EMBEDDING_DIMENSIONS']}
+              onReject={(text) => onReject('EMBEDDING_DIMENSIONS', text)}
             />
           ) : (
             <span className={styles['fixed']}>{dimensions.toLocaleString()}</span>
@@ -239,12 +242,19 @@ function fold(element: HTMLDivElement, signal: AbortSignal): Promise<void> {
   ], signal);
 }
 
-/** Grows the editor from nothing to the height it needs, in the app's standard ease-out. */
+/**
+ * Grows the editor to the height it needs, in the app's standard ease-out: from nothing, or,
+ * reopened while it still folds, from where the fold has got to.
+ */
 function unfold(element: HTMLDivElement): void {
   if (!canAnimate() || prefersReducedMotion()) return;
   const root = getComputedStyle(document.documentElement);
+  const folding = element.getAnimations();
+  const from = folding.length > 0 ? { height: `${element.offsetHeight}px`, opacity: getComputedStyle(element).opacity } : { height: '0px', opacity: 0 };
+  // A fold holds its last frame, so its height is measured only once it is gone.
+  for (const animation of folding) animation.cancel();
   element.animate([
-      { height: '0px', opacity: 0, overflow: 'clip' },
+      { ...from, overflow: 'clip' },
       { height: `${element.offsetHeight}px`, opacity: 1, overflow: 'clip' },
     ], {
     duration: readDurationToken('--duration-standard', 240),

@@ -51,6 +51,8 @@ function renderSwitch(values: SettingsDraft = SAVED, extra: Partial<PageProps> =
     saved: SAVED,
     onChange: vi.fn(),
     onChangeMany,
+    rejected: {},
+    onReject: vi.fn(),
     reindexKeys: new Set(),
     defaultKeys: new Set(),
     unsetKeys: new Set(),

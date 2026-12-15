@@ -27,7 +27,7 @@ interface KeysProps extends PageProps {
 }
 
 /** The provider's row: what it is used for, then its key or address and whether it answers. */
-function ProviderKeys({ provider, opened, onOpen, values, onChange, connections }: KeysProps & { provider: LlmProvider }): React.ReactElement {
+function ProviderKeys({ provider, opened, onOpen, values, onChange, rejected, onReject, connections }: KeysProps & { provider: LlmProvider }): React.ReactElement {
   const used = usedFor(values, provider);
   const open = used.length > 0 || opened.has(provider);
   const credential = PROVIDER_KEYS[provider][0] ?? '';
@@ -61,7 +61,7 @@ function ProviderKeys({ provider, opened, onOpen, values, onChange, connections 
         <div className={styles['provider-rows']}>
           {PROVIDER_KEYS[provider].map((key) => {
             const field = fieldByKey(key);
-            return field === undefined ? null : <FieldRow key={key} field={field} values={values} onChange={onChange} />;
+            return field === undefined ? null : <FieldRow key={key} field={field} values={values} onChange={onChange} rejected={rejected} onReject={onReject} />;
           })}
           <StatusRow
             name={name}
