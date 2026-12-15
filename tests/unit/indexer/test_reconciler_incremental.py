@@ -312,6 +312,32 @@ class TestIncrementalSyncIsolatesFailures:
             store_writer.close()
         assert progress is None
 
+    def test_a_failure_after_the_page_stream_leaves_no_progress_behind(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        store_writer = open_writer(str(tmp_path / "index.db"))
+        paperless = make_reconciler_paperless(
+            documents=[make_paperless_document(doc_id=1)]
+        )
+        paperless.count_documents.return_value = 3
+        monkeypatch.setattr(
+            "indexer.worker.DocumentIndexer.index_document", always_indexed
+        )
+
+        def _fail(*_args: object, **_kwargs: object) -> int:
+            raise RuntimeError("store write failed")
+
+        monkeypatch.setattr(
+            "indexer.reconciler._failed_documents.update_failed_documents", _fail
+        )
+        try:
+            with pytest.raises(RuntimeError):
+                run_incremental_sync(paperless, store_writer)
+            progress = store_writer.read_meta("sync_progress")
+        finally:
+            store_writer.close()
+        assert progress is None
+
 
 class TestIncrementalSyncStreamsThePageStream:
     """The watermark page is consumed in batches, not materialised whole.
