@@ -137,7 +137,8 @@ test('an edit on Reading scans is carried to AI without asking, and Discard puts
 test('Fix in the save bar lands on the key that is missing, from another settings page', async ({ page }, testInfo) => {
   await openSettings(page, 'populated', '/settings/ai');
   await page.getByRole('radiogroup', { name: 'Provider for every job' }).getByRole('radio', { name: 'Anthropic' }).click();
-  const fix = page.getByRole('button', { name: 'Anthropic needs an API key' });
+  await expect(page.getByText('Anthropic needs a key')).toBeVisible();
+  const fix = page.getByRole('button', { name: 'Add key', exact: true });
   await expect(fix).toBeVisible();
 
   if (isPhone(testInfo)) {
@@ -153,7 +154,19 @@ test('Fix in the save bar lands on the key that is missing, from another setting
   await expect(page.getByRole('region', { name: 'Anthropic' }).getByLabel('API key')).toBeFocused();
   await capture(page, testInfo, 'fix');
   await page.getByRole('button', { name: 'Discard' }).click();
-  await expect(page.getByText(/needs an API key/)).toBeHidden();
+  await expect(page.getByText(/needs a key/)).toBeHidden();
+});
+
+test('the AI page fits the screen with Anthropic chosen and its job editors open', async ({ page }, testInfo) => {
+  await openSettings(page, 'populated', '/settings/ai');
+  await page.getByRole('radiogroup', { name: 'Provider for every job' }).getByRole('radio', { name: 'Anthropic' }).click();
+  for (const job of ['Reading scans', 'Writing answers', 'Search index']) {
+    await page.getByRole('button', { name: new RegExp(`^${job}`) }).click();
+  }
+  await expect(page.getByRole('combobox', { name: 'Reading scans thinking' })).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'anthropic-editors');
+  await page.getByRole('button', { name: 'Discard' }).click();
 });
 
 test('leaving settings with edits asks first, and Stay keeps them', async ({ page }, testInfo) => {

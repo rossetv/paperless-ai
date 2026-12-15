@@ -88,7 +88,10 @@ describe('settings pages', () => {
     expect(server.note).toMatch(/unreachable/);
   });
 
-  it('name both ways to turn on encryption beside a key', () => {
-    expect(fieldByKey('ANTHROPIC_API_KEY')!.hint).toContain('APP_SECRET_KEY or APP_SECRET_KEY_FILE');
+  it('says how a key is kept in plain words, leaving setup variable names to the docs', () => {
+    for (const key of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY']) {
+      expect(fieldByKey(key)!.hint).toMatch(/encrypted/);
+      expect(fieldByKey(key)!.hint).not.toMatch(/[A-Z]+_[A-Z_]+/);
+    }
   });
 });

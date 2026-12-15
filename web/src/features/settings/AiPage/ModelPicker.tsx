@@ -42,7 +42,7 @@ export function modelOptions(
     );
   }
   const ordered = [...entry.models.filter((m) => m.current), ...entry.models.filter((m) => !m.current)];
-  return ordered.map((m) =>
+  const listed = ordered.map((m) =>
     describe(
       m.id,
       m.label,
@@ -51,6 +51,13 @@ export function modelOptions(
         : `${dollars(m.input_per_mtok)} / ${dollars(m.output_per_mtok)}`,
     ),
   );
+  // A switch to the provider picks its defaults, so they are offered even where a live list
+  // (an Ollama's installed models, the models a key can see) leaves them out. With no list at
+  // all the id is typed.
+  if (ordered.length === 0) return [];
+  const defaults = Object.values(entry.defaults).flatMap((d) => ('models' in d ? d.models : [d.model]));
+  const missing = [...new Set(defaults)].filter((id) => !ordered.some((m) => m.id === id));
+  return [...missing.map((id) => describe(id, id, null)), ...listed];
 }
 
 export interface ModelPickerProps {

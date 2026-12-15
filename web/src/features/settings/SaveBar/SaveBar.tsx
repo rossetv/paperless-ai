@@ -20,10 +20,10 @@ export interface SaveBarProps {
   reindexPending?: boolean;
   /**
    * A provider something runs on has no key or address, so a save would be refused: the bar
-   * says so ("Ollama needs an address"), pressing the message goes to the field, and Save does
-   * nothing.
+   * says so ("Ollama needs an address") and offers the action that goes to the field ("Add
+   * address") where Save would be.
    */
-  missingKey?: { message: string; onFix: () => void } | undefined;
+  missingKey?: { message: string; action: string; onFix: () => void } | undefined;
 }
 
 function plural(count: number, noun: string): string {
@@ -85,9 +85,7 @@ export function SaveBar({
     >
       <p className={styles['message']}>
         {blocked ? (
-          <button type="button" className={styles['fix']} onClick={missingKey.onFix}>
-            {missingKey.message}
-          </button>
+          <span>{missingKey.message}</span>
         ) : (
           <span className={styles['summary']} data-short={plural(dirtyCount, 'change')}>
             <span className={styles['count']}>{plural(dirtyCount, 'unsaved change')}</span>
@@ -109,17 +107,22 @@ export function SaveBar({
       >
         Discard
       </Button>
-      <Button
-        variant="primary"
-        size="small"
-        className={cn(styles['save'], (isPending || blocked) && styles['waiting'])}
-        aria-disabled={blocked ? true : undefined}
-        onClick={() => {
-          if (!isPending && !blocked) onSave();
-        }}
-      >
-        {isPending ? 'Saving…' : reindexPending ? 'Save and re-index' : 'Save'}
-      </Button>
+      {blocked ? (
+        <Button variant="primary" size="small" className={styles['save']} onClick={missingKey.onFix}>
+          {missingKey.action}
+        </Button>
+      ) : (
+        <Button
+          variant="primary"
+          size="small"
+          className={cn(styles['save'], isPending && styles['waiting'])}
+          onClick={() => {
+            if (!isPending) onSave();
+          }}
+        >
+          {isPending ? 'Saving…' : reindexPending ? 'Save and re-index' : 'Save'}
+        </Button>
+      )}
     </div>
   );
 }

@@ -945,8 +945,7 @@ describe('SettingsScreen', () => {
       ).toBeInTheDocument();
       expect(within(ocr).getByRole('combobox', { name: 'Reading scans model' })).toHaveValue('claude-sonnet-5-5');
       expect(within(ocr).queryByRole('combobox', { name: /backup/ })).toBeNull();
-      const thinking = within(ocr).getByRole('radiogroup', { name: 'Reading scans thinking' });
-      expect(within(thinking).getByRole('radio', { name: 'Low' })).toBeChecked();
+      expect(within(ocr).getByRole('combobox', { name: 'Reading scans thinking' })).toHaveValue('low');
       expect(screen.getByRole('button', { name: /^Reading scans/ })).toHaveTextContent('Anthropic · Claude Sonnet 5.5 · thinking low');
     });
 
@@ -956,11 +955,12 @@ describe('SettingsScreen', () => {
       await userEvent.click(within(ocr).getByRole('radio', { name: 'Ollama' }));
       const ollama = screen.getByRole('region', { name: 'Ollama' });
       await waitFor(() => expect(within(ollama).getByRole('textbox', { name: 'Address' })).toHaveFocus());
-      await userEvent.click(screen.getByRole('button', { name: /^save/i }));
-      expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
-      expect(screen.getByRole('button', { name: 'Ollama needs an address' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^save/i })).toBeNull();
+      expect(screen.getByText('Ollama needs an address')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Add address' })).toBeInTheDocument();
       await userEvent.type(within(ollama).getByRole('textbox', { name: 'Address' }), 'http://ollama.lan:11434/v1/');
-      expect(screen.queryByRole('button', { name: 'Ollama needs an address' })).toBeNull();
+      expect(screen.queryByText('Ollama needs an address')).toBeNull();
+      expect(screen.getByRole('button', { name: /^save/i })).toBeInTheDocument();
     });
 
     it('offers one picker for every job: current models first with prices, the recommended one marked, then Other', async () => {
@@ -1013,11 +1013,46 @@ describe('SettingsScreen', () => {
         SEARCH_JUDGE_PROVIDER: 'ollama',
         SEARCH_JUDGE_MODEL: 'gemma3:12b',
       });
-      const claude = within(await openJob('Writing answers')).getByRole('radiogroup', { name: 'Writing answers thinking' });
-      expect(within(claude).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Off', 'Low', 'Medium', 'High', 'Extra high', 'Max']);
-      const openai = within(await openJob('Understanding questions')).getByRole('radiogroup', { name: 'Understanding questions thinking' });
-      expect(within(openai).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Off', 'Low', 'Medium', 'High', 'XHigh']);
-      expect(within(await openJob('Checking documents')).queryByRole('radiogroup', { name: /thinking/ })).toBeNull();
+      // A dropdown, so six levels fit a phone as well as a wide screen.
+      const claude = within(await openJob('Writing answers')).getByRole('combobox', { name: 'Writing answers thinking' });
+      expect(within(claude).getAllByRole('option').map((o) => o.textContent)).toEqual(['Off', 'Low', 'Medium', 'High', 'Extra high', 'Max']);
+      expect(claude).toHaveValue('medium');
+      const openai = within(await openJob('Understanding questions')).getByRole('combobox', { name: 'Understanding questions thinking' });
+      expect(within(openai).getAllByRole('option').map((o) => o.textContent)).toEqual(['Off', 'Low', 'Medium', 'High', 'Extra high']);
+      expect(within(await openJob('Checking documents')).queryByRole('combobox', { name: /thinking/ })).toBeNull();
+    });
+
+    it('shows the saved search index width, and says when the model makes another', async () => {
+      await renderApi({ ...SETTINGS, EMBEDDING_DIMENSIONS: 64 });
+      expect(screen.getByRole('button', { name: /^Search index/ })).toHaveTextContent('64 dimensions');
+      const index = await openJob('Search index');
+      expect(within(index).getByRole('spinbutton', { name: 'Search index dimensions' })).toHaveValue(64);
+      expect(within(index).getByText(/1,536/)).toBeInTheDocument();
+    });
+
+    it('marks the search index for re-indexing only once a change to it is pending', async () => {
+      await renderApi();
+      const head = screen.getByRole('button', { name: /^Search index/ });
+      expect(head).not.toHaveTextContent('Re-indexes on save');
+      await userEvent.click(within(await openJob('Search index')).getByRole('radio', { name: 'Ollama' }));
+      expect(head).toHaveTextContent('Re-indexes on save');
+    });
+
+    it('keeps the key rows where they are while a job moves to another provider', async () => {
+      await renderApi();
+      const order = (): string[] => screen.getAllByRole('region').map((r) => r.id).filter((id) => id.startsWith('key-'));
+      const before = order();
+      await userEvent.click(within(await openJob('Search index')).getByRole('radio', { name: 'Ollama' }));
+      expect(screen.getByRole('region', { name: 'Ollama' })).toHaveTextContent('Used for: search index');
+      expect(order()).toEqual(before);
+    });
+
+    it('names each question job a provider runs when they are split', async () => {
+      await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' });
+      expect(within(screen.getByRole('region', { name: 'OpenAI' })).getByText(/^Used for:/)).toHaveTextContent(
+        'Used for: reading scans, sorting, understanding questions, checking documents, search index',
+      );
+      expect(within(screen.getByRole('region', { name: 'Anthropic' })).getByText(/^Used for:/)).toHaveTextContent('Used for: writing answers');
     });
 
     it('leaves nothing unsaved after moving a job away and back to the same models', async () => {
@@ -1115,8 +1150,8 @@ describe('SettingsScreen', () => {
     it('names the provider now chosen in the save bar, not the one whose key was just replaced', async () => {
       await renderApi({ ...SETTINGS, ANTHROPIC_API_KEY: '' });
       await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Provider for every job' })).getByRole('radio', { name: 'Anthropic' }));
-      expect(await screen.findByRole('button', { name: 'Anthropic needs an API key' })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'OpenAI needs an API key' })).toBeNull();
+      expect(await screen.findByText('Anthropic needs a key')).toBeInTheDocument();
+      expect(screen.queryByText('OpenAI needs a key')).toBeNull();
     });
 
     it('lists each provider with what it is used for, and opens an unused one to add its key', async () => {
@@ -1277,12 +1312,9 @@ describe('SettingsScreen', () => {
       const router = renderScreen('/settings/search');
       await screen.findByRole('spinbutton', { name: 'Documents per answer' });
       await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
-      await userEvent.click(screen.getByRole('button', { name: /^save/i }));
-      const puts = (fetch as ReturnType<typeof vi.fn>).mock.calls.filter(
-        (c) => (c[1] as RequestInit | undefined)?.method === 'PUT',
-      );
-      expect(puts).toHaveLength(0);
-      await userEvent.click(screen.getByRole('button', { name: 'OpenAI needs an API key' }));
+      expect(screen.queryByRole('button', { name: /^save/i })).toBeNull();
+      expect(screen.getByText('OpenAI needs a key')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Add key' }));
       expect(router.state.location.pathname).toBe('/settings/ai');
       const card = await screen.findByRole('region', { name: 'OpenAI' });
       await waitFor(() => expect(within(card).getByLabelText('API key')).toHaveFocus());
@@ -1304,7 +1336,7 @@ describe('SettingsScreen', () => {
       expect(within(openai).getByText('Used for: search index')).toBeInTheDocument();
       await userEvent.click(screen.getByRole('switch', { name: 'Cheaper, slower processing' }));
       (document.activeElement as HTMLElement | null)?.blur();
-      await userEvent.click(screen.getByRole('button', { name: 'OpenAI needs an API key' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Add key' }));
       await waitFor(() => expect(within(openai).getByLabelText('API key')).toHaveFocus());
       expect(router.state.location.pathname).toBe('/settings/ai');
     });

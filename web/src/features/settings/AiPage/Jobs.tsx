@@ -4,6 +4,7 @@ import { Icon } from '../../../components/primitives/Icon/Icon';
 import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { cn } from '../../../lib/cn';
 import { NumberField } from '../controls/NumberField';
+import { SelectField } from '../controls/SelectField';
 import { SettingRow } from '../SettingRow/SettingRow';
 import { SettingsGroup } from '../SettingsGroup/SettingsGroup';
 import { effortOptions } from '../fieldModel/helpers';
@@ -32,6 +33,11 @@ const PLACEHOLDER: Record<LlmProvider, string> = {
 export const CATALOGUE_LOADING = 'Loading the list of models…';
 export const CATALOGUE_FAILED = 'The list of models failed to load, so the provider cannot be changed. Reload to try again.';
 
+/** A change to `key` waits to be saved, and saving it re-indexes: only then is it marked. */
+function reindexing({ values, saved, reindexKeys }: Pick<PageProps, 'values' | 'saved' | 'reindexKeys'>, key: string): boolean {
+  return reindexKeys.has(key) && String(values[key] ?? '') !== String(saved[key] ?? '');
+}
+
 interface EditorProps extends PageProps {
   job: Job;
   /** Called after a switch to Ollama while it has no address, so the page can ask for one. */
@@ -56,9 +62,24 @@ function JobEditor({ job, values, onChange, onChangeMany, reindexKeys, unsetKeys
           : defaults.model;
   const options = modelOptions(catalogue, provider, recommended, index);
   const [addingBackup, setAddingBackup] = React.useState(false);
+  const editorRef = React.useRef<HTMLDivElement>(null);
+  // Where the provider choice sat when it was clicked: a switch can open a key row above it or
+  // a mark beside it, and the page is moved back so what was clicked stays under the pointer.
+  const anchorTop = React.useRef<number | null>(null);
+  const providerChoice = (): Element | null | undefined => editorRef.current?.querySelector('[role="radiogroup"]');
+
+  React.useLayoutEffect(() => {
+    const top = anchorTop.current;
+    anchorTop.current = null;
+    const el = providerChoice();
+    if (top === null || el == null) return;
+    const moved = el.getBoundingClientRect().top - top;
+    if (moved !== 0) window.scrollBy(0, moved);
+  }, [provider]);
 
   const chooseProvider = (next: string): void => {
     if (catalogue === undefined) return;
+    anchorTop.current = providerChoice()?.getBoundingClientRect().top ?? null;
     if (index) {
       if (next !== 'openai' && next !== 'ollama') return;
       onChangeMany(applyIndexProvider(toStrings(values), next, catalogue));
@@ -84,12 +105,19 @@ function JobEditor({ job, values, onChange, onChangeMany, reindexKeys, unsetKeys
   const locked = catalogue === undefined;
   const providerHint = locked ? (catalogueFailed ? CATALOGUE_FAILED : CATALOGUE_LOADING) : follows;
   const thinking = effortOptions(provider, models);
-  const dimensions = values['EMBEDDING_DIMENSIONS'];
+  const dimensions = typeof values['EMBEDDING_DIMENSIONS'] === 'number' ? values['EMBEDDING_DIMENSIONS'] : 0;
   const knownWidth = index ? embeddingDimensions(catalogue, String(values[def.model] ?? '')) : undefined;
+  // A model's own width needs no choosing; a saved width that differs from it stays editable.
+  const widthHint =
+    knownWidth === undefined
+      ? 'The width of the model’s vectors, from its documentation.'
+      : dimensions === knownWidth
+        ? 'Set by the model.'
+        : `The model makes ${knownWidth.toLocaleString()}; this index uses ${dimensions.toLocaleString()}.`;
 
   return (
-    <div className={styles['editor']} id={`job-${job}-editor`}>
-      <SettingRow label="Provider" hint={providerHint} requiresReindex={reindexKeys.has(def.provider)}>
+    <div ref={editorRef} className={styles['editor']} id={`job-${job}-editor`}>
+      <SettingRow label="Provider" hint={providerHint} requiresReindex={reindexing({ values, saved, reindexKeys }, def.provider)}>
         <Segmented
           label={`${def.label} provider`}
           options={(index ? EMBEDDING_PROVIDER_OPTIONS : PROVIDER_OPTIONS).map((option) => ({
@@ -104,7 +132,7 @@ function JobEditor({ job, values, onChange, onChangeMany, reindexKeys, unsetKeys
       <SettingRow
         label="Model"
         controlId={`setting-${def.model}`}
-        requiresReindex={reindexKeys.has(def.model)}
+        requiresReindex={reindexing({ values, saved, reindexKeys }, def.model)}
         hint={index ? 'Changing the provider or model clears the search index and reads every document again.' : undefined}
       >
         <ModelPicker
@@ -167,29 +195,28 @@ function JobEditor({ job, values, onChange, onChangeMany, reindexKeys, unsetKeys
       )}
       {!index && thinking.length > 0 && (
         <SettingRow label="Thinking" hint="More thinking gives better results, slower and at a higher cost.">
-          <Segmented
-            label={`${def.label} thinking`}
-            options={thinking}
-            value={shownEffort(provider, models, String(values[def.third] ?? ''))}
-            onChange={(next) => onChange(def.third, next)}
-            className={styles['segments'] ?? ''}
-          />
+          <span className={styles['thinking']}>
+            <SelectField
+              id={`setting-${def.third}`}
+              label={`${def.label} thinking`}
+              options={thinking}
+              value={shownEffort(provider, models, String(values[def.third] ?? ''))}
+              onChange={(next) => onChange(def.third, next)}
+            />
+          </span>
         </SettingRow>
       )}
       {index && (
-        <SettingRow
-          label="Dimensions"
-          hint={knownWidth === undefined ? 'The width of the model’s vectors, from its documentation.' : 'Set by the model.'}
-        >
-          {knownWidth === undefined ? (
+        <SettingRow label="Dimensions" hint={widthHint}>
+          {knownWidth !== dimensions ? (
             <NumberField
               label="Search index dimensions"
-              value={typeof dimensions === 'number' ? dimensions : 0}
+              value={dimensions}
               min={1}
               onChange={(next) => onChange('EMBEDDING_DIMENSIONS', next)}
             />
           ) : (
-            <span className={styles['fixed']}>{knownWidth.toLocaleString()}</span>
+            <span className={styles['fixed']}>{dimensions.toLocaleString()}</span>
           )}
         </SettingRow>
       )}
@@ -203,8 +230,9 @@ interface JobRowProps extends EditorProps {
 }
 
 function JobRow(props: JobRowProps): React.ReactElement {
-  const { job, open, onToggle, values, catalogue, reindexKeys } = props;
+  const { job, open, onToggle, values, saved, catalogue, reindexKeys } = props;
   const def = jobDef(job);
+  const reindexPending = [def.provider, def.model, def.third].some((key) => reindexing({ values, saved, reindexKeys }, key));
   return (
     <div
       className={cn(styles['job'], open && styles['job-open'])}
@@ -222,7 +250,7 @@ function JobRow(props: JobRowProps): React.ReactElement {
           <span className={styles['job-name']}>{def.label}</span>
           <span className={styles['job-summary']}>{jobSummary(values, job, catalogue)}</span>
         </span>
-        {job === 'index' && reindexKeys.has(def.model) && <span className={styles['job-note']}>Re-indexes on save</span>}
+        {reindexPending && <span className={styles['job-note']}>Re-indexes on save</span>}
         <Icon name="chevron-down" size="small" className={styles['job-chevron']} />
       </button>
       {open && <JobEditor {...props} />}

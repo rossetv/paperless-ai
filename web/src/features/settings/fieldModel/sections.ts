@@ -14,7 +14,7 @@ export const REASONING_EFFORT_OPTIONS = [
   { value: 'low', label: 'Low' },
   { value: 'medium', label: 'Medium' },
   { value: 'high', label: 'High' },
-  { value: 'xhigh', label: 'XHigh' },
+  { value: 'xhigh', label: 'Extra high' },
 ];
 
 /**
@@ -171,7 +171,7 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
           {
             key: 'OPENAI_API_KEY',
             label: 'API key',
-            hint: 'Stored encrypted when APP_SECRET_KEY or APP_SECRET_KEY_FILE is set; otherwise in plain text in the app database.',
+            hint: 'Kept in the app database, encrypted when the app has a secret key.',
             control: { kind: 'secret' },
             secret: true,
           },
@@ -184,7 +184,7 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
           {
             key: 'ANTHROPIC_API_KEY',
             label: 'API key',
-            hint: 'From the Claude Console, under API keys. Stored encrypted when APP_SECRET_KEY or APP_SECRET_KEY_FILE is set; otherwise in plain text in the app database.',
+            hint: 'From the Claude Console, under API keys. Kept in the app database, encrypted when the app has a secret key.',
             control: { kind: 'secret' },
             secret: true,
           },
