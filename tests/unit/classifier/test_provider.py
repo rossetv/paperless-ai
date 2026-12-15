@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import re
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 import structlog.testing
 
+from appdb.connection import connect
+from appdb.llm_usage import read_usage
+from appdb.schema import ensure_schema
 from classifier.prompts import (
     CLASSIFICATION_JSON_SCHEMA,
     CLASSIFICATION_PROMPT,
@@ -696,3 +700,29 @@ class TestClassifyAnsweringModel:
 
         assert result is not None
         assert model == "claude-opus-5-5"
+
+
+class TestUsageRecording:
+    def test_a_successful_call_adds_its_tokens_to_the_classifier_usage(self, tmp_path):
+        path = str(tmp_path / "app.db")
+        conn = connect(path)
+        ensure_schema(conn)
+        provider = make_provider(CLASSIFY_MODELS=["gpt-5.4-mini"], APP_DB_PATH=path)
+        response = make_completion_response(valid_classification_json())
+        response.usage = SimpleNamespace(
+            prompt_tokens=120,
+            completion_tokens=30,
+            total_tokens=150,
+            completion_tokens_details=None,
+            prompt_tokens_details=None,
+        )
+        provider._create_completion = MagicMock(return_value=response)
+
+        provider.classify_text("Invoice 7 from Acme", _EMPTY_TAXONOMY)
+        provider.classify_text("Invoice 8 from Acme", _EMPTY_TAXONOMY)
+
+        rows = read_usage(conn, since="2000-01-01")
+        conn.close()
+        assert [(r.stage, r.model, r.prompt_tokens, r.calls) for r in rows] == [
+            ("classifier", "gpt-5.4-mini", 240, 2)
+        ]

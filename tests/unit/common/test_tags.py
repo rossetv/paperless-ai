@@ -5,6 +5,11 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import httpx
+import pytest
+
+from appdb.connection import connect
+from appdb.document_errors import get_error
+from appdb.schema import ensure_schema
 
 from common.tags import (
     clean_pipeline_tags,
@@ -380,3 +385,106 @@ class TestFinaliseDocumentWithError:
         finalise_document_with_error(client, 1, {443, 100}, settings)
 
         assert client.update_document_metadata.call_count == 2
+
+    @pytest.mark.parametrize(
+        ("side_effect", "error_tag", "finalised"),
+        [
+            (None, 552, True),
+            ([_http_status_error(400), None], 552, True),
+            (_http_status_error(503), 552, False),
+            (_http_status_error(503), None, False),
+        ],
+        ids=["tagged", "fallback-dequeued", "both-failed", "no-error-tag-failed"],
+    )
+    def test_reports_whether_the_document_left_the_queue(
+        self, side_effect, error_tag, finalised
+    ):
+        client = MagicMock()
+        client.update_document_metadata.side_effect = side_effect
+
+        result = finalise_document_with_error(
+            client, 1, {443, 100}, self._settings(ERROR_TAG_ID=error_tag)
+        )
+
+        assert result is finalised
+
+
+class TestFinaliseRecordsReason:
+    def _settings(self, db_path):
+        return make_settings_obj(
+            PRE_TAG_ID=443,
+            POST_TAG_ID=444,
+            CLASSIFY_PRE_TAG_ID=445,
+            OCR_PROCESSING_TAG_ID=None,
+            CLASSIFY_PROCESSING_TAG_ID=None,
+            CLASSIFY_POST_TAG_ID=None,
+            ERROR_TAG_ID=552,
+            APP_DB_PATH=str(db_path),
+        )
+
+    def _db(self, tmp_path):
+        path = tmp_path / "app.db"
+        conn = connect(str(path))
+        ensure_schema(conn)
+        return path, conn
+
+    def test_records_reason_and_detail(self, tmp_path):
+        path, conn = self._db(tmp_path)
+
+        finalise_document_with_error(
+            MagicMock(),
+            7,
+            {443},
+            self._settings(path),
+            reason="refusal",
+            stage="ocr",
+            detail="Every model declined to transcribe the document.",
+        )
+
+        row = get_error(conn, 7)
+        assert (row.stage, row.reason) == ("ocr", "refusal")
+        assert row.detail == "Every model declined to transcribe the document."
+
+    def test_no_reason_writes_no_row(self, tmp_path):
+        path, conn = self._db(tmp_path)
+
+        finalise_document_with_error(MagicMock(), 7, {443}, self._settings(path))
+
+        assert get_error(conn, 7) is None
+
+    def test_missing_app_db_never_raises(self, tmp_path):
+        client = MagicMock()
+
+        finalise_document_with_error(
+            client,
+            7,
+            {443},
+            self._settings(tmp_path / "absent.db"),
+            reason="refusal",
+            stage="ocr",
+        )
+
+        client.update_document_metadata.assert_called_once()
+        assert not (tmp_path / "absent.db").exists()
+
+    def test_no_row_when_the_error_tag_is_not_applied(self, tmp_path):
+        path, conn = self._db(tmp_path)
+        client = MagicMock()
+        client.update_document_metadata.side_effect = _http_status_error(400)
+
+        finalise_document_with_error(
+            client, 7, {443}, self._settings(path), reason="refusal", stage="ocr"
+        )
+
+        assert get_error(conn, 7) is None
+
+    def test_reason_is_recorded_when_only_the_fallback_write_lands(self, tmp_path):
+        path, conn = self._db(tmp_path)
+        client = MagicMock()
+        client.update_document_metadata.side_effect = [_http_status_error(400), None]
+
+        finalise_document_with_error(
+            client, 7, {443}, self._settings(path), reason="refusal", stage="ocr"
+        )
+
+        assert get_error(conn, 7).reason == "refusal"

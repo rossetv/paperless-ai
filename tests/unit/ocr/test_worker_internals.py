@@ -11,6 +11,7 @@ from common.per_document import WriteBackOutcome
 from ocr.born_digital import BornDigitalDecision
 from ocr.image_converter import PageSource
 from ocr.text_assembly import OCR_ERROR_MARKER, PageResult
+from ocr.worker import PAGE_TRIES
 from tests.helpers.factories import make_document, make_settings_obj
 from tests.helpers.mocks import make_mock_ocr_provider, make_mock_paperless
 from tests.unit.ocr.conftest import (
@@ -42,12 +43,12 @@ class TestOcrPagesInParallel:
         assert results[1] == PageResult("Text page 2", "m")
         assert results[2] == PageResult("Text page 3", "m")
 
-    def test_handles_ocr_exception_per_page(self):
+    def test_a_page_failing_every_try_is_reported_and_the_rest_kept(self):
         settings = make_settings_obj(PAGE_WORKERS=1)
         ocr_provider = make_mock_ocr_provider()
         ocr_provider.transcribe_image.side_effect = [
             PageResult("Text page 1", "m"),
-            Exception("OCR failed on page 2"),
+            *[Exception("OCR failed on page 2")] * PAGE_TRIES,
             PageResult("Text page 3", "m"),
         ]
         proc = make_processor(ocr_provider=ocr_provider, settings=settings)
@@ -55,9 +56,9 @@ class TestOcrPagesInParallel:
 
         results, failed = proc._ocr_pages_in_parallel(pages)
 
-        assert len(results) == 3
-        assert 2 in failed  # page 2 (1-indexed)
-        assert OCR_ERROR_MARKER in results[1].text
+        assert failed == [2]  # 1-indexed
+        assert results[0] == PageResult("Text page 1", "m")
+        assert results[2] == PageResult("Text page 3", "m")
 
     def test_empty_page_source(self):
         proc = make_processor()
@@ -165,12 +166,14 @@ class TestUpdatePaperlessDocumentErrors:
 
     @patch("ocr.worker.get_latest_tags", return_value={443})
     @patch("common.tags.clean_pipeline_tags", return_value=set())
-    def test_redacted_marker_in_text_marks_error(self, mock_clean, mock_get_tags):
+    def test_a_redacted_page_marks_error(self, mock_clean, mock_get_tags):
         settings = make_settings_obj(ERROR_TAG_ID=552)
         paperless = make_mock_paperless()
         proc = make_processor(paperless=paperless, settings=settings)
 
-        proc._update_paperless_document("Name: [REDACTED]", {"m"})
+        proc._update_paperless_document(
+            "Page one text\n\n[REDACTED]", {"m"}, redacted_page=True
+        )
 
         paperless.update_document.assert_called_once()
         tags_arg = paperless.update_document.call_args[0][2]
@@ -215,19 +218,6 @@ class TestUpdatePaperlessDocumentSoftPhrases:
         outcome = proc._update_paperless_document("I cannot assist with that.", {"m"})
 
         assert outcome is None
-        assert 552 in paperless.update_document.call_args[0][2]
-
-    @patch("ocr.worker.get_latest_tags", return_value={443})
-    @patch("common.tags.clean_pipeline_tags", return_value=set())
-    def test_redacted_marker_in_long_document_marks_error(
-        self, mock_clean, mock_get_tags
-    ):
-        settings = make_settings_obj(ERROR_TAG_ID=552)
-        paperless = make_mock_paperless()
-        proc = make_processor(paperless=paperless, settings=settings)
-
-        proc._update_paperless_document(f"{self._LETTER} Name: [REDACTED]", {"m"})
-
         assert 552 in paperless.update_document.call_args[0][2]
 
     @patch("ocr.worker.get_latest_tags", return_value={443})

@@ -5,7 +5,7 @@ from __future__ import annotations
 import types
 from collections.abc import Iterator, Sequence
 from urllib.parse import urlsplit
-from typing import Any, Generator, Iterable, Unpack, cast
+from typing import Any, Generator, Iterable, NamedTuple, Unpack, cast
 
 import httpx
 import structlog
@@ -54,6 +54,15 @@ RETRYABLE_POST_EXCEPTIONS = (
 # What callers catch to treat a PaperlessClient failure as non-fatal: network
 # errors, HTTP errors and unexpected response shapes.
 PAPERLESS_CALL_EXCEPTIONS = (OSError, httpx.HTTPError, ValueError, KeyError)
+
+
+class DocumentStream(NamedTuple):
+    """An open file download: type, body, upstream status and length/range headers."""
+
+    content_type: str
+    body: Iterator[bytes]
+    status_code: int
+    headers: dict[str, str]
 
 
 class DocumentTooLargeError(Exception):
@@ -364,25 +373,39 @@ class PaperlessClient:
         content_type = response.headers.get("Content-Type", "application/pdf")
         return response.content, content_type
 
-    def download_stream(self, doc_id: int) -> tuple[str, Iterator[bytes]]:
+    def download_stream(
+        self, doc_id: int, range_header: str | None = None
+    ) -> DocumentStream:
         """Stream a document's file without buffering it, for the PDF viewer.
 
-        Returns the content type and a body iterator; see :meth:`_stream_endpoint`.
+        *range_header* is forwarded as ``Range``; a server that ignores it
+        answers 200 with the whole file, which the caller passes on as is.
+        See :meth:`_stream_endpoint`.
         """
         url = f"{self.settings.PAPERLESS_URL}/api/documents/{doc_id}/download/"
-        return self._stream_endpoint(url, default_content_type="application/pdf")
+        # identity keeps Content-Length and Content-Range true to the bytes yielded.
+        headers = {"Accept-Encoding": "identity"}
+        if range_header:
+            headers["Range"] = range_header
+        return self._stream_endpoint(
+            url, default_content_type="application/pdf", headers=headers
+        )
 
     def _stream_endpoint(
-        self, url: str, *, default_content_type: str
-    ) -> tuple[str, Iterator[bytes]]:
-        """Open *url* as one streaming response; return (content_type, body).
+        self,
+        url: str,
+        *,
+        default_content_type: str,
+        headers: dict[str, str] | None = None,
+    ) -> DocumentStream:
+        """Open *url* as one streaming response and return it as a stream.
 
         A non-2xx status raises before returning, with the response closed.
         The iterator owns the open response and closes it when drained, closed
         or failed, so the caller must drain or close it. Not retried: a
         partly consumed stream cannot be replayed.
         """
-        request = self._client.build_request("GET", url)
+        request = self._client.build_request("GET", url, headers=headers)
         response = self._client.send(request, stream=True)
         try:
             response.raise_for_status()
@@ -390,6 +413,20 @@ class PaperlessClient:
             response.close()
             raise
         content_type = response.headers.get("Content-Type", default_content_type)
+        names: list[str] = ["Content-Length", "Content-Range", "Accept-Ranges"]
+        encoding = response.headers.get("Content-Encoding", "identity").lower()
+        if encoding != "identity":
+            # iter_bytes decodes, so the upstream length and range describe other bytes.
+            names = []
+            if response.status_code == 206 and headers and "Range" in headers:
+                response.close()
+                unranged = {k: v for k, v in headers.items() if k != "Range"}
+                return self._stream_endpoint(
+                    url, default_content_type=default_content_type, headers=unranged
+                )
+        passthrough = {
+            name: response.headers[name] for name in names if name in response.headers
+        }
 
         def _iter_body() -> Iterator[bytes]:
             """Yield the open response's body, closing it however iteration ends."""
@@ -398,7 +435,9 @@ class PaperlessClient:
             finally:
                 response.close()
 
-        return content_type, _iter_body()
+        return DocumentStream(
+            content_type, _iter_body(), response.status_code, passthrough
+        )
 
     def thumb_stream(self, doc_id: int) -> tuple[str, Iterator[bytes]]:
         """Stream a document's first-page thumbnail (WebP or JPEG).
@@ -406,7 +445,8 @@ class PaperlessClient:
         Same contract as :meth:`download_stream`.
         """
         url = f"{self.settings.PAPERLESS_URL}/api/documents/{doc_id}/thumb/"
-        return self._stream_endpoint(url, default_content_type="image/jpeg")
+        stream = self._stream_endpoint(url, default_content_type="image/jpeg")
+        return stream.content_type, stream.body
 
     def update_document(
         self, doc_id: int, content: str, new_tags: Iterable[int]
@@ -604,8 +644,10 @@ class PaperlessClient:
         # the operator at once rather than back off.
         response = self._client.get(url, timeout=timeout)
         response.raise_for_status()
-        count = response.json().get("count", 0)
-        return int(count)
+        body = response.json()
+        if not isinstance(body, dict):
+            raise ValueError("Paperless did not answer with a JSON object")
+        return int(body.get("count", 0))
 
     def ping(self, timeout: float = 10) -> None:
         """Single fast request to verify the API is reachable (no retry)."""

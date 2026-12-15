@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import threading
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import openai
 import pytest
 from PIL import Image
 
-from common.content_checks import is_error_content
 from common.content_checks import is_model_refusal
 from ocr.provider import OcrProvider
 
@@ -42,61 +42,6 @@ def _make_test_image(width: int = 100, height: int = 100) -> Image.Image:
 
 def _make_blank_image() -> Image.Image:
     return Image.new("RGB", (100, 100), color="white")
-
-
-class TestIsRefusal:
-    def test_matching_marker(self):
-        markers = ["model refused to transcribe"]
-
-        assert (
-            is_error_content("MODEL REFUSED TO TRANSCRIBE this page", markers) is True
-        )
-
-    def test_case_insensitive(self):
-        markers = ["cannot process"]
-
-        assert is_error_content("I Cannot Process this image", markers) is True
-
-    def test_no_match(self):
-        markers = ["model refused to transcribe"]
-
-        assert is_error_content("This is normal text from a document", markers) is False
-
-    def test_redacted_marker_detected(self):
-        markers = []
-
-        assert is_error_content("Some text [REDACTED] more text", markers) is True
-
-    def test_redacted_name_pattern(self):
-        markers = []
-
-        assert is_error_content("Name: [NAME REDACTED]", markers) is True
-
-    def test_empty_markers_no_redacted(self):
-        markers = []
-
-        assert is_error_content("Normal text without issues", markers) is False
-
-    def test_multiple_markers_first_matches(self):
-        markers = ["refused", "cannot", "unable"]
-
-        assert is_error_content("I refused to do it", markers) is True
-
-    def test_multiple_markers_last_matches(self):
-        markers = ["refused", "cannot", "unable"]
-
-        assert is_error_content("I am unable to help", markers) is True
-
-    def test_mixed_case_markers_still_match(self):
-        markers = ["Cannot Process", "REFUSED"]
-
-        assert is_error_content("i cannot process this image", markers) is True
-        assert is_error_content("the model refused to transcribe", markers) is True
-
-    def test_mixed_case_marker_no_match(self):
-        markers = ["Cannot Process"]
-
-        assert is_error_content("normal document text", markers) is False
 
 
 class TestOcrProviderSuccess:
@@ -921,3 +866,59 @@ class TestOcrRequestPerProvider:
         page = provider.transcribe_image(_make_test_image())
 
         assert (page.text, page.model) == ("transcribed", "claude-opus-5-5")
+
+
+class TestUsageRecording:
+    @staticmethod
+    def _app_db(tmp_path) -> str:
+        from appdb.connection import connect
+        from appdb.schema import ensure_schema
+
+        path = str(tmp_path / "app.db")
+        conn = connect(path)
+        ensure_schema(conn)
+        conn.close()
+        return path
+
+    @staticmethod
+    def _reply(text: str, prompt: int, completion: int) -> MagicMock:
+        response = _make_response(text)
+        response.usage = SimpleNamespace(
+            prompt_tokens=prompt,
+            completion_tokens=completion,
+            total_tokens=prompt + completion,
+            completion_tokens_details=None,
+            prompt_tokens_details=None,
+        )
+        return response
+
+    def test_each_transcription_call_is_counted_as_ocr_usage(self, tmp_path):
+        from appdb.connection import connect
+        from appdb.llm_usage import read_usage
+
+        path = self._app_db(tmp_path)
+        provider = OcrProvider(_make_settings(APP_DB_PATH=path, OCR_MODELS=["model-a"]))
+        provider._create_completion = MagicMock(
+            side_effect=[self._reply("one", 100, 20), self._reply("two", 50, 5)]
+        )
+
+        provider.transcribe_image(_make_test_image())
+        provider.transcribe_image(_make_test_image())
+
+        conn = connect(path)
+        try:
+            rows = read_usage(conn, "2000-01-01")
+        finally:
+            conn.close()
+        assert [
+            (r.stage, r.model, r.prompt_tokens, r.completion_tokens, r.calls)
+            for r in rows
+        ] == [("ocr", "model-a", 150, 25, 2)]
+
+    def test_a_missing_app_db_is_not_created_by_usage_recording(self, tmp_path):
+        path = tmp_path / "absent.db"
+        provider = OcrProvider(_make_settings(APP_DB_PATH=str(path)))
+        provider._create_completion = MagicMock(return_value=self._reply("text", 10, 1))
+
+        assert provider.transcribe_image(_make_test_image()).text == "text"
+        assert not path.exists()

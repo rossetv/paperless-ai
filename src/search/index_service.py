@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Literal
+import json
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal
 
 from appdb.daemon_status import DaemonStatus
+from store import SchemaNotReadyError, StoreError
+from store.failures import FailureRecord, load_failures
+
+if TYPE_CHECKING:
+    from store.reader import StoreReader
 
 # Sorted so the dashboard's tile order is stable.
 KNOWN_DAEMONS: tuple[str, ...] = ("classifier", "indexer", "ocr", "search")
@@ -57,3 +64,50 @@ def overall_health(statuses: list[DaemonStatus]) -> OverallHealth:
     if stopped == len(statuses):
         return "down"
     return "degraded"
+
+
+@dataclass(frozen=True, slots=True)
+class FailedDocumentView:
+    """A failed document with its title, for the dashboard."""
+
+    document_id: int
+    title: str | None
+    record: FailureRecord
+
+
+def read_failed_documents(store_reader: StoreReader) -> list[FailedDocumentView]:
+    """Return every kept failure, by id; an index not yet built has none."""
+    try:
+        failures = load_failures(store_reader.read_meta)
+    except SchemaNotReadyError:
+        return []
+    views: list[FailedDocumentView] = []
+    for document_id, record in sorted(failures.items()):
+        summary = store_reader.get_document_summary(document_id)
+        views.append(
+            FailedDocumentView(document_id, summary.title if summary else None, record)
+        )
+    return views
+
+
+def read_sync_state(
+    store_reader: StoreReader,
+) -> tuple[str | None, tuple[int, int | None] | None]:
+    """Return ``(rebuilding_since, (done, total) | None)`` from the index meta.
+
+    An unreadable index or a malformed progress value reads as not running.
+    """
+    try:
+        rebuilding = store_reader.read_meta("rebuilding")
+        raw = store_reader.read_meta("sync_progress")
+    except StoreError:
+        return None, None
+    if raw is None:
+        return rebuilding, None
+    try:
+        decoded = json.loads(raw)
+        total = decoded["total"]
+        progress = (int(decoded["done"]), None if total is None else int(total))
+    except (ValueError, TypeError, KeyError):
+        return rebuilding, None
+    return rebuilding, progress

@@ -102,10 +102,10 @@ def test_an_mcp_request_records_a_use_of_its_api_key(app_db_path: str) -> None:
     assert after.request_count == 1
 
 
-def test_a_second_request_inside_the_refresh_interval_is_not_counted(
+def test_a_second_request_inside_the_refresh_interval_is_counted_without_a_new_stamp(
     app_db_path: str,
 ) -> None:
-    """The same throttle as the REST surface: auth is not a write per request."""
+    """Every call counts; only the last-used stamp is throttled."""
     raw_key = _mint_key(app_db_path, scopes="mcp")
 
     assert _post_with_key(app_db_path, raw_key) == 204
@@ -113,7 +113,7 @@ def test_a_second_request_inside_the_refresh_interval_is_not_counted(
     assert _post_with_key(app_db_path, raw_key) == 204
 
     second = _key_row(app_db_path, raw_key)
-    assert second.request_count == 1
+    assert second.request_count == 2
     assert second.last_used_at == first.last_used_at
 
 

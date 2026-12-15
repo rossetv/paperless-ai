@@ -133,6 +133,19 @@ class TestCheckEmbeddingModel:
         assert len(logs) == 1
         assert logs[0]["current_chunk_count"] == 2
 
+    def test_a_model_change_marks_the_index_as_rebuilding(self, db_path: str) -> None:
+        writer = open_writer(db_path, model="model-a", dimensions=4)
+        writer.check_embedding_model()
+        first_run_rebuilding = writer.read_meta("rebuilding")
+        writer.close()
+
+        writer2 = open_writer(db_path, model="model-b", dimensions=4)
+        writer2.check_embedding_model()
+        rebuilding = writer2.read_meta("rebuilding")
+        writer2.close()
+        assert first_run_rebuilding is None
+        assert rebuilding is not None
+
     def test_model_change_on_an_index_without_chunks_logs_no_full_reembed(
         self, db_path: str
     ) -> None:

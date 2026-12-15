@@ -28,6 +28,9 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Response
 from appdb import api_keys as key_store
 from appdb import users as user_store
 from appdb.api_keys import ApiKey, DuplicateKeyHashError
+from appdb.key_usage import get_tokens_used, utc_today
+from common.config import current_settings
+from search.appstate import AppState, get_app_state
 from search.api_keys import (
     generate_raw_key,
     hash_key,
@@ -61,9 +64,10 @@ def build_api_key_router() -> APIRouter:
     def list_api_keys(
         app_db: sqlite3.Connection = Depends(get_app_db),
         caller: CurrentUser = Depends(require_key_management),
+        state: AppState = Depends(get_app_state),
     ) -> ApiKeyListResponse:
         """List API keys: own keys for a Member, every key for an admin."""
-        return _list_api_keys(app_db, caller)
+        return _list_api_keys(app_db, caller, _daily_quota(state.app_db_path))
 
     @router.post("/api/api-keys", status_code=201)
     def create_api_key(
@@ -96,6 +100,14 @@ def build_api_key_router() -> APIRouter:
     return router
 
 
+def _daily_quota(app_db_path: str) -> int:
+    """Return ``SEARCH_KEY_DAILY_TOKEN_QUOTA``, or ``0`` while settings are unreadable."""
+    try:
+        return int(current_settings(app_db_path).SEARCH_KEY_DAILY_TOKEN_QUOTA)
+    except ValueError:
+        return 0
+
+
 def _owner_name(app_db: sqlite3.Connection, owner_user_id: int) -> str:
     """Return the owner's display name, else username, else ``"(unknown)"``.
 
@@ -109,16 +121,23 @@ def _owner_name(app_db: sqlite3.Connection, owner_user_id: int) -> str:
 
 
 def _list_api_keys(
-    app_db: sqlite3.Connection, caller: CurrentUser
+    app_db: sqlite3.Connection, caller: CurrentUser, quota: int
 ) -> ApiKeyListResponse:
     """Return every key for an admin, own keys otherwise."""
     if caller.role == "admin":
         keys = key_store.list_all(app_db)
     else:
         keys = key_store.list_for_user(app_db, caller.id)
+    today = utc_today()
     return ApiKeyListResponse(
         keys=[
-            to_api_key_response(k, _owner_name(app_db, k.owner_user_id)) for k in keys
+            to_api_key_response(
+                k,
+                _owner_name(app_db, k.owner_user_id),
+                tokens_used_today=get_tokens_used(app_db, k.id, today),
+                daily_token_quota=quota,
+            )
+            for k in keys
         ]
     )
 
