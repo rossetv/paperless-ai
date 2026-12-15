@@ -355,6 +355,32 @@ describe('AppRoutes', () => {
       await waitFor(() => expect(screen.getByTestId('search-page')).toBeInTheDocument());
     });
 
+    it('takes an admin who signs in to setup while the checklist has open steps, without showing Ask', async () => {
+      mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
+      mockGetReadiness.mockResolvedValue({
+        ready: false,
+        missing: ['openai_api_key'],
+        items: [{ key: 'openai_api_key', ok: false, message: 'Add a key' }],
+      });
+      renderAt('/login');
+      await waitFor(() => expect(screen.getByTestId('setup-page')).toBeInTheDocument());
+      expect(screen.queryByTestId('search-page')).not.toBeInTheDocument();
+    });
+
+    it('sends an admin who signs in to the app once the checklist is complete', async () => {
+      mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
+      mockGetReadiness.mockResolvedValue({ ready: true, missing: [], items: [] });
+      renderAt('/login');
+      await waitFor(() => expect(screen.getByTestId('search-page')).toBeInTheDocument());
+    });
+
+    it('sends a member who signs in to the app without asking for the checklist', async () => {
+      mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: { ...SAMPLE_USER, role: 'member' } } }));
+      renderAt('/login');
+      await waitFor(() => expect(screen.getByTestId('search-page')).toBeInTheDocument());
+      expect(mockGetReadiness).not.toHaveBeenCalled();
+    });
+
     it('sends a member to the app without asking for the checklist', async () => {
       mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: { ...SAMPLE_USER, role: 'member' } } }));
       renderAt('/setup');

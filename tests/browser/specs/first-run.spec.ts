@@ -110,4 +110,13 @@ test('a setup left unfinished says so on Ask and the index, and picks up at the 
   await expect(page.getByText('Step 3 of 5 · Connections')).toBeVisible();
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'resumed');
+
+  // Signing in again with setup still open lands on the wizard, not on Ask.
+  await page.context().clearCookies();
+  await page.goto(`${fresh.url}/login`);
+  await page.getByLabel('Username').fill(OWNER.username);
+  await page.locator('input[type="password"]').fill(OWNER.password);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Connect your services' })).toBeVisible();
+  await expect(page).toHaveURL(/\/setup/);
 });
