@@ -42,6 +42,10 @@ export interface AskRequest extends SearchRequest {
 export interface Suggestion {
   question: string;
   kind: 'correspondent' | 'document_type' | 'tag' | 'recent';
+  /** The sender of the document the question is about; an older server leaves it out. */
+  sender?: string | null;
+  /** How many documents the named facet holds; an older server leaves it out. */
+  count?: number | null;
 }
 
 export interface SuggestionsResponse {
