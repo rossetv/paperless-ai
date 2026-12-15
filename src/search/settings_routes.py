@@ -21,6 +21,7 @@ import os
 import sqlite3
 import threading
 import time
+from collections.abc import Sequence
 from typing import Literal
 
 import anthropic
@@ -66,6 +67,7 @@ from search.wire import (
     UpdateSettingsRequest,
 )
 from search.wire.settings import (
+    EmbeddingModelResponse,
     ProviderCatalogueResponse,
     ProviderModelResponse,
     ProvidersResponse,
@@ -96,6 +98,24 @@ _ANTHROPIC_CURRENT_MODELS = (
 
 # Cheapest first, as the Settings screen has always offered them.
 _OPENAI_MODELS = ("gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol")
+
+# The search index models each provider is known to offer, with the vector
+# width each produces; the first is what a switch to that provider picks.
+_EMBEDDING_MODELS: dict[str, tuple[tuple[str, int], ...]] = {
+    "openai": (("text-embedding-3-small", 1536), ("text-embedding-3-large", 3072)),
+    "ollama": (("nomic-embed-text", 768),),
+}
+_KNOWN_EMBEDDING_WIDTHS = {
+    model_id: width
+    for models in _EMBEDDING_MODELS.values()
+    for model_id, width in models
+}
+
+# How long an Ollama server's model list is kept, and a failure remembered. The
+# list is asked for with a short timeout, as it holds up the Settings page.
+_OLLAMA_LIST_TTL = 60.0
+_OLLAMA_LIST_FAILURE_TTL = 30.0
+_OLLAMA_LIST_TIMEOUT = 3.0
 
 # The placeholder shown instead of a secret value when it is not revealed.
 # A fixed non-empty string so the UI can tell "set but hidden" from "unset".
@@ -630,10 +650,103 @@ def _provider_defaults(
     )
 
 
+def _fetch_ollama_models(merged: dict[str, str]) -> list[str]:
+    """Return the ids ``GET {OLLAMA_BASE_URL}/models`` lists.
+
+    Raises :exc:`httpx.HTTPError`, :exc:`OSError` or :exc:`ValueError` on failure.
+    """
+    check_url_transport(merged, "OLLAMA_BASE_URL")
+    base_url = merged["OLLAMA_BASE_URL"].strip().rstrip("/")
+    verify = self_hosted_ssl_context(
+        merged.get("SELF_HOSTED_TLS_MIN_VERSION") or "1.2", trust_env=False
+    )
+    with httpx.Client(trust_env=False, verify=verify) as client:
+        response = client.get(f"{base_url}/models", timeout=_OLLAMA_LIST_TIMEOUT)
+        response.raise_for_status()
+        data = response.json().get("data", [])
+    return [
+        entry["id"]
+        for entry in data
+        if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+    ]
+
+
+# (address, expiry on the monotonic clock, listed ids).
+_ollama_list_cache: tuple[str, float, list[str]] | None = None
+_ollama_list_lock = threading.Lock()
+
+
+def _listed_ollama_models(merged: dict[str, str]) -> list[str]:
+    """Return the models the saved Ollama server lists, cached; empty on failure."""
+    global _ollama_list_cache  # noqa: PLW0603
+    address = (merged.get("OLLAMA_BASE_URL") or "").strip()
+    if not address:
+        return []
+    with _ollama_list_lock:
+        cached = _ollama_list_cache
+        if cached and cached[0] == address and time.monotonic() < cached[1]:
+            return cached[2]
+        try:
+            listed = _fetch_ollama_models(merged)
+            ttl = _OLLAMA_LIST_TTL
+        except Exception as exc:
+            log.info(
+                "search.settings_ollama_models_unavailable",
+                error=describe_error(exc),
+            )
+            listed = []
+            ttl = _OLLAMA_LIST_FAILURE_TTL
+        _ollama_list_cache = (address, time.monotonic() + ttl, listed)
+        return listed
+
+
+def _is_embedding_model(model_id: str) -> bool:
+    # Ollama does not say what a model is for; embedding models name it.
+    return "embed" in model_id.lower()
+
+
+def _embedding_entry(
+    model_id: str, dimensions: int | None, prices: dict[str, ModelPrice]
+) -> EmbeddingModelResponse:
+    price = prices.get(model_id)
+    return EmbeddingModelResponse(
+        id=model_id,
+        label=model_id,
+        dimensions=dimensions,
+        input_per_mtok=price.input_per_mtok if price else None,
+    )
+
+
+def _embedding_models(
+    provider: str, prices: dict[str, ModelPrice], listed: Sequence[str] = ()
+) -> list[EmbeddingModelResponse]:
+    known = [
+        _embedding_entry(model_id, width, prices)
+        for model_id, width in _EMBEDDING_MODELS.get(provider, ())
+    ]
+    known_ids = {entry.id for entry in known}
+    return known + [
+        _embedding_entry(
+            model_id,
+            _KNOWN_EMBEDDING_WIDTHS.get(model_id.split(":", 1)[0]),
+            prices,
+        )
+        for model_id in listed
+        if _is_embedding_model(model_id) and model_id not in known_ids
+    ]
+
+
+def _embedding_default(provider: str) -> str | None:
+    models = _EMBEDDING_MODELS.get(provider)
+    return models[0][0] if models else None
+
+
 def _providers(app_db: sqlite3.Connection) -> ProvidersResponse:
-    """Build each provider's defaults and models from the code and the saved key."""
+    """Build each provider's defaults and models from the code and the saved keys."""
     prices = get_current_price_book().effective_table()
     config_table = config_store.get_all(app_db)
+    merged = {k: v for k, v in os.environ.items() if v.strip() or k in BLANK_IS_A_VALUE}
+    merged.update(config_table)
     anthropic_key = (
         config_table.get("ANTHROPIC_API_KEY")
         or os.environ.get("ANTHROPIC_API_KEY")
@@ -655,6 +768,7 @@ def _providers(app_db: sqlite3.Connection) -> ProvidersResponse:
         for model_id, label in listed
         if model_id not in current_ids
     ]
+    ollama_listed = _listed_ollama_models(merged)
     return ProvidersResponse(
         providers={
             "openai": ProviderCatalogueResponse(
@@ -663,12 +777,21 @@ def _providers(app_db: sqlite3.Connection) -> ProvidersResponse:
                     _model_entry(model_id, model_id, prices, current=True)
                     for model_id in _OPENAI_MODELS
                 ],
+                embedding_models=_embedding_models("openai", prices),
+                embedding_default=_embedding_default("openai"),
             ),
             "anthropic": ProviderCatalogueResponse(
                 defaults=_provider_defaults("anthropic"), models=anthropic_models
             ),
             "ollama": ProviderCatalogueResponse(
-                defaults=_provider_defaults("ollama"), models=[]
+                defaults=_provider_defaults("ollama"),
+                models=[
+                    _model_entry(model_id, model_id, {}, current=True)
+                    for model_id in ollama_listed
+                    if not _is_embedding_model(model_id)
+                ],
+                embedding_models=_embedding_models("ollama", prices, ollama_listed),
+                embedding_default=_embedding_default("ollama"),
             ),
         }
     )
