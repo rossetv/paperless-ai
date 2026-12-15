@@ -20,7 +20,15 @@ import structlog
 from fastapi import APIRouter, Depends
 
 from appdb import daemon_status, reconcile_activity
-from search.deps import get_app_db, require_admin, require_api_scope
+from search.api_keys import SCOPE_ADMIN
+from search.auth import authorise_role
+from search.deps import (
+    Caller,
+    get_app_db,
+    require_admin,
+    require_api_scope,
+    resolve_caller,
+)
 from search.index_sentinel import request_failed_retry, request_index_rebuild
 from search.index_service import (
     overall_health,
@@ -68,9 +76,18 @@ def build_index_router(settings: Settings, store_reader: StoreReader) -> APIRout
         return _index_activity(app_db)
 
     @router.get("/api/index/failed", dependencies=[read_access])
-    def index_failed() -> IndexFailedResponse:
-        """Return the documents the indexer has failed to index."""
-        return _index_failed(store_reader)
+    def index_failed(
+        caller: Caller = Depends(resolve_caller),
+    ) -> IndexFailedResponse:
+        """Return the documents the indexer has failed to index.
+
+        The error text can carry internal URLs or a provider's reply, so only
+        an admin (with the ``admin`` scope, for a key) is shown it.
+        """
+        show_errors = authorise_role(caller.user.role, "admin") and (
+            caller.scopes is None or SCOPE_ADMIN in caller.scopes
+        )
+        return _index_failed(store_reader, show_errors=show_errors)
 
     @router.post("/api/index/retry", dependencies=[Depends(require_admin)])
     def index_retry() -> RetryResponse:
@@ -132,15 +149,17 @@ def _index_activity(app_db: sqlite3.Connection) -> IndexActivityResponse:
     )
 
 
-def _index_failed(store_reader: StoreReader) -> IndexFailedResponse:
-    """Build the GET /api/index/failed payload."""
+def _index_failed(
+    store_reader: StoreReader, *, show_errors: bool
+) -> IndexFailedResponse:
+    """Build the GET /api/index/failed payload; ``last_error`` only if *show_errors*."""
     return IndexFailedResponse(
         documents=[
             FailedDocumentResponse(
                 document_id=f.document_id,
                 title=f.title,
                 failure_count=f.record.attempts,
-                last_error=f.record.last_error,
+                last_error=f.record.last_error if show_errors else None,
                 last_attempt_at=f.record.last_attempt_at,
                 dead_lettered=f.record.dead_lettered,
             )

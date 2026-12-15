@@ -76,8 +76,8 @@ class FailedDocumentResponse(BaseModel):
     ``title`` is ``None`` when the document has no indexed row;
     ``failure_count`` counts consecutive failed attempts. ``last_error`` and
     ``last_attempt_at`` (ISO-8601 UTC) are ``None`` for a failure recorded
-    before they were kept. A ``dead_lettered`` document is no longer retried
-    every cycle.
+    before they were kept; ``last_error`` is also ``None`` for a caller who is
+    not an admin. A ``dead_lettered`` document is no longer retried every cycle.
     """
 
     document_id: int
