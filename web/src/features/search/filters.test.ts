@@ -70,6 +70,12 @@ describe('datesLabel', () => {
     expect(datesLabel('', '')).toBeNull();
   });
 
+  it('puts a range given backwards in order', () => {
+    expect(datesLabel('2026-03-31', '2026-03-01')).toBe('March 2026');
+    expect(datesLabel('2026-03-15', '2026-03-01')).toBe('1–15 March 2026');
+    expect(datesLabel('2026-01-05', '2025-12-20')).toBe('20 December 2025 – 5 January 2026');
+  });
+
   it('keeps a date it cannot read as it was given', () => {
     expect(datesLabel('2026-13-01', null)).toBe('since 2026-13-01');
   });

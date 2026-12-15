@@ -518,11 +518,15 @@ describe('AskScreen', () => {
     renderAsk('/?q=total&tag=3&from=2024-01-01');
     expect(await screen.findByText('Filtered by Receipt · since 1 January 2024')).toBeInTheDocument();
   });
-  it('names dates a question was limited to in words, on their own when nothing else limits it', async () => {
+  it('names dates that alone limit a question as the dates documents carry', async () => {
     answers(answer());
     renderAsk('/?q=total&from=2026-03-01&to=2026-03-31');
-    expect(await screen.findByText('March 2026')).toBeInTheDocument();
-    expect(screen.queryByText(/Filtered/)).toBeNull();
+    expect(await screen.findByText('Dated March 2026')).toBeInTheDocument();
+  });
+  it('names an open date limit as from or up to a day', async () => {
+    answers(answer());
+    renderAsk('/?q=total&to=2026-03-31');
+    expect(await screen.findByText('Dated up to 31 March 2026')).toBeInTheDocument();
   });
 
   it('puts the phone keyboard away once a question is sent', async () => {

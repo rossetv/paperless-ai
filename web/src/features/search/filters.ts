@@ -37,6 +37,8 @@ function lastDay(year: number, month: number): number {
 
 const inWords = (d: Day): string => `${d.day} ${MONTHS[d.month]} ${d.year}`;
 
+const dayNumber = (d: Day): number => (d.year * 12 + d.month) * 31 + d.day;
+
 /**
  * The dates a question was limited to, in words: "March 2026", "1–15 March 2026",
  * "since 1 March 2026", "until 31 March 2026"; null when it was not limited by date.
@@ -49,6 +51,7 @@ export function datesLabel(from: string | null | undefined, to: string | null | 
   const say = (iso: string, day: Day | null): string => (day === null ? iso : inWords(day));
   if (hasFrom && hasTo) {
     if (start === null || end === null) return `${say(from, start)} – ${say(to, end)}`;
+    if (dayNumber(start) > dayNumber(end)) return datesLabel(to, from);
     const sameYear = start.year === end.year;
     const sameMonth = sameYear && start.month === end.month;
     if (sameMonth && start.day === end.day) return inWords(start);
