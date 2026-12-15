@@ -58,7 +58,15 @@ export function ProviderSwitch({
   const choose = (next: string): void => {
     if (catalogue === undefined) return;
     if (next !== 'openai' && next !== 'anthropic' && next !== 'ollama') return;
-    onChangeMany(applyGlobalProvider(now, next, catalogue));
+    const changes = applyGlobalProvider(now, next, catalogue);
+    // LLM_PROVIDER only follows the jobs: back where they were saved, it goes back too, so the switch leaves nothing to save.
+    const after = { ...now, ...changes };
+    const jobsAsSaved = STEPS.every((step) => {
+      const def = jobDef(step);
+      return [def.provider, def.model, def.third].every((key) => after[key] === before[key]);
+    });
+    if (jobsAsSaved && before['LLM_PROVIDER'] !== undefined) changes['LLM_PROVIDER'] = before['LLM_PROVIDER'];
+    onChangeMany(changes);
     if (next === 'ollama' && (now['OLLAMA_BASE_URL'] ?? '').trim() === '') onChoseOllama();
   };
 

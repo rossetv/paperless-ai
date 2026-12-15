@@ -6,7 +6,7 @@ import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
 import { useProviderCatalogue, useSettings, useUpdateSettings } from '../../../api/hooks';
-import { applyGlobalProvider } from '../../settings/providerSwitch';
+import { applyGlobalProvider, describeSetup } from '../../settings/providerSwitch';
 import { errorDetail, testConnection } from '../../../api/client';
 import type { SettingItem, TestConnectionRequest } from '../../../api/types';
 import { PasswordInput } from '../PasswordInput/PasswordInput';
@@ -105,8 +105,12 @@ function ConnectionsForm({
   onBack: () => void;
 }): React.ReactElement {
   const initial = React.useMemo(() => {
-    const provider = valueOf(items, 'LLM_PROVIDER');
+    const values = Object.fromEntries(items.map((item) => [item.key, valueOf(items, item.key)]));
+    const setup = describeSetup(values);
+    // Every job on one provider shows that one; a mix shows LLM_PROVIDER, and is left alone unless changed.
+    const provider = setup.kind === 'single' ? setup.provider : values['LLM_PROVIDER'] ?? '';
     return {
+      values,
       url: valueOf(items, 'PAPERLESS_URL'),
       insecure: ['true', '1', 'yes', 'on'].includes(valueOf(items, 'ALLOW_INSECURE_HTTP').toLowerCase()),
       provider: isProvider(provider) ? provider : 'openai',
@@ -137,6 +141,7 @@ function ConnectionsForm({
   // The connections whose test failed on the last Save and continue, until the admin goes on anyway or edits.
   const [failed, setFailed] = React.useState<FailedConnection[]>([]);
   const [checking, setChecking] = React.useState(false);
+  const [loadingModels, setLoadingModels] = React.useState(false);
   const [focusTarget, setFocusTarget] = React.useState<{ field: Field } | null>(null);
   const save = useUpdateSettings();
 
@@ -231,12 +236,19 @@ function ConnectionsForm({
     if (url.trim() !== initial.url) changes['PAPERLESS_URL'] = url.trim();
     if (token.trim() !== '') changes['PAPERLESS_TOKEN'] = token.trim();
     if (insecure !== initial.insecure) changes['ALLOW_INSECURE_HTTP'] = insecure ? 'true' : 'false';
-    // Every job moves with the provider, as the AI settings switch moves them, so the two never disagree.
-    if (catalogue.data !== undefined) {
-      const current = Object.fromEntries(items.map((item) => [item.key, item.value ?? item.default_value ?? '']));
-      Object.assign(changes, applyGlobalProvider(current, provider, catalogue.data));
-    } else if (provider !== initial.provider) {
-      changes['LLM_PROVIDER'] = provider;
+    // A changed provider moves every job, as the AI settings switch does, so the two never disagree.
+    if (provider !== initial.provider) {
+      let models = catalogue.data;
+      if (models === undefined) {
+        setLoadingModels(true);
+        models = (await catalogue.refetch()).data;
+        setLoadingModels(false);
+      }
+      if (models === undefined) {
+        setAlert(`The list of models could not load, so the jobs cannot move to ${SERVICE_NAMES[provider]} yet. Try again.`);
+        return;
+      }
+      Object.assign(changes, applyGlobalProvider(initial.values, provider, models));
     }
     if (needsOpenai && openaiKey.trim() !== '') changes['OPENAI_API_KEY'] = openaiKey.trim();
     if (provider === 'anthropic' && anthropicKey.trim() !== '') changes['ANTHROPIC_API_KEY'] = anthropicKey.trim();
@@ -381,7 +393,7 @@ function ConnectionsForm({
           <Button
             variant="secondary"
             size="small"
-            disabled={save.isPending}
+            disabled={save.isPending || loadingModels}
             onClick={() => void saveAndGoOn(failed)}
           >
             Continue anyway
@@ -396,11 +408,11 @@ function ConnectionsForm({
       )}
 
       <div className={entry['actions']}>
-        <Button variant="ghost" size="large" disabled={save.isPending || checking} onClick={onBack}>
+        <Button variant="ghost" size="large" disabled={save.isPending || checking || loadingModels} onClick={onBack}>
           Back
         </Button>
-        <Button type="submit" size="large" disabled={save.isPending || checking} className={entry['actions-end']}>
-          {checking ? 'Testing…' : save.isPending ? 'Saving…' : 'Save and continue'}
+        <Button type="submit" size="large" disabled={save.isPending || checking || loadingModels} className={entry['actions-end']}>
+          {checking ? 'Testing…' : save.isPending || loadingModels ? 'Saving…' : 'Save and continue'}
         </Button>
       </div>
     </form>
