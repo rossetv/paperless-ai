@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import type { FailedDocument, IndexStatusResponse, StatsResponse } from '../../../api/types';
+import type { DaemonStatus, FailedDocument, IndexStatusResponse, StatsResponse } from '../../../api/types';
 import { IndexScreen } from './IndexScreen';
 
 const mocks = vi.hoisted(() => ({
@@ -289,6 +289,19 @@ describe('IndexScreen', () => {
     expect(screen.getByText('Retrying')).toBeInTheDocument();
     expect(screen.getByText('Paused')).toBeInTheDocument();
     expect(screen.getByText(/Provider unavailable/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['Paperless', 'retrying after error: Paperless is not answering', 'Waiting for Paperless'],
+    ['the AI provider', 'Retrying: the AI provider is not answering', 'Waiting for the AI provider'],
+    ['an unknown cause', 'Retrying after an error', 'Retrying after an error'],
+  ])('says the index is waiting, not working, while every worker waits on %s', (_cause, detail, text) => {
+    const daemon = (name: string): DaemonStatus => ({ name, state: 'running', detail, processed_count: 1, last_heartbeat: NOW, waiting: 'retrying' });
+    load({ status: { health: 'degraded', daemons: [daemon('ocr'), daemon('classifier'), daemon('indexer')] } });
+    view();
+    const index = within(screen.getByRole('region', { name: 'Index' }));
+    expect(index.getByText(text)).toBeInTheDocument();
+    expect(index.queryByText('Working')).not.toBeInTheDocument();
   });
 
   it('reads a status with no waiting field as before', () => {
