@@ -12,7 +12,8 @@ import structlog
 
 from common.clock import utc_now_iso
 from common.concurrency import llm_limiter
-from common.config import Settings, current_settings
+from common.bootstrap import wait_for_settings
+from common.config import NotConfiguredError, Settings, current_settings
 from common.embeddings import EmbeddingClient
 from common.library_setup import setup_libraries
 from common.logging_config import configure_logging
@@ -107,6 +108,13 @@ def _run_loop(
 
     try:
         while not is_shutdown_requested():
+            # Waiting here, outside a cycle, keeps the ticker from overwriting
+            # the "waiting for configuration" status.
+            try:
+                current_settings(app_db_path)
+            except NotConfiguredError:
+                if wait_for_settings("indexer", app_db_path) is None:
+                    break
             in_flight.set()
             try:
                 state = _run_one_cycle(
@@ -180,7 +188,12 @@ def _run_one_cycle(
 
     # current_settings() returns the same cached object when nothing changed,
     # so the `is` check is the whole cost.
-    latest = current_settings(app_db_path)
+    try:
+        latest = current_settings(app_db_path)
+    except NotConfiguredError:
+        # A secret was cleared since the loop last checked; the loop waits for
+        # it before the next cycle.
+        return state
     if latest is not settings:
         log.info("indexer.config_reloaded")
         reconciler = _rebuild_reconciler(latest, reconciler)
