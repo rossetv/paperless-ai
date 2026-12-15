@@ -169,7 +169,10 @@ class SourceDocumentResponse(BaseModel):
     score: float
     relevance_tier: str
     passages: list[PassageResponse] = Field(default_factory=list)
-    """Short quotes from the chunks of this source the answer was given, best first."""
+    """Quotes of the chunks holding what the answer says.
+
+    At most 3 per source, each at most 600 characters.
+    """
 
 
 class SpecResponse(BaseModel):

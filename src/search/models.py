@@ -242,7 +242,7 @@ class SearchResult:
     stats: SearchStats
     outcome_kind: Literal["answered", "clarify", "no_match"] = "answered"
     answer_status: AnswerStatus = "direct"
-    """How fully an ``"answered"`` result answers; ``"not_found"`` carries no sources."""
+    """How fully an ``"answered"`` result answers; ``"not_found"`` carries only the documents it cites, if any."""
     no_match_reason: NoMatchReason | None = None
     """Why the result is a no-match — ``None`` for ``"answered"`` and ``"clarify"`` results.
 
