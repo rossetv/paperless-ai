@@ -1382,6 +1382,56 @@ class TestDownloadStream:
         assert stream.headers["Content-Range"] == "bytes 0-3/40"
         assert stream.headers["Content-Length"] == "4"
 
+    def _encoded_client(self, seen: list[httpx.Request]) -> PaperlessClient:
+        """A client whose upstream gzips: a range answers 206, no range 200."""
+        import gzip
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            ranged = "Range" in request.headers
+            body = gzip.compress(b"%PDF" if ranged else b"%PDF-whole")
+            headers = {
+                "Content-Type": "application/pdf",
+                "Content-Encoding": "gzip",
+                "Content-Length": str(len(body)),
+                "Accept-Ranges": "bytes",
+            }
+            if ranged:
+                headers["Content-Range"] = "bytes 0-3/40"
+            return httpx.Response(206 if ranged else 200, content=body, headers=headers)
+
+        settings = MagicMock()
+        settings.PAPERLESS_URL = "https://paperless.example"
+        settings.PAPERLESS_TOKEN = "tok"
+        settings.REQUEST_TIMEOUT = 30
+        settings.SELF_HOSTED_TLS_MIN_VERSION = "1.2"
+        client = PaperlessClient(settings)
+        client._client.close()
+        client._client = httpx.Client(transport=httpx.MockTransport(_handler))
+        return client
+
+    def test_an_encoded_upstream_reply_drops_the_length_it_cannot_keep(self) -> None:
+        """iter_bytes decodes, so the upstream byte count no longer matches."""
+        client = self._encoded_client([])
+
+        stream = client.download_stream(100)
+
+        assert b"".join(stream.body) == b"%PDF-whole"
+        assert "Content-Length" not in stream.headers
+        assert "Content-Range" not in stream.headers
+
+    def test_an_encoded_upstream_range_reply_is_refetched_whole(self) -> None:
+        """A decoded 206 slice cannot honour its Content-Range, so send the whole."""
+        seen: list[httpx.Request] = []
+        client = self._encoded_client(seen)
+
+        stream = client.download_stream(100, "bytes=0-3")
+
+        assert b"".join(stream.body) == b"%PDF-whole"
+        assert stream.status_code == 200
+        assert "Range" not in seen[-1].headers
+        assert "Content-Range" not in stream.headers
+
     def test_download_stream_raises_on_404(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
