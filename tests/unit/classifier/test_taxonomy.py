@@ -200,11 +200,8 @@ class TestGetOrCreateCorrespondentId:
         ("stored", "name", "expected"),
         [
             (["Neon", "Neon Energy", "Energy"], "Neon Energy Holdings", "Neon Energy"),
-            (
-                ["Deutsche Bank", "Bank", "Berlin"],
-                "Deutsche Bank AG Berlin",
-                "Deutsche Bank",
-            ),
+            (["Deutsche Bank", "Bank"], "Deutsche Bank AG Berlin", "Deutsche Bank"),
+            (["Swiftpay"], "Swiftpay Bank", "Swiftpay"),
         ],
     )
     def test_the_longest_stored_name_inside_the_new_name_wins(
@@ -216,6 +213,25 @@ class TestGetOrCreateCorrespondentId:
         cache.refresh()
 
         assert cache.get_or_create_correspondent_id(name) == stored.index(expected) + 1
+
+    @pytest.mark.parametrize(
+        ("stored", "name"),
+        [
+            (["Telekom", "Deutsche"], "Deutsche Telekom"),
+            (["Smith", "John Smith"], "Jane Smith"),
+            (["Bank", "Bank of Ireland"], "Bank of America"),
+            (["Deutsche Bank", "Bank", "Berlin"], "Deutsche Bank AG Berlin"),
+        ],
+    )
+    def test_unrelated_stored_names_inside_the_new_name_create_it(self, stored, name):
+        cache = _make_cache(
+            correspondents=[_corr(i, n) for i, n in enumerate(stored, start=1)]
+        )
+        cache.refresh()
+        cache._client.create_correspondent.side_effect = None
+        cache._client.create_correspondent.return_value = {"id": 99, "name": "x"}
+
+        assert cache.get_or_create_correspondent_id(name) == 99
 
     def test_new_name_inside_longer_stored_names_stays_ambiguous(self):
         cache = _make_cache(
