@@ -32,7 +32,7 @@ describe('NavPill', () => {
   });
 
   it('marks Ask as the current tab while reading a document from an answer', () => {
-    renderAt('/document/12', true);
+    renderAt('/document/12?q=rent', true);
     expect(screen.getByRole('link', { name: 'Ask' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('link', { name: 'Library' })).not.toHaveAttribute('aria-current');
   });
