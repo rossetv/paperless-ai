@@ -35,14 +35,14 @@ _STEP_PROVIDER_KEYS = (
     "EMBEDDING_PROVIDER",
 )
 
-# Plain step names for provider guard messages, as the settings screen shows them.
+# Job names for provider guard messages, as Settings › AI shows them.
 _STEP_LABELS = {
-    "OCR_PROVIDER": "OCR",
-    "CLASSIFY_PROVIDER": "Classification",
-    "SEARCH_PLANNER_PROVIDER": "Search planner",
-    "SEARCH_JUDGE_PROVIDER": "Relevance judge",
-    "SEARCH_ANSWER_PROVIDER": "Search answer",
-    "EMBEDDING_PROVIDER": "Embeddings",
+    "OCR_PROVIDER": "Reading scans",
+    "CLASSIFY_PROVIDER": "Sorting and tagging",
+    "SEARCH_PLANNER_PROVIDER": "Understanding questions",
+    "SEARCH_JUDGE_PROVIDER": "Checking documents",
+    "SEARCH_ANSWER_PROVIDER": "Writing answers",
+    "EMBEDDING_PROVIDER": "Search index",
 }
 
 
@@ -290,11 +290,9 @@ def validate_change_set(
         after.EMBEDDING_MODEL
     ):
         raise ValueError(
-            f"EMBEDDING_MODEL '{after.EMBEDDING_MODEL}' is an OpenAI model and "
-            "cannot run on Ollama. Switching embeddings to Ollama wipes and "
-            "rebuilds the whole index, so set EMBEDDING_MODEL to a local "
-            "embedding model and EMBEDDING_DIMENSIONS to its width in the same "
-            "save."
+            f"The search index cannot run {after.EMBEDDING_MODEL}, an OpenAI "
+            "model, on Ollama. In Settings › AI, choose an Ollama model for the "
+            "search index, with its dimensions, in the same save."
         )
 
     # A step may only select a provider whose connection is configured. Check
@@ -304,7 +302,7 @@ def validate_change_set(
     ollama_steps = [k for k in _STEP_PROVIDER_KEYS if getattr(after, k) == "ollama"]
     if ollama_steps and not raw_ollama_url:
         raise ValueError(
-            "Configure OLLAMA_BASE_URL under Connections before using Ollama "
+            "Add the Ollama address in Settings › AI before using Ollama "
             f"for: {_step_names(ollama_steps)}."
         )
     # The OpenAI guard fires only when the change set selects OpenAI, so an
@@ -318,7 +316,7 @@ def validate_change_set(
     openai_selected = [k for k in _STEP_PROVIDER_KEYS if changes.get(k) == "openai"]
     if openai_selected and not raw_openai_key:
         raise ValueError(
-            "Configure OPENAI_API_KEY under Connections before using OpenAI "
+            "Add your OpenAI API key in Settings › AI before using OpenAI "
             f"for: {_step_names(openai_selected)}."
         )
 
@@ -329,7 +327,7 @@ def validate_change_set(
     ]
     if anthropic_steps and not raw_anthropic_key:
         raise ValueError(
-            "Add your Anthropic API key under Connections before using "
+            "Add your Anthropic API key in Settings › AI before using "
             f"Anthropic for: {_step_names(anthropic_steps)}."
         )
 

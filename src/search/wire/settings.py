@@ -182,11 +182,29 @@ class ProviderModelResponse(BaseModel):
     current: bool
 
 
+class EmbeddingModelResponse(BaseModel):
+    """A search index (embedding) model, with the vector width it produces.
+
+    ``dimensions`` is ``None`` for a model the app does not know the width of.
+    """
+
+    id: str
+    label: str
+    dimensions: int | None
+    input_per_mtok: float | None
+
+
 class ProviderCatalogueResponse(BaseModel):
-    """One provider's step defaults and selectable models."""
+    """One provider's step defaults and selectable models.
+
+    ``embedding_models`` and ``embedding_default`` are empty and ``None`` for a
+    provider that cannot build the search index.
+    """
 
     defaults: ProviderStepDefaults
     models: list[ProviderModelResponse]
+    embedding_models: list[EmbeddingModelResponse] = []
+    embedding_default: str | None = None
 
 
 class ProvidersResponse(BaseModel):
