@@ -77,6 +77,7 @@ All string field values MUST be in English (British spelling), except "language"
 
 ## document_date
 - The single most relevant date (issue date, signature date, statement period).
+- Never use an expiry, valid-until, renewal or due date; take the issue, letter or statement date instead.
 - Format: YYYY-MM-DD.
 - Use "" if no date is found.
 

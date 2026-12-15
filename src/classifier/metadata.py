@@ -31,16 +31,22 @@ def parse_iso_date_prefix(value: str | None) -> dt.date | None:
 
 
 _DATE_FLOOR = dt.date(1900, 1, 1)
-# Reject dates more than ~366 days in the future; injected/hallucinated dates
-# tend to be absurdly far out (e.g. "9999-12-31") rather than slightly future.
-_DATE_FUTURE_DAYS = 366
+# A letter can be post-dated a little; a date months ahead is an expiry,
+# renewal or due date taken for the document date, or a hallucination.
+_DATE_FUTURE_DAYS = 30
 
 
-def parse_document_date(value: str) -> str | None:
+def _date_ceiling(today: dt.date) -> dt.date:
+    return today + dt.timedelta(days=_DATE_FUTURE_DAYS)
+
+
+def parse_document_date(
+    value: str, *, today: Callable[[], dt.date] = dt.date.today
+) -> str | None:
     """Validate an ISO-8601 date string and normalise it to ``YYYY-MM-DD``.
 
     Returns ``None`` when it is empty, unparseable, or outside 1900-01-01 to
-    366 days ahead. Out-of-window dates are logged so operators can spot
+    30 days ahead. Out-of-window dates are logged so operators can spot
     prompt injection or hallucination.
     """
     parsed = parse_iso_date_prefix(value)
@@ -48,8 +54,7 @@ def parse_document_date(value: str) -> str | None:
         if value:
             log.warning("classification.invalid_date", length=len(value))
         return None
-    today = dt.date.today()
-    ceiling = today + dt.timedelta(days=_DATE_FUTURE_DAYS)
+    ceiling = _date_ceiling(today())
     if parsed < _DATE_FLOOR or parsed > ceiling:
         log.warning(
             "classification.implausible_date",
@@ -70,13 +75,17 @@ def resolve_date_for_tags(
     """Pick the date for year-tag derivation.
 
     Prefers *result_date*, then *existing_date* (Paperless ``created``), then
-    *today()*.
+    *today()*. An *existing_date* past the future guard is skipped: Paperless
+    can take an expiry date as the created date at upload.
     """
-    for value in (result_date, existing_date):
-        parsed = parse_iso_date_prefix(value)
-        if parsed is not None:
-            return parsed.isoformat()
-    return today().isoformat()
+    now = today()
+    result = parse_iso_date_prefix(result_date)
+    if result is not None:
+        return result.isoformat()
+    existing = parse_iso_date_prefix(existing_date)
+    if existing is not None and existing <= _date_ceiling(now):
+        return existing.isoformat()
+    return now.isoformat()
 
 
 def normalise_language(language: str) -> str | None:
