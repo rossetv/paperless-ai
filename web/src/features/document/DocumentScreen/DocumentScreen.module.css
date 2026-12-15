@@ -24,6 +24,12 @@
   margin-left: auto;
 }
 
+.tags-known {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+
 .tags-failed {
   display: flex;
   flex-wrap: wrap;

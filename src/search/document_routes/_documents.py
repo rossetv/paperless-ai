@@ -17,6 +17,7 @@ pipeline tag so the relevant daemon picks the document up on its next poll.
 from __future__ import annotations
 
 import sqlite3
+from itertools import islice
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Annotated, Literal
 
@@ -244,9 +245,14 @@ def _indexed_text(store_reader: StoreReader, document_id: int) -> str | None:
 
 
 def _join_chunks(chunks: list[str]) -> str:
-    """Join chunk texts in order, dropping the text each repeats from the last."""
+    """Join chunk texts in order, dropping the text each repeats from the last.
+
+    Stops once the text passes :data:`FETCH_MAX_CHARS`: the rest would be cut anyway.
+    """
     text = chunks[0]
-    for chunk in chunks[1:]:
+    for chunk in islice(chunks, 1, None):
+        if len(text) > FETCH_MAX_CHARS:
+            break
         seam = next(
             (
                 size

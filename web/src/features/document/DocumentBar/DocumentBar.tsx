@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { documentPdfUrl } from '../../../api/client';
 import { Icon } from '../../../components/primitives/Icon/Icon';
 import { Menu, type MenuItem } from '../../../components/patterns/Menu/Menu';
@@ -49,6 +49,11 @@ export interface DocumentBarProps {
  */
 export function DocumentBar({ parent, document, actions = [], onAction }: DocumentBarProps): React.ReactElement {
   const label = parent.screen === 'library' ? 'Library' : 'Answer';
+  const navigate = useNavigate();
+  // Any entry before this one in the app is the answer it was opened from; stepping back
+  // lands where the person left it. Opened cold, the link goes to the answer instead.
+  const { key } = useLocation();
+  const cameFromAnswer = parent.screen === 'search' && key !== 'default';
   const items: MenuItem[] = actions.map((a) => ({ id: a.id, label: a.label, disabled: a.disabled === true }));
 
   return (
@@ -56,6 +61,11 @@ export function DocumentBar({ parent, document, actions = [], onAction }: Docume
       <Link
         to={backHref(parent)}
         state={parent.screen === 'search' ? RETURN_TO_RESULTS : undefined}
+        onClick={(e) => {
+          if (!cameFromAnswer || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          navigate(-1);
+        }}
         className={cn(styles['tool'], styles['back'])}
         aria-label={parent.screen === 'library' ? 'Back to the library' : 'Back to the answer'}
       >
