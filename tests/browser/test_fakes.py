@@ -1,0 +1,227 @@
+"""The fakes behind the browser stage, driven through the real SDKs and prompt builders."""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.request
+from collections.abc import Iterator
+
+import anthropic
+import openai
+import pytest
+
+from search.models import JudgeCandidate
+from search.prompts import (
+    JUDGE_SYSTEM_PROMPT,
+    PLANNER_SYSTEM_PROMPT,
+    SYNTHESISER_SYSTEM_PROMPT,
+    build_judge_user_message,
+    build_planner_user_message,
+    build_synthesiser_user_message,
+)
+from tests.browser.fakes import (
+    ANTHROPIC_KEY,
+    OPENAI_KEY,
+    PAPERLESS_TOKEN,
+    FakeAI,
+    FakePaperless,
+)
+from tests.browser.sample import UNREADABLE_MARKER, build_archive
+
+
+def _get(url: str, token: str = PAPERLESS_TOKEN) -> tuple[int, dict]:
+    request = urllib.request.Request(url, headers={"Authorization": f"Token {token}"})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310 - loopback
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read())
+
+
+@pytest.fixture
+def paperless() -> Iterator[FakePaperless]:
+    fake = FakePaperless(build_archive(bulk=250))
+    yield fake
+    fake.close()
+
+
+@pytest.fixture
+def ai() -> Iterator[FakeAI]:
+    fake = FakeAI()
+    yield fake
+    fake.close()
+
+
+def _openai(
+    ai: FakeAI, base: str | None = None, key: str = OPENAI_KEY
+) -> openai.OpenAI:
+    return openai.OpenAI(
+        api_key=key, base_url=base or ai.openai_base_url, max_retries=0
+    )
+
+
+def test_following_next_links_lists_every_document_once(
+    paperless: FakePaperless,
+) -> None:
+    url: str | None = f"{paperless.url}/api/documents/?ordering=modified&page_size=100"
+    seen: list[int] = []
+    while url:
+        _, page = _get(url)
+        seen += [d["id"] for d in page["results"]]
+        url = page["next"]
+
+    assert len(seen) == len(set(seen)) == len(build_archive(bulk=250).documents)
+
+
+def test_a_modified_after_filter_returns_only_later_documents(
+    paperless: FakePaperless,
+) -> None:
+    _, page = _get(
+        f"{paperless.url}/api/documents/?modified__gt=2026-01-01T00:02:00Z&page_size=5"
+    )
+
+    assert page["results"][0]["id"] == 3
+
+
+def test_a_wrong_token_is_refused(paperless: FakePaperless) -> None:
+    status, _ = _get(f"{paperless.url}/api/documents/", token="wrong")
+
+    assert status == 401
+
+
+def test_paperless_down_refuses_connections_until_it_is_up_again(
+    paperless: FakePaperless,
+) -> None:
+    paperless.set_down(True)
+    with pytest.raises(urllib.error.URLError):
+        _get(f"{paperless.url}/api/")
+
+    paperless.set_down(False)
+    assert _get(f"{paperless.url}/api/")[0] == 200
+
+
+def test_an_edit_changes_the_document_and_its_modified_time(
+    paperless: FakePaperless,
+) -> None:
+    _, before = _get(f"{paperless.url}/api/documents/1/")
+    request = urllib.request.Request(
+        f"{paperless.url}/api/documents/1/",
+        json.dumps({"title": "Renamed"}).encode(),
+        {
+            "Authorization": f"Token {PAPERLESS_TOKEN}",
+            "Content-Type": "application/json",
+        },
+        method="PATCH",
+    )
+    urllib.request.urlopen(request, timeout=5).close()  # noqa: S310 - loopback
+
+    _, after = _get(f"{paperless.url}/api/documents/1/")
+    assert after["title"] == "Renamed"
+    assert after["modified"] > before["modified"]
+
+
+def test_the_archive_counts_only_documents_the_indexer_can_index() -> None:
+    archive = build_archive(bulk=10)
+
+    unindexable = [
+        d
+        for d in archive.documents
+        if not d["content"].strip() or UNREADABLE_MARKER in d["content"]
+    ]
+    assert len(unindexable) == 2
+    assert archive.indexable_count() == len(archive.documents) - 2
+
+
+def test_embedding_fails_only_for_the_unreadable_text(ai: FakeAI) -> None:
+    client = _openai(ai)
+
+    vectors = client.embeddings.create(
+        model="m", input=["boiler warranty", "tax"], dimensions=32
+    )
+    assert [len(v.embedding) for v in vectors.data] == [32, 32]
+    with pytest.raises(openai.BadRequestError):
+        client.embeddings.create(model="m", input=[f"lease {UNREADABLE_MARKER}"])
+
+
+def test_a_wrong_openai_key_is_refused(ai: FakeAI) -> None:
+    with pytest.raises(openai.AuthenticationError):
+        _openai(ai, key="sk-wrong").models.list()
+
+
+def _chat(client: openai.OpenAI, system: str, user: str) -> dict:
+    reply = client.chat.completions.create(
+        model="m",
+        messages=[
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+    )
+    return json.loads(reply.choices[0].message.content or "{}")
+
+
+def test_a_known_question_is_answered_citing_its_document(ai: FakeAI) -> None:
+    question = "How much was the electricity bill in March 2026?"
+    user = build_synthesiser_user_message(
+        question,
+        [(7, "Total due 120.00 EUR."), (1, "Total due 120.00 EUR."), (9, "Meter.")],
+        documents_by_id={
+            1: ("Electricity bill March 2026", "2026-03-01"),
+            7: ("Payslip March 2024", "2024-03-01"),
+            9: ("Other", None),
+        },
+    )
+
+    reply = _chat(_openai(ai), SYNTHESISER_SYSTEM_PROMPT, user)
+
+    assert reply["citations"] == [1]
+    assert "120.00 EUR" in reply["answer"]
+
+
+def test_the_judge_keeps_nothing_for_an_unanswerable_question(ai: FakeAI) -> None:
+    user = build_judge_user_message(
+        "What is the wifi password at the beach house?",
+        [JudgeCandidate(document_id=3, snippet="Router delivery.", title="Broadband")],
+    )
+
+    reply = _chat(
+        _openai(ai, base=ai.ollama_base_url, key="ollama"), JUDGE_SYSTEM_PROMPT, user
+    )
+
+    assert [v["keep"] for v in reply["verdicts"]] == [False]
+
+
+def test_the_planner_asks_for_more_on_a_too_broad_question(ai: FakeAI) -> None:
+    user = build_planner_user_message("stuff", "2026-12-15")
+
+    reply = _chat(_openai(ai), PLANNER_SYSTEM_PROMPT, user)
+
+    assert reply["specs"] == []
+    assert reply["clarify"]["reason"]
+
+
+def test_quota_exhaustion_hits_openai_and_anthropic_but_not_ollama(ai: FakeAI) -> None:
+    ai.quota_exceeded = True
+
+    with pytest.raises(openai.RateLimitError) as raised:
+        _openai(ai).models.list()
+    assert raised.value.code == "insufficient_quota"
+    claude = anthropic.Anthropic(api_key=ANTHROPIC_KEY, base_url=ai.url, max_retries=0)
+    with pytest.raises(anthropic.BadRequestError, match="credit balance"):
+        claude.models.list()
+    assert _openai(ai, base=ai.ollama_base_url, key="ollama").models.list().data
+
+
+def test_anthropic_messages_answer_with_the_same_json(ai: FakeAI) -> None:
+    claude = anthropic.Anthropic(api_key=ANTHROPIC_KEY, base_url=ai.url, max_retries=0)
+
+    reply = claude.messages.create(
+        model="m",
+        max_tokens=100,
+        system=PLANNER_SYSTEM_PROMPT,
+        messages=[
+            {"role": "user", "content": build_planner_user_message("tax", "2026-12-15")}
+        ],
+    )
+
+    assert json.loads(reply.content[0].text)["specs"]
