@@ -5,7 +5,8 @@ import { Checkbox } from '../../../components/primitives/Checkbox/Checkbox';
 import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
-import { useSettings, useUpdateSettings } from '../../../api/hooks';
+import { useProviderCatalogue, useSettings, useUpdateSettings } from '../../../api/hooks';
+import { applyGlobalProvider } from '../../settings/providerSwitch';
 import { errorDetail, testConnection } from '../../../api/client';
 import type { SettingItem, TestConnectionRequest } from '../../../api/types';
 import { PasswordInput } from '../PasswordInput/PasswordInput';
@@ -113,6 +114,7 @@ function ConnectionsForm({
       embedding: valueOf(items, 'EMBEDDING_PROVIDER') || 'openai',
     };
   }, [items]);
+  const catalogue = useProviderCatalogue();
   const tokenSet = isSecretSet(items, 'PAPERLESS_TOKEN');
   const openaiSet = isSecretSet(items, 'OPENAI_API_KEY');
   const anthropicSet = isSecretSet(items, 'ANTHROPIC_API_KEY');
@@ -229,7 +231,13 @@ function ConnectionsForm({
     if (url.trim() !== initial.url) changes['PAPERLESS_URL'] = url.trim();
     if (token.trim() !== '') changes['PAPERLESS_TOKEN'] = token.trim();
     if (insecure !== initial.insecure) changes['ALLOW_INSECURE_HTTP'] = insecure ? 'true' : 'false';
-    if (provider !== initial.provider) changes['LLM_PROVIDER'] = provider;
+    // Every job moves with the provider, as the AI settings switch moves them, so the two never disagree.
+    if (catalogue.data !== undefined) {
+      const current = Object.fromEntries(items.map((item) => [item.key, item.value ?? item.default_value ?? '']));
+      Object.assign(changes, applyGlobalProvider(current, provider, catalogue.data));
+    } else if (provider !== initial.provider) {
+      changes['LLM_PROVIDER'] = provider;
+    }
     if (needsOpenai && openaiKey.trim() !== '') changes['OPENAI_API_KEY'] = openaiKey.trim();
     if (provider === 'anthropic' && anthropicKey.trim() !== '') changes['ANTHROPIC_API_KEY'] = anthropicKey.trim();
     if (provider === 'ollama' && ollamaUrl.trim() !== initial.ollamaUrl) changes['OLLAMA_BASE_URL'] = ollamaUrl.trim();
