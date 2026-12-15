@@ -14,20 +14,18 @@ from typing import Iterable
 import structlog
 
 from appdb.connection import connect as connect_app_db
-from appdb.daemon_status import PAPERLESS_DOWN_DETAIL, RETRYING_PREFIX
 from appdb.schema import ensure_schema
 from common.bootstrap import bootstrap_daemon
 from common.circuit_breaker import HALTED_DETAIL, WriteBackCircuitBreaker
 from common.concurrency import llm_limiter
 from common.config import Settings, app_db_path_from_env, current_settings
 from common.daemon_loop import CycleOutcome, run_polling_threadpool
-from common.heartbeat import Heartbeat, run_stall_ticker
+from common.heartbeat import Heartbeat, fetch_failure_detail, run_stall_ticker
 from common.document_iter import iter_documents_by_pipeline_tag
 from common.library_setup import setup_libraries
 from common.logging_config import configure_logging
 from common.paperless import PaperlessClient
 from common.per_document import WriteBackOutcome, run_per_document
-from common.redaction import describe_error
 from .provider import ClassificationProvider
 from .taxonomy import TaxonomyCache
 from .worker import _is_outage, ClassificationProcessor, provider_outage_active
@@ -36,13 +34,6 @@ log = structlog.get_logger(__name__)
 
 # The heartbeat detail while a provider outage holds the queue back.
 PAUSED_DETAIL = "paused: classification provider unavailable, retrying next poll"
-
-
-def _fetch_failure_detail(exc: Exception) -> str:
-    """The retrying detail for a poll whose document list failed."""
-    if _is_outage(exc):
-        return PAPERLESS_DOWN_DETAIL
-    return f"{RETRYING_PREFIX}: could not list documents ({describe_error(exc)})"
 
 
 @dataclass(slots=True)
@@ -233,7 +224,7 @@ def main() -> None:
             return list(_iter_docs_to_classify(state.list_client, state.settings))
         except Exception as exc:
             poll_in_flight.clear()
-            heartbeat.beat(detail=_fetch_failure_detail(exc))
+            heartbeat.beat(detail=fetch_failure_detail(exc, outage=_is_outage(exc)))
             raise
 
     ticker_thread = threading.Thread(
