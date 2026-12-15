@@ -6,7 +6,7 @@ import sqlite3
 
 from appdb.migrations import run_migrations
 
-SCHEMA_VERSION: int = 10
+SCHEMA_VERSION: int = 11
 
 # v1: users and sessions. role and status are CHECK-constrained so a bad write
 # fails at the database. sessions.token_hash is the SHA-256 hex of the cookie
@@ -185,6 +185,46 @@ CREATE TABLE IF NOT EXISTS document_attempts (
 SCHEMA_V10: str = """
 ALTER TABLE model_pricing ADD COLUMN cache_read_per_mtok REAL;
 ALTER TABLE model_pricing ADD COLUMN cache_write_per_mtok REAL;
+"""
+
+
+# v11: why a document was error-tagged (document_errors), what the OCR and
+# classifier stages spent on the LLM (llm_usage), and the classifier's own
+# attempt count (classifier_attempts, same shape as document_attempts, which
+# stays the OCR stage's). document_errors keeps one row per document, the latest
+# reason: reason is a short code and detail a plain sentence that never holds
+# document text. llm_usage is one bucket per UTC day, stage and model; its
+# composite primary key is the upsert target.
+SCHEMA_V11: str = """
+CREATE TABLE IF NOT EXISTS document_errors (
+    doc_id      INTEGER PRIMARY KEY,
+    stage       TEXT NOT NULL CHECK (stage IN ('ocr', 'classifier')),
+    reason      TEXT NOT NULL,
+    detail      TEXT NOT NULL DEFAULT '',
+    occurred_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_document_errors_occurred_at
+    ON document_errors (occurred_at);
+
+CREATE TABLE IF NOT EXISTS llm_usage (
+    usage_date         TEXT NOT NULL,
+    stage              TEXT NOT NULL CHECK (stage IN ('ocr', 'classifier')),
+    model              TEXT NOT NULL,
+    prompt_tokens      INTEGER NOT NULL DEFAULT 0,
+    completion_tokens  INTEGER NOT NULL DEFAULT 0,
+    reasoning_tokens   INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens  INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    calls              INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (usage_date, stage, model)
+);
+
+CREATE TABLE IF NOT EXISTS classifier_attempts (
+    doc_id     INTEGER PRIMARY KEY,
+    attempts   INTEGER NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
