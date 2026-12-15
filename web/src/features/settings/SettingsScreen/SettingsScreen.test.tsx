@@ -1307,7 +1307,7 @@ describe('SettingsScreen', () => {
       expect(within(anthropic).getByRole('status')).toHaveTextContent('Connected');
     });
 
-    it('says in one toast that the settings saved and that a changed address could not be reached', async () => {
+    it('says the settings saved in a toast and, in an alert on the page, that a changed address could not be reached', async () => {
       vi.stubGlobal(
         'fetch',
         vi.fn((url: string, init?: RequestInit) => {
@@ -1336,9 +1336,13 @@ describe('SettingsScreen', () => {
       await userEvent.clear(address);
       await userEvent.type(address, 'http://nowhere.lan:11434/v1/');
       await userEvent.click(screen.getByRole('button', { name: /^save/i }));
-      expect(await screen.findByText('Settings saved. Could not reach Ollama. Check the address and your network.')).toBeInTheDocument();
-      expect(screen.queryByText('Settings saved.')).not.toBeInTheDocument();
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('Could not reach Ollama. Check the address and your network.');
+      expect(alert).not.toHaveTextContent('Settings saved');
+      expect(screen.getByText('Settings saved.')).toBeInTheDocument();
       expect(within(ollama).getByRole('status')).toHaveTextContent('Ollama: Could not reach Ollama');
+      await userEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
 
     it('saves a replaced key', async () => {

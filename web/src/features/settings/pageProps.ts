@@ -1,3 +1,4 @@
+import type React from 'react';
 import type { ProviderCatalogue } from '../../api/types';
 import type { ConfigValue, SettingsDraft } from './fieldModel/types';
 import type { ConnectionStatus } from './useConnectionStatus';
@@ -24,4 +25,6 @@ export interface PageProps {
   catalogue: ProviderCatalogue | undefined;
   catalogueFailed: boolean;
   connections: ConnectionStatus;
+  /** A problem to show under the page title, until it is dismissed or the next save. */
+  alert?: React.ReactNode;
 }
