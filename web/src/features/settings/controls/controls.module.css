@@ -130,13 +130,18 @@
 
 .number-value {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
+  align-self: stretch;
   gap: var(--space-4);
+
+  /* Grows over the pill's own padding so a tap anywhere between the steppers lands on the box. */
+  margin-block: calc(var(--space-2) * -1);
   padding: 0 var(--space-4);
 }
 
 .number-input {
   min-width: 0;
+  align-self: stretch;
   border: 0;
   background: none;
   color: var(--colour-text-primary);

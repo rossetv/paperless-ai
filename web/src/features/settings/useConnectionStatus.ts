@@ -56,10 +56,11 @@ function text(values: SettingsDraft, key: string): string {
   return typeof value === 'string' ? value : '';
 }
 
-/** The connections a change to these keys needs tested again. */
-export function servicesOf(keys: readonly string[]): Service[] {
-  return (Object.keys(SERVICE_KEYS) as Service[]).filter((service) =>
-    SERVICE_KEYS[service].some((key) => keys.includes(key)),
+/** The connections a change to these keys needs tested again; a provider nothing runs on is left out. */
+export function servicesOf(keys: readonly string[], inUse: readonly Service[]): Service[] {
+  return (Object.keys(SERVICE_KEYS) as Service[]).filter(
+    (service) =>
+      (service === 'paperless' || inUse.includes(service)) && SERVICE_KEYS[service].some((key) => keys.includes(key)),
   );
 }
 

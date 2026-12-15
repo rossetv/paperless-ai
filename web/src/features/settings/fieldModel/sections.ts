@@ -260,13 +260,13 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
           {
             key: 'OCR_MAX_PAGES',
             label: 'Page limit',
-            hint: 'Longer documents are not read and get the Failed tag. 0 means no limit.',
+            hint: 'Longer documents are not read and get the Could not read tag. 0 means no limit.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'MAX_DOCUMENT_MB',
             label: 'Size limit',
-            hint: 'Larger files are not read and get the Failed tag. 0 means no limit.',
+            hint: 'Larger files are not read and get the Could not read tag. 0 means no limit.',
             control: { kind: 'number', min: 0, suffix: 'MB' },
           },
           {

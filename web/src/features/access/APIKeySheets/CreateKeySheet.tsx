@@ -194,11 +194,11 @@ export function CreateKeySheet({ isOpen, onClose }: CreateKeySheetProps): React.
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
       if (copied) onClose();
-      else setAskingToClose(true);
+      else setAskingToClose(!askingToClose);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [escapeCloses, copied, onClose]);
+  }, [escapeCloses, copied, askingToClose, onClose]);
   return (
     <Modal
       isOpen={isOpen}

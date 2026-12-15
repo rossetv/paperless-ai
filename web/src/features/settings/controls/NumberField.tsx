@@ -117,6 +117,7 @@ export function NumberField({
             onBlur={() => {
               if (outOfRange || draft !== '') return;
               setDraft(String(before.current));
+              onChange(before.current);
               onReject('');
             }}
             onChange={(event) => handleType(event.target.value)}

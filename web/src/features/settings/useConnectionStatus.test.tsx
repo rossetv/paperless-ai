@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useConnectionStatus } from './useConnectionStatus';
+import { servicesOf, useConnectionStatus } from './useConnectionStatus';
 import type { Service } from './useConnectionStatus';
 import type { SettingsDraft } from './fieldModel';
 
@@ -159,5 +159,12 @@ describe('useConnectionStatus', () => {
     await waitFor(() => expect(result.current.status('anthropic').tone).toBe('ok'));
     rerender({ draft: { ...SAVED, ANTHROPIC_API_KEY: MASK }, secrets: { ANTHROPIC_API_KEY: 'sk-ant-new' } });
     expect(result.current.status('anthropic').tone).toBe('ok');
+  });
+});
+
+describe('servicesOf', () => {
+  it('leaves out a provider nothing runs on when only the plaintext-HTTP toggle changed', () => {
+    expect(servicesOf(['ALLOW_INSECURE_HTTP'], ['openai'])).toEqual(['paperless']);
+    expect(servicesOf(['ALLOW_INSECURE_HTTP'], ['openai', 'ollama'])).toEqual(['paperless', 'ollama']);
   });
 });
