@@ -1,4 +1,4 @@
-import React, { startTransition, useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import React, { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { useLocation, useNavigationType, type Location } from 'react-router-dom';
 import { canAnimate, playExit, prefersReducedMotion, readDurationToken } from '../../../lib/motion';
 import { screenOf, slideDirection } from '../screens';
@@ -8,6 +8,33 @@ import styles from './ScreenTransition.module.css';
 const SLIDE_PX = 20;
 /** Under reduced motion a screen only fades, and quickly. */
 const REDUCED_MAX_MS = 200;
+/** How long Back waits for a screen still loading to grow tall enough to return to its place. */
+const RESTORE_WAIT_MS = 5000;
+/** Input that means the person has started scrolling themselves. */
+const OWN_SCROLL_EVENTS = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
+
+/**
+ * Scrolls to `y`, and while the page is still too short for it (a list loading late), again each
+ * time the screen grows, until it gets there, the person scrolls, or the wait runs out.
+ * Returns a function that stops waiting.
+ */
+function restoreScroll(screen: HTMLElement, y: number): () => void {
+  window.scrollTo(0, y);
+  if (window.scrollY >= y - 1 || typeof ResizeObserver === 'undefined') return () => undefined;
+  const observer = new ResizeObserver(() => {
+    window.scrollTo(0, y);
+    if (window.scrollY >= y - 1) stop();
+  });
+  const timer = window.setTimeout(stop, RESTORE_WAIT_MS);
+  function stop(): void {
+    observer.disconnect();
+    window.clearTimeout(timer);
+    OWN_SCROLL_EVENTS.forEach((type) => window.removeEventListener(type, stop));
+  }
+  observer.observe(screen);
+  OWN_SCROLL_EVENTS.forEach((type) => window.addEventListener(type, stop, { passive: true }));
+  return stop;
+}
 
 interface View {
   location: Location;
@@ -58,12 +85,16 @@ export function ScreenTransition({ children, ref }: ScreenTransitionProps): Reac
   /** The key of the screen on view, and the scroll each key was left at. */
   const placed = useRef(view.location.key);
   const scrolls = useRef(new Map<string, number>());
+  const stopRestoring = useRef<() => void>(() => undefined);
 
   useLayoutEffect(() => {
     latest.current = { location, navigationType };
   });
 
   const shown = view.location;
+  // The screen on view renders once per location shown, not on each URL change behind it: a redirect
+  // on a leaving screen would otherwise navigate again on every render until the fade ends.
+  const screen = useMemo(() => children(shown), [children, shown]);
   if (!leaving && location.key !== shown.key) {
     if (screenOf(location.pathname) === screenOf(shown.pathname)) {
       setView({ location, enter: location.pathname === shown.pathname ? null : 0 });
@@ -101,6 +132,7 @@ export function ScreenTransition({ children, ref }: ScreenTransitionProps): Reac
     };
     window.addEventListener('scroll', remember, { passive: true });
     return () => {
+      stopRestoring.current();
       history.scrollRestoration = before;
       window.removeEventListener('scroll', remember);
     };
@@ -112,8 +144,9 @@ export function ScreenTransition({ children, ref }: ScreenTransitionProps): Reac
     const key = view.location.key;
     if (key !== placed.current) {
       placed.current = key;
+      stopRestoring.current();
       // Back returns to the place the screen was left at; a new screen starts at its top.
-      if (latest.current.navigationType === 'POP') window.scrollTo(0, scrolls.current.get(key) ?? 0);
+      if (latest.current.navigationType === 'POP') stopRestoring.current = restoreScroll(el, scrolls.current.get(key) ?? 0);
       else if (view.enter !== null) window.scrollTo(0, 0);
     }
     if (!canAnimate()) return;
@@ -129,7 +162,7 @@ export function ScreenTransition({ children, ref }: ScreenTransitionProps): Reac
 
   return (
     <div ref={setRef} tabIndex={-1} className={styles['screen']} data-leaving={leaving || undefined}>
-      {children(shown)}
+      {screen}
     </div>
   );
 }

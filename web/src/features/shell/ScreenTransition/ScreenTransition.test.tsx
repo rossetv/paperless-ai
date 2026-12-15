@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
-import { MemoryRouter, useNavigate } from 'react-router-dom';
+import { MemoryRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { ScreenTransition } from './ScreenTransition';
 
 interface FakeAnimation {
@@ -121,6 +121,35 @@ describe('ScreenTransition', () => {
     expect(screen.getByText('screen /library')).toBeInTheDocument();
   });
 
+  it('lets a redirect on the leaving screen navigate once, not on every render while it fades', async () => {
+    const keys = new Set<string>();
+    function Keys(): null {
+      keys.add(useLocation().key);
+      return null;
+    }
+    // A loop is cut off here so the test fails instead of hanging.
+    const redirect = (): React.ReactNode =>
+      keys.size > 10 ? null : <Navigate to="/login" replace state={{ from: '/library' }} />;
+    render(
+      <MemoryRouter initialEntries={['/library']}>
+        <ScreenTransition>
+          {(shown) => (
+            <Routes location={shown}>
+              <Route path="/library" element={redirect()} />
+              <Route path="/login" element={<p>sign in</p>} />
+            </Routes>
+          )}
+        </ScreenTransition>
+        <Keys />
+      </MemoryRouter>,
+    );
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    expect(keys.size).toBe(2);
+    await act(async () => animations[0]?.finish());
+    expect(screen.getByText('sign in')).toBeInTheDocument();
+  });
+
   describe('scroll', () => {
     function scrollTo(y: number): void {
       Object.defineProperty(window, 'scrollY', { value: y, configurable: true });
@@ -145,6 +174,58 @@ describe('ScreenTransition', () => {
       expect(screen.getByText('screen /')).toBeInTheDocument();
       expect(window.scrollTo).toHaveBeenNthCalledWith(1, 0, 0);
       expect(window.scrollTo).toHaveBeenLastCalledWith(0, 279);
+    });
+
+    describe('when the screen comes back shorter than it was left, its list still loading', () => {
+      let height = 0;
+      let resized: (() => void) | undefined;
+      const realResizeObserver = globalThis.ResizeObserver;
+
+      beforeEach(() => {
+        height = 300;
+        // Like a browser: a page cannot scroll past its own end.
+        window.scrollTo = vi.fn((_x: number, y: number) => scrollTo(Math.min(y, height))) as unknown as typeof window.scrollTo;
+        globalThis.ResizeObserver = class {
+          constructor(callback: () => void) {
+            resized = callback;
+          }
+          observe(): void {}
+          disconnect(): void {
+            resized = undefined;
+          }
+        } as unknown as typeof ResizeObserver;
+      });
+      afterEach(() => {
+        globalThis.ResizeObserver = realResizeObserver;
+      });
+
+      async function returnShort(): Promise<void> {
+        renderAt('/');
+        scrollTo(279);
+        await userEvent.click(screen.getByRole('button', { name: 'library' }));
+        await act(async () => animations[0]?.finish());
+        height = 0;
+        await userEvent.click(screen.getByRole('button', { name: 'back' }));
+        await act(async () => animations[animations.length - 1]?.finish());
+      }
+
+      it('reaches the place once the list has loaded', async () => {
+        await returnShort();
+        expect(window.scrollY).toBe(0);
+
+        height = 2000;
+        act(() => resized?.());
+        expect(window.scrollY).toBe(279);
+      });
+
+      it('stops waiting once the person scrolls themselves', async () => {
+        await returnShort();
+        act(() => window.dispatchEvent(new Event('wheel')));
+
+        height = 2000;
+        act(() => resized?.());
+        expect(window.scrollY).toBe(0);
+      });
     });
 
     it('takes over scroll restoration from the browser while mounted', () => {
