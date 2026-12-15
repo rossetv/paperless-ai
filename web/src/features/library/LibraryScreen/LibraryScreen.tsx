@@ -13,6 +13,7 @@ import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { Skeleton } from '../../../components/primitives/Skeleton/Skeleton';
 import { cn } from '../../../lib/cn';
 import { formatShortDate } from '../../../lib/formatDate';
+import { IndexNotReadyScreen } from '../../search/IndexNotReadyScreen/IndexNotReadyScreen';
 import { LibraryBar } from '../LibraryBar/LibraryBar';
 import { LibraryEntry } from '../LibraryEntry/LibraryEntry';
 import { offered } from '../LibraryFilters/facets';
@@ -158,7 +159,8 @@ export function LibraryScreen(): React.ReactElement {
   useEffect(() => {
     if (!pageMoved.current || !pageSettled) return;
     pageMoved.current = false;
-    results.current?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+    // Under an order with no headings the first result takes the focus instead.
+    results.current?.querySelector<HTMLElement>('h2, a')?.focus({ preventScroll: true });
   }, [pageSettled, query.page]);
 
   const total = documents.data?.total ?? 0;
@@ -233,13 +235,7 @@ export function LibraryScreen(): React.ReactElement {
       const error = documents.error;
       const status = error instanceof ApiError ? error.status : undefined;
       if (status === 503) {
-        return (
-          <ErrorState
-            message="The index is still starting up."
-            detail="Documents appear here once it has finished."
-            onRetry={() => void documents.refetch()}
-          />
-        );
+        return <IndexNotReadyScreen onRetry={() => void documents.refetch()} retrying={documents.isFetching} />;
       }
       if (status === 422) {
         return (

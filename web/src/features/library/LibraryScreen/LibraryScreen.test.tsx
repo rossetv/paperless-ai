@@ -1,6 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { vi } from 'vitest';
 import { MemoryRouter, Routes, Route, useLocation, useNavigationType } from 'react-router-dom';
 import { LibraryScreen } from './LibraryScreen';
@@ -12,6 +13,10 @@ vi.mock('../../../api/hooks', () => ({
   useFacets: vi.fn(),
   useStats: vi.fn(),
   useIndexStatus: vi.fn(),
+  useMe: () => ({ data: { user: { role: 'admin' } } }),
+}));
+vi.mock('../../../api/readiness', () => ({
+  useReadiness: () => ({ data: { ready: false, missing: ['PAPERLESS_TOKEN'], items: [] } }),
 }));
 
 import { useDocuments, useFacets, useIndexStatus, useStats } from '../../../api/hooks';
@@ -69,15 +74,20 @@ function NavTypeProbe() {
   return <span data-testid="nav-type">{useNavigationType()}</span>;
 }
 
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
 function renderScreen(initialEntry = '/library') {
   return render(
-    <MemoryRouter initialEntries={[initialEntry]}>
-      <Routes>
-        <Route path="*" element={<LibraryScreen />} />
-      </Routes>
-      <LocationProbe />
-      <NavTypeProbe />
-    </MemoryRouter>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <Routes>
+          <Route path="*" element={<LibraryScreen />} />
+          <Route path="/setup" element={<p>The setup wizard</p>} />
+        </Routes>
+        <LocationProbe />
+        <NavTypeProbe />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -166,14 +176,17 @@ describe('LibraryScreen', () => {
       expect(screen.getByText('Doc one')).toBeInTheDocument();
     });
 
-    it('tells a starting index apart from a failure', () => {
+    it('says setup is unfinished, with a way to finish it, rather than that the index is starting', async () => {
       mockUseDocuments.mockReturnValue({
         ...documentsResult(undefined, { isError: true }),
         error: new ApiError(503, 'not ready'),
         refetch: vi.fn(),
       });
       renderScreen();
-      expect(screen.getByRole('alert')).toHaveTextContent('The index is still starting up.');
+      expect(screen.getByText("Setup isn't finished.")).toBeInTheDocument();
+      expect(screen.queryByText('The index is still starting up.')).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Finish setup' }));
+      expect(screen.getByText('The setup wizard')).toBeInTheDocument();
     });
 
     it('says plainly that the start date is after the end date, and clears the dates', async () => {
@@ -282,13 +295,15 @@ describe('LibraryScreen', () => {
 
       senderLoaded = true;
       view.rerender(
-        <MemoryRouter initialEntries={['/library']}>
-          <Routes>
-            <Route path="*" element={<LibraryScreen />} />
-          </Routes>
-          <LocationProbe />
-          <NavTypeProbe />
-        </MemoryRouter>,
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/library']}>
+            <Routes>
+              <Route path="*" element={<LibraryScreen />} />
+            </Routes>
+            <LocationProbe />
+            <NavTypeProbe />
+          </MemoryRouter>
+        </QueryClientProvider>,
       );
       expect(headings()).toEqual(['Brightwave Energy', 'Lumen Fibre']);
       expect(titles()).toEqual(['Two', 'One', 'Three']);
@@ -494,6 +509,11 @@ describe('LibraryScreen', () => {
   });
 
   describe('paging', () => {
+    const original = Element.prototype.scrollIntoView;
+    afterEach(() => {
+      Element.prototype.scrollIntoView = original;
+    });
+
     it('pages forwards and back', async () => {
       mockUseDocuments.mockReturnValue(documentsResult(page([makeDoc(1, 'One')], 50)));
       renderScreen('/library?page=2');
@@ -514,6 +534,15 @@ describe('LibraryScreen', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Next' }));
       expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start', behavior: 'smooth' });
       expect(screen.getAllByRole('heading', { level: 2 })[0]).toHaveFocus();
+    });
+
+    it('puts focus on the first result after paging when the order has no headings', async () => {
+      Element.prototype.scrollIntoView = vi.fn();
+      mockUseDocuments.mockReturnValue(documentsResult(page([makeDoc(1, 'One'), makeDoc(2, 'Two')], 50)));
+      renderScreen('/library?page=2&sort=title');
+      expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
+      await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+      expect(screen.getAllByRole('link')[0]).toHaveFocus();
     });
 
     it('jumps rather than glides to the top of the new page under reduced motion', async () => {

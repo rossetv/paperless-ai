@@ -49,6 +49,13 @@
   transition: opacity var(--duration-quick) var(--easing-out);
 }
 
+/* The phone's top row is 64px, so the filter chips stay in view under it. */
+@media (width < 700px) {
+  .groups {
+    scroll-margin-top: calc(var(--safe-top) + var(--space-64));
+  }
+}
+
 /* The page being replaced stays on screen, quieter, until the next one is in. */
 .stale {
   opacity: 0.55;

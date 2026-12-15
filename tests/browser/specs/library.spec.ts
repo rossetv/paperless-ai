@@ -175,6 +175,20 @@ test('paging brings the next page to the top and reads out its first heading', a
   await expect(page.getByRole('heading', { level: 2 }).first()).toBeFocused();
 });
 
+test('paging under a title order, which has no headings, moves focus to the first result below the top row', async ({ page }, testInfo) => {
+  await page.goto(`${stage('populated').url}/library?sort=title`);
+  const pager = page.getByRole('navigation', { name: 'Pages' });
+  await pager.scrollIntoViewIfNeeded();
+  await pager.getByRole('button', { name: 'Next' }).click();
+  await expect(pager).toContainText('Page 2 of 101');
+  await expect(rows(page).first()).toBeFocused();
+  await expect(rows(page).first()).toBeInViewport();
+  if (isPhone(testInfo)) {
+    // The first result sits just under the 64px top row, not 96px down with the filter chips half hidden.
+    await expect.poll(async () => (await rows(page).first().boundingBox())?.y ?? 999).toBeLessThan(200);
+  }
+});
+
 test('Back from a document lands where the list was left', async ({ page }) => {
   const row = rows(page).nth(14);
   await row.scrollIntoViewIfNeeded();
