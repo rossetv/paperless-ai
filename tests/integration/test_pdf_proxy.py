@@ -152,3 +152,55 @@ def test_pdf_proxy_401_when_unauthenticated(
     finally:
         store_reader.close()
         app_db.close()
+
+
+def _status_error(status: int) -> httpx.HTTPStatusError:
+    """Build an httpx.HTTPStatusError carrying *status*."""
+    request = httpx.Request("GET", "https://paperless.example/x")
+    response = httpx.Response(status, request=request)
+    return httpx.HTTPStatusError("upstream", request=request, response=response)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected_status"),
+    [
+        (httpx.ConnectError("refused"), 502),
+        (_status_error(500), 502),
+        (_status_error(403), 502),
+        (_status_error(404), 404),
+    ],
+)
+def test_pdf_proxy_error_can_be_shown_in_the_same_origin_viewer_frame(
+    tmp_path: Path,
+    patched_paperless: type[_StubPaperlessClient],
+    outcome: BaseException,
+    expected_status: int,
+) -> None:
+    """A failed PDF still permits same-origin framing, so the viewer shows the error."""
+    patched_paperless.next_outcome = outcome
+    settings = make_settings(tmp_path)
+    seed_store(settings)
+    app_db = open_app_db(tmp_path)
+    store_reader = StoreReader(settings)
+    try:
+        seed_user(app_db, username="alice", password="alice-password", role="readonly")
+        client = build_account_client(settings, app_db, store_reader)
+        client.post(
+            "/api/auth/login",
+            json={"username": "alice", "password": "alice-password", "remember": False},
+        )
+        response = client.get("/api/documents/100/pdf")
+        assert response.status_code == expected_status
+        assert response.headers["x-frame-options"] == "SAMEORIGIN"
+        directives = dict(
+            d.strip().split(" ", 1)
+            for d in response.headers["content-security-policy"].split(";")
+        )
+        assert directives["frame-ancestors"] == "'self'"
+        # Everything else stays as locked down as the rest of the app.
+        assert directives["default-src"] == "'self'"
+        assert directives["script-src"] == "'self'"
+        assert directives["object-src"] == "'none'"
+    finally:
+        store_reader.close()
+        app_db.close()
