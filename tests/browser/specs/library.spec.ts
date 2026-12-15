@@ -164,6 +164,17 @@ test('the pager moves between pages and keeps the end buttons honest', async ({ 
   await expect(page).not.toHaveURL(/page=/);
 });
 
+test('paging brings the next page to the top and reads out its first heading', async ({ page }) => {
+  const pager = page.getByRole('navigation', { name: 'Pages' });
+  await pager.scrollIntoViewIfNeeded();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
+  await pager.getByRole('button', { name: 'Next' }).click();
+  await expect(pager).toContainText('Page 2 of 101');
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThan(250);
+  await expect(page.getByRole('heading', { level: 2 }).first()).toBeInViewport();
+  await expect(page.getByRole('heading', { level: 2 }).first()).toBeFocused();
+});
+
 test('Back from a document lands where the list was left', async ({ page }) => {
   const row = rows(page).nth(14);
   await row.scrollIntoViewIfNeeded();

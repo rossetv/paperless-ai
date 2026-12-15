@@ -20,6 +20,7 @@ import { LibraryFilters, datesReversed, type ExtraFilters } from '../LibraryFilt
 import { SORT_CHOICES, choiceFor, groupDocuments } from './librarySort';
 import { useLibraryUrlState, type LibraryQuery, type LibraryView } from './useLibraryUrlState';
 import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
+import { prefersReducedMotion } from '../../../lib/motion';
 import styles from './LibraryScreen.module.css';
 
 const VIEW_OPTIONS = [
@@ -145,6 +146,21 @@ export function LibraryScreen(): React.ReactElement {
     pause.current = setTimeout(() => latestSearch.current(text, { replace: urlText !== '' }), SEARCH_PAUSE_MS);
   }
 
+  // Paging leaves the screen where it is, so the new page is brought to the top and its first heading read out.
+  const results = useRef<HTMLDivElement>(null);
+  const pageMoved = useRef(false);
+  function goToPage(page: number): void {
+    pageMoved.current = true;
+    results.current?.scrollIntoView?.({ block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    setQuery({ ...query, page });
+  }
+  const pageSettled = documents.data !== undefined && !documents.isPlaceholderData;
+  useEffect(() => {
+    if (!pageMoved.current || !pageSettled) return;
+    pageMoved.current = false;
+    results.current?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+  }, [pageSettled, query.page]);
+
   const total = documents.data?.total ?? 0;
   const pageSize = documents.data?.page_size ?? query.page_size;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -259,7 +275,7 @@ export function LibraryScreen(): React.ReactElement {
     if (pastEnd) return null;
     return (
       <>
-        <div className={cn(styles['groups'], documents.isPlaceholderData && styles['stale'])}>
+        <div ref={results} className={cn(styles['groups'], documents.isPlaceholderData && styles['stale'])}>
           {groups.map((group) => (
             <section
               key={group.key}
@@ -267,7 +283,7 @@ export function LibraryScreen(): React.ReactElement {
               {...(group.label === null ? {} : { 'aria-label': group.sub === null ? group.label : `${group.label} ${group.sub}` })}
             >
               {group.label !== null && (
-                <h2 className={cn(styles['heading'], view === 'list' && styles['gutter'])}>
+                <h2 tabIndex={-1} className={cn(styles['heading'], view === 'list' && styles['gutter'])}>
                   {group.label}
                   {group.sub !== null && (
                     <>
@@ -293,13 +309,13 @@ export function LibraryScreen(): React.ReactElement {
         </div>
         {pageCount > 1 && (
           <nav className={styles['pager']} aria-label="Pages">
-            <Button variant="secondary" disabled={query.page <= 1} onClick={() => setQuery({ ...query, page: query.page - 1 })}>
+            <Button variant="secondary" disabled={query.page <= 1} onClick={() => goToPage(query.page - 1)}>
               Previous
             </Button>
             <span className={styles['page-status']}>
               Page {query.page.toLocaleString('en-GB')} of {pageCount.toLocaleString('en-GB')}
             </span>
-            <Button variant="secondary" disabled={query.page >= pageCount} onClick={() => setQuery({ ...query, page: query.page + 1 })}>
+            <Button variant="secondary" disabled={query.page >= pageCount} onClick={() => goToPage(query.page + 1)}>
               Next
             </Button>
           </nav>
