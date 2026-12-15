@@ -7,11 +7,11 @@ import { DocumentPage } from './DocumentPage';
 import { ApiError } from '../api/client';
 import * as client from '../api/client';
 
-function renderAt(path: string) {
+function renderAt(path: string, state?: unknown) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const utils = render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[path]}>
+      <MemoryRouter initialEntries={[{ pathname: new URL(path, 'http://x').pathname, search: new URL(path, 'http://x').search, state }]}>
         <Routes>
           <Route path="/document/:id" element={<DocumentPage />} />
         </Routes>
@@ -44,21 +44,33 @@ describe('DocumentPage', () => {
     expect(client.getDocument).toHaveBeenCalledWith(42);
   });
 
-  it('breadcrumb links to /library when no q param', async () => {
+  it('goes back to /library when there is no question in the URL', async () => {
     stubDoc();
     renderAt('/document/42');
     await waitFor(() => expect(screen.getByText('A doc')).toBeInTheDocument());
-    expect(screen.getByRole('link', { name: /library/i })).toHaveAttribute('href', '/library');
+    expect(screen.getByRole('link', { name: /back to the library/i })).toHaveAttribute('href', '/library');
   });
 
-  it('breadcrumb links to /?q=… when q param present', async () => {
+  it('goes back to the answer with its question and filters, leaving the citation behind', async () => {
     stubDoc();
-    renderAt('/document/42?q=invoice&tag=5');
+    renderAt('/document/42?q=invoice&tag=5&cite=2');
     await waitFor(() => expect(screen.getByText('A doc')).toBeInTheDocument());
-    expect(screen.getByRole('link', { name: /search results/i })).toHaveAttribute(
-      'href',
-      '/?q=invoice&tag=5',
-    );
+    expect(screen.getByRole('link', { name: /back to the answer/i })).toHaveAttribute('href', '/?q=invoice&tag=5');
+  });
+
+  it('shows the passages carried by the link from the answer', async () => {
+    stubDoc();
+    renderAt('/document/42?q=invoice&cite=1', { passages: [{ text: 'Total due 84.20', page_hint: 2 }] });
+    expect(await screen.findByText('Total due 84.20')).toBeInTheDocument();
+    expect(screen.getByText('Page 2')).toBeInTheDocument();
+  });
+
+  it('keeps a way back while the document loads and when it is missing', async () => {
+    vi.spyOn(client, 'getDocument').mockRejectedValue(new ApiError(404, 'not found'));
+    renderAt('/document/42?q=invoice');
+    expect(screen.getByRole('link', { name: /back to the answer/i })).toHaveAttribute('href', '/?q=invoice');
+    await screen.findByText(/document not found/i);
+    expect(screen.getByRole('link', { name: /back to the answer/i })).toHaveAttribute('href', '/?q=invoice');
   });
 
   it('shows a "not found" empty state on 404', async () => {

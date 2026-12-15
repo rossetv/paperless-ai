@@ -1,25 +1,20 @@
 .body {
-  margin: 0 0 var(--spacing-14);
-  font-family: var(--font-text);
   font-size: var(--font-size-body);
-  font-weight: var(--font-weight-body);
   line-height: var(--line-height-body);
-  letter-spacing: var(--letter-spacing-body);
   color: var(--colour-text-secondary);
+  overflow-wrap: anywhere;
 }
 
-.buttons {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--spacing-8);
+.title {
+  font-weight: var(--font-weight-semibold);
+  color: var(--colour-text-primary);
 }
 
 .error {
-  margin: 0 0 var(--spacing-14);
-  padding: var(--spacing-8) var(--spacing-10);
-  border-radius: var(--radius-standard);
-  background-color: var(--colour-status-danger-bg);
-  color: var(--colour-status-danger-fg);
-  font-family: var(--font-text);
-  font-size: var(--font-size-caption);
+  margin-top: var(--space-12);
+  padding: var(--space-8) var(--space-12);
+  border-radius: var(--radius-field);
+  background-color: var(--colour-bad-wash);
+  font-size: var(--font-size-callout);
+  color: var(--colour-bad);
 }

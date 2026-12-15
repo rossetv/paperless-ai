@@ -1,13 +1,47 @@
 .wrap {
   display: flex;
   flex-wrap: wrap;
-
-  /*
-   * FilterableListbox's trigger has negative margins (-4px vertical, -8px
-   * horizontal) to widen its click target. The column-gap must exceed the 8px
-   * pull or "+ Add tag" collides with the previous chip.
-   */
-  gap: var(--spacing-6) var(--spacing-10);
   align-items: center;
-  position: relative;
+  gap: var(--space-8);
+}
+
+/* Room to type a tag once the list is open. */
+.add {
+  min-width: calc(var(--width-gutter) + var(--space-40));
+}
+
+/* Closed, "Add tag" is an outlined chip beside the tags. */
+.add:has(button[aria-haspopup='listbox']) {
+  min-width: 0;
+}
+
+.add button[aria-haspopup='listbox'] {
+  width: auto;
+  height: var(--size-control);
+  padding: 0 var(--space-14);
+  border-radius: var(--radius-pill);
+  background: none;
+  box-shadow: var(--edge-outline);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-secondary);
+  transition:
+    background-color var(--duration-quick) var(--easing-out),
+    color var(--duration-quick) var(--easing-out);
+}
+
+.add button[aria-haspopup='listbox']:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+  box-shadow: var(--edge-outline);
+}
+
+.add button[aria-haspopup='listbox']:hover:not(:focus-visible) {
+  background-color: var(--colour-fill-hover);
+  box-shadow: var(--edge-outline);
+  color: var(--colour-text-primary);
+}
+
+.add input {
+  height: var(--size-control);
+  border-radius: var(--radius-pill);
 }

@@ -1,0 +1,74 @@
+.paper {
+  width: 100%;
+}
+
+/* An A4 sheet whatever is on it, so the page keeps its shape while the PDF loads. */
+.sheet {
+  position: relative;
+  aspect-ratio: 1 / var(--paper-ratio);
+}
+
+.thumb,
+.frame,
+.open {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.thumb {
+  object-fit: cover;
+  object-position: top;
+}
+
+.frame {
+  background: none;
+}
+
+.open {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: var(--space-20);
+  border-radius: inherit;
+  text-decoration: none;
+}
+
+.open:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.open-label {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-control);
+  padding: 0 var(--space-16);
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-ink);
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-paper);
+}
+
+.failed {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: var(--space-24) var(--space-28);
+  border-top: var(--space-1) solid var(--colour-ink-line);
+  background-color: var(--colour-paper);
+  color: var(--colour-ink);
+}
+
+.failed-title {
+  font-weight: var(--font-weight-semibold);
+}
+
+.failed-detail {
+  margin-top: var(--space-4);
+  font-size: var(--font-size-callout);
+  color: var(--colour-ink-secondary);
+}

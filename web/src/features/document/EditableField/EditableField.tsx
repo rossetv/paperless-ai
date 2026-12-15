@@ -1,9 +1,10 @@
 /**
- * Label + value row with inline editing: click to edit, Enter or blur commits,
- * Escape reverts. `onCommit` fires only when the value changed.
+ * A detail row with inline editing: click the value to edit, Enter or blur
+ * commits, Escape reverts. `onCommit` fires only when the value changed.
+ * Renders a `dt`/`dd` pair, so it belongs in a `<dl>`.
  */
 import React from 'react';
-import styles from './EditableField.module.css';
+import rows from '../detailRow.module.css';
 
 export interface EditableFieldProps {
   label: string;
@@ -33,7 +34,7 @@ export function EditableField({
   type = 'text',
   onCommit,
 }: EditableFieldProps): React.ReactElement {
-  const shownText = displayValue ?? value;
+  const shown = value === '' ? <span className={rows['empty']}>{placeholder}</span> : (displayValue ?? value);
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(value);
 
@@ -57,58 +58,50 @@ export function EditableField({
     if (draft !== value) onCommit(draft);
   }
 
-  if (!canEdit) {
-    return (
-      <div className={styles['row']}>
-        <div className={styles['label']}>{label}</div>
-        <div className={styles['value']}>
-          {value === '' ? <span className={styles['empty']}>{placeholder}</span> : shownText}
-        </div>
-      </div>
+  let content: React.ReactNode = shown;
+  if (canEdit && editing) {
+    content = (
+      <input
+        className={rows['input']}
+        type={type}
+        value={draft}
+        aria-label={label}
+        autoFocus
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            restoreFocus.current = true;
+            commit();
+          } else if (e.key === 'Escape') {
+            restoreFocus.current = true;
+            setDraft(value);
+            setEditing(false);
+          }
+        }}
+      />
     );
-  }
-
-  if (editing) {
-    return (
-      <div className={styles['row']}>
-        <div className={styles['label']}>{label}</div>
-        <input
-          className={styles['input']}
-          type={type}
-          value={draft}
-          autoFocus
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              restoreFocus.current = true;
-              commit();
-            } else if (e.key === 'Escape') {
-              restoreFocus.current = true;
-              setDraft(value);
-              setEditing(false);
-            }
-          }}
-        />
-      </div>
-    );
-  }
-
-  return (
-    <div className={styles['row']}>
-      <div className={styles['label']}>{label}</div>
+  } else if (canEdit) {
+    content = (
       <button
         ref={buttonRef}
         type="button"
-        className={styles['value-button']}
+        className={rows['edit']}
         onClick={() => {
           setDraft(value);
           setEditing(true);
         }}
       >
-        {value === '' ? <span className={styles['empty']}>{placeholder}</span> : shownText}
+        {shown}
       </button>
+    );
+  }
+
+  return (
+    <div className={rows['row']}>
+      <dt className={rows['label']}>{label}</dt>
+      <dd className={rows['value']}>{content}</dd>
     </div>
   );
 }
