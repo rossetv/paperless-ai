@@ -109,5 +109,5 @@
 /* The text sets the sheet's height, not an A4 page, so a short text does not push what follows off the first screen. */
 .view .fitted {
   aspect-ratio: auto;
-  min-height: min(50vh, 24rem);
+  min-height: min(50vh, calc(var(--space-96) * 4));
 }

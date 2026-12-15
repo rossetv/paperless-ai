@@ -174,7 +174,8 @@ function AdminGate({ children }: { children: React.ReactElement }): React.ReactE
  * Redirect precedence (both routes): setup-needed wins over everything; then
  * an authenticated user is bounced to the app; otherwise the page renders.
  * One exception: a signed-in admin may come back to `/setup` while the setup
- * checklist still has open steps, to finish them in the wizard.
+ * checklist still has open steps, to finish them in the wizard; signing in
+ * with those steps open leads there too.
  */
 function BootstrapGate({
   intent,
@@ -191,8 +192,9 @@ function BootstrapGate({
   const setupNeeded = setupQuery.data?.needed === true;
   const meQuery = useMe({ enabled: !setupNeeded });
   const signedIn = isSignedIn(meQuery);
-  const resumable = intent === 'setup' && !setupNeeded && signedIn && meQuery.data?.user.role === 'admin';
-  const readiness = useReadiness({ enabled: resumable });
+  const admin = !setupNeeded && signedIn && meQuery.data?.user.role === 'admin';
+  const resumable = intent === 'setup' && admin;
+  const readiness = useReadiness({ enabled: admin });
   // Once the wizard is on view it stays until left: the account it makes and the settings it
   // saves flip setup-status and the checklist under it.
   const wizardShown = React.useRef(false);
@@ -224,6 +226,9 @@ function BootstrapGate({
   // logout redirect the query is mid-refetch, and a loader would flash a blank
   // frame between sign-out and the form.
   if (signedIn) {
+    // An admin signing in with setup unfinished goes to the wizard, not through Ask.
+    if (admin && readiness.isPending) return <FullPageLoading />;
+    if (admin && openItems(readiness.data?.items ?? []).length > 0) return <Navigate to="/setup" replace />;
     return <Navigate to={returnTarget(location.state)} replace />;
   }
   return children;
