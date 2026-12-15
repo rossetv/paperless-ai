@@ -28,7 +28,10 @@
   display: block;
   padding: var(--space-14) var(--space-16);
   border-radius: var(--radius-field);
-  background-color: var(--colour-field-bg);
+
+  /* Opaque under the field tint: the one-time key stays legible where the sheet cannot blur the page. */
+  background-color: var(--colour-bg);
+  background-image: linear-gradient(var(--colour-field-bg), var(--colour-field-bg));
   box-shadow: var(--edge-field);
   font-family: var(--font-mono);
   font-size: var(--font-size-callout);
@@ -59,7 +62,8 @@
   gap: var(--space-12);
   padding: var(--space-14) var(--space-16);
   border-radius: var(--radius-field);
-  background-color: var(--colour-field-bg);
+  background-color: var(--colour-bg);
+  background-image: linear-gradient(var(--colour-field-bg), var(--colour-field-bg));
   box-shadow: var(--edge-field);
   font-size: var(--font-size-callout);
 }
