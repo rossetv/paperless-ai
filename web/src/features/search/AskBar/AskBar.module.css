@@ -156,3 +156,20 @@
     max-width: 45%;
   }
 }
+
+/* While an answer comes in, the send button ends it instead. */
+.stop {
+  background-color: var(--colour-fill-strong);
+  color: var(--colour-text-primary);
+}
+
+.stop:hover:not(:disabled) {
+  background-color: var(--colour-fill-pressed);
+}
+
+.stop-glyph {
+  width: var(--space-12);
+  height: var(--space-12);
+  border-radius: var(--space-2);
+  background-color: currentcolor;
+}

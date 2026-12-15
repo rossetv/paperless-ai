@@ -21,7 +21,9 @@ import { AskBar } from '../AskBar/AskBar';
 import { IdleView } from '../IdleView/IdleView';
 import { Turn, type TurnState } from '../Turn/Turn';
 import { hasActiveFilters } from '../filters';
-import { plural, scopeIds, shownSources, turnOutcome, type AskSource, type AskTurn, type CitationState } from '../ask';
+import type { AskSource } from '../../../api/ask';
+import type { DocumentLinkState } from '../../document/citation';
+import { plural, scopeIds, shownSources, turnOutcome, type AskTurn } from '../ask';
 import { RETURN_TO_RESULTS, useStreamingSearch, type StreamingSearchState } from '../useStreamingSearch';
 import { askPath, EMPTY_FILTERS, useSearchUrlState } from '../useSearchUrlState';
 import styles from './AskScreen.module.css';
@@ -45,7 +47,9 @@ function threadOf(state: StreamingSearchState, query: string, filters: FilterReq
       ? { status: 'done', result: state.result }
       : state.status === 'error' && state.error !== null
         ? { status: 'error', error: state.error, phaseRecords: state.phaseRecords }
-        : { status: 'streaming', phaseRecords: state.phaseRecords, activePhase: state.activePhase };
+        : state.status === 'stopped'
+          ? { status: 'stopped', phaseRecords: state.phaseRecords }
+          : { status: 'streaming', phaseRecords: state.phaseRecords, activePhase: state.activePhase };
   return [
     ...state.earlier.map((turn) => ({
       question: turn.question,
@@ -91,7 +95,7 @@ export function AskScreen(): React.ReactElement {
   // Only Back/Forward, or a link back from a document, shows the kept answer.
   const returning = (location.state as Partial<typeof RETURN_TO_RESULTS> | null)?.returnToResults === true;
   const reuseKept = navigationType === 'POP' || returning;
-  const { state, run, reset, kept } = useStreamingSearch(reuseKept);
+  const { state, run, stop, reset, kept } = useStreamingSearch(reuseKept);
 
   const documentCount = useStats().data?.document_count ?? null;
   const facets = useFacets().data;
@@ -154,6 +158,13 @@ export function AskScreen(): React.ReactElement {
     if (!matchesMedia('(pointer: coarse)')) fieldRef.current?.focus({ preventScroll: true });
   }
 
+  // Arriving to ask about a document, the field is ready for the question.
+  React.useEffect(() => {
+    if (query === '' && documentIds.length > 0) keepFieldFocus();
+    // Only on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function ask(question: string): void {
     // A follow-up waits for the answer coming in, which would otherwise be cut off and lost.
     if (answering) return;
@@ -199,7 +210,7 @@ export function AskScreen(): React.ReactElement {
   }
 
   const openDocument = React.useCallback(
-    (documentId: number, cite?: { n: number; state: CitationState }): void => {
+    (documentId: number, cite?: { n: number; state: DocumentLinkState }): void => {
       const params = new URLSearchParams(searchString);
       if (cite !== undefined) params.set('cite', String(cite.n));
       const search = params.toString();
@@ -294,6 +305,7 @@ export function AskScreen(): React.ReactElement {
         scopeLabel={scopeLabel}
         onClearScope={() => setScope([])}
         waiting={answering ? 'You can ask once this answer is in.' : null}
+        onStop={answering ? stop : undefined}
         anchor={idle ? slot : null}
         inputRef={fieldRef}
       />

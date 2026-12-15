@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { StreamEvent } from '../../../api/types';
-import type { AskResponse, AskSource } from '../ask';
+import type { AskResponse, AskSource } from '../../../api/ask';
 
 vi.mock('../../../api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../api/client')>()),
@@ -223,13 +223,40 @@ describe('AskScreen', () => {
     await ask('When is the next one due?', 'Ask a follow-up');
     expect(mockStream).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('textbox', { name: 'Ask a follow-up' })).toHaveValue('When is the next one due?');
-    expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Ask' })).toBeNull();
     expect(screen.getByRole('textbox', { name: 'Ask a follow-up' })).toHaveAccessibleDescription(/once this answer is in/);
 
     finish();
     await waitFor(() => expect(screen.getAllByText(/Answered from 1 document/)).toHaveLength(2));
     expect(screen.getByRole('heading', { name: 'How was it paid?' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Ask' })).toBeEnabled();
+  });
+
+  it('stops an answer that does not come, and asks the question again', async () => {
+    mockStream.mockResolvedValue({ body: {} } as Response);
+    mockParse
+      .mockImplementationOnce(() =>
+        (async function* (): AsyncGenerator<StreamEvent> {
+          await new Promise<void>(() => {});
+          yield undefined as never;
+        })(),
+      )
+      .mockImplementationOnce(() =>
+        (async function* (): AsyncGenerator<StreamEvent> {
+          yield { type: 'result', seq: 1, result: answer() } as StreamEvent;
+        })(),
+      );
+    const user = userEvent.setup();
+    renderAsk();
+    await ask('How much was the bill?');
+    await user.click(await screen.findByRole('button', { name: 'Stop answering' }));
+
+    expect(await screen.findByText('Stopped')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Stop answering' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Ask again' }));
+    expect(await screen.findByText(/Answered from 1 document/)).toBeInTheDocument();
+    expect(mockStream).toHaveBeenCalledTimes(2);
+    expect(sentBodies()[1]?.query).toBe('How much was the bill?');
   });
 
   it('asks a follow-up opened from a link on its own, as the start of a new thread', async () => {

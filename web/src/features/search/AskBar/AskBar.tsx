@@ -26,6 +26,8 @@ export interface AskBarProps {
   inputRef?: React.Ref<HTMLInputElement>;
   /** Why a question cannot be sent yet; the field still takes text. Null when it can. */
   waiting?: string | null;
+  /** Ends the answer coming in; given, the send button becomes a Stop button. */
+  onStop?: (() => void) | undefined;
 }
 
 /** The distance from where the bar rests at the foot of the screen up to `anchor`. */
@@ -50,6 +52,7 @@ export function AskBar({
   anchor,
   inputRef,
   waiting = null,
+  onStop,
 }: AskBarProps): React.ReactElement {
   const waitingId = React.useId();
   const barRef = React.useRef<HTMLFormElement>(null);
@@ -130,15 +133,21 @@ export function AskBar({
           {waiting}
         </span>
       )}
-      <button
-        type="submit"
-        className={styles['send']}
-        disabled={trimmed === '' || waiting !== null}
-        title={waiting ?? undefined}
-        aria-label="Ask"
-      >
-        <Icon name="arrow-up" size="medium" />
-      </button>
+      {onStop !== undefined ? (
+        <button type="button" className={cn(styles['send'], styles['stop'])} onClick={onStop} aria-label="Stop answering">
+          <span className={styles['stop-glyph']} aria-hidden="true" />
+        </button>
+      ) : (
+        <button
+          type="submit"
+          className={styles['send']}
+          disabled={trimmed === '' || waiting !== null}
+          title={waiting ?? undefined}
+          aria-label="Ask"
+        >
+          <Icon name="arrow-up" size="medium" />
+        </button>
+      )}
     </form>
   );
 }
