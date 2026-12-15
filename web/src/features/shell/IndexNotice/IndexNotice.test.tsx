@@ -32,6 +32,18 @@ describe('IndexNotice', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Some workers stopped');
   });
 
+  it('says what the workers wait for when none has stopped', () => {
+    renderWith({
+      data: {
+        health: 'degraded',
+        daemons: [
+          { name: 'ocr', state: 'running', detail: 'retrying after error: Paperless is not answering', processed_count: 1, last_heartbeat: new Date().toISOString(), waiting: 'retrying' },
+        ],
+      },
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('Waiting for Paperless');
+  });
+
   it('does not count a worker that has never reported as stopped', () => {
     const daemon = (name: string, state: string, last_heartbeat: string) => ({
       name,

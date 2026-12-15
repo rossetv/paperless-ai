@@ -2,7 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { useIndexStatus } from '../../../api/hooks';
 import { Unauthenticated } from '../../../api/client';
-import { indexHealth } from '../../../api/indexStatus';
+import { indexHealth, waitingNotice } from '../../../api/indexStatus';
 import { cn } from '../../../lib/cn';
 import glass from '../../../styles/glass.module.css';
 import motion from '../../../styles/motion.module.css';
@@ -14,7 +14,7 @@ export function indexProblem(status: ReturnType<typeof useIndexStatus>): string 
     const health = indexHealth(status.data);
     if (health === 'down') return 'Index offline';
     if (health === 'degraded') return 'Some workers stopped';
-    return null;
+    return waitingNotice(status.data);
   }
   // A lapsed session is handled by sign-in, not reported as an index fault.
   if (status.isError && !(status.error instanceof Unauthenticated)) return 'Index status unavailable';

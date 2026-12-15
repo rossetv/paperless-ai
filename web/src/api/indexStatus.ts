@@ -28,6 +28,31 @@ export function indexHealth(status: IndexStatusResponse): IndexHealthStatus {
   return stopped === reported.length ? 'down' : 'degraded';
 }
 
+/**
+ * What the workers are waiting for while the index is up but not working, in a
+ * few calm words, or null when none is retrying or paused. The details name
+ * the service when they can; a mixed or unknown cause stays general.
+ */
+export function waitingNotice(status: IndexStatusResponse): string | null {
+  const waiting = status.daemons.filter(
+    (daemon) => hasReported(daemon) && daemon.state !== 'stopped' && daemon.waiting != null,
+  );
+  if (waiting.length === 0) return null;
+  const causes = new Set(
+    waiting.map((daemon) => {
+      const detail = daemon.detail.toLowerCase();
+      if (detail.includes('paperless')) return 'paperless';
+      if (/provider|embedding model/.test(detail)) return 'provider';
+      return 'other';
+    }),
+  );
+  if (causes.size === 1) {
+    if (causes.has('paperless')) return 'Waiting for Paperless';
+    if (causes.has('provider')) return 'Waiting for the AI provider';
+  }
+  return 'Retrying after an error';
+}
+
 const STATUS_POLL_MS = 5_000;
 /** Polled quicker while a sync runs so the count moves. */
 const STATUS_POLL_BUSY_MS = 2_000;

@@ -7,7 +7,7 @@ import {
 } from '../../../components/primitives/StatusBadge/StatusBadge';
 import type { DaemonStatus, DaemonWaiting, StatsResponse } from '../../../api/types';
 import type { IndexStatusResponse } from '../../../api/types';
-import { hasReported, indexHealth } from '../../../api/indexStatus';
+import { hasReported, indexHealth, waitingNotice } from '../../../api/indexStatus';
 import { formatWhen, heartbeatAge } from '../format';
 import { useNow } from '../useNow';
 import styles from './IndexOverview.module.css';
@@ -46,6 +46,8 @@ function verdict(status: IndexStatusResponse): { tone: StatusTone; text: string 
   const health = indexHealth(status);
   if (health === 'down') return { tone: 'danger', text: 'Offline' };
   if (health === 'degraded') return { tone: 'warn', text: 'Some workers have stopped' };
+  const waiting = waitingNotice(status);
+  if (waiting !== null) return { tone: 'warn', text: waiting };
   return { tone: 'ok', text: 'Working' };
 }
 
