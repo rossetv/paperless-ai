@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import patch
 
 import httpx
@@ -709,6 +710,29 @@ def test_settings_endpoints_401_when_unauthenticated(tmp_path) -> None:
             ).status_code
             == 401
         )
+    finally:
+        store_reader.close()
+        app_db.close()
+
+
+def test_test_connection_reports_a_non_json_answer_plainly(tmp_path) -> None:
+    """A 200 that is a login page, not Paperless's JSON, is ok=False with a hint."""
+    client, app_db, store_reader = _admin_client(tmp_path)
+    try:
+        not_json = json.JSONDecodeError("Expecting value", "<html>Sign in</html>", 0)
+        with patch(
+            "search.settings_routes.PaperlessClient.count_documents",
+            side_effect=not_json,
+        ):
+            response = client.post(
+                "/api/settings/test-connection",
+                json={"paperless_url": "http://x", "paperless_token": "tok"},
+            )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["ok"] is False
+        assert "not in the expected way" in body["detail"]
+        assert "Expecting value" not in body["detail"]
     finally:
         store_reader.close()
         app_db.close()
