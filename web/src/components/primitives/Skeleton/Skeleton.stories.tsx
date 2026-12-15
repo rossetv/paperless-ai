@@ -52,7 +52,7 @@ export const CardSkeleton: StoryObj = {
       style={{
         display: 'flex',
         flexDirection: 'column',
-        gap: 'var(--spacing-6)',
+        gap: 'var(--space-8)',
         width: 'var(--width-empty-state)',
       }}
     >

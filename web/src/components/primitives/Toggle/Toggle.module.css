@@ -1,60 +1,39 @@
 .toggle {
   position: relative;
-  width: var(--size-toggle-width);
-  height: var(--size-toggle-height);
-  flex-shrink: 0;
-  padding: 0;
-  border: none;
+  flex: none;
+  width: var(--size-switch-width);
+  height: var(--size-switch-height);
   border-radius: var(--radius-pill);
-  background-color: var(--colour-toggle-off);
-  cursor: pointer;
+  background-color: var(--colour-fill-pressed);
   transition: background-color var(--duration-standard) var(--easing-out);
 }
 
-/* Transparent hit area: the toggle is deliberately under 44 px visually, so this
-   expands the tap zone to at least 44 px. */
-.toggle::before {
+.toggle::after {
   content: '';
   position: absolute;
-  inset: calc((var(--size-touch-target) - var(--size-toggle-height)) / -2) calc((var(--size-touch-target) - var(--size-toggle-width)) / -2);
+  inset: min(0%, calc((100% - var(--size-touch)) / 2)) 0;
 }
 
 .toggle-on {
-  background-color: var(--colour-toggle-on);
-}
-
-.toggle:focus-visible {
-  outline: var(--spacing-1) solid var(--colour-focus-ring);
-  outline-offset: var(--spacing-1);
+  background-color: var(--colour-accent);
 }
 
 .toggle:disabled {
-  cursor: not-allowed;
   opacity: var(--opacity-disabled);
 }
 
 .knob {
   position: absolute;
-  top: var(--spacing-1);
-  left: var(--spacing-1);
-  width: var(--size-toggle-knob);
-  height: var(--size-toggle-knob);
+  top: calc((var(--size-switch-height) - var(--size-switch-knob)) / 2);
+  left: calc((var(--size-switch-height) - var(--size-switch-knob)) / 2);
+  width: var(--size-switch-knob);
+  height: var(--size-switch-knob);
   border-radius: var(--radius-circle);
-  background-color: var(--colour-surface);
-  box-shadow: var(--shadow-card);
-  transition: transform var(--duration-standard) var(--easing-out);
+  background-color: var(--colour-fill-knob);
+  box-shadow: var(--elevation-knob);
+  transition: transform var(--duration-standard) var(--easing-spring);
 }
 
-/* On: slide the knob to the right end (track − knob − 2×inset). */
 .knob-on {
-  transform: translateX(calc(
-    var(--size-toggle-width) - var(--size-toggle-knob) - var(--spacing-1) - var(--spacing-1)
-  ));
-}
-
-/* Reduced motion: the knob snaps instead of sliding; the track colour swap stays. */
-@media (prefers-reduced-motion: reduce) {
-  .knob {
-    transition: none;
-  }
+  transform: translateX(var(--size-switch-travel));
 }

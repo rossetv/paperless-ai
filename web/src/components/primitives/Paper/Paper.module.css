@@ -1,0 +1,80 @@
+.paper {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / var(--paper-ratio);
+  height: auto;
+  padding: var(--space-56) var(--space-64);
+  border-radius: var(--radius-page);
+  background-color: var(--colour-paper);
+  box-shadow: var(--elevation-page);
+  color: var(--colour-ink);
+  font-size: var(--font-size-body);
+  line-height: 1.55;
+  overflow-wrap: break-word;
+}
+
+/* A page image brings its own shape, and the corners clip it. */
+.fill {
+  aspect-ratio: auto;
+  padding: 0;
+  overflow: hidden;
+}
+
+.fill > img {
+  width: 100%;
+  height: auto;
+}
+
+.paper :where(h1, h2, h3, h4) {
+  color: var(--colour-ink);
+}
+
+.paper :where(p, ul, ol, table) + :where(p, ul, ol, table) {
+  margin-top: var(--space-12);
+}
+
+.paper :where(td, th) {
+  padding: var(--space-8) 0;
+  border-top: var(--space-1) solid var(--colour-ink-line);
+}
+
+.paper mark {
+  margin: 0 calc(var(--space-2) * -1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-thumb);
+  background-color: var(--colour-mark);
+  color: inherit;
+  box-decoration-break: clone;
+  animation: mark-in var(--duration-sheet) var(--easing-out) both;
+}
+
+@keyframes mark-in {
+  from {
+    background-color: transparent;
+  }
+}
+
+@media (width < 700px) {
+  .paper {
+    padding: var(--space-28);
+    font-size: var(--font-size-footnote);
+  }
+}
+
+.thumb {
+  position: relative;
+  display: block;
+  flex: none;
+  aspect-ratio: 1 / var(--paper-ratio);
+  overflow: hidden;
+  border-radius: var(--radius-thumb);
+  background-color: var(--colour-paper);
+  box-shadow: var(--elevation-thumb);
+}
+
+.thumb-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}

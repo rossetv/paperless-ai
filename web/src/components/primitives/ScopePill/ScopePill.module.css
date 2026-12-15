@@ -1,26 +1,21 @@
 .pill {
   display: inline-flex;
   align-items: center;
-  border-radius: var(--radius-micro);
-  padding: var(--spacing-1) var(--spacing-6);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-micro);
-  line-height: var(--line-height-micro);
-  letter-spacing: var(--letter-spacing-micro);
+  height: var(--size-tag);
+  padding: 0 var(--space-10);
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-fill);
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-primary);
   white-space: nowrap;
 }
 
-.api {
-  background-color: var(--colour-status-info-bg);
-  color: var(--colour-status-info-fg);
-}
-
+.api,
 .mcp {
-  background-color: var(--colour-status-violet-bg);
-  color: var(--colour-status-violet-fg);
+  background-color: var(--colour-fill);
 }
 
 .admin {
-  background-color: var(--colour-status-danger-bg);
-  color: var(--colour-status-danger-fg);
+  background-color: var(--colour-accent-wash);
+  color: var(--colour-accent);
 }

@@ -65,12 +65,9 @@ export const External: Story = {
 
 export const AllVariants: StoryObj = {
   render: () => (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-14)' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-24)' }}>
       <Link href="#">Default link</Link>
       <Link href="#" variant="inline">Inline link</Link>
-      <div style={{ background: 'var(--colour-surface-dark)', padding: 'var(--spacing-14)' }}>
-        <Link href="#" variant="on-dark">On-dark link</Link>
-      </div>
       <Link href="https://example.com" external>External link (opens new tab)</Link>
     </div>
   ),

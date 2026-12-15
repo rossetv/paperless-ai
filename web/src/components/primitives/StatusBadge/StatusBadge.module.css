@@ -1,46 +1,39 @@
+/* A status line: a coloured dot and plain words, no pill. */
+
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: var(--spacing-4);
-  border-radius: var(--radius-pill);
-  padding: var(--spacing-3) var(--spacing-8);
-  font-family: var(--font-text);
-  font-size: var(--font-size-micro);
-  font-weight: var(--font-weight-micro-bold);
-  line-height: var(--line-height-micro);
-  letter-spacing: var(--letter-spacing-micro);
-  white-space: nowrap;
+  gap: var(--space-8);
+  min-width: 0;
+  font-size: var(--font-size-body);
+  color: var(--colour-text-secondary);
 }
 
 .dot {
+  flex: none;
   width: var(--size-status-dot);
   height: var(--size-status-dot);
   border-radius: var(--radius-circle);
-  background-color: currentcolor;
-  flex-shrink: 0;
+  background-color: var(--colour-neutral-dot);
 }
 
-.ok {
-  background-color: var(--colour-status-ok-bg);
-  color: var(--colour-status-ok-fg);
+.ok .dot {
+  background-color: var(--colour-ok);
 }
 
-.warn {
-  background-color: var(--colour-status-warn-bg);
-  color: var(--colour-status-warn-fg);
+.warn .dot,
+.info .dot {
+  background-color: var(--colour-accent);
 }
 
 .danger {
-  background-color: var(--colour-status-danger-bg);
-  color: var(--colour-status-danger-fg);
+  color: var(--colour-text-primary);
 }
 
-.info {
-  background-color: var(--colour-status-info-bg);
-  color: var(--colour-status-info-fg);
+.danger .dot {
+  background-color: var(--colour-bad);
 }
 
-.neutral {
-  background-color: var(--colour-status-neutral-bg);
-  color: var(--colour-status-neutral-fg);
+.neutral .dot {
+  background-color: var(--colour-neutral-dot);
 }

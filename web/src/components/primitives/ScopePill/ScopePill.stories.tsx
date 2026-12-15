@@ -18,7 +18,7 @@ export const Admin: Story = { args: { scope: 'admin' } };
 
 export const AllScopes: StoryObj = {
   render: () => (
-    <div style={{ display: 'flex', gap: 'var(--spacing-4)', alignItems: 'center' }}>
+    <div style={{ display: 'flex', gap: 'var(--space-6)', alignItems: 'center' }}>
       <ScopePill scope="api" />
       <ScopePill scope="mcp" />
       <ScopePill scope="admin" />

@@ -3,39 +3,31 @@ import { cn } from '../../../lib/cn';
 import styles from './Avatar.module.css';
 
 export interface AvatarProps {
-  /**
-   * The 1–2 character initials to display. Callers derive them; this component
-   * does no string processing.
-   */
+  /** One or two characters. */
   initials: string;
-  /** Background as any CSS colour or gradient. */
-  colour: string;
-  /** Diameter in pixels; the font size scales at size × 0.42. Defaults to 30. */
+  /** A background in place of the neutral fill, such as a token: `var(--colour-fill-pressed)`. */
+  colour?: string;
+  /** Diameter in px. Defaults to 36. */
   size?: number;
   'data-testid'?: string;
   className?: string;
 }
 
-/** Circular initials avatar. Colour and dimensions are inline because they vary per use. */
-export function Avatar({
-  initials,
-  colour,
-  size = 30,
-  'data-testid': testId,
-  className,
-}: AvatarProps): React.ReactElement {
+/** A round initials badge; decorative, so the person's name must be said beside it. */
+export function Avatar({ initials, colour, size = 36, 'data-testid': testId, className }: AvatarProps): React.ReactElement {
   return (
-    <div
+    <span
       className={cn(styles['avatar'], className)}
       style={{
         width: size,
         height: size,
-        background: colour,
-        fontSize: Math.round(size * 0.42),
+        fontSize: Math.round(size * 0.36),
+        ...(colour !== undefined ? { background: colour } : {}),
       }}
+      aria-hidden="true"
       data-testid={testId}
     >
       {initials}
-    </div>
+    </span>
   );
 }

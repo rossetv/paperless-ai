@@ -1,4 +1,5 @@
 import { cn } from '../../../lib/cn';
+import { Icon } from '../Icon/Icon';
 import styles from './Chip.module.css';
 
 export interface ChipProps {
@@ -21,6 +22,8 @@ export interface ChipProps {
    */
   removeLabel?: string;
   children: React.ReactNode;
+  /** A count after the label, such as how many documents a filter matches. */
+  count?: number;
   className?: string;
 }
 
@@ -34,6 +37,7 @@ export function Chip({
   onRemove,
   removeLabel,
   children,
+  count,
   className,
 }: ChipProps): React.ReactElement {
   const classes = cn(
@@ -46,21 +50,23 @@ export function Chip({
   // Derive a default accessible label from string children; fall back to
   // 'Remove' for non-string children with no explicit removeLabel.
   const computedRemoveLabel =
-    removeLabel ??
-    (typeof children === 'string' ? `Remove ${children}` : 'Remove');
+    removeLabel ?? (typeof children === 'string' ? `Remove ${children}` : 'Remove');
 
   const labelTitle = typeof children === 'string' ? children : undefined;
 
-  const removeButton = onRemove !== undefined ? (
-    <button
-      type="button"
-      className={styles['chip-remove']}
-      aria-label={computedRemoveLabel}
-      onClick={onRemove}
-    >
-      <span aria-hidden="true">×</span>
-    </button>
-  ) : null;
+  const countBadge = count !== undefined ? <span className={styles['count']}>{count}</span> : null;
+
+  const removeButton =
+    onRemove !== undefined ? (
+      <button
+        type="button"
+        className={styles['chip-remove']}
+        aria-label={computedRemoveLabel}
+        onClick={onRemove}
+      >
+        <Icon name="close" size="small" />
+      </button>
+    ) : null;
 
   // With both onClick and onRemove, the remove control must be a sibling of the
   // toggle button, not nested in it (button-in-button is invalid HTML).
@@ -74,7 +80,10 @@ export function Chip({
             onClick={onClick}
             aria-pressed={selected}
           >
-            <span className={styles['chip-label']} title={labelTitle}>{children}</span>
+            <span className={styles['chip-label']} title={labelTitle}>
+              {children}
+            </span>
+            {countBadge}
           </button>
           {removeButton}
         </span>
@@ -82,20 +91,21 @@ export function Chip({
     }
 
     return (
-      <button
-        type="button"
-        className={classes}
-        onClick={onClick}
-        aria-pressed={selected}
-      >
-        <span className={styles['chip-label']} title={labelTitle}>{children}</span>
+      <button type="button" className={classes} onClick={onClick} aria-pressed={selected}>
+        <span className={styles['chip-label']} title={labelTitle}>
+          {children}
+        </span>
+        {countBadge}
       </button>
     );
   }
 
   return (
     <span className={classes}>
-      <span className={styles['chip-label']} title={labelTitle}>{children}</span>
+      <span className={styles['chip-label']} title={labelTitle}>
+        {children}
+      </span>
+      {countBadge}
       {removeButton}
     </span>
   );

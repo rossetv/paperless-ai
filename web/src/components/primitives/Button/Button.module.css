@@ -1,139 +1,87 @@
 .button {
+  position: relative;
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
-  border-radius: var(--radius-standard);
-  border: var(--spacing-1) solid transparent;
+  gap: var(--space-6);
+  height: var(--size-control);
+  padding: 0 var(--space-16);
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-fill);
+  color: var(--colour-text-primary);
   font-family: var(--font-text);
-  font-size: var(--font-size-button);
-  font-weight: var(--font-weight-button);
-  line-height: var(--line-height-button);
-  letter-spacing: var(--letter-spacing-button);
-
-  /* Colour shifts run at --duration-standard; the press transform runs at the
-     quicker --duration-fast so a tap feels immediate. */
-  transition:
-    background-color var(--duration-standard) var(--easing-out),
-    color var(--duration-standard) var(--easing-out),
-    border-color var(--duration-standard) var(--easing-out),
-    box-shadow var(--duration-standard) var(--easing-out),
-    transform var(--duration-fast) var(--easing-out);
-  text-decoration: none;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-none);
   white-space: nowrap;
+  text-decoration: none;
+  transition:
+    background-color var(--duration-quick) var(--easing-out),
+    color var(--duration-quick) var(--easing-out),
+    opacity var(--duration-quick) var(--easing-out),
+    transform var(--duration-quick) var(--easing-out);
 }
 
-.button:focus-visible {
-  outline: var(--spacing-1) solid var(--colour-focus-ring);
-  outline-offset: var(--spacing-1);
-}
-
-.primary {
-  background-color: var(--colour-accent);
-  color: var(--colour-text-on-dark);
-  border-color: transparent;
-  padding: var(--spacing-6) var(--spacing-11);
-}
-
-/* Hover lifts the button slightly with a soft shadow. */
-.primary:hover:not(:disabled) {
-  background-color: var(--colour-link);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-card);
-}
-
-.primary:active:not(:disabled) {
-  background-color: var(--colour-button-active-bg);
-  color: var(--colour-text-primary);
-  box-shadow: none;
-  transform: scale(0.97); /* override the hover lift — reads as a press */
-}
-
-.secondary {
-  background-color: transparent;
-  color: var(--colour-link);
-  border-color: var(--colour-border-button);
-  padding: var(--spacing-6) var(--spacing-11);
-}
-
-.secondary:hover:not(:disabled) {
-  background-color: var(--colour-button-light-bg);
-  border-color: var(--colour-text-tertiary);
-}
-
-.secondary:active:not(:disabled) {
-  background-color: var(--colour-button-active-bg);
-  transform: scale(0.97);
-}
-
-.destructive {
-  background-color: var(--colour-button-destructive-bg);
-  color: var(--colour-text-on-dark);
-  border-color: transparent;
-  padding: var(--spacing-6) var(--spacing-11);
-}
-
-.destructive:hover:not(:disabled) {
-  background-color: var(--colour-button-destructive-bg-hover);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-card);
-}
-
-.destructive:active:not(:disabled) {
-  background-color: var(--colour-button-destructive-bg-active);
-  box-shadow: none;
-  transform: scale(0.97); /* override the hover lift — reads as a press */
-}
-
-.ghost {
-  background-color: transparent;
-  color: var(--colour-text-secondary);
-  border-color: transparent;
-  padding: var(--spacing-6) var(--spacing-11);
-}
-
-.ghost:hover:not(:disabled) {
-  background-color: var(--colour-button-light-bg);
-  color: var(--colour-text-primary);
-}
-
-.ghost:active:not(:disabled) {
-  background-color: var(--colour-button-active-bg);
-  color: var(--colour-text-primary);
-  transform: scale(0.97);
-}
-
-.default-size {
-  padding: var(--spacing-6) var(--spacing-11);
-}
-
-.small {
-  font-size: var(--font-size-caption);
-  padding: var(--spacing-3) var(--spacing-8);
+/* Grows the hit area to the 44px touch minimum without changing the look. */
+.button::after {
+  content: '';
+  position: absolute;
+  inset: min(0%, calc((100% - var(--size-touch)) / 2)) 0;
 }
 
 .button:disabled {
   opacity: var(--opacity-disabled);
-  cursor: not-allowed;
 }
 
-/* Reduced motion: drop the translate/scale transforms but keep the colour,
-   opacity and shadow shifts. */
-@media (prefers-reduced-motion: reduce) {
-  .button {
-    transition:
-      background-color var(--duration-standard) var(--easing-out),
-      color var(--duration-standard) var(--easing-out),
-      border-color var(--duration-standard) var(--easing-out),
-      box-shadow var(--duration-standard) var(--easing-out);
-  }
+.button:hover:not(:disabled) {
+  background-color: var(--colour-fill-pressed);
+}
 
-  .primary:hover:not(:disabled),
-  .primary:active:not(:disabled),
-  .secondary:active:not(:disabled),
-  .destructive:hover:not(:disabled),
-  .destructive:active:not(:disabled),
-  .ghost:active:not(:disabled) {
-    transform: none;
-  }
+.button:active:not(:disabled) {
+  transform: scale(var(--motion-press-scale));
+}
+
+.primary {
+  background-color: var(--colour-accent);
+  color: var(--colour-on-accent);
+  font-weight: var(--font-weight-semibold);
+}
+
+.primary:hover:not(:disabled) {
+  background-color: var(--colour-accent-hover);
+}
+
+.secondary {
+  background-color: var(--colour-fill);
+}
+
+.ghost {
+  background-color: transparent;
+}
+
+.ghost:hover:not(:disabled) {
+  background-color: var(--colour-fill);
+}
+
+.destructive {
+  background-color: var(--colour-bad-wash);
+  color: var(--colour-bad);
+  font-weight: var(--font-weight-semibold);
+}
+
+.destructive:hover:not(:disabled) {
+  background-color: var(--colour-bad-wash-strong);
+}
+
+.small {
+  height: var(--size-control-small);
+  padding: 0 var(--space-14);
+  font-size: var(--font-size-callout);
+}
+
+.large {
+  height: var(--size-control-sheet);
+  padding: 0 var(--space-24);
+  font-size: var(--font-size-headline);
 }

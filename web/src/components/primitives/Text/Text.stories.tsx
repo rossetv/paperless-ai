@@ -65,7 +65,7 @@ export const BodyLarge: Story = {
 
 export const AllVariants: StoryObj = {
   render: () => (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-8)' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-10)' }}>
       <Text variant="hero" as="h1">hero — 56px semibold</Text>
       <Text variant="body-large">body-large — 24px light</Text>
       <Text variant="card-title">card-title — 21px bold</Text>
