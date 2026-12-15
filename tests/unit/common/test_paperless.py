@@ -1038,6 +1038,18 @@ class TestCountDocuments:
         assert count == 14238
         client.close()
 
+    @pytest.mark.parametrize("body", [[], "ok", 5, None])
+    def test_count_documents_rejects_a_body_that_is_not_an_object(self, body):
+        url = f"{BASE}/api/documents/?page_size=1"
+        with respx.mock:
+            respx.get(url__eq=url).mock(
+                return_value=httpx.Response(200, json=body)
+            )
+            client = _make_client()
+            with pytest.raises(ValueError):
+                client.count_documents()
+        client.close()
+
     def test_count_documents_raises_on_http_error(self):
         url = f"{BASE}/api/documents/?page_size=1"
         with respx.mock:

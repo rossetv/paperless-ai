@@ -644,8 +644,10 @@ class PaperlessClient:
         # the operator at once rather than back off.
         response = self._client.get(url, timeout=timeout)
         response.raise_for_status()
-        count = response.json().get("count", 0)
-        return int(count)
+        body = response.json()
+        if not isinstance(body, dict):
+            raise ValueError("Paperless did not answer with a JSON object")
+        return int(body.get("count", 0))
 
     def ping(self, timeout: float = 10) -> None:
         """Single fast request to verify the API is reachable (no retry)."""
