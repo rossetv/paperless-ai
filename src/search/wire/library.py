@@ -50,6 +50,19 @@ class DocumentSummaryResponse(BaseModel):
     paperless_url: str
 
 
+class DocumentTextResponse(BaseModel):
+    """Response body for GET /api/documents/{id}/text: the document's text.
+
+    ``text`` is capped like the MCP ``fetch_documents`` tool; ``truncated``
+    says the cap cut it and ``total_chars`` is the uncut length.
+    """
+
+    id: int
+    text: str
+    truncated: bool
+    total_chars: int
+
+
 class DocumentListResponse(BaseModel):
     """Response body for GET /api/documents: one page of the Library.
 

@@ -1140,3 +1140,74 @@ def test_a_document_id_beyond_the_index_id_range_is_rejected(
         method, f"/api/documents/{2**63}{suffix}", json={"title": "t"}
     )
     assert response.status_code == 422
+
+
+class TestDocumentTextRoute:
+    """GET /api/documents/{id}/text: the document's text for the reading view."""
+
+    def _signed_in(self, app_db_path, conn, paperless) -> TestClient:
+        client = _client(app_db_path, paperless)
+        client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+        return client
+
+    def test_returns_the_paperless_content_whole_and_in_order(
+        self, app_db_path, conn
+    ) -> None:
+        content = "--- Page 1 ---\nFirst line.\n\n--- Page 2 ---\nSecond line."
+        paperless = MagicMock()
+        paperless.get_document.return_value = {"id": 7, "content": content}
+        response = self._signed_in(app_db_path, conn, paperless).get(
+            "/api/documents/7/text"
+        )
+        assert response.status_code == 200
+        assert response.json() == {
+            "id": 7,
+            "text": content,
+            "truncated": False,
+            "total_chars": len(content),
+        }
+        paperless.get_document.assert_called_once_with(7)
+        paperless.close.assert_called_once()
+
+    def test_text_past_the_cap_is_cut_and_flagged(self, app_db_path, conn) -> None:
+        from search.core import FETCH_MAX_CHARS
+
+        content = "a" * FETCH_MAX_CHARS + "TAIL"
+        paperless = MagicMock()
+        paperless.get_document.return_value = {"content": content}
+        body = (
+            self._signed_in(app_db_path, conn, paperless)
+            .get("/api/documents/7/text")
+            .json()
+        )
+        assert body["truncated"] is True
+        assert body["text"] == "a" * FETCH_MAX_CHARS
+        assert body["total_chars"] == FETCH_MAX_CHARS + 4
+
+    def test_a_document_without_content_reads_as_empty_text(
+        self, app_db_path, conn
+    ) -> None:
+        paperless = MagicMock()
+        paperless.get_document.return_value = {"content": None}
+        body = (
+            self._signed_in(app_db_path, conn, paperless)
+            .get("/api/documents/7/text")
+            .json()
+        )
+        assert body["text"] == ""
+        assert body["truncated"] is False
+
+    def test_an_unknown_document_is_a_404(self, app_db_path, conn) -> None:
+        paperless = MagicMock()
+        paperless.get_document.side_effect = _make_404_status_error()
+        response = self._signed_in(app_db_path, conn, paperless).get(
+            "/api/documents/999/text"
+        )
+        assert response.status_code == 404
+        paperless.close.assert_called_once()
+
+    def test_refused_without_credentials(self, app_db_path) -> None:
+        paperless = MagicMock()
+        response = _client(app_db_path, paperless).get("/api/documents/7/text")
+        assert response.status_code == 401
+        paperless.get_document.assert_not_called()

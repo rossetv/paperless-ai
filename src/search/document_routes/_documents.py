@@ -1,6 +1,7 @@
 """The single-document ``/api`` routes and the recent-searches read.
 
 - ``GET    /api/documents/{id}``              — the wire summary for one document.
+- ``GET    /api/documents/{id}/text``         — the document's text, capped.
 - ``PATCH  /api/documents/{id}``              — update editable metadata.
 - ``DELETE /api/documents/{id}``              — delete the document (admin only).
 - ``POST   /api/documents/{id}/reclassify``   — re-queue for classification.
@@ -24,6 +25,7 @@ from starlette.responses import Response
 
 from appdb import recent_searches as recent_search_store
 from common.paperless_types import DocumentMetadataUpdate
+from search.core import FETCH_MAX_CHARS
 from search.offload import run_blocking
 from search.deps import (
     get_app_db,
@@ -35,6 +37,7 @@ from search.sessions import CurrentUser
 from search.wire import (
     DocumentPatchRequest,
     DocumentSummaryResponse,
+    DocumentTextResponse,
     RecentSearchEntry,
     RecentSearchesResponse,
     to_document_summary_response,
@@ -89,6 +92,30 @@ def register_document_routes(
             f"{settings.PAPERLESS_PUBLIC_URL.rstrip('/')}/documents/{document_id}/"
         )
         return to_document_summary_response(summary, paperless_url=paperless_url)
+
+    @router.get(
+        "/api/documents/{document_id}/text",
+        dependencies=[Depends(require_api_scope)],
+        response_model=DocumentTextResponse,
+    )
+    async def document_text(document_id: DocumentId) -> DocumentTextResponse:
+        """Return the document's text, capped at :data:`FETCH_MAX_CHARS`.
+
+        Read from Paperless, not the index: the indexed chunks overlap, so
+        joining them would repeat text. 404 for an unknown document.
+        """
+        paperless = paperless_factory(await run_blocking(current_settings))
+        try:
+            doc = await run_blocking(lambda: paperless.get_document(document_id))
+        finally:
+            paperless.close()
+        content = doc.get("content") or ""
+        return DocumentTextResponse(
+            id=document_id,
+            text=content[:FETCH_MAX_CHARS],
+            truncated=len(content) > FETCH_MAX_CHARS,
+            total_chars=len(content),
+        )
 
     @router.get("/api/recent-searches")
     def recent_searches(
