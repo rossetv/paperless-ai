@@ -20,6 +20,19 @@ export interface Readiness {
   items: ReadinessItem[];
 }
 
+// The indexer's first sync runs by itself once setup is done; there is nothing for a person to do.
+const FIRST_SYNC_KEYS = new Set(['index_built', 'embeddings_ready']);
+
+/** Whether a failing item is the indexer still catching up, which is progress and not a to-do. */
+export function isFirstSync(item: ReadinessItem): boolean {
+  return FIRST_SYNC_KEYS.has(item.key);
+}
+
+/** The failing items a person can act on: the first sync is left out. */
+export function openItems(items: ReadinessItem[]): ReadinessItem[] {
+  return items.filter((item) => !item.ok && !isFirstSync(item));
+}
+
 /** Before the first admin exists the checklist takes the setup token; after, the admin's session. */
 export function getReadiness(token?: string): Promise<Readiness> {
   return request<Readiness>(`${BASE_URL}/api/setup/readiness`, {

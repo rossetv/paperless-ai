@@ -190,7 +190,9 @@
   .idle {
     display: block;
     min-height: 0;
-    padding: var(--space-20) var(--space-20) calc(var(--safe-bottom) + var(--space-64));
+    padding: var(--space-20) var(--space-20) calc(
+      var(--safe-bottom) + var(--space-10) * 2 + var(--size-touch) + var(--space-16) + var(--size-bar-phone) + var(--space-16)
+    );
   }
 
   .title {

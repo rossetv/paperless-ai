@@ -121,7 +121,8 @@
   border-top: var(--space-1) solid var(--colour-line);
 }
 
-.ok {
+.ok,
+.wait {
   color: var(--colour-text-secondary);
 }
 

@@ -1402,6 +1402,32 @@ describe('SettingsScreen', () => {
     expect(await screen.findByText('Setup wizard')).toBeInTheDocument();
   });
 
+  it('shows the first sync as progress, not a thing left to set up', async () => {
+    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+    (fetch as ReturnType<typeof vi.fn>).mockImplementation((url: string) =>
+      Promise.resolve(
+        url.endsWith('/api/setup/readiness')
+          ? mockResponse({
+              status: 200,
+              body: {
+                ready: false,
+                missing: [],
+                items: [
+                  { key: 'admin', ok: true, message: 'An admin account exists.' },
+                  { key: 'index_built', ok: false, message: 'The indexer has not finished its first sync yet.' },
+                  { key: 'embeddings_ready', ok: false, message: 'Embeddings are made during the first sync.' },
+                ],
+              },
+            })
+          : (sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody(SETTINGS) })),
+      ),
+    );
+    renderScreen();
+    await screen.findByText('Everything is set up. First sync running.');
+    expect(screen.queryByRole('link', { name: 'Continue setup' })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/In progress:/, { selector: 'span' })).toHaveLength(2);
+  });
+
   it('offers no Continue setup once everything is set up', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();

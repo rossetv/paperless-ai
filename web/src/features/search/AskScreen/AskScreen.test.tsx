@@ -18,6 +18,7 @@ let recentSearches: Array<{ query: string; created_at: string }> = [];
 let indexStatus: { rebuilding?: string | null } | undefined;
 let role = 'member';
 let setupReady = true;
+let failingKeys: string[] = [];
 
 vi.mock('../../../api/hooks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../api/hooks')>()),
@@ -35,9 +36,12 @@ vi.mock('../../../api/hooks', async (importOriginal) => ({
   useMe: () => ({ data: { user: { id: 1, role } } }),
 }));
 
-vi.mock('../../../api/readiness', () => ({
+vi.mock('../../../api/readiness', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../api/readiness')>()),
   useReadiness: ({ enabled = true }: { enabled?: boolean } = {}) => ({
-    data: enabled ? { ready: setupReady, missing: [], items: [] } : undefined,
+    data: enabled
+      ? { ready: setupReady, missing: [], items: failingKeys.map((key) => ({ key, ok: false, message: '' })) }
+      : undefined,
   }),
 }));
 
@@ -149,6 +153,7 @@ beforeEach(() => {
   indexStatus = undefined;
   role = 'member';
   setupReady = true;
+  failingKeys = [];
 });
 
 describe('AskScreen', () => {
@@ -208,10 +213,27 @@ describe('AskScreen', () => {
   it('points an admin with setup left to finish it, and nobody else', () => {
     role = 'admin';
     setupReady = false;
+    failingKeys = ['openai_key'];
     const { unmount } = renderAsk();
     expect(screen.getByRole('link', { name: 'Finish setup' })).toHaveAttribute('href', '/setup');
     unmount();
     role = 'member';
+    renderAsk();
+    expect(screen.queryByRole('link', { name: 'Finish setup' })).not.toBeInTheDocument();
+  });
+
+  it('says nothing of setup while a configured Paperless is only unreachable', () => {
+    role = 'admin';
+    setupReady = false;
+    failingKeys = ['paperless_reachable', 'pipeline_tags'];
+    renderAsk();
+    expect(screen.queryByRole('link', { name: 'Finish setup' })).not.toBeInTheDocument();
+  });
+
+  it('says nothing of setup while the first sync is still running', () => {
+    role = 'admin';
+    setupReady = false;
+    failingKeys = ['index_built', 'embeddings_ready'];
     renderAsk();
     expect(screen.queryByRole('link', { name: 'Finish setup' })).not.toBeInTheDocument();
   });
