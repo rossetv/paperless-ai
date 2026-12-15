@@ -86,3 +86,22 @@
 .input:focus {
   outline: none;
 }
+
+/* A finger needs 44px; the value keeps its look, only the area that takes the tap grows. */
+@media (pointer: coarse) {
+  .edit,
+  .picker button[aria-haspopup='listbox'] {
+    position: relative;
+  }
+
+  .edit::after,
+  .picker button[aria-haspopup='listbox']::after {
+    content: '';
+    position: absolute;
+    inset: min(0%, calc((100% - var(--size-touch)) / 2)) 0;
+  }
+
+  .input {
+    height: var(--size-touch);
+  }
+}
