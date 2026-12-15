@@ -31,9 +31,6 @@ vi.mock('../../../api/hooks', async (importOriginal) => ({
   }),
   useRecentSearches: () => ({ data: { searches: recentSearches } }),
   useDocument: (id: number | null) => ({ data: id === 7 ? { title: 'Electricity bill March 2026' } : undefined }),
-  useDocuments: () => ({
-    data: { documents: [{ id: 9, title: 'Pension statement 2019', correspondent: 'Northgate Pensions' }] },
-  }),
   useIndexStatus: () => ({ data: indexStatus }),
   useMe: () => ({ data: { user: { id: 1, role } } }),
 }));
@@ -140,7 +137,9 @@ beforeEach(() => {
   mockRequest.mockReset();
   mockRequest.mockImplementation((url: string) =>
     url.endsWith('/api/suggestions')
-      ? Promise.resolve({ suggestions: [{ question: 'What did Acme Energy send me?', kind: 'correspondent' }] })
+      ? Promise.resolve({
+          suggestions: [{ question: 'What was the last thing Acme Energy sent me?', kind: 'correspondent', count: 12 }],
+        })
       : Promise.reject(new Error(`unexpected ${url}`)),
   );
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -173,15 +172,20 @@ describe('AskScreen', () => {
     expect(screen.getByRole('search', { name: 'Ask' }).className).toMatch(/moving/);
   });
 
-  it('names the sender of an idea drawn from a recent document', async () => {
+  it('names the sender the server gives for an idea drawn from a recent document', async () => {
     mockRequest.mockImplementation((url: string) =>
       url.endsWith('/api/suggestions')
-        ? Promise.resolve({ suggestions: [{ question: 'What is Pension statement 2019 about?', kind: 'recent' }] })
+        ? Promise.resolve({
+            suggestions: [
+              { question: 'What does “Pension statement 2019” say?', kind: 'recent', sender: 'Westbrook Pensions', count: null },
+            ],
+          })
         : Promise.reject(new Error(`unexpected ${url}`)),
     );
     renderAsk();
     const idea = await screen.findByRole('button', { name: /Pension statement 2019/ });
-    expect(idea).toHaveTextContent('Northgate Pensions');
+    expect(idea).toHaveTextContent('What does “Pension statement 2019” say?');
+    expect(idea).toHaveTextContent('Westbrook Pensions');
   });
 
   it('offers questions about the document, not the archive, when arriving to ask about one', async () => {

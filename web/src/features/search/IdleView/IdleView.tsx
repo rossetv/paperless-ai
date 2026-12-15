@@ -1,8 +1,8 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Icon } from '../../../components/primitives/Icon/Icon';
-import { useDocuments, useFacets, useIndexStatus, useMe, useRecentSearches, useStats } from '../../../api/hooks';
-import type { DocumentsQuery, IndexStatusResponse } from '../../../api/types';
+import { useIndexStatus, useMe, useRecentSearches, useStats } from '../../../api/hooks';
+import type { IndexStatusResponse } from '../../../api/types';
 import { cn } from '../../../lib/cn';
 import { relativeTime } from '../../../lib/relativeTime';
 import { plural } from '../ask';
@@ -24,8 +24,6 @@ export interface IdleViewProps {
 }
 
 const RECENT_SHOWN = 3;
-// The newest documents, to name the sender of an idea drawn from one.
-const NEWEST: DocumentsQuery = { page: 1, page_size: 3, sort: 'added', descending: true, tag_ids: [] };
 
 function archiveLine(
   documents: number | undefined,
@@ -50,8 +48,6 @@ function archiveLine(
  */
 export function IdleView({ onAsk, lastQuestion, onOpenLast, slotRef, scopeCount }: IdleViewProps): React.ReactElement {
   const stats = useStats().data;
-  const facets = useFacets().data;
-  const newest = useDocuments(NEWEST).data?.documents ?? [];
   const suggestions = useSuggestions().data?.suggestions ?? [];
   const recent = (useRecentSearches().data?.searches ?? []).slice(0, RECENT_SHOWN);
   const line = archiveLine(stats?.document_count, stats?.last_reconcile_at, useIndexStatus().data);
@@ -59,7 +55,7 @@ export function IdleView({ onAsk, lastQuestion, onOpenLast, slotRef, scopeCount 
   const setupLeft = useReadiness({ enabled: admin }).data?.ready === false;
 
   const scoped = scopeCount > 0;
-  const ideas = scoped ? scopedIdeas(scopeCount) : archiveIdeas(suggestions, facets, newest);
+  const ideas = scoped ? scopedIdeas(scopeCount) : archiveIdeas(suggestions);
 
   return (
     <div className={styles['idle']}>
