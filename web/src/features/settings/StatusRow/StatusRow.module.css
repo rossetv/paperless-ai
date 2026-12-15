@@ -18,6 +18,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* A full-size target on a phone, where it is pressed by a finger. */
+@media (width < 700px) {
+  .test.test {
+    height: var(--size-touch);
+    padding: 0 var(--space-16);
+  }
+}
+
 .dot {
   position: relative;
   flex: none;

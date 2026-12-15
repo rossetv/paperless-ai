@@ -46,7 +46,8 @@ test('no screen of the app scrolls sideways, whoever looks and however much it h
   await fits(page, `${populated.url}/library?view=grid`, () => expect(page.getByText('2,421 documents')).toBeVisible());
   await fits(page, `${populated.url}/library?sort=title&desc=1`, () => expect(page.getByText('2,421 documents')).toBeVisible());
   await fits(page, `${populated.url}/index`, () => expect(page.getByRole('region', { name: 'Workers' })).toBeVisible());
-  await fits(page, `${populated.url}/settings`, () => expect(page.getByRole('region', { name: 'Connections' })).toBeVisible());
+  await fits(page, `${populated.url}/settings`, () => expect(page.getByRole('group', { name: 'AI provider' })).toBeVisible());
+  await fits(page, `${populated.url}/settings/advanced`, () => expect(page.getByRole('region', { name: 'Reading scans' })).toBeVisible());
   await fits(page, `${populated.url}/settings/users`, () => expect(page.getByRole('heading', { name: 'Users', level: 1 })).toBeVisible());
   await fits(page, `${populated.url}/settings/keys`, () => expect(page.getByRole('heading', { name: 'API keys', level: 1 })).toBeVisible());
   await fits(page, `${populated.url}/settings/account`, () => expect(page.getByRole('heading', { name: 'Your account', level: 1 })).toBeVisible());

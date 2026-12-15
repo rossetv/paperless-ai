@@ -1,11 +1,12 @@
 /**
- * The "AI provider" card in Connections: one switch that moves every AI step to a provider, a
- * summary of where each step runs, and, while a provider change is unsaved, a table of each
- * step's model now and after saving.
+ * The "AI provider" card in Connections: one switch that moves every AI step to a provider, the
+ * rows the page puts under it, and, while a provider change is unsaved, a table of each step's
+ * model now and after saving.
  */
 
 import React from 'react';
 import type { LlmProvider, ProviderCatalogue } from '../../../api/types';
+import { Disclosure } from '../../../components/primitives/Disclosure/Disclosure';
 import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { applyGlobalProvider, describeSetup } from '../providerSwitch';
 import { CATALOGUE_FAILED_HINT } from '../SettingsSection/SettingsSection';
@@ -30,6 +31,8 @@ export interface AiProviderCardProps {
   onChangeMany: (changes: Record<string, string>) => void;
   /** Opens the Anthropic key field; offered when a step is on Anthropic without a key. */
   onAddAnthropicKey: () => void;
+  /** The rows under the switch: the answer model, each provider's key or address and its status. */
+  children?: React.ReactNode;
 }
 
 const PROVIDER_LABELS: Record<LlmProvider, string> = {
@@ -46,19 +49,16 @@ interface StepRow {
 }
 
 const STEP_ROWS: readonly StepRow[] = [
-  { step: 'ocr', label: 'OCR', providerKey: 'OCR_PROVIDER', modelKey: 'OCR_MODELS' },
-  { step: 'classify', label: 'Classification', providerKey: 'CLASSIFY_PROVIDER', modelKey: 'CLASSIFY_MODELS' },
-  { step: 'planner', label: 'Search planner', providerKey: 'SEARCH_PLANNER_PROVIDER', modelKey: 'SEARCH_PLANNER_MODEL' },
-  { step: 'judge', label: 'Relevance judge', providerKey: 'SEARCH_JUDGE_PROVIDER', modelKey: 'SEARCH_JUDGE_MODEL' },
-  { step: 'answer', label: 'Search answer', providerKey: 'SEARCH_ANSWER_PROVIDER', modelKey: 'SEARCH_ANSWER_MODEL' },
+  { step: 'ocr', label: 'Reading scans', providerKey: 'OCR_PROVIDER', modelKey: 'OCR_MODELS' },
+  { step: 'classify', label: 'Sorting and tagging', providerKey: 'CLASSIFY_PROVIDER', modelKey: 'CLASSIFY_MODELS' },
+  { step: 'planner', label: 'Question reader', providerKey: 'SEARCH_PLANNER_PROVIDER', modelKey: 'SEARCH_PLANNER_MODEL' },
+  { step: 'judge', label: 'Document checker', providerKey: 'SEARCH_JUDGE_PROVIDER', modelKey: 'SEARCH_JUDGE_MODEL' },
+  { step: 'answer', label: 'Answer writer', providerKey: 'SEARCH_ANSWER_PROVIDER', modelKey: 'SEARCH_ANSWER_MODEL' },
 ];
 
-const IDLE_HINT =
-  'Moves OCR, classification and search to one provider, with its recommended models. ' +
-  'Fine-tune any step in its own section. Embeddings stay on OpenAI or Ollama: ' +
-  'Anthropic has none.';
+const MIXED_HINT = 'Parts of the app run on different providers. Choose one to move them all, or set each part under Advanced.';
 
-const PREVIEW_HINT = 'Nothing changes until you save. Review the changes below.';
+const PREVIEW_HINT = 'Nothing changes until you save.';
 
 function modelIds(raw: string | undefined): string[] {
   return (raw ?? '')
@@ -121,6 +121,7 @@ export function AiProviderCard({
   ollamaAvailable,
   onChangeMany,
   onAddAnthropicKey,
+  children,
 }: AiProviderCardProps): React.ReactElement {
   const now = describeSetup(values);
   const before = saved === undefined ? undefined : describeSetup(saved);
@@ -144,22 +145,22 @@ export function AiProviderCard({
 
   const embeddingsLabel = PROVIDER_LABELS[now.embeddings];
 
-  const hint = (
-    <>
-      {pending ? PREVIEW_HINT : IDLE_HINT}
-      {catalogue === undefined && catalogueFailed && <> {CATALOGUE_FAILED_HINT}</>}
-    </>
-  );
+  const lines = [
+    pending ? PREVIEW_HINT : now.kind === 'mixed' ? MIXED_HINT : '',
+    catalogue === undefined && catalogueFailed ? CATALOGUE_FAILED_HINT : '',
+  ].filter((line) => line !== '');
+  const hint = lines.length > 0 ? lines.join(' ') : undefined;
 
   return (
-    <SettingsGroup title="AI provider" subtitle="Where the AI steps run. Each provider's key or address is in its own card below.">
+    <SettingsGroup title="AI provider">
       <SettingRow label="Provider" hint={hint}>
         <div className={styles['switch']}>
           <Segmented
-            label={now.kind === 'mixed' ? 'AI provider, mixed: steps run on different providers' : 'AI provider'}
+            label={now.kind === 'mixed' ? 'AI provider, mixed: parts of the app run on different providers' : 'AI provider'}
             value={now.kind === 'single' ? now.provider : ''}
             onChange={handleSwitch}
             disabled={catalogue === undefined}
+            className={styles['segments'] ?? ''}
             options={[
               { value: 'openai', label: 'OpenAI' },
               { value: 'anthropic', label: 'Anthropic' },
@@ -167,7 +168,7 @@ export function AiProviderCard({
                 value: 'ollama',
                 label: 'Ollama',
                 disabled: !ollamaAvailable,
-                ...(ollamaAvailable ? {} : { title: 'Add the Ollama address below to choose it' }),
+                ...(ollamaAvailable ? {} : { title: 'Add the Ollama address under Advanced to choose it' }),
               },
             ]}
           />
@@ -179,10 +180,12 @@ export function AiProviderCard({
         </div>
       </SettingRow>
 
+      {children}
+
       <div role="status" className={styles['notice-slot']}>
         {onAnthropic && anthropicKeyMissing && (
           <div className={styles['notice']}>
-            <p>Add an Anthropic API key before saving: steps set to Anthropic cannot run without it.</p>
+            <p>Add an Anthropic API key before saving: nothing can run on Anthropic without it.</p>
             <button type="button" className={styles['notice-button']} onClick={onAddAnthropicKey}>
               Add Anthropic key
             </button>
@@ -191,13 +194,13 @@ export function AiProviderCard({
       </div>
 
       {pending && saved !== undefined && before !== undefined ? (
-        <SettingRow label="After saving">
+        <Disclosure summary="What changes for each part" className={styles['review'] ?? ''}>
           <div className={styles['preview']}>
             <table className={styles['table']}>
-              <caption className="visually-hidden">Changes to each step after saving</caption>
+              <caption className="visually-hidden">Changes to each part after saving</caption>
               <thead>
                 <tr>
-                  <th scope="col">Step</th>
+                  <th scope="col">Part</th>
                   <th scope="col">Now</th>
                   <th scope="col">After saving</th>
                   <th scope="col">Price per 1M tokens, in / out</th>
@@ -222,12 +225,12 @@ export function AiProviderCard({
                   );
                 })}
                 <tr>
-                  <th scope="row">Embeddings</th>
+                  <th scope="row">Search index</th>
                   <td data-label="Now" className={styles['muted']}>
                     {embeddingsLabel} {values['EMBEDDING_MODEL'] ?? ''}
                   </td>
                   <td data-label="After saving" className={styles['muted']}>
-                    Stays on {embeddingsLabel} (no re-embed)
+                    Stays on {embeddingsLabel}, nothing rebuilt
                   </td>
                   <td data-label="Price per 1M" className={styles['muted']}>
                     unchanged
@@ -236,27 +239,12 @@ export function AiProviderCard({
               </tbody>
             </table>
             <p className={styles['footnote']}>
-              &ldquo;A → B&rdquo; means try A first, then B. Reasoning effort resets to the provider&rsquo;s
+              &ldquo;A → B&rdquo; means try A first, then B. Reasoning effort goes back to the provider&rsquo;s
               default.
             </p>
           </div>
-        </SettingRow>
-      ) : (
-        <SettingRow label="Runs on">
-          <dl className={styles['summary']}>
-            {STEP_ROWS.map((row) => (
-              <div key={row.step} className={styles['summary-item']}>
-                <dt>{row.label}</dt>
-                <dd>{PROVIDER_LABELS[providerAt(now, row.step)]}</dd>
-              </div>
-            ))}
-            <div className={styles['summary-item']}>
-              <dt>Embeddings</dt>
-              <dd>{embeddingsLabel}</dd>
-            </div>
-          </dl>
-        </SettingRow>
-      )}
+        </Disclosure>
+      ) : null}
     </SettingsGroup>
   );
 }

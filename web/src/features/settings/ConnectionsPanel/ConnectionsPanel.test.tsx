@@ -77,10 +77,13 @@ function settingItems(values: Record<string, string>): SettingItem[] {
   }));
 }
 
-function renderPanel(draft: Record<string, string | boolean | string[]> = DRAFT_OPENAI) {
+type View = 'main' | 'detail';
+
+function renderPanel(draft: Record<string, string | boolean | string[]> = DRAFT_OPENAI, view: View = 'detail') {
   const onChangeMany = vi.fn();
   render(
     <ConnectionsPanel
+      view={view}
       section={CONNECTIONS_SECTION}
       values={draft}
       onChange={() => undefined}
@@ -100,6 +103,7 @@ function renderEditablePanel(initial: Record<string, string>) {
     return (
       <>
         <ConnectionsPanel
+          view="detail"
           section={CONNECTIONS_SECTION}
           values={draft}
           // A null value is "not changing this key": back to what was loaded.
@@ -117,6 +121,11 @@ function renderEditablePanel(initial: Record<string, string>) {
   render(<Harness />, { wrapper: makeWrapper() });
 }
 
+/** A connection's status, beside its Test. */
+function statusOf(name: string): HTMLElement {
+  return within(screen.getByRole('button', { name: `Test ${name}` }).closest('div')!).getByRole('status');
+}
+
 function probesOf(service: string): Array<Record<string, unknown>> {
   return (mockMutateAsync.mock.calls as unknown[][])
     .map((args) => args[0] as Record<string, unknown>)
@@ -130,9 +139,49 @@ describe('ConnectionsPanel', () => {
     catalogueFailed = false;
   });
 
-  it('always shows Paperless-ngx card header', () => {
-    renderPanel();
-    expect(screen.getByRole('group', { name: 'Paperless-ngx' })).toBeInTheDocument();
+  it('shows Paperless with its address, token and Test on the Connections page', () => {
+    renderPanel(DRAFT_OPENAI, 'main');
+    const paperless = screen.getByRole('group', { name: 'Paperless' });
+    expect(within(paperless).getByRole('textbox', { name: 'Address' })).toHaveValue('http://paperless.lan:8000');
+    expect(within(paperless).getByLabelText('API token')).toBeInTheDocument();
+    expect(within(paperless).getByRole('button', { name: 'Test Paperless' })).toBeInTheDocument();
+    // The address for links and the plaintext switch are under Advanced.
+    expect(screen.queryByRole('textbox', { name: 'Address for links' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the rest of Paperless under Advanced, without what Connections shows', () => {
+    renderPanel(DRAFT_OPENAI, 'detail');
+    const paperless = screen.getByRole('group', { name: 'Paperless' });
+    expect(within(paperless).getByRole('textbox', { name: 'Address for links' })).toBeInTheDocument();
+    expect(within(paperless).queryByRole('textbox', { name: 'Address' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Test Paperless' })).not.toBeInTheDocument();
+  });
+
+  it('shows only the provider the AI runs on, with its key, answer model and status', () => {
+    renderPanel({ ...SAVED_OPENAI, ...DRAFT_OPENAI }, 'main');
+    const ai = screen.getByRole('group', { name: 'AI provider' });
+    expect(within(ai).getByRole('combobox', { name: 'Answer model' })).toBeInTheDocument();
+    expect(within(ai).getByLabelText('API key')).toBeInTheDocument();
+    expect(within(ai).getByRole('button', { name: 'Test OpenAI' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Test Anthropic' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Test Ollama' })).not.toBeInTheDocument();
+  });
+
+  it('gives each provider in use its own key and status when the AI is split between them', () => {
+    renderPanel({ ...SAVED_OPENAI, OCR_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: MASK }, 'main');
+    const ai = screen.getByRole('group', { name: 'AI provider' });
+    expect(within(ai).getByLabelText('OpenAI API key')).toBeInTheDocument();
+    expect(within(ai).getByLabelText('Anthropic API key')).toBeInTheDocument();
+    expect(within(ai).getByRole('button', { name: 'Test OpenAI' })).toBeInTheDocument();
+    expect(within(ai).getByRole('button', { name: 'Test Anthropic' })).toBeInTheDocument();
+  });
+
+  it('asks for the Ollama address, not a key, when the AI runs on Ollama', () => {
+    renderPanel(DRAFT_OLLAMA, 'main');
+    const ai = screen.getByRole('group', { name: 'AI provider' });
+    expect(within(ai).getByRole('textbox', { name: 'Address' })).toHaveValue('http://ollama.lan:11434/v1/');
+    expect(within(ai).queryByLabelText('API key')).not.toBeInTheDocument();
+    expect(within(ai).getByRole('button', { name: 'Test Ollama' })).toBeInTheDocument();
   });
 
   it('always shows OpenAI card header', () => {
@@ -146,44 +195,39 @@ describe('ConnectionsPanel', () => {
     expect(screen.getByRole('button', { name: 'Test Ollama' })).toBeInTheDocument();
   });
 
-  it('shows "Not configured" for a service with empty required credential', async () => {
-    renderPanel(DRAFT_EMPTY_CREDS);
-    await waitFor(() => {
-      const notConfiguredElements = screen.getAllByText('Not configured');
-      expect(notConfiguredElements.length).toBeGreaterThan(0);
-    });
+  it('says what is missing for a service with an empty credential', () => {
+    renderPanel(DRAFT_EMPTY_CREDS, 'main');
+    expect(statusOf('Paperless')).toHaveTextContent('No address yet');
+    expect(statusOf('OpenAI')).toHaveTextContent('No API key yet');
   });
 
   it('does NOT call mutateAsync for a service with empty required credential', async () => {
     mockMutateAsync.mockClear();
 
-    renderPanel(DRAFT_EMPTY_CREDS);
+    renderPanel(DRAFT_EMPTY_CREDS, 'main');
 
     await waitFor(() => {
-      expect(screen.getByRole('group', { name: 'Paperless-ngx' })).toBeInTheDocument();
+      expect(screen.getByRole('group', { name: 'Paperless' })).toBeInTheDocument();
     });
 
     expect(mockMutateAsync).not.toHaveBeenCalled();
   });
 
-  it('shows each connection\'s fields in its own card, without opening anything', () => {
-    renderPanel(DRAFT_OPENAI);
-    const paperless = screen.getByRole('group', { name: 'Paperless-ngx' });
-    expect(within(paperless).getByText('Server URL')).toBeVisible();
-  });
-
-  it('puts every connection\'s status and Test together, ahead of any card\'s fields', () => {
-    renderPanel(DRAFT_OPENAI);
-    const status = screen.getByRole('group', { name: 'Status' });
-    for (const name of ['Paperless-ngx', 'OpenAI', 'Anthropic', 'Ollama']) {
-      expect(within(status).getByRole('button', { name: `Test ${name}` })).toBeInTheDocument();
+  it('puts each connection\'s status and Test in its own card, after what it tests', () => {
+    renderPanel(DRAFT_OPENAI, 'main');
+    for (const [card, field, name] of [
+      ['Paperless', 'Address', 'Paperless'],
+      ['AI provider', 'API key', 'OpenAI'],
+    ] as const) {
+      const group = screen.getByRole('group', { name: card });
+      const test = within(group).getByRole('button', { name: `Test ${name}` });
+      expect(within(group).getByLabelText(field).compareDocumentPosition(test) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
-    const firstField = screen.getByText('Server URL');
-    expect(status.compareDocumentPosition(firstField) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Status' })).not.toBeInTheDocument();
   });
 
   it('holds one provider switch, the AI provider card, and no LLM_PROVIDER selector', () => {
-    renderPanel();
+    renderPanel(DRAFT_OPENAI, 'main');
     // The LLM_PROVIDER selector lives in the 'providers' section, not here.
     expect(screen.getAllByRole('radiogroup')).toHaveLength(1);
     expect(screen.getByRole('radiogroup', { name: /^AI provider/ })).toBeInTheDocument();
@@ -236,7 +280,7 @@ describe('ConnectionsPanel', () => {
     mockMutateAsync.mockResolvedValue({ ok: true, document_count: 5, detail: 'ok' });
 
     const draft = { ...DRAFT_OPENAI, PAPERLESS_TOKEN: MASK };
-    renderPanel(draft);
+    renderPanel(draft, 'main');
 
     await waitFor(() => expect(mockMutateAsync).toHaveBeenCalled());
 
@@ -280,7 +324,7 @@ describe('ConnectionsPanel', () => {
     mockMutateAsync.mockClear();
     mockMutateAsync.mockResolvedValue({ ok: true, document_count: 0, detail: 'ok' });
 
-    renderPanel({ ...DRAFT_OLLAMA, ALLOW_INSECURE_HTTP: true });
+    renderPanel({ ...DRAFT_OLLAMA, ALLOW_INSECURE_HTTP: true }, 'main');
 
     await waitFor(() => {
       const calls = (mockMutateAsync.mock.calls as unknown[][]).map(
@@ -297,7 +341,7 @@ describe('ConnectionsPanel', () => {
     mockMutateAsync.mockClear();
     mockMutateAsync.mockResolvedValue({ ok: true, document_count: 0, detail: 'ok' });
 
-    renderPanel(DRAFT_OPENAI);
+    renderPanel(DRAFT_OPENAI, 'main');
 
     await waitFor(() => expect(mockMutateAsync).toHaveBeenCalled());
     const paperlessCall = (mockMutateAsync.mock.calls as unknown[][]).find(
@@ -328,8 +372,7 @@ describe('ConnectionsPanel', () => {
 
     await waitFor(() => expect(probesOf('openai')).toHaveLength(1));
     expect(probesOf('ollama')).toHaveLength(0);
-    const row = screen.getByRole('button', { name: 'Test Ollama' }).closest('div')!;
-    expect(within(row).getByRole('status')).toHaveTextContent('Not used');
+    expect(statusOf('Ollama')).toHaveTextContent('Not used');
   });
 
   it('probes Ollama when only embeddings use it', async () => {
@@ -340,6 +383,7 @@ describe('ConnectionsPanel', () => {
   it('turns Ollama live as soon as a step is switched to it in the form', () => {
     const base = { ...DRAFT_OPENAI, OLLAMA_BASE_URL: 'http://ollama.lan:11434/v1/' };
     const props = {
+      view: 'detail' as const,
       section: CONNECTIONS_SECTION,
       onChange: () => undefined,
       onChangeMany: () => undefined,
@@ -381,11 +425,11 @@ describe('ConnectionsPanel', () => {
   describe('the Anthropic card', () => {
     const ONLY_ANTHROPIC = { ...DRAFT_EMPTY_CREDS, ANTHROPIC_API_KEY: MASK };
 
-    it('reads "Not configured" and is never probed without a key', async () => {
+    it('says it has no key and is never probed without one', async () => {
       mockMutateAsync.mockResolvedValue({ ok: true, document_count: 0, detail: 'ok' });
       renderPanel({ ...DRAFT_EMPTY_CREDS, ANTHROPIC_API_KEY: '' });
       await userEvent.click(screen.getByRole('button', { name: 'Test Anthropic' }));
-      expect(screen.getAllByText('Not configured')).toHaveLength(4);
+      expect(statusOf('Anthropic')).toHaveTextContent('No API key yet');
       expect(probesOf('anthropic')).toHaveLength(0);
     });
 
@@ -420,7 +464,7 @@ describe('ConnectionsPanel', () => {
 
     it('"Add Anthropic key" moves focus to the key field', async () => {
       mockMutateAsync.mockResolvedValue({ ok: true, document_count: 0, detail: 'ok' });
-      renderPanel({ ...SAVED_OPENAI, OCR_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: '' });
+      renderPanel({ ...SAVED_OPENAI, OCR_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: '' }, 'main');
       await userEvent.click(screen.getByRole('button', { name: 'Add Anthropic key' }));
       expect(screen.getByLabelText('Anthropic API key')).toHaveFocus();
     });
@@ -472,13 +516,13 @@ describe('ConnectionsPanel', () => {
       expect(screen.getByText('Not tested yet')).toBeInTheDocument();
     });
 
-    it('a cleared key reads Not configured', async () => {
+    it('a cleared key says there is no key', async () => {
       mockMutateAsync.mockResolvedValue({ ok: false, document_count: 0, detail: 'The key was rejected.' });
       renderEditablePanel({ ...DRAFT_EMPTY_CREDS, ANTHROPIC_API_KEY: 'sk-ant-old' });
       await waitFor(() => expect(screen.getByText('The key was rejected.')).toBeInTheDocument());
       await userEvent.click(screen.getByRole('button', { name: 'Replace' }));
       expect(screen.queryByText('The key was rejected.')).not.toBeInTheDocument();
-      expect(screen.getAllByText('Not configured')).toHaveLength(4);
+      expect(statusOf('Anthropic')).toHaveTextContent('No API key yet');
     });
 
     it('a test still running for the old key does not overwrite the reset', async () => {
@@ -502,12 +546,15 @@ describe('ConnectionsPanel', () => {
 
   describe('the AI provider switch', () => {
     it('sends the global change, comparing list models the way they are saved', async () => {
-      const { onChangeMany } = renderPanel({
-        ...SAVED_OPENAI,
-        OCR_MODELS: ['gpt-6-luna', 'gpt-6.1-terra'],
-        SEARCH_ANSWER_PROVIDER: 'anthropic',
-        SEARCH_ANSWER_MODEL: 'claude-opus-5-5',
-      });
+      const { onChangeMany } = renderPanel(
+        {
+          ...SAVED_OPENAI,
+          OCR_MODELS: ['gpt-6-luna', 'gpt-6.1-terra'],
+          SEARCH_ANSWER_PROVIDER: 'anthropic',
+          SEARCH_ANSWER_MODEL: 'claude-opus-5-5',
+        },
+        'main',
+      );
       await userEvent.click(screen.getByRole('radio', { name: 'OpenAI' }));
       expect(onChangeMany).toHaveBeenCalledWith({
         SEARCH_ANSWER_PROVIDER: 'openai',
@@ -517,38 +564,38 @@ describe('ConnectionsPanel', () => {
 
     it('says why the switch is locked when the provider list failed to load', () => {
       catalogueFailed = true;
-      renderPanel(SAVED_OPENAI);
+      renderPanel(SAVED_OPENAI, 'main');
       expect(screen.getByRole('radio', { name: 'Anthropic' })).toBeDisabled();
       expect(screen.getByText(/provider list failed to load/)).toBeInTheDocument();
     });
 
     it('reviews the unsaved switch against the saved settings', () => {
       savedItems = settingItems(SAVED_OPENAI);
-      renderPanel({ ...SAVED_OPENAI, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' });
-      const row = screen.getByRole('rowheader', { name: 'Search answer' }).closest('tr')!;
+      renderPanel({ ...SAVED_OPENAI, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' }, 'main');
+      const row = screen.getByRole('rowheader', { name: 'Answer writer' }).closest('tr')!;
       expect(row).toHaveTextContent('gpt-6.1-terra');
       expect(row).toHaveTextContent('Claude Opus 5.5');
     });
 
     it('shows no review once the draft matches what is saved', () => {
       savedItems = settingItems(SAVED_OPENAI);
-      renderPanel({ ...SAVED_OPENAI, OCR_MODELS: ['gpt-6-luna', 'gpt-6.1-terra'] });
+      renderPanel({ ...SAVED_OPENAI, OCR_MODELS: ['gpt-6-luna', 'gpt-6.1-terra'] }, 'main');
       expect(screen.queryByRole('table')).not.toBeInTheDocument();
     });
   });
 
   it('says the OpenAI key still serves embeddings when embeddings run on OpenAI', async () => {
     renderPanel({ ...DRAFT_OPENAI, EMBEDDING_PROVIDER: 'openai' });
-    expect(screen.getByText(/Embeddings use OpenAI, so it needs a key even when answers use another provider/)).toBeVisible();
+    expect(screen.getByText(/Search indexing runs on OpenAI, so it needs this key even when answers come from another provider/)).toBeVisible();
   });
 
   it('says embeddings need the OpenAI key when only the AI steps run on Ollama', async () => {
     renderPanel(DRAFT_OLLAMA);
-    expect(screen.getByText(/Embeddings use OpenAI, so it needs a key/)).toBeVisible();
+    expect(screen.getByText(/Search indexing runs on OpenAI, so it needs this key/)).toBeVisible();
   });
 
   it('does not claim embeddings for the OpenAI key when they run on Ollama', async () => {
     renderPanel({ ...DRAFT_OLLAMA, EMBEDDING_PROVIDER: 'ollama' });
-    expect(screen.queryByText(/Used for embeddings/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Search indexing runs on OpenAI/)).not.toBeInTheDocument();
   });
 });

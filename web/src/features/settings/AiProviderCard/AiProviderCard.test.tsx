@@ -54,7 +54,7 @@ describe('AiProviderCard', () => {
     for (const radio of screen.getAllByRole('radio')) {
       expect(radio).toHaveAttribute('aria-checked', 'false');
     }
-    expect(screen.getByText('Search answer').nextElementSibling).toHaveTextContent('Anthropic');
+    expect(screen.getByText(/run on different providers/)).toBeInTheDocument();
   });
 
   it('says the switch is locked because the provider list failed to load', () => {
@@ -86,27 +86,27 @@ describe('AiProviderCard', () => {
   it('reviews each step now and after saving, with the new model price', () => {
     renderCard({ values: DRAFT_ANTHROPIC });
     expect(screen.getByText(/Nothing changes until you save/)).toBeInTheDocument();
-    expect(rowCells('OCR')).toEqual(['gpt-6-luna → gpt-6.1-terra', 'Claude Sonnet 5.5', '$2 / $10']);
-    expect(rowCells('Search answer')).toEqual(['gpt-6.1-terra', 'Claude Opus 5.5', '$4 / $20']);
+    expect(rowCells('Reading scans')).toEqual(['gpt-6-luna → gpt-6.1-terra', 'Claude Sonnet 5.5', '$2 / $10']);
+    expect(rowCells('Answer writer')).toEqual(['gpt-6.1-terra', 'Claude Opus 5.5', '$4 / $20']);
   });
 
   it('reviews a model change that keeps the provider', () => {
     renderCard({ values: { ...SAVED_OPENAI, SEARCH_ANSWER_MODEL: 'gpt-6-luna' } });
-    expect(rowCells('Search answer')).toEqual(['gpt-6.1-terra', 'gpt-6-luna', '$0.25 / $2']);
+    expect(rowCells('Answer writer')).toEqual(['gpt-6.1-terra', 'gpt-6-luna', '$0.25 / $2']);
   });
 
   it('shows embeddings staying where they are, with no re-embed', () => {
     renderCard({ values: DRAFT_ANTHROPIC });
-    expect(rowCells('Embeddings')).toEqual([
+    expect(rowCells('Search index')).toEqual([
       'OpenAI text-embedding-3-small',
-      'Stays on OpenAI (no re-embed)',
+      'Stays on OpenAI, nothing rebuilt',
       'unchanged',
     ]);
   });
 
   it('says a price is unknown when the catalogue has none for the model', () => {
     renderCard({ values: { ...DRAFT_ANTHROPIC, SEARCH_JUDGE_MODEL: 'claude-3-old' } });
-    expect(rowCells('Relevance judge')[2]).toBe('unknown');
+    expect(rowCells('Document checker')[2]).toBe('unknown');
   });
 
   it('asks for the Anthropic key when a step is on Anthropic and none is saved or typed', async () => {

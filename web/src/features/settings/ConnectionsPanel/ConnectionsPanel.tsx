@@ -1,12 +1,15 @@
 /**
- * The Connections settings section: first whether each service answers, each with its own Test,
- * then Paperless, the AI provider switch and a card per AI service.
+ * The connections, in two views. The Connections page holds what each one needs to work:
+ * Paperless's address and token, the AI provider with its answer model and key, and whether each
+ * answers, with its own Test. Advanced holds the rest of each connection, with every AI service
+ * in a card of its own.
  *
  * A secret equal to the server mask ('********') has not been replaced by the user: it
  * counts as configured, but the probe omits it so the backend tests its stored value.
  */
 
 import React from 'react';
+import type { LlmProvider } from '../../../api/types';
 import type {
   ConfigValue,
   SettingsDraft,
@@ -17,7 +20,8 @@ import { AiProviderCard } from '../AiProviderCard/AiProviderCard';
 import { StatusRow } from '../StatusRow/StatusRow';
 import type { StatusTone } from '../StatusRow/StatusRow';
 import { FieldRow, SectionFrame } from '../SettingsSection/SettingsSection';
-import { describeSetup } from '../providerSwitch';
+import { STEPS, describeSetup } from '../providerSwitch';
+import { fieldByKey } from '../fieldModel';
 import { SettingsGroup } from '../SettingsGroup/SettingsGroup';
 import { errorDetail } from '../../../api/client';
 import { useProviderCatalogue, useSettings, useTestConnection } from '../../../api/hooks/settings';
@@ -25,6 +29,8 @@ import { SECRET_MASK } from '../../../api/types/settings';
 import { prefersReducedMotion } from '../../../lib/motion';
 
 export interface ConnectionsPanelProps {
+  /** `main` is the Connections page; `detail` the rest of each connection, under Advanced. */
+  view?: 'main' | 'detail';
   section: SectionModel;
   values: SettingsDraft;
   /** Same contract as SettingsSection. */
@@ -64,7 +70,24 @@ interface CardDef {
 
 const SERVICES: readonly ServiceName[] = ['paperless', 'openai', 'anthropic', 'ollama'];
 
-const EMBEDDINGS_HINT = 'Embeddings use OpenAI, so it needs a key even when answers use another provider.';
+const EMBEDDINGS_HINT = 'Search indexing runs on OpenAI, so it needs this key even when answers come from another provider.';
+
+const SERVICE_NAMES: Record<ServiceName, string> = {
+  paperless: 'Paperless',
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  ollama: 'Ollama',
+};
+
+/** What each AI provider needs on the Connections page: its key, or Ollama's address. */
+const CREDENTIAL_KEYS: Record<LlmProvider, string> = {
+  openai: 'OPENAI_API_KEY',
+  anthropic: 'ANTHROPIC_API_KEY',
+  ollama: 'OLLAMA_BASE_URL',
+};
+
+/** The Connections page's Paperless rows; the rest of the card is under Advanced. */
+const PAPERLESS_MAIN_KEYS: ReadonlySet<string> = new Set(['PAPERLESS_URL', 'PAPERLESS_TOKEN']);
 
 const CARD_DEFS: readonly CardDef[] = [
   { service: 'paperless', groupId: 'paperless' },
@@ -74,8 +97,14 @@ const CARD_DEFS: readonly CardDef[] = [
 ];
 
 const UNTESTED: ServiceStatus = { tone: 'untested', label: 'Not tested yet' };
-const NOT_CONFIGURED: ServiceStatus = { tone: 'off', label: 'Not configured' };
 const NOT_USED: ServiceStatus = { tone: 'off', label: 'Not used' };
+const NOT_CONFIGURED: Record<ServiceName, ServiceStatus> = {
+  paperless: { tone: 'off', label: 'No address yet' },
+  openai: { tone: 'off', label: 'No API key yet' },
+  anthropic: { tone: 'off', label: 'No API key yet' },
+  ollama: { tone: 'off', label: 'No address yet' },
+};
+
 
 /**
  * Each set of field values keeps its own verdict, so an edit reads untested until it is tested,
@@ -91,7 +120,7 @@ function shownStatus(
   if (!isConfigured(service, values)) return unusedStatus(service, values);
   const status = verdicts?.[fields]?.status;
   // A mount-time "off" verdict is stale once the form makes the service live.
-  return status === undefined || status === NOT_USED || status === NOT_CONFIGURED ? UNTESTED : status;
+  return status === undefined || status.tone === 'off' ? UNTESTED : status;
 }
 
 /** Ollama's address always has a default, so it matters only while some step runs on it. */
@@ -105,7 +134,27 @@ function ollamaUsed(values: SettingsDraft): boolean {
 function unusedStatus(service: ServiceName, values: SettingsDraft): ServiceStatus {
   return service === 'ollama' && stringValue(values, 'OLLAMA_BASE_URL').trim().length > 0
     ? NOT_USED
-    : NOT_CONFIGURED;
+    : NOT_CONFIGURED[service];
+}
+
+/** The providers the AI steps run on, in step order; embeddings are left to Advanced. */
+function stepProviders(values: SettingsDraft): LlmProvider[] {
+  const setup = describeSetup(toStrings(values));
+  if (setup.kind === 'single') return [setup.provider];
+  return [...new Set(STEPS.map((step) => setup.byStep[step]))];
+}
+
+/** The services a view shows a status for, which it tests when it opens. */
+function shownServices(view: 'main' | 'detail', values: SettingsDraft): ServiceName[] {
+  return view === 'main' ? ['paperless', ...stepProviders(values)] : ['openai', 'anthropic', 'ollama'];
+}
+
+/** A field as the Connections page shows it: its own short label, in plain type, and no hint. */
+function onMain(key: string, label: string): SettingsField | undefined {
+  const field = fieldByKey(key);
+  if (field === undefined) return undefined;
+  const control = field.control.kind === 'text' ? { ...field.control, mono: false } : field.control;
+  return { ...field, label, hint: '', control };
 }
 
 function isMasked(v: string): boolean {
@@ -157,6 +206,7 @@ function isConfigured(service: ServiceName, values: SettingsDraft): boolean {
  * services show "Not configured" without probing.
  */
 export function ConnectionsPanel({
+  view = 'main',
   section,
   values,
   onChange,
@@ -299,7 +349,8 @@ export function ConnectionsPanel({
   React.useEffect(() => {
     const timers: ReturnType<typeof setTimeout>[] = [];
 
-    SERVICES.forEach((service, index) => {
+    const shown = shownServices(view, values);
+    SERVICES.filter((service) => shown.includes(service)).forEach((service, index) => {
       if (!isConfigured(service, values)) {
         setStatus(service, unusedStatus(service, values), cardFields(service));
         return;
@@ -317,48 +368,56 @@ export function ConnectionsPanel({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const card = (def: CardDef): React.ReactNode => {
-    const group = groupById[def.groupId];
-    if (group === undefined) return null;
-    return (
-      <SettingsGroup key={def.service} title={group.title} subtitle={group.subtitle}>
-        {group.fields.map((field) => (
-          <FieldRow
-            key={field.key}
-            field={withConnectionHints(field, values)}
-            values={values}
-            reindexKeys={reindexKeys}
-            defaultKeys={defaultKeys}
-            onChange={onChange}
-          />
-        ))}
-      </SettingsGroup>
-    );
-  };
+  const rowProps = { values, reindexKeys, defaultKeys, onChange };
 
-  const statusRow = (def: CardDef): React.ReactNode => {
-    const group = groupById[def.groupId];
-    if (group === undefined) return null;
-    return (
-      <StatusRow
-        key={def.service}
-        name={group.title}
-        status={shownStatus(def.service, verdicts[def.service], cardFields(def.service), values)}
-        onTest={() => {
-          void probeService(def.service);
-        }}
-      />
-    );
-  };
+  const statusRow = (service: ServiceName, label = 'Status'): React.ReactNode => (
+    <StatusRow
+      key={`${service}-status`}
+      name={SERVICE_NAMES[service]}
+      label={label}
+      status={shownStatus(service, verdicts[service], cardFields(service), values)}
+      onTest={() => {
+        void probeService(service);
+      }}
+    />
+  );
 
-  const [paperless, ...providers] = CARD_DEFS;
+  if (view === 'detail') {
+    return (
+      <SectionFrame id={section.id} title={section.title} subtitle={section.subtitle}>
+        {CARD_DEFS.map((def) => {
+          const group = groupById[def.groupId];
+          if (group === undefined) return null;
+          const fields =
+            def.service === 'paperless' ? group.fields.filter((field) => !PAPERLESS_MAIN_KEYS.has(field.key)) : group.fields;
+          return (
+            <SettingsGroup key={def.service} title={group.title} subtitle={group.subtitle}>
+              {fields.map((field) => (
+                <FieldRow key={field.key} field={withConnectionHints(field, values)} {...rowProps} />
+              ))}
+              {def.service !== 'paperless' && statusRow(def.service)}
+            </SettingsGroup>
+          );
+        })}
+      </SectionFrame>
+    );
+  }
+
+  // The essentials carry no Default mark: whether a key or model is the shipped one says nothing here.
+  const mainProps = { values, reindexKeys, onChange };
+  const address = onMain('PAPERLESS_URL', 'Address');
+  const token = onMain('PAPERLESS_TOKEN', 'API token');
+  const answerModel = onMain('SEARCH_ANSWER_MODEL', 'Answer model');
+  const providers = stepProviders(values);
+  const several = providers.length > 1;
 
   return (
-    <SectionFrame id={section.id} title={section.title} subtitle={section.subtitle}>
-      <SettingsGroup title="Status" subtitle="Whether each service answers. Test checks it again with what is on screen.">
-        {CARD_DEFS.map(statusRow)}
+    <>
+      <SettingsGroup title="Paperless">
+        {address !== undefined && <FieldRow field={address} {...mainProps} />}
+        {token !== undefined && <FieldRow field={token} {...mainProps} />}
+        {statusRow('paperless')}
       </SettingsGroup>
-      {paperless !== undefined && card(paperless)}
       <AiProviderCard
         values={toStrings(values)}
         saved={saved}
@@ -367,9 +426,29 @@ export function ConnectionsPanel({
         ollamaAvailable={stringValue(values, 'OLLAMA_BASE_URL').trim().length > 0}
         onChangeMany={onChangeMany}
         onAddAnthropicKey={() => focusSetting('ANTHROPIC_API_KEY')}
-      />
-      {providers.map((def) => card(def))}
-    </SectionFrame>
+      >
+        {answerModel !== undefined && (
+          <FieldRow
+            field={answerModel}
+            {...mainProps}
+            catalogue={catalogueQuery.data}
+            catalogueFailed={catalogueQuery.isError}
+          />
+        )}
+        {providers.map((provider) => {
+          const name = SERVICE_NAMES[provider];
+          const credential = provider === 'ollama' ? 'address' : 'API key';
+          const label = several ? `${name} ${credential}` : credential === 'address' ? 'Address' : credential;
+          const field = onMain(CREDENTIAL_KEYS[provider], label);
+          return (
+            <React.Fragment key={provider}>
+              {field !== undefined && <FieldRow field={field} {...mainProps} />}
+              {statusRow(provider, several ? `${name} status` : 'Status')}
+            </React.Fragment>
+          );
+        })}
+      </AiProviderCard>
+    </>
   );
 }
 

@@ -287,6 +287,14 @@ function RoutesBody(): React.ReactElement {
                   }
                 />
                 <Route
+                  path="/settings/advanced"
+                  element={
+                    <RequireAdmin>
+                      <SettingsPage />
+                    </RequireAdmin>
+                  }
+                />
+                <Route
                   path="/settings/users"
                   element={
                     <RequireAdmin>

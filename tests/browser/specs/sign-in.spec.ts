@@ -29,9 +29,9 @@ test('signing out is held back by unsaved settings until the person chooses', as
   await signIn(page, populated, user(populated, 'admin'));
 
   await page.goto(`${populated.url}/settings`);
-  const publicUrl = page.getByRole('textbox', { name: 'Public URL' });
-  await expect(publicUrl).toBeVisible();
-  await publicUrl.fill('http://paperless.example.test:8001');
+  const address = page.getByRole('textbox', { name: 'Address', exact: true });
+  await expect(address).toBeVisible();
+  await address.fill('http://paperless.example.test:8001');
   await expect(page.getByText('1 unsaved change')).toBeVisible();
 
   await page.getByRole('button', { name: /account menu/i }).click();
@@ -45,7 +45,7 @@ test('signing out is held back by unsaved settings until the person chooses', as
   // Stay keeps the edit and the session.
   await ask.getByRole('button', { name: 'Stay' }).click();
   await expect(ask).toBeHidden();
-  await expect(publicUrl).toHaveValue('http://paperless.example.test:8001');
+  await expect(address).toHaveValue('http://paperless.example.test:8001');
 
   await page.getByRole('button', { name: /account menu/i }).click();
   await page.getByRole('menuitem', { name: 'Sign out' }).click();

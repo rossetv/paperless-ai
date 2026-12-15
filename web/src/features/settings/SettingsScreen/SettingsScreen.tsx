@@ -1,5 +1,5 @@
 import React from 'react';
-import { useBlocker, useLocation } from 'react-router-dom';
+import { useBlocker, useLocation, useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
@@ -27,8 +27,26 @@ import { useSignOutGuard } from '../signOutGuard';
 import { Toast } from '../../../components/patterns/Toast/Toast';
 import styles from './SettingsScreen.module.css';
 
-const TITLE = 'Settings';
-const LEDE = 'Everything the app runs on. Saved changes apply at once, with no restart.';
+/** The two settings pages. They share one set of unsaved edits, so moving between them keeps them. */
+export const ADVANCED_PATH = '/settings/advanced';
+const SETTINGS_PATHS: ReadonlySet<string> = new Set(['/settings', ADVANCED_PATH]);
+
+const PAGES = {
+  connections: {
+    title: 'Connections',
+    lede: 'Where your documents come from, and which AI answers from them.',
+  },
+  advanced: {
+    title: 'Advanced',
+    lede: 'Everything else the app runs on, for fine-tuning. Saved changes apply at once.',
+  },
+} as const;
+
+type View = keyof typeof PAGES;
+
+function useView(): View {
+  return useLocation().pathname === ADVANCED_PATH ? 'advanced' : 'connections';
+}
 
 /**
  * Parse the server's `SettingItem[]` into the typed draft the screen edits.
@@ -124,6 +142,10 @@ function SettingsContent({
   const catalogueQuery = useProviderCatalogue();
   const catalogue = catalogueQuery.data;
   const save = useUpdateSettings();
+  const view = useView();
+  const navigate = useNavigate();
+  // A setting to focus once Advanced, where it lives, is on view.
+  const [focusOnArrival, setFocusOnArrival] = React.useState<string | null>(null);
   // A re-index-forcing save (embedding model / chunking) shows a toast: the whole library is
   // being re-embedded server-side.
   const [reindexNotice, setReindexNotice] = React.useState(false);
@@ -193,11 +215,12 @@ function SettingsContent({
     return () => window.removeEventListener('beforeunload', warn);
   }, [isDirty]);
 
-  // A hash or search change within /settings moves between sections and never asks.
+  // Moving between sections or between the two settings pages keeps the edits, so never asks.
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
       isDirty &&
       currentLocation.pathname !== nextLocation.pathname &&
+      !(SETTINGS_PATHS.has(currentLocation.pathname) && SETTINGS_PATHS.has(nextLocation.pathname)) &&
       // A lapsed session ends here and must never wait on a prompt; a sign-out asks before it starts.
       nextLocation.pathname !== '/login',
   );
@@ -211,6 +234,22 @@ function SettingsContent({
   if (leaving !== null && leaving !== lastLeaving) setLastLeaving(leaving);
 
   const missingKey = providerMissingKey(draft);
+
+  /** Focus a setting; one that is only under Advanced is focused once that page is on view. */
+  const goToSetting = (key: string): void => {
+    if (document.getElementById(`setting-${key}`) !== null) {
+      focusSetting(key);
+      return;
+    }
+    setFocusOnArrival(key);
+    navigate(ADVANCED_PATH);
+  };
+
+  React.useEffect(() => {
+    if (focusOnArrival === null || view !== 'advanced') return;
+    setFocusOnArrival(null);
+    focusSetting(focusOnArrival);
+  }, [focusOnArrival, view]);
 
   /** Apply wire-string changes (as the provider switch builds them) to the draft at once. */
   const handleChangeMany = (changes: Record<string, string>): void => {
@@ -295,6 +334,22 @@ function SettingsContent({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const page = PAGES[view];
+  const connections = SETTINGS_SECTIONS.find((section) => section.id === 'connections');
+  const panel = (panelView: 'main' | 'detail', section: (typeof SETTINGS_SECTIONS)[number]): React.ReactElement => (
+    <ConnectionsPanel
+      key={`${section.id}-${panelView}`}
+      view={panelView}
+      section={section}
+      values={draft}
+      onChange={handleChange}
+      onChangeMany={handleChangeMany}
+      reindexKeys={reindexKeys}
+      defaultKeys={defaultKeys}
+      savedSecrets={savedSecrets}
+    />
+  );
+
   return (
     <>
       <div ref={screenRef} className={styles['screen']}>
@@ -302,33 +357,30 @@ function SettingsContent({
           <AdminNav />
         </div>
         {/* Before the title so it lines up with the admin links in the wide layout. */}
-        <SectionIndex sections={SETTINGS_SECTIONS} />
-        <PageHeader title={TITLE} description={LEDE} className={styles['first']} />
-        <ReadinessChecklist />
-        {SETTINGS_SECTIONS.map((section) =>
-          section.id === 'connections' ? (
-            <ConnectionsPanel
-              key={section.id}
-              section={section}
-              values={draft}
-              onChange={handleChange}
-              onChangeMany={handleChangeMany}
-              reindexKeys={reindexKeys}
-              defaultKeys={defaultKeys}
-              savedSecrets={savedSecrets}
-            />
-          ) : (
-            <SettingsSection
-              key={section.id}
-              section={section}
-              values={draft}
-              reindexKeys={reindexKeys}
-              defaultKeys={defaultKeys}
-              onChange={handleChange}
-              {...(catalogue !== undefined ? { catalogue } : {})}
-              catalogueFailed={catalogueQuery.isError}
-            />
-          ),
+        {view === 'advanced' && <SectionIndex sections={SETTINGS_SECTIONS} />}
+        <PageHeader title={page.title} description={page.lede} className={styles['first']} />
+        {view === 'connections' ? (
+          <>
+            <ReadinessChecklist />
+            {connections !== undefined && panel('main', connections)}
+          </>
+        ) : (
+          SETTINGS_SECTIONS.map((section) =>
+            section.id === 'connections' ? (
+              panel('detail', section)
+            ) : (
+              <SettingsSection
+                key={section.id}
+                section={section}
+                values={draft}
+                reindexKeys={reindexKeys}
+                defaultKeys={defaultKeys}
+                onChange={handleChange}
+                {...(catalogue !== undefined ? { catalogue } : {})}
+                catalogueFailed={catalogueQuery.isError}
+              />
+            ),
+          )
         )}
       </div>
       <div ref={barRef} className={styles['bar-slot']}>
@@ -342,7 +394,7 @@ function SettingsContent({
           missingKey={
             missingKey === undefined
               ? undefined
-              : { provider: missingKey.name, onFix: () => focusSetting(missingKey.key) }
+              : { provider: missingKey.name, onFix: () => goToSetting(missingKey.key) }
           }
         />
       </div>
@@ -386,17 +438,18 @@ function SettingsContent({
 }
 
 /**
- * The Settings screen: every configuration value, editable in-app. Save sends only the changed
- * keys, each serialised back to a string.
+ * The settings, editable in-app: Connections at `/settings`, everything else under Advanced at
+ * `/settings/advanced`. Save sends only the changed keys, each serialised back to a string.
  */
 export function SettingsScreen(): React.ReactElement {
   const query = useSettings();
+  const page = PAGES[useView()];
 
   if (query.data === undefined) {
     return (
       <div className={styles['screen']}>
         <AdminNav />
-        <PageHeader title={TITLE} description={LEDE} />
+        <PageHeader title={page.title} description={page.lede} />
         {query.isError ? (
           <ErrorState
             message="Could not load settings."

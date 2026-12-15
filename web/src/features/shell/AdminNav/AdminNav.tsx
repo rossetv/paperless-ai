@@ -5,10 +5,11 @@ import { cn } from '../../../lib/cn';
 import styles from './AdminNav.module.css';
 
 const SECTIONS = [
-  { to: '/settings', label: 'Settings' },
+  { to: '/settings', label: 'Connections' },
   { to: '/settings/users', label: 'Users' },
   { to: '/settings/keys', label: 'API keys' },
   { to: '/index', label: 'Indexing' },
+  { to: '/settings/advanced', label: 'Advanced' },
 ] as const;
 
 /**
