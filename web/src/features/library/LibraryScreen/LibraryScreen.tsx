@@ -235,7 +235,7 @@ export function LibraryScreen(): React.ReactElement {
       const error = documents.error;
       const status = error instanceof ApiError ? error.status : undefined;
       if (status === 503) {
-        return <IndexNotReadyScreen onRetry={() => void documents.refetch()} retrying={documents.isFetching} />;
+        return <IndexNotReadyScreen subject="library" onRetry={() => void documents.refetch()} retrying={documents.isFetching} />;
       }
       if (status === 422) {
         return (

@@ -185,7 +185,16 @@ test('paging under a title order, which has no headings, moves focus to the firs
   await expect(rows(page).first()).toBeInViewport();
   if (isPhone(testInfo)) {
     // The first result sits just under the 64px top row, not 96px down with the filter chips half hidden.
-    await expect.poll(async () => (await rows(page).first().boundingBox())?.y ?? 999).toBeLessThan(200);
+    // The scroll is smooth, so only a position that has stopped moving counts.
+    let last = -1;
+    await expect
+      .poll(async () => {
+        const y = (await rows(page).first().boundingBox())?.y ?? 999;
+        const settled = y === last;
+        last = y;
+        return settled ? y : 999;
+      })
+      .toBeLessThan(80);
   }
 });
 
