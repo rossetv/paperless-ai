@@ -107,7 +107,9 @@ describe('SaveBar', () => {
   });
 
   /** Matches the one element reading exactly `text`, though the count and breakdown are separate spans. */
-  const wholeText = (text: string) => (_: string, el: Element | null) => el?.textContent === text;
+  // The innermost element holding the whole text, though the count and breakdown are separate spans.
+  const wholeText = (text: string) => (_: string, el: Element | null) =>
+    el?.textContent === text && !Array.from(el.children).some((child) => child.textContent === text);
 
   it('itemises provider, model and effort changes after the count', () => {
     renderBar({
