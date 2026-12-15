@@ -85,7 +85,17 @@ def resolve_caller(
     bearer = extract_bearer(request.headers.get("authorization"))
     resolved = resolve_api_key(app_db, bearer)
     if resolved is not None:
-        touch_api_key(app_db, resolved.api_key_id, resolved.last_used_at)
+        try:
+            touch_api_key(app_db, resolved.api_key_id, resolved.last_used_at)
+        except Exception as exc:
+            # The use stamp is bookkeeping: a locked or read-only database
+            # must not refuse a caller the key lets in.
+            log.warning(
+                "search.key_use_not_recorded",
+                api_key_id=resolved.api_key_id,
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
         return Caller(
             user=CurrentUser(
                 id=resolved.owner_user_id,
