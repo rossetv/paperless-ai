@@ -56,10 +56,12 @@ _MAX_ERROR_CHARS = 300
 
 @dataclass(frozen=True, slots=True)
 class DocumentFailure:
-    """Why a document failed this cycle, and whether an outage caused it."""
+    """Why a document failed this cycle, whether an outage caused it, and its
+    title when the document itself was at hand."""
 
     error: str
     outage: bool
+    title: str | None = None
 
 
 Service = Literal["paperless", "provider"]
@@ -172,7 +174,9 @@ def confirmed_outage() -> Service | None:
         return "provider" if "provider" in _outages else None
 
 
-def record_failure(document_id: int, exc: Exception, service: Service) -> None:
+def record_failure(
+    document_id: int, exc: Exception, service: Service, title: str | None = None
+) -> None:
     """Keep *exc* as *document_id*'s failure in a call to *service*.
 
     It is an outage when it looks like one and *service* fails its probe.
@@ -189,7 +193,7 @@ def record_failure(document_id: int, exc: Exception, service: Service) -> None:
             and service in _cycle.up_before_suspect
         ):
             blamed, outage = True, False
-        _failures[document_id] = DocumentFailure(error, outage)
+        _failures[document_id] = DocumentFailure(error, outage, title)
         if outage and service not in _outages:
             _outages[service] = error
             log.warning("reconcile.outage_stopping_cycle", service=service, error=error)
@@ -309,16 +313,19 @@ def _index_one(
     tried and keeps the outage as its failure.
     """
     document_id = doc["id"]
+    title = doc.get("title")
     with _failures_lock:
         provider_outage = _outages.get("provider")
         if provider_outage is not None:
-            _failures[document_id] = DocumentFailure(provider_outage, outage=True)
+            _failures[document_id] = DocumentFailure(
+                provider_outage, outage=True, title=title
+            )
             return document_id, None
     probe_before_suspect(document_id, "provider")
     try:
         return document_id, indexer.index_document(doc, index_state.get(document_id))
     except Exception as exc:
-        record_failure(document_id, exc, "provider")
+        record_failure(document_id, exc, "provider", title)
         # One document's failure must not abort the batch; it is retried next cycle.
         log.exception("reconcile.document_failed", document_id=document_id)
         return document_id, None

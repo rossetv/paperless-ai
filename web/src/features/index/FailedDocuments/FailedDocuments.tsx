@@ -38,13 +38,11 @@ function Reason({ text, quiet = false }: { text: string; quiet?: boolean }): Rea
   );
 }
 
-/** The plain reason when there is one, with the recorded text below it, quieter. */
+/** The plain reason, with the recorded text below it, quieter. */
 function FailureReason({ raw }: { raw: string }): React.ReactElement {
-  const plain = failureReason(raw);
-  if (plain === null) return <Reason text={raw} />;
   return (
     <>
-      <p className={styles['reason']}>{plain}</p>
+      <p className={styles['reason']}>{failureReason(raw)}</p>
       <Reason text={raw} quiet />
     </>
   );

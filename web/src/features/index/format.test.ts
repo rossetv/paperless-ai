@@ -81,6 +81,11 @@ describe('plainDetail wording', () => {
     expect(plainDetail('indexing 340 of 2,412')).toBe('Indexing 340 of 2,412 documents');
     expect(plainDetail('indexing 1 documents')).toBe('Indexing 1 document');
   });
+
+  it('counts nothing while no document is done and the total is not known', () => {
+    expect(plainDetail('rebuilding index: 0 documents')).toBe('Rebuilding the index');
+    expect(plainDetail('indexing 0 documents')).toBe('Checking for changes');
+  });
 });
 
 describe('durationText', () => {
@@ -94,11 +99,26 @@ describe('durationText', () => {
 });
 
 describe('failureReason', () => {
-  it('turns an embedding failure into a plain reason and keeps nothing else for others', () => {
+  it('gives each kind of failure the indexer records a plain reason', () => {
     expect(failureReason('EmbeddingError: Non-retryable embedding failure on batch 0 (1 texts)')).toBe(
       "Couldn't be prepared for search",
     );
-    expect(failureReason('OCR timed out after 120 s')).toBeNull();
+    expect(failureReason('ReadTimeout: timed out')).toBe('Took too long and was stopped');
+    expect(failureReason('OCR timed out after 120 s')).toBe('Took too long and was stopped');
+    expect(failureReason('ConnectError: [Errno 111] Connection refused')).toBe(
+      "A service it needs couldn't be reached",
+    );
+    expect(failureReason('RateLimitError: Error code: 429')).toBe('The AI provider is limiting requests');
+    expect(failureReason("HTTPStatusError: Client error '401 Unauthorized' for url 'x'")).toBe(
+      'A service turned down the saved credentials',
+    );
+    expect(failureReason("HTTPStatusError: Server error '502 Bad Gateway' for url 'x'")).toBe(
+      'A service it needs returned an error',
+    );
+    expect(failureReason("HTTPStatusError: Client error '404 Not Found' for url 'x'")).toBe(
+      "Paperless couldn't find it",
+    );
+    expect(failureReason('ValueError: cannot read page 3')).toBe("Couldn't be indexed");
   });
 });
 

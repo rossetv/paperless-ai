@@ -98,7 +98,10 @@ export function plainDetail(text: string): string {
     const done = running[2] ?? '0';
     const total = running[3];
     const lead = rebuilding ? 'Rebuilding the index: ' : 'Indexing ';
-    if (total === undefined) return `${lead}${counted(done)}`;
+    if (total === undefined) {
+      if (done === '0') return rebuilding ? 'Rebuilding the index' : 'Checking for changes';
+      return `${lead}${counted(done)}`;
+    }
     if (done === '0') return rebuilding ? `${lead}${counted(total)} to read` : `Indexing ${counted(total)}`;
     return `${lead}${done} of ${counted(total)}`;
   }
@@ -121,9 +124,20 @@ export function durationText(seconds: number): string {
     .join(' ');
 }
 
-/** A plain reason for the failures the indexer raises most, or null to show the recorded text as it is. */
-export function failureReason(raw: string): string | null {
-  return /embedding/i.test(raw) ? "Couldn't be prepared for search" : null;
+/** Plain reasons for the failures the indexer records ("Type: message"), first match wins. */
+const FAILURE_REASONS: ReadonlyArray<[RegExp, string]> = [
+  [/embedding/i, "Couldn't be prepared for search"],
+  [/timeout|timed out/i, 'Took too long and was stopped'],
+  [/rate ?limit|\b429\b|quota|insufficient/i, 'The AI provider is limiting requests'],
+  [/authentication|permission|\b40[13]\b/i, 'A service turned down the saved credentials'],
+  [/connect|unreachable|network|transport|remoteprotocol/i, "A service it needs couldn't be reached"],
+  [/\b5\d\d\b|server error|internalservererror/i, 'A service it needs returned an error'],
+  [/\b404\b|not found/i, "Paperless couldn't find it"],
+];
+
+/** A plain reason for a recorded failure; the recorded text stays the detail behind it. */
+export function failureReason(raw: string): string {
+  return FAILURE_REASONS.find(([pattern]) => pattern.test(raw))?.[1] ?? "Couldn't be indexed";
 }
 
 /**

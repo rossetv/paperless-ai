@@ -77,7 +77,11 @@ class FailedDocumentView:
 
 
 def read_failed_documents(store_reader: StoreReader) -> list[FailedDocumentView]:
-    """Return every kept failure, by id; an index not yet built has none."""
+    """Return every kept failure, by id; an index not yet built has none.
+
+    The title comes from the index, else from the failure, as a document that
+    failed before it was indexed has no row.
+    """
     try:
         failures = load_failures(store_reader.read_meta)
     except SchemaNotReadyError:
@@ -85,9 +89,8 @@ def read_failed_documents(store_reader: StoreReader) -> list[FailedDocumentView]
     views: list[FailedDocumentView] = []
     for document_id, record in sorted(failures.items()):
         summary = store_reader.get_document_summary(document_id)
-        views.append(
-            FailedDocumentView(document_id, summary.title if summary else None, record)
-        )
+        title = summary.title if summary else record.title
+        views.append(FailedDocumentView(document_id, title, record))
     return views
 
 
