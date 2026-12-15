@@ -136,6 +136,19 @@ describe('DocumentView', () => {
     expect(screen.getByRole('radio', { name: 'Page' })).toBeInTheDocument();
   });
 
+  it('on a phone, offers no link to a PDF the server cannot send', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('width'),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    pdfAnswers(502, 'application/json');
+    renderView({ cited: false, passages: [] });
+    expect(await screen.findByText("Couldn't load the preview")).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open the PDF' })).not.toBeInTheDocument();
+  });
+
   it('tries the page again when asked after it could not be shown', async () => {
     pdfAnswers(502, 'application/json');
     renderView({ cited: false, passages: [] });
