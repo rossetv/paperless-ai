@@ -55,6 +55,11 @@ class StoreWriter:
         self._write_lock = threading.Lock()
         ensure_schema(self._conn)
 
+    @property
+    def db_path(self) -> str:
+        """The path of the index database this writer has open."""
+        return self._settings.INDEX_DB_PATH
+
     # Reads take no lock: WAL allows concurrent reads.
 
     def get_index_state(self) -> dict[int, IndexState]:

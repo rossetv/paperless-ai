@@ -116,7 +116,8 @@ def test_rebuild_index_still_wipes_after_logging(db_path: str) -> None:
 
 
 def test_rebuild_index_clears_the_sync_state_of_the_wiped_index(db_path: str) -> None:
-    """A wiped index must not claim a last reconcile, old failures or progress."""
+    """A wiped index must not keep old failures or progress, but keeps its last
+    reconcile time so the health check does not report it never built."""
     writer = open_writer(db_path)
     try:
         writer.write_meta("last_reconcile_at", "2026-05-22T00:00:00+00:00")
@@ -126,8 +127,8 @@ def test_rebuild_index_clears_the_sync_state_of_the_wiped_index(db_path: str) ->
         writer.rebuild_index(
             embedding_model="text-embedding-3-small", embedding_dimensions=1536
         )
+        assert writer.read_meta("last_reconcile_at") == "2026-05-22T00:00:00+00:00"
         for key in (
-            "last_reconcile_at",
             "failed_documents",
             "backfill_checkpoint",
             "sync_progress",
