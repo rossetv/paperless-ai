@@ -138,12 +138,30 @@ def stemmed_fts_exists(conn: sqlite3.Connection) -> bool:
     return row is not None
 
 
+def _stemmed_text_drifted(conn: sqlite3.Connection) -> bool:
+    """Return whether the stemmed index holds other text than ``chunks`` per id.
+
+    A wipe and re-index on the release before it can reuse chunk ids for other
+    text, which leaves the row count and highest id equal.
+    """
+    content = f"{STEMMED_FTS_TABLE}_content"
+    differing = conn.execute(
+        f"SELECT count(*) FROM chunks c LEFT JOIN {content} s ON s.id = c.id "  # nosec B608 - fixed table name
+        "WHERE s.c0 IS NOT c.text"
+    ).fetchone()[0]
+    extra = conn.execute(
+        f"SELECT count(*) FROM {content} s "  # nosec B608 - fixed table name
+        "WHERE s.id NOT IN (SELECT id FROM chunks)"
+    ).fetchone()[0]
+    return bool(differing or extra)
+
+
 def sync_stemmed_fts(conn: sqlite3.Connection) -> None:
     """Build the stemmed keyword index from ``chunks`` if it is missing or lags.
 
     A release that predates it changes ``chunks_fts`` only, so after a rollback
     the stemmed index can disagree with ``chunks``; a differing row count or
-    highest rowid triggers a rebuild. The rebuild reads only the stored chunk
+    highest rowid, or text that differs under the same id, triggers a rebuild. The rebuild reads only the stored chunk
     text (nothing is re-fetched or re-embedded) and is one transaction, so an
     interrupted run leaves the previous state and is redone at the next start.
     """
@@ -156,10 +174,14 @@ def sync_stemmed_fts(conn: sqlite3.Connection) -> None:
         ).fetchone()
         chunks = conn.execute("SELECT count(*), max(id) FROM chunks").fetchone()
         if tuple(stemmed) == tuple(chunks):
-            return
-    log.info(
-        "store.stemmed_fts_rebuild_started", reason="lagging" if exists else "missing"
-    )
+            if not _stemmed_text_drifted(conn):
+                return
+            reason = "drifted"
+        else:
+            reason = "lagging"
+    else:
+        reason = "missing"
+    log.info("store.stemmed_fts_rebuild_started", reason=reason)
     started = time.monotonic()
     conn.execute("BEGIN")
     try:
