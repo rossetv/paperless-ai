@@ -1,0 +1,36 @@
+/*
+ * The one glass material, in three weights. Only for what floats and is
+ * touched (bars, the nav, menus, sheets, toasts), never behind text that is read.
+ * Use it as `cn(glass.glass, glass.solid)`.
+ */
+
+.glass {
+  background-color: var(--glass-tint, var(--glass-tint-regular));
+  backdrop-filter: var(--glass-filter);
+  box-shadow: var(--glass-edge), var(--elevation-float);
+}
+
+.regular {
+  --glass-tint: var(--glass-tint-regular);
+}
+
+.dense {
+  --glass-tint: var(--glass-tint-dense);
+}
+
+.solid {
+  --glass-tint: var(--glass-tint-solid);
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .glass {
+    background-color: var(--glass-tint-fallback);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background-color: var(--glass-tint-fallback);
+    backdrop-filter: none;
+  }
+}

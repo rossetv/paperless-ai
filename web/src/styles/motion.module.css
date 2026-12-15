@@ -1,0 +1,47 @@
+/*
+ * Entrances. Each runs once as the element mounts and never holds up input.
+ * Distances come from the --motion-* tokens, which reduced motion sets to
+ * nothing, so every entrance there becomes a plain fade.
+ * Exits run from lib/motion.ts, since an element must stay mounted to leave.
+ * Modal and Menu keep their own sheet keyframes, chosen by viewport width.
+ */
+
+.fade-in {
+  animation: fade-in var(--duration-standard) var(--easing-out) both;
+}
+
+/* Menus and popovers grow from what opened them; set transform-origin to the anchor. */
+.pop-in {
+  animation:
+    fade-in var(--duration-quick) var(--easing-out) both,
+    pop-in var(--duration-standard) var(--easing-spring) both;
+}
+
+.rise-in {
+  animation:
+    fade-in var(--duration-standard) var(--easing-out) both,
+    rise-in var(--duration-standard) var(--easing-spring) both;
+}
+
+/* A loading indicator appears only once the wait is long enough to notice. */
+.reveal {
+  animation: fade-in var(--duration-standard) var(--easing-out) var(--delay-reveal) both;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes pop-in {
+  from {
+    transform: scale(var(--motion-pop-scale));
+  }
+}
+
+@keyframes rise-in {
+  from {
+    transform: translateY(var(--motion-rise));
+  }
+}

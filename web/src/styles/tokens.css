@@ -1,609 +1,316 @@
 /*
  * Design tokens: the single source of design values. Components read var(--…);
- * Stylelint rejects hardcoded design values elsewhere.
+ * Stylelint rejects literal colours, lengths and durations anywhere else.
  *
- * British English names throughout: --colour-*, not --color-*.
+ * One theme, dark. British English names: --colour-*, not --color-*.
+ * Spacing, radius and size tokens are named by their pixel value or role, so
+ * `--space-16` is 16px wherever it is read.
  */
 
 :root {
-  /* Colour roles — light theme; dark overrides live in themes.css. */
-
-  /* Page background */
-  --colour-bg:                      #f5f5f7;
-
-  /* Surface */
-  --colour-surface:                 #fff;
-
-  /* Dark surface — for a dark "section" card on a light page. */
-  --colour-surface-dark:            #272729;
-
-  /* Text */
-  --colour-text-primary:            #1d1d1f;
-  --colour-text-secondary:          rgb(0 0 0 / 80%);
-  --colour-text-tertiary:           rgb(0 0 0 / 60%);
-  --colour-text-on-dark:            #fff;
-
-  /* Interactive / accent */
-  --colour-accent:                  #0071e3;
-  --colour-link:                    #06c;
-  --colour-link-on-dark:            #2997ff;
-
-  /* Link hover — a step away from the rest colour that still reads at 4.5:1. */
-  --colour-link-hover:              #0057b3;
-  --colour-link-on-dark-hover:      #5ab0ff;
-
-  /* Focus ring */
-  --colour-focus-ring:              #0071e3;
-
-  /* Borders */
-  --colour-border:                  rgb(0 0 0 / 4%);
-  --colour-border-button:           rgb(0 0 0 / 12%);
-
-  /* Resting edge of a form control: 3:1 against the page and the field surface (WCAG 1.4.11). */
-  --colour-field-border:            #8a8a8e;
-
-  /* Button states */
-  --colour-button-active-bg:        #ededf2;
-  --colour-button-light-bg:         #fafafc;
-
-  /* Overlays */
-  --colour-overlay:                 rgb(210 210 215 / 64%);
-  --colour-overlay-dark:            rgb(0 0 0 / 80%);
-  --colour-hover-dark:              rgb(255 255 255 / 32%);
-
-  /* Navigation glass */
-  --colour-nav-bg:                  rgb(0 0 0 / 80%);
-
-  /* SF Pro type scale. Display = 20 px and above; Text = 19 px and below. */
-
-  /* Font families */
-  --font-display:  "SF Pro Display", "SF Pro Icons", "Helvetica Neue", helvetica, arial, sans-serif;
-  --font-text:     "SF Pro Text",    "SF Pro Icons", "Helvetica Neue", helvetica, arial, sans-serif;
-  --font-mono:     ui-monospace, "SF Mono", "SFMono-Regular", menlo, monospace;
-
-  /* Display Hero — 56 px, weight 600, lh 1.07, ls -0.28 px */
-  --font-size-hero:            3.5rem;
-  --font-weight-hero:          600;
-  --line-height-hero:          1.07;
-  --letter-spacing-hero:       -0.28px;
-
-  /* Section Heading — 40 px, weight 600, lh 1.10 */
-  --font-size-heading:         2.5rem;
-  --font-weight-heading:       600;
-  --line-height-heading:       1.10;
-  --letter-spacing-heading:    normal;
-
-  /* Tile Heading — 28 px, weight 400, lh 1.14, ls 0.196 px */
-  --font-size-tile:            1.75rem;
-  --font-weight-tile:          400;
-  --line-height-tile:          1.14;
-  --letter-spacing-tile:       0.196px;
-
-  /* Card Title — 21 px, weight 700, lh 1.19, ls 0.231 px */
-  --font-size-card-title:      1.3125rem;
-  --font-weight-card-title:    700;
-  --line-height-card-title:    1.19;
-  --letter-spacing-card-title: 0.231px;
-
-  /* Sub-heading — 21 px, weight 400, lh 1.19, ls 0.231 px */
-  --font-size-subheading:      1.3125rem;
-  --font-weight-subheading:    400;
-  --line-height-subheading:    1.19;
-  --letter-spacing-subheading: 0.231px;
-
-  /* Section title — 22 px bold display, below card level (Text 'sub-heading'
-     variant). Named apart from the 21 px --font-*-subheading set to avoid a
-     one-hyphen near-twin. */
-  --font-size-section-title:      1.375rem;
-  --font-weight-section-title:    700;
-  --line-height-section-title:    1.19;
-  --letter-spacing-section-title: -0.2px;
-
-  /* Nav Heading — 34 px, weight 600, lh 1.47, ls -0.374 px */
-  --font-size-nav-heading:     2.125rem;
-  --font-weight-nav-heading:   600;
-  --line-height-nav-heading:   1.47;
-  --letter-spacing-nav-heading:-0.374px;
-
-  /* Sub-nav — 24 px, weight 300, lh 1.50 */
-  --font-size-subnav:          1.5rem;
-  --font-weight-subnav:        300;
-  --line-height-subnav:        1.50;
-  --letter-spacing-subnav:     normal;
-
-  /* Body — 17 px, weight 400, lh 1.47, ls -0.374 px */
-  --font-size-body:            1.0625rem;
-  --font-weight-body:          400;
-  --line-height-body:          1.47;
-  --letter-spacing-body:       -0.374px;
-
-  /* Body Emphasis — 17 px, weight 600, lh 1.24, ls -0.374 px */
-  --font-size-body-emphasis:   1.0625rem;
-  --font-weight-body-emphasis: 600;
-  --line-height-body-emphasis: 1.24;
-
-  /* Button Large — 18 px, weight 300, lh 1.00 */
-  --font-size-button-large:    1.125rem;
-  --font-weight-button-large:  300;
-  --line-height-button-large:  1.00;
-  --letter-spacing-button-large: normal;
-
-  /* Tight single-line leading — for large numerals and icon-only contexts. */
-  --line-height-tight: 1;
-
-  /*
-   * Button — 17 px, weight 400. Line-height 1.2, not the 2.41 used for inline
-   * buttons in body copy: padded UI buttons take their height from padding,
-   * and 2.41 would oversize them.
-   */
-  --font-size-button:          1.0625rem;
-  --font-weight-button:        400;
-  --line-height-button:        1.2;
-  --letter-spacing-button:     normal;
-
-  /* Link — 14 px, weight 400, lh 1.43, ls -0.224 px */
-  --font-size-link:            0.875rem;
-  --font-weight-link:          400;
-  --line-height-link:          1.43;
-  --letter-spacing-link:       -0.224px;
-
-  /* Caption — 14 px, weight 400, lh 1.29, ls -0.224 px */
-  --font-size-caption:         0.875rem;
-  --font-weight-caption:       400;
-  --line-height-caption:       1.29;
-  --letter-spacing-caption:    -0.224px;
-
-  /* Caption Bold — 14 px, weight 600, lh 1.29, ls -0.224 px */
-  --font-weight-caption-bold:  600;
-
-  /* Micro — 12 px, weight 400, lh 1.33, ls -0.12 px */
-  --font-size-micro:           0.75rem;
-  --font-weight-micro:         400;
-  --line-height-micro:         1.33;
-  --letter-spacing-micro:      -0.12px;
-
-  /* Micro Bold — 12 px, weight 600 */
-  --font-weight-micro-bold:    600;
-
-  /* Nano — 10 px, weight 400, lh 1.47, ls -0.08 px */
-  --font-size-nano:            0.625rem;
-  --font-weight-nano:          400;
-  --line-height-nano:          1.47;
-  --letter-spacing-nano:       -0.08px;
-
-  /* Navigation bar — 12 px, weight 400 */
-  --font-size-nav:             0.75rem;
-  --font-weight-nav:           400;
-
-  /* 8 px-based spacing scale */
-
-  --spacing-1:   2px;
-  --spacing-2:   4px;
-  --spacing-3:   5px;
-  --spacing-4:   6px;
-  --spacing-5:   7px;
-  --spacing-6:   8px;
-  --spacing-7:   9px;
-  --spacing-8:   10px;
-  --spacing-9:   11px;
-  --spacing-10:  14px;
-  --spacing-11:  15px;
-  --spacing-12:  17px;
-  --spacing-13:  20px;
-  --spacing-14:  24px;
-  --spacing-15:  28px;
-  --spacing-16:  32px;
-
-  /* Border radius ladder */
-
-  --radius-micro:       5px;    /* small containers, link tags */
-  --radius-standard:    8px;    /* buttons, product cards, image containers */
-  --radius-comfortable: 11px;   /* search inputs, filter buttons */
-  --radius-large:       12px;   /* feature panels, lifestyle image containers */
-  --radius-pill:        980px;  /* CTA links — the signature Apple capsule shape */
-  --radius-circle:      50%;    /* media controls */
-
-  /* Shadows */
-
-  /* Elevated product cards — the one soft diffused shadow Apple uses */
-  --shadow-card: rgb(0 0 0 / 22%) 3px 5px 30px 0px;
-
-  /* Focus outline — accessibility, all interactive elements */
-  --shadow-focus: 0 0 0 2px var(--colour-focus-ring);
-
-  /* Navigation glass backdrop */
-  --backdrop-nav: saturate(180%) blur(20px);
-
-  /*
-   * Motion. Components reference these instead of raw `s`/`ms` literals
-   * (Stylelint enforces it).
-   *   --duration-fast     — micro feedback: press scale, colour swap
-   *   --duration-standard — the default transition for hover/focus changes
-   *   --duration-slow     — larger affordances: a panel chevron rotating
-   */
-
-  --duration-fast:        0.1s;
-  --duration-standard:    0.15s;
-  --duration-slow:        0.2s;
-
-  /* Looping-animation durations */
-  --duration-spin:        0.75s;   /* spinner ring rotation */
-  --duration-pulse:       1.5s;    /* spinner reduced-motion pulse */
-  --duration-shimmer:     1.6s;    /* skeleton shimmer sweep */
-
-  /* Easing curves */
-  --easing-standard:      ease;            /* default for interaction transitions */
-  --easing-out:           cubic-bezier(0.33, 1, 0.68, 1); /* micro-interactions: swift out, decelerates to rest (Apple feel) */
-  --easing-linear:        linear;          /* constant-rate looping animation */
-  --easing-emphasis:      ease-in-out;     /* symmetric pulse / chevron motion */
-  --easing-decelerate:    cubic-bezier(0.2, 0.8, 0.2, 1); /* large panel slide-in: swift in, eases to rest */
-
-  /* Panel transition duration — larger affordances: savebar slide, drawer open */
-  --duration-panel:       0.25s;
-
-  /*
-   * Z-index ladder, spaced by 100 to leave room for intermediate layers.
-   *   base     — in-flow content and a modal panel within its overlay
-   *   nav      — the sticky navigation bar
-   *   dropdown — popout listboxes (Select)
-   *   tooltip  — supplementary hover labels, above dropdowns
-   *   toast    — transient notices, above tooltips and below modals
-   *   modal    — the full-viewport modal overlay, above everything
-   */
-
-  --z-base:     0;
-  --z-nav:      100;
-  --z-dropdown: 200;
-  --z-tooltip:  300;
-  --z-toast:    350;
-  --z-modal:    400;
-
-  /* Breakpoints — reference values only: custom properties cannot be used
-   * inside @media queries, so the queries use raw values. */
-
-  --bp-mobile-min:      360px;
-  --bp-mobile-max:      480px;
-  --bp-mobile-large:    640px;
-  --bp-tablet-small:    640px;
-  --bp-tablet:          834px;
-  --bp-desktop-small:   1024px;
-  --bp-desktop:         1070px;
-  --bp-desktop-large:   1440px;
-
-  /* Surface-swap breakpoint — below this the desktop nav-glass hides and the
-   * mobile top bar + bottom tab bar appear. @media uses 699.98px (max-width). */
-  --bp-mobile:          700px;
-
-  /* Settings-rail chip-strip breakpoint — below this the left rail collapses
-   * into a sticky horizontal scroll strip. @media uses 959.98px (max-width). */
-  --bp-settings-rail:   960px;
-
-  /* Mobile bottom tab bar — the visible bar height (excluding safe-area inset).
-   * The total height of the fixed element including iOS notch padding is:
-   *   calc(var(--height-mobile-tab-bar) + env(safe-area-inset-bottom, 0px)) */
-  --height-mobile-tab-bar: 64px;
-
-  /* Total height reserved at the bottom of each page on mobile so content is
-   * never hidden behind the fixed tab bar. Includes safe-area-inset-bottom so
-   * the last content block is always above the iOS home indicator. */
-  --padding-bottom-mobile-tab-bar: calc(80px + env(safe-area-inset-bottom, 0px));
-
-  /* Application content container max-width — matches the 1320 px design artboard
-   * inner container (1440 px viewport minus equal side gutters). Every authenticated
-   * page's outermost content wrapper must reference this token so all screens share
-   * an identical visible width. */
-  --width-app-content:  1320px;
-
-  /* Navigation height */
-  --height-nav:         48px;
-
-  /* Settings / access-control left rail width */
-  --width-settings-nav: 236px;
-
-  /* Settings savebar glass background — light value; dark overridden in themes.css. */
-  --colour-savebar-bg: rgb(255 255 255 / 92%);
-
-  /* Strong hairline — used by the savebar top border and ghost-button border. */
-  --colour-hairline-strong: rgb(0 0 0 / 12%);
-
-  /* Settings page structural spacing — not in the 8 px scale. */
-  --gap-settings-layout:     56px;   /* grid column gap between sidenav and content */
-  --padding-settings-bottom: 140px;  /* content column bottom padding (space for SaveBar) */
-
-  /* Settings sticky-nav header offset — the zone below the viewport top taken
-   * by the nav glass plus the sticky rail's top gap. The scroll-spy marks a
-   * section active once its heading crosses this line, and anchors scroll to
-   * land just below it; re-check the scroll-spy before retuning. */
-  --height-settings-sticky:  140px;
-
-  /* Height of the sticky settings chip strip below 960 px (it sits under the nav). */
-  --height-settings-strip:   66px;
-
-  /* Settings section-block (SettingsBlock) — section-level vertical rhythm. */
-  --padding-block-top:       56px;   /* SettingsBlock top padding (not first-of-type) */
-  --padding-block-top-first: 32px;   /* SettingsBlock first-of-type top padding */
-
-  /* Settings section title — 26 px display heading (between Tile and Subheading). */
-  --font-size-block-title:         1.625rem;
-  --letter-spacing-block-title:    -0.02em;
-
-  /* Settings sidenav eyebrow — uppercase label above the nav groups. */
-  --letter-spacing-eyebrow:        0.12em;
-
-  /* Connection status dot — the 8 px indicator in the ConnectionCard status pill. */
-  --size-conn-dot:            8px;
-  --shadow-conn-ok:           0 0 var(--spacing-8) var(--colour-status-ok-bg);
-  --shadow-conn-err:          0 0 var(--spacing-6) var(--colour-status-danger-bg);
-  --shadow-savebar-dot:       0 0 var(--spacing-8) var(--colour-status-warn-bg);
-
-  /* Component dimensions the spacing scale does not supply. */
-
-  /* Minimum touch target — 44 × 44 px */
-  --size-touch-target:  44px;
-
-  /* Section vertical padding — the spacious "cinematic" rhythm */
-  --spacing-section:    96px;
-
-  /* Modal panel — max width of the centred dialog surface */
-  --width-modal:        560px;
-
-  /* Toast — width bounds keep a notification readable but compact */
-  --width-toast-min:    240px;
-  --width-toast-max:    480px;
-
-  /* EmptyState — caps the description line length for comfortable reading */
-  --width-empty-state:  360px;
-
-  /* EmptyState icon circle — the tinted circular container */
-  --size-empty-state-icon: 72px;
-
-  /* Search input in page headers — narrower than the empty-state cap so the
-   * search + action buttons do not crush the title block on the same row */
-  --width-search-narrow: 240px;
-
-  /* SearchField internal padding — leading clears the 16 px icon at left:14 px
-   * (icon right edge = 30 px); trailing clears the 44 px touch-target button
-   * at right:4 px (button left edge = 4 px, button right edge = 48 px + 4 px gap). */
-  --padding-search-input-leading:   40px;
-  --padding-search-input-trailing:  52px;
-
-  /* Settings-field trailing-icon padding — reserves space for an absolutely
-   * positioned chevron (SettingsSelectField) or suffix slot (SettingsTextField).
-   * 64 px comfortably clears a ~50 px "Reveal" button at right:8 px or a
-   * 16 px chevron icon at right:11 px. */
-  --padding-settings-field-trailing: 64px;
-
-  /* Select listbox — max height before the option list scrolls */
-  --height-listbox:     240px;
-
-  /*
-   * Icon / brand-glyph size scale, for TSX size props Stylelint cannot police.
-   *   sm  — nav-bar brand mark
-   *   md  — Brand primitive default
-   *   lg  — first-run / user-menu avatar glyph
-   *   xl  — login hero brand mark
-   */
-  --size-icon-sm:       20px;
-  --size-icon-md:       22px;
-  --size-icon-lg:       26px;
-  --size-icon-xl:       28px;
-
-  /* Icon — extra-large size for empty-state and hero illustration use */
-  --size-icon-xlarge:   32px;
-
-  /* Skeleton — fixed placeholder heights for the closed Skeleton sizing API.
-   * A skeleton's dimensions come from these tokens, never a free CSS string. */
-  --height-skeleton-line:    14px;   /* one line of caption-scale text */
-  --height-skeleton-control: 40px;   /* a form control: Input, Select */
-  --height-skeleton-block:   80px;   /* a small content block */
-  --height-skeleton-media:  160px;   /* an image / thumbnail placeholder */
-
-  /* Loading / error / empty state containers (IndexScreen state-box, etc.) */
-  --height-state-box:       160px;
-
-  /* Interaction state opacities */
-
-  /* Disabled controls — reduces prominence without hiding entirely */
-  --opacity-disabled: 0.48;
-
-  /* De-emphasis levels for non-disabled chrome — subtle partial fades.
-     subdued: faintly dimmed text/icon; muted: secondary chrome icon;
-     pressed: active/hover press feedback; inactive: untested/idle indicator. */
-  --opacity-subdued: 0.85;
-  --opacity-muted: 0.75;
-  --opacity-pressed: 0.7;
-  --opacity-inactive: 0.6;
-
-  /* Forced-dark "dark island" for LoginScreen and FirstRunSetupScreen, which
-   * are dark in both themes. Not overridden in themes.css; theme-aware screens
-   * must not use these. */
-
-  /* Page backdrop behind the dark island */
-  --colour-dark-bg:             #000;
-
-  /* The raised card surface on the dark island */
-  --colour-dark-surface:        #161618;
-
-  /* A control (input) surface on the dark island — pure-black well */
-  --colour-dark-control-bg:     #000;
-
-  /* Text on the dark island */
-  --colour-dark-text-primary:   #fff;
-  --colour-dark-text-secondary: rgb(255 255 255 / 62%);
-  --colour-dark-text-tertiary:  rgb(255 255 255 / 38%);
-
-  /* Error text on the dark island */
-  --colour-dark-danger:         #ff8a80;
-
-  /* Hairline borders on the dark island */
-  --colour-dark-border:         rgb(255 255 255 / 10%);
-  --colour-dark-border-card:    rgb(255 255 255 / 6%);
-
-  /* Resting edge of a field on the dark island: 3:1 against the island and the control well */
-  --colour-dark-field-border:   #707076;
-
-  /* Label text on the dark island */
-  --colour-dark-label:          rgb(255 255 255 / 50%);
-
-  /* Aurora glow tints — soft radial brand light on the login backdrop */
-  --colour-dark-aurora-near:    rgb(0 113 227 / 30%);
-  --colour-dark-aurora-far:     rgb(41 151 255 / 13%);
-
-  /* Gradients */
-
-  /* Default avatar background — neutral grey gradient for users without a
-   * custom colour. */
-  --gradient-avatar-default:    linear-gradient(135deg, #5e6166, #2a2a2d);
-
-  /* Card elevation shadow for the dark island */
-  --shadow-dark-card:           0 30px 70px -24px rgb(0 0 0 / 70%);
-
-  /* Feature-specific values the base scale does not supply. The accent washes
-   * are identical in both themes, like --colour-accent. */
-
-  /* 10%-alpha accent wash — citation chips, <mark> highlight, source ring */
-  --colour-accent-wash:         rgb(0 113 227 / 10%);
-
-  /* Accent ring at 18% — the highlighted source-card outline */
-  --colour-accent-ring:         rgb(0 113 227 / 18%);
-
-  /* Success green — the "index ready" status dot */
-  --colour-status-ready:        #34c759;
-
-  /* Soft glow halo around the "index ready" status dot in the nav pill */
-  --shadow-status-ready-ring:   0 0 0 3px rgb(52 199 89 / 18%);
-
-  /* Results answer-card lift — softer and bluer than --shadow-card */
-  --shadow-answer: 0 1px 2px rgb(0 0 0 / 4%), 0 12px 32px -16px rgb(0 0 0 / 10%);
-
-  /* Highlighted source-card lift — a faint accent-tinted drop */
-  --shadow-source-highlight:
-    0 1px 2px rgb(0 0 0 / 4%), 0 16px 36px -18px rgb(0 113 227 / 20%);
-
-  /* Document-thumbnail SVG — fixed artboard size */
-  --size-doc-thumb-width:       96px;
-  --size-doc-thumb-height:      124px;
-
-  /* Agentic-pipeline stage dot (LoadingScreen) */
-  --size-stage-dot:             18px;
-
-  /* Search hero field — the large idle-screen search input */
-  --height-search-hero:         64px;
-
-  /* Library card preview area — sized to contain a scaled DocThumb without
-   * overflowing into the meta block below. */
-  --height-library-preview:     220px;
-
-  /* Library card thumbnail — portrait width for the real first-page image.
-   * A 5:7 portrait aspect ratio at 220 px height gives ≈ 157 px; 140 px
-   * keeps a small margin and looks balanced inside the preview area. */
-  --width-library-thumb:        140px;
-
-  /* Document-preview viewer — the metadata sidebar width */
-  --width-preview-sidebar:      380px;
-
-  /* Tag picker — max height of the scrollable expanded tag list region */
-  --max-height-tag-picker:      280px;
-
-  /* Uppercase-label letter-spacing — section sub-labels rendered in ALL CAPS */
-  --letter-spacing-label:       0.4px;
-
-  /* Table min-width — horizontal scroll threshold for narrow viewports */
-  --width-table-min-scroll:     600px;
-
-  /* Table column widths — access screens (UsersScreen, APIKeysScreen) */
-  --width-col-actions-narrow:    90px;  /* single-action column (Users) */
-  --width-col-badge:            120px;  /* role / scope badge column */
-  --width-col-date:             150px;  /* date / last-used column */
-  --width-col-date-wide:        160px;  /* wider date column (last sign-in) */
-  --width-col-expiry:           170px;  /* expiry / revoke-action column */
-
-  /* The destructive button's fill carries white text, so it stays this red in both themes. */
-  --colour-button-destructive-bg: #c0382e;
-  --colour-button-destructive-bg-hover:  #a8312a;
-  --colour-button-destructive-bg-active: #8f2a23;
-
-  /* Semantic status colours for RoleBadge, StatusBadge and ScopePill: a
-   * translucent tint plus a readable foreground; themes.css lightens the
-   * foregrounds and the neutral tint for dark mode. */
-
-  /* Positive / active — green */
-  --colour-status-ok-bg:        rgb(52 199 89 / 12%);
-  --colour-status-ok-fg:        #15803d;
-
-  /* Caution / warning — amber */
-  --colour-status-warn-bg:      rgb(255 193 0 / 15%);
-  --colour-status-warn-fg:      #92560f;
-
-  /* Negative / suspended / expired — red */
-  --colour-status-danger-bg:    rgb(255 59 48 / 10%);
-  --colour-status-danger-fg:    #c0382e;
-
-  /* Informational / accent — blue */
-  --colour-status-info-bg:      rgb(0 113 227 / 10%);
-  --colour-status-info-bg-soft: rgb(0 113 227 / 4%);   /* a row that holds an info pill */
-  --colour-status-info-fg:      #06c;
-
-  /* Distinct secondary — purple (the MCP scope) */
-  --colour-status-violet-bg:    rgb(88 86 214 / 12%);
-  --colour-status-violet-fg:    #3f3ca3;
-
-  /* Plain / neutral — a low-emphasis grey chip */
-  --colour-status-neutral-bg:   rgb(0 0 0 / 6%);
-  --colour-status-neutral-fg:   rgb(0 0 0 / 72%);
-
-  /* Status dot diameter — the leading dot inside a StatusBadge */
-  --size-status-dot:            6px;
-
-  /* Connection provider glyph tile — a slate neutral, deliberately not green:
-   * it sits beside the green "Connected" status dot and the two would muddle.
-   * Identical in both themes; each holds white initials at 4.5:1 or better. */
-  --colour-glyph-neutral:       #4b4d52;
-
-  /* Settings form controls — Toggle, Segmented, NumberStepper, fields.
-   * Identical in both themes (a toggle is green-on in either). */
-
-  /* Toggle — the "on" track is iOS green; the "off" track is a neutral grey.
-   * Chains to --colour-status-ready (same Apple Green, different semantic role). */
-  --colour-toggle-on:        var(--colour-status-ready);
-  --colour-toggle-off:       rgb(0 0 0 / 16%);
-
-  /* Toggle geometry. */
-  --size-toggle-width:       42px;
-  --size-toggle-height:      26px;
-  --size-toggle-knob:        22px;
-
-  /* Segmented control — the selected segment sits on a raised white chip. */
-  --colour-segmented-track:  rgb(0 0 0 / 5%);
-
-  /* NumberStepper — width of the central editable value field. */
-  --width-stepper-input:     56px;
-
-  /* Row — fixed width of the left label column on the Settings screen. */
-  --width-row-label:         280px;
-
-  /* Document field label column — the fixed 100 px label/icon column used in
-   * MetadataCard, EditableField, TaxonomyCombobox, and the DocumentScreen
-   * metadata-grid header. All four CSS modules reference this one token. */
-  --width-doc-field-label:   100px;
-
-  /* Document sidebar — the clamp bounds for the metadata sidebar column in the
-   * DocumentScreen two-column split (content fr vs. sidebar). */
-  --width-doc-sidebar-min:   280px;
-  --width-doc-sidebar-max:   360px;
-
-  /* Avatar palette — UsersScreen picks a colour by user_id modulo 6.
-   * Identical in both themes; each holds white initials at 4.5:1 or better. */
-
-  --colour-avatar-0:   #3a6df0;   /* Apple Blue     */
-  --colour-avatar-1:   #238039;   /* Apple Green    */
-  --colour-avatar-2:   #a96200;   /* Apple Orange   */
-  --colour-avatar-3:   #5856d6;   /* Apple Purple   */
-  --colour-avatar-4:   #e60c00;   /* Apple Red      */
-  --colour-avatar-5:   #0071e3;   /* Accent Blue    */
+  color-scheme: dark;
+
+  /* ---------- colour: surfaces and text ---------- */
+
+  /* Behind the app, seen only in overscroll. */
+  --colour-canvas:               #000;
+  --colour-bg:                   #0a0a0c;
+  --colour-text-strong:          #fff;
+  --colour-text-primary:         rgb(255 255 255 / 92%);
+  --colour-text-secondary:       rgb(255 255 255 / 66%);
+
+  /* The faintest text that still reads at 4.5:1 on --colour-bg. */
+  --colour-text-tertiary:        rgb(255 255 255 / 56%);
+
+  /* Hairlines between rows, and the stronger edge of an outlined control. */
+  --colour-line:                 rgb(255 255 255 / 9%);
+  --colour-line-strong:          rgb(255 255 255 / 16%);
+
+  /* White fills, from a resting card to a pressed control. */
+  --colour-fill-card:            rgb(255 255 255 / 4.5%);
+  --colour-fill-hover:           rgb(255 255 255 / 5.5%);
+  --colour-fill:                 rgb(255 255 255 / 8.5%);
+  --colour-fill-strong:          rgb(255 255 255 / 11%);
+  --colour-fill-pressed:         rgb(255 255 255 / 14%);
+  --colour-fill-knob:            #fff;
+
+  /* A text field is a well, darker than the page, with a faint edge. */
+  --colour-field-bg:             rgb(0 0 0 / 30%);
+  --colour-field-edge:           rgb(255 255 255 / 10%);
+  --colour-field-edge-hover:     rgb(255 255 255 / 18%);
+
+  /* Native <option> popups ignore translucency. */
+  --colour-option-bg:            #222226;
+  --colour-scrim:                rgb(0 0 0 / 50%);
+
+  /* ---------- colour: accent (amber) and status ---------- */
+
+  --colour-accent:               #f0b04a;
+  --colour-accent-hover:         #f2bc65;
+  --colour-on-accent:            #191204;
+  --colour-accent-wash:          rgb(240 176 74 / 16%);
+  --colour-accent-wash-strong:   rgb(240 176 74 / 30%);
+  --colour-accent-halo:          rgb(240 176 74 / 26%);
+  --colour-focus-ring:           var(--colour-accent);
+  --focus-ring:                  2px solid var(--colour-focus-ring);
+  --focus-offset:                2px;
+  --colour-ok:                   #5ccb93;
+  --colour-ok-wash:              rgb(92 203 147 / 16%);
+  --colour-bad:                  #ff8170;
+  --colour-bad-wash:             rgb(255 129 112 / 16%);
+  --colour-bad-wash-strong:      rgb(255 129 112 / 26%);
+  --colour-neutral-dot:          rgb(255 255 255 / 56%);
+
+  /* ---------- colour: the paper page ---------- */
+
+  --colour-paper:                #f3f0e8;
+  --colour-ink:                  #1e1c18;
+  --colour-ink-secondary:        #5e584e;
+  --colour-ink-line:             rgb(30 28 24 / 14%);
+
+  /* A cited passage on the paper. */
+  --colour-mark:                 #f7d88f;
+
+  /* ---------- glass: one material, three weights ---------- */
+
+  /* regular: bars and the nav over the page. dense: over the cream paper, so
+     labels keep their contrast. solid: menus, sheets and toasts. */
+  --glass-tint-regular:          rgb(38 38 44 / 62%);
+  --glass-tint-dense:            rgb(24 24 28 / 80%);
+  --glass-tint-solid:            rgb(32 32 37 / 84%);
+
+  /* Without backdrop-filter the tint is all there is, so it goes near opaque. */
+  --glass-tint-fallback:         rgb(30 30 35 / 97%);
+  --glass-filter:                blur(30px) saturate(180%);
+  --glass-edge:                  inset 0 1px 0 rgb(255 255 255 / 18%), inset 0 0 0 1px rgb(255 255 255 / 7%);
+
+  /* ---------- elevation ---------- */
+
+  /* Anything that floats: glass bars, menus, toasts, sheets. */
+  --elevation-float:             0 1px 2px rgb(0 0 0 / 40%), 0 12px 32px -8px rgb(0 0 0 / 55%);
+
+  /* A selected segment or a raised chip on a track. */
+  --elevation-raised:            inset 0 1px 0 rgb(255 255 255 / 10%), 0 1px 2px rgb(0 0 0 / 20%);
+  --elevation-knob:              0 1px 3px rgb(0 0 0 / 40%);
+
+  /* A card's faint inner edge. */
+  --elevation-card:              inset 0 0 0 1px rgb(255 255 255 / 5%);
+
+  /* The paper page at full size, and as a thumbnail. */
+  --elevation-page:              0 0 0 0.5px rgb(0 0 0 / 50%), 0 2px 4px rgb(0 0 0 / 35%), 0 24px 60px -12px rgb(0 0 0 / 60%);
+  --elevation-thumb:             0 0 0 0.5px rgb(0 0 0 / 50%), 0 1px 2px rgb(0 0 0 / 40%), 0 5px 12px -2px rgb(0 0 0 / 45%);
+
+  /* Field edges as box-shadows, so focus adds a halo without moving layout. */
+  --edge-field:                  inset 0 0 0 1px var(--colour-field-edge);
+  --edge-field-hover:            inset 0 0 0 1px var(--colour-field-edge-hover);
+  --edge-field-focus:            inset 0 0 0 1px var(--colour-accent), 0 0 0 3px var(--colour-accent-halo);
+  --edge-field-invalid:          inset 0 0 0 1px var(--colour-bad), 0 0 0 3px var(--colour-bad-wash);
+  --edge-outline:                inset 0 0 0 1px var(--colour-line-strong);
+  --edge-track:                  inset 0 0 0 1px var(--colour-line);
+  --edge-check:                  inset 0 0 0 1.5px var(--colour-line-strong);
+
+  /* ---------- type ---------- */
+
+  --font-text:     -apple-system, blinkmacsystemfont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", helvetica, arial, sans-serif;
+  --font-display:  -apple-system, blinkmacsystemfont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", helvetica, arial, sans-serif;
+  --font-mono:     ui-monospace, "SF Mono", sfmono-regular, menlo, monospace;
+
+  /* Sizes, largest first. The idle Ask heading is the only display size. */
+  --font-size-display:           40px;
+  --font-size-title-1:           32px;
+  --font-size-title-2:           24px;
+  --font-size-title-3:           20px;
+  --font-size-headline:          17px;
+  --font-size-body:              15px;
+  --font-size-callout:           14px;
+  --font-size-footnote:          13px;
+  --font-size-caption:           12px;
+  --font-size-micro:             11px;
+
+  /* iOS zooms into any field set smaller than this, so touch fields use it. */
+  --font-size-field-touch:       16px;
+
+  /* On a phone the titles step down one notch. */
+  --font-size-display-phone:     32px;
+  --font-size-title-1-phone:     26px;
+  --font-weight-regular:         400;
+  --font-weight-medium:          500;
+  --font-weight-semibold:        600;
+  --font-weight-bold:            700;
+  --line-height-tight:           1.1;
+  --line-height-title:           1.18;
+  --line-height-snug:            1.3;
+  --line-height-body:            1.45;
+  --line-height-reading:         1.6;
+  --line-height-none:            1;
+  --letter-spacing-display:      -0.03em;
+  --letter-spacing-title:        -0.025em;
+  --letter-spacing-title-2:      -0.02em;
+  --letter-spacing-headline:     -0.015em;
+  --letter-spacing-reading:      -0.014em;
+  --letter-spacing-body:         0;
+  --letter-spacing-wide:         0.01em;
+
+  /* ---------- space ---------- */
+
+  --space-1:     1px;
+  --space-2:     2px;
+  --space-4:     4px;
+  --space-6:     6px;
+  --space-8:     8px;
+  --space-10:    10px;
+  --space-12:    12px;
+  --space-14:    14px;
+  --space-16:    16px;
+  --space-20:    20px;
+  --space-24:    24px;
+  --space-28:    28px;
+  --space-32:    32px;
+  --space-40:    40px;
+  --space-44:    44px;
+  --space-56:    56px;
+  --space-64:    64px;
+  --space-96:    96px;
+  --space-128:   128px;
+
+  /* ---------- radius ---------- */
+
+  --radius-thumb:      3px;
+  --radius-page:       4px;
+  --radius-small:      6px;
+  --radius-field:      9px;
+  --radius-item:       10px;
+  --radius-row:        12px;
+  --radius-card:       14px;
+  --radius-menu:       16px;
+  --radius-toast:      20px;
+  --radius-modal:      26px;
+  --radius-sheet:      30px;
+  --radius-pill:       999px;
+  --radius-circle:     50%;
+
+  /* ---------- sizes ---------- */
+
+  /* Every control is 44px tall under a finger, whatever it is under a mouse. */
+  --size-touch:            44px;
+  --size-control-small:    32px;
+  --size-control:          36px;
+  --size-control-large:    40px;
+  --size-control-sheet:    48px;
+  --size-bar:              56px;
+  --size-bar-phone:        52px;
+  --size-menu-item:        38px;
+  --size-icon-small:       16px;
+  --size-icon:             20px;
+  --size-icon-large:       24px;
+  --size-icon-xlarge:      32px;
+  --icon-stroke:           1.6;
+  --size-avatar:           36px;
+  --size-avatar-small:     28px;
+  --size-status-dot:       8px;
+  --size-spinner-small:    14px;
+  --size-spinner:          18px;
+  --size-spinner-large:    28px;
+  --size-spinner-stroke:   1.6px;
+  --size-check:            20px;
+  --size-skeleton-line:    12px;
+  --size-skeleton-block:   80px;
+  --size-skeleton-media:   160px;
+  --size-switch-width:     42px;
+  --size-switch-height:    26px;
+  --size-switch-knob:      22px;
+  --size-switch-travel:    16px;
+  --size-grabber-width:    36px;
+  --size-grabber-height:   5px;
+  --size-cite:             19px;
+  --size-thumb:            44px;
+  --size-separator:        22px;
+  --size-tag:              28px;
+  --size-edge-fade:        24px;
+
+  /* The reading column every screen hangs on, and the margins beside it. */
+  --width-column:          640px;
+  --width-notes:           320px;
+  --width-gutter:          170px;
+  --width-label:           136px;
+  --width-menu-min:        236px;
+  --width-modal:           440px;
+  --width-toast-max:       440px;
+  --width-tooltip-max:     260px;
+  --width-empty:           400px;
+  --height-listbox:        280px;
+
+  /* The paper page: an A4 sheet's aspect ratio. */
+  --paper-ratio:           1.4142;
+
+  /* ---------- motion ---------- */
+
+  /* Durations stay in 150-250ms for anything a person waits on; sheets and
+     pages travel further and take the longer one. */
+  --duration-quick:        150ms;
+  --duration-standard:     240ms;
+  --duration-sheet:        350ms;
+  --duration-exit:         160ms;
+  --duration-spin:         800ms;
+  --duration-pulse:        1200ms;
+  --duration-shimmer:      1600ms;
+
+  /* A loading indicator fades in only after this, so a fast load never flashes one. */
+  --delay-reveal:          300ms;
+  --easing-out:            cubic-bezier(0.2, 0.8, 0.2, 1);
+  --easing-in:             cubic-bezier(0.4, 0, 0.9, 0.5);
+  --easing-standard:       ease;
+  --easing-linear:         linear;
+
+  /* One spring for everything, critically damped: it settles and never wobbles.
+     This curve stands in where linear() is not supported. */
+  --easing-spring:         cubic-bezier(0.2, 0.9, 0.3, 1);
+
+  /* How far things travel. Reduced motion sets them to nothing, so the same
+     keyframes become fades. */
+  --motion-pop-scale:      0.72;
+  --motion-modal-scale:    0.94;
+  --motion-press-scale:    0.97;
+  --motion-rise:           10px;
+  --motion-sheet-offset:   100%;
+  --motion-sheet-fade:     1;
+
+  /* ---------- states ---------- */
+
+  --opacity-disabled:    0.4;
+
+  /* ---------- layers ---------- */
+
+  --z-base:       0;
+  --z-content:    10;
+  --z-bar:        30;
+  --z-nav:        40;
+  --z-dropdown:   50;
+  --z-modal:      60;
+  --z-toast:      70;
+  --z-tooltip:    80;
+
+  /* ---------- the phone edge ---------- */
+
+  --safe-top:     env(safe-area-inset-top, 0px);
+  --safe-bottom:  env(safe-area-inset-bottom, 0px);
 }
 
-/* Dark counterpart of the link hover colour, kept beside its light value. */
-[data-theme="dark"] {
-  --colour-link-hover: #5ab0ff;
+/* The sampled spring, where the browser can follow it. */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --easing-spring: linear(0, 0.0293, 0.0987, 0.1882, 0.2847, 0.3801, 0.4697, 0.5511, 0.6232, 0.6861, 0.74, 0.7859, 0.8244, 0.8566, 0.8833, 0.9053, 0.9234, 0.9382, 0.9503, 0.96, 0.968, 0.9744, 0.9795, 0.9837, 0.987, 0.9896, 0.9918, 0.9935, 0.9948, 0.9959, 0.9967, 0.9974, 0.998, 0.9984, 0.9987, 0.999, 1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-pop-scale:      1;
+    --motion-modal-scale:    1;
+    --motion-press-scale:    1;
+    --motion-rise:           0px;
+    --motion-sheet-offset:   0%;
+    --motion-sheet-fade:     0;
+    --easing-spring:         ease-out;
+  }
 }
