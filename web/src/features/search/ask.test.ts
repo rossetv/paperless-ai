@@ -32,7 +32,12 @@ function result(overrides: Partial<AskResponse> = {}): AskResponse {
 }
 
 function turn(question: string, answer: string): AskTurn {
-  return { question, documentIds: [], result: result({ answer }) };
+  return {
+    question,
+    documentIds: [],
+    filters: { tag_ids: [], correspondent_id: null, document_type_id: null, date_from: null, date_to: null },
+    result: result({ answer }),
+  };
 }
 
 function record(phase: PhaseRecord['phase'], detail: Record<string, unknown> = {}): PhaseRecord {
