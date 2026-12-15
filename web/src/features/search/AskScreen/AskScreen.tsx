@@ -17,6 +17,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ME_QUERY_KEY, useDocument, useFacets, useStats } from '../../../api/hooks';
 import type { FacetsResponse, FilterRequest } from '../../../api/types';
 import { matchesMedia } from '../../../lib/motion';
+import { usePhoneViewport } from '../../document/usePhoneViewport';
 import { AskBar } from '../AskBar/AskBar';
 import { IdleView } from '../IdleView/IdleView';
 import { Turn, type TurnState } from '../Turn/Turn';
@@ -97,6 +98,7 @@ export function AskScreen(): React.ReactElement {
   const reuseKept = navigationType === 'POP' || returning;
   const { state, run, stop, reset, kept } = useStreamingSearch(reuseKept);
 
+  const phone = usePhoneViewport();
   const documentCount = useStats().data?.document_count ?? null;
   const facets = useFacets().data;
 
@@ -248,8 +250,15 @@ export function AskScreen(): React.ReactElement {
         })()
       : '';
 
-  const placeholder =
-    scope.length > 0 ? (scope.length === 1 ? 'Ask about this document' : 'Ask about these documents') : idle ? 'Ask a question' : 'Ask a follow-up';
+  // Beside a scope chip a phone has room for only a few words.
+  const scopedPlaceholder = phone
+    ? scope.length === 1
+      ? 'Ask about it'
+      : 'Ask about them'
+    : scope.length === 1
+      ? 'Ask about this document'
+      : 'Ask about these documents';
+  const placeholder = scope.length > 0 ? scopedPlaceholder : idle ? 'Ask a question' : 'Ask a follow-up';
 
   return (
     <>
