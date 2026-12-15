@@ -535,7 +535,7 @@ class ClassificationProcessor:
         self,
         result: ClassificationResult,
         content: str,
-        date_for_tags: str,
+        date_for_tags: str | None,
         current_tags: set[int],
     ) -> list[str]:
         """Build the filtered and enriched tag name list from classification output.

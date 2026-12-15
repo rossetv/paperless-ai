@@ -71,20 +71,21 @@ def resolve_date_for_tags(
     existing_date: str | None,
     *,
     today: Callable[[], dt.date] = dt.date.today,
-) -> str:
+) -> str | None:
     """Pick the date for year-tag derivation.
 
     Prefers *result_date*, then *existing_date* (Paperless ``created``), then
-    *today()*. An *existing_date* past the future guard is skipped: Paperless
-    can take an expiry date as the created date at upload.
+    *today()*. An *existing_date* past the future guard gives ``None``, no
+    date: Paperless can take an expiry date as the created date at upload, and
+    the current year would be a guess.
     """
     now = today()
     result = parse_iso_date_prefix(result_date)
     if result is not None:
         return result.isoformat()
     existing = parse_iso_date_prefix(existing_date)
-    if existing is not None and existing <= _date_ceiling(now):
-        return existing.isoformat()
+    if existing is not None:
+        return existing.isoformat() if existing <= _date_ceiling(now) else None
     return now.isoformat()
 
 
