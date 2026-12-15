@@ -8,7 +8,9 @@ import type { CitedPassage } from '../../api/ask';
 
 /** Location state for a link from an answer to one of its sources. */
 export interface DocumentLinkState {
-  passages: CitedPassage[];
+  passages?: CitedPassage[];
+  /** Set where the answer opens a document, so its back link may step back to the answer. */
+  openedFromAnswer?: true;
 }
 
 function toPassage(value: unknown): CitedPassage | null {

@@ -49,12 +49,19 @@ vi.mock('./pages/AccountPage', () => ({
 vi.mock('./api/readiness', async () => {
   const { useQuery } = await import('@tanstack/react-query');
   const getReadiness = vi.fn();
+  const { openItems, isFirstSync } = await vi.importActual<typeof import('./api/readiness')>('./api/readiness');
   return {
     getReadiness,
+    openItems,
+    isFirstSync,
     useReadiness: ({ enabled = true }: { enabled?: boolean } = {}) =>
       useQuery({ queryKey: ['settings', 'readiness'], queryFn: () => getReadiness(), staleTime: 0, enabled }),
   };
 });
+
+vi.mock('./lib/preloadRecovery', () => ({
+  recoverPageLoad: vi.fn((load: () => Promise<unknown>) => load()),
+}));
 
 vi.mock('./api/hooks', () => ({
   useSetupStatus: vi.fn(),
@@ -66,6 +73,7 @@ vi.mock('./api/hooks', () => ({
 
 import { useSetupStatus, useMe } from './api/hooks';
 import { getReadiness } from './api/readiness';
+import { recoverPageLoad } from './lib/preloadRecovery';
 const mockGetReadiness = getReadiness as ReturnType<typeof vi.fn>;
 const mockUseSetupStatus = useSetupStatus as ReturnType<typeof vi.fn>;
 const mockUseMe = useMe as ReturnType<typeof vi.fn>;
@@ -145,6 +153,20 @@ function renderAt(entry: string | { pathname: string; state: unknown }) {
 }
 
 describe('AppRoutes', () => {
+  it('preloads the other pages in the background without the reload recovery, so a failed preload never reloads the page', async () => {
+    vi.useFakeTimers();
+    try {
+      mockUseSetupStatus.mockReturnValue(setupStatusResult({ isSuccess: true, data: { needed: false } }));
+      mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
+      vi.mocked(recoverPageLoad).mockClear();
+      renderAt('/');
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(recoverPageLoad).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows a loading state while setup-status is resolving', () => {
     mockUseSetupStatus.mockReturnValue(setupStatusResult({ isLoading: true, isPending: true }));
     mockUseMe.mockReturnValue(meResult({}));
@@ -292,14 +314,33 @@ describe('AppRoutes', () => {
 
     it('resumes the wizard for an admin while the checklist has open steps', async () => {
       mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
-      mockGetReadiness.mockResolvedValue({ ready: false, missing: ['openai_api_key'], items: [] });
+      mockGetReadiness.mockResolvedValue({
+        ready: false,
+        missing: ['openai_api_key'],
+        items: [{ key: 'openai_api_key', ok: false, message: 'Add a key' }],
+      });
       renderAt('/setup');
       await waitFor(() => expect(screen.getByTestId('setup-page')).toBeInTheDocument());
     });
 
+    it('sends an admin to the app while only the first sync is still running', async () => {
+      mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
+      mockGetReadiness.mockResolvedValue({
+        ready: false,
+        missing: [],
+        items: [{ key: 'index_built', ok: false, message: 'Building the index' }],
+      });
+      renderAt('/setup');
+      await waitFor(() => expect(screen.getByTestId('search-page')).toBeInTheDocument());
+    });
+
     it('keeps the wizard on view when the checklist closes under it', async () => {
       mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
-      mockGetReadiness.mockResolvedValue({ ready: false, missing: [], items: [] });
+      mockGetReadiness.mockResolvedValue({
+        ready: false,
+        missing: [],
+        items: [{ key: 'openai_api_key', ok: false, message: 'Add a key' }],
+      });
       renderAt('/setup');
       await waitFor(() => expect(screen.getByTestId('setup-page')).toBeInTheDocument());
       mockGetReadiness.mockResolvedValue({ ready: true, missing: [], items: [] });

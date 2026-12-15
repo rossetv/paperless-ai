@@ -140,13 +140,14 @@ export function DocumentScreen({
 
             <section>
               <h2 className="visually-hidden">Tags</h2>
-              {edits.tags === undefined && shown.tags.length > 0 ? (
+              {edits.tags === undefined && shown.tags.length > 0 && (
                 <div className={styles['tags-known']}>
                   {shown.tags.map((name) => (
                     <Chip key={name}>{name}</Chip>
                   ))}
                 </div>
-              ) : edits.tagsFailed ? (
+              )}
+              {edits.tagsFailed ? (
                 <div className={styles['tags-failed']}>
                   <p>Couldn't load tags</p>
                   <Button variant="secondary" size="small" onClick={edits.reloadTags} disabled={edits.tagsReloading}>
@@ -154,14 +155,16 @@ export function DocumentScreen({
                   </Button>
                 </div>
               ) : (
-                <TagEditor
-                  selectedIds={edits.shownTagIds}
-                  availableTags={edits.tags ?? []}
-                  canEdit={canEdit && edits.tags !== undefined}
-                  onAdd={edits.addTag}
-                  onRemove={edits.removeTag}
-                  onCreate={edits.createTag}
-                />
+                edits.tags !== undefined || shown.tags.length === 0 ? (
+                  <TagEditor
+                    selectedIds={edits.shownTagIds}
+                    availableTags={edits.tags ?? []}
+                    canEdit={canEdit && edits.tags !== undefined}
+                    onAdd={edits.addTag}
+                    onRemove={edits.removeTag}
+                    onCreate={edits.createTag}
+                  />
+                ) : null
               )}
             </section>
           </>
