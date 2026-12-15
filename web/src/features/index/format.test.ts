@@ -35,8 +35,8 @@ describe('cycleOk', () => {
 });
 
 describe('cycleTitle', () => {
-  it('names a rebuild apart from a sync, as started: its row marks the wipe, not the end', () => {
-    expect(cycleTitle(cycle({ kind: 'rebuild' }))).toBe('Rebuild started');
+  it('names a finished rebuild as done, apart from a sync', () => {
+    expect(cycleTitle(cycle({ kind: 'rebuild' }))).toBe('Index rebuilt');
     expect(cycleTitle(cycle({ summary: { failed: 2 } }))).toBe('Sync failed');
   });
 });
@@ -53,7 +53,7 @@ describe('cycleDetail', () => {
   it('says what a rebuild did instead of counting one rebuild', () => {
     const text = cycleDetail(cycle({ kind: 'rebuild', summary: { rebuilt: 1 }, detail: 'index rebuilt — re-indexing the whole archive' }));
     expect(text).not.toMatch(/1 rebuilt/);
-    expect(text).toMatch(/every document is read again/);
+    expect(text).toMatch(/every document read again/);
   });
 
   it('falls back to the worker line, with its plural read from the count', () => {

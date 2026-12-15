@@ -34,9 +34,19 @@ function RunningRebuild({ started, progress }: { started: string; progress: Sync
   );
 }
 
+/**
+ * Whether the cycle is the wipe that opened the rebuild still running. The indexer records it as
+ * soon as the index is cleared, so it ends after the rebuild's start; an earlier rebuild ended before.
+ */
+function partOfRunningRebuild(cycle: ReconcileCycle, rebuilding: string): boolean {
+  return cycle.kind === 'rebuild' && new Date(cycle.finished_at).getTime() >= new Date(rebuilding).getTime();
+}
+
 /** The latest syncs and cleanups, newest first. A cycle that did not do its job reads as not ok. */
-export function SyncHistory({ cycles, rebuilding = null, progress = null }: SyncHistoryProps): React.ReactElement {
+export function SyncHistory({ cycles: recorded, rebuilding = null, progress = null }: SyncHistoryProps): React.ReactElement {
   const [showAll, setShowAll] = useState(false);
+  // A running rebuild has the one row of its own, above the rest.
+  const cycles = rebuilding === null ? recorded : recorded.filter((cycle) => !partOfRunningRebuild(cycle, rebuilding));
   const shown = showAll ? cycles : cycles.slice(0, FIRST_ROWS);
 
   return (
