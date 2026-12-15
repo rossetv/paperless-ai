@@ -58,24 +58,27 @@ describe('ScreenTransition', () => {
     Element.prototype.getAnimations = realGetAnimations;
   });
 
-  it('shows the old screen alone until it has faded out, then the new one alone', async () => {
+  it('swaps to the new screen at once, alone, with no exit to wait through', async () => {
     renderAt('/');
     await userEvent.click(screen.getByRole('button', { name: 'library' }));
 
-    expect(screen.getByText('screen /')).toBeInTheDocument();
-    expect(screen.queryByText('screen /library')).not.toBeInTheDocument();
-    expect(animations[0]?.keyframes).toEqual([{ opacity: 1 }, { opacity: 0 }]);
-
-    await act(async () => animations[0]?.finish());
-
     expect(screen.getByText('screen /library')).toBeInTheDocument();
     expect(screen.queryByText('screen /')).not.toBeInTheDocument();
+    expect(animations.some((a) => a.keyframes.at(-1)?.['opacity'] === 0)).toBe(false);
+  });
+
+  it('never starts the new screen from nothing, so no frame between screens is empty', async () => {
+    renderAt('/');
+    await userEvent.click(screen.getByRole('button', { name: 'library' }));
+
+    const fades = animations.filter((a) => a.keyframes.at(-1)?.['opacity'] === 1);
+    expect(fades.length).toBeGreaterThan(0);
+    expect(fades.every((a) => Number(a.keyframes[0]?.['opacity']) > 0)).toBe(true);
   });
 
   it('brings the new tab in from the side the nav moved toward', async () => {
     renderAt('/');
     await userEvent.click(screen.getByRole('button', { name: 'library' }));
-    await act(async () => animations[0]?.finish());
 
     expect(animations.some((a) => a.keyframes[0]?.['left'] === '20px')).toBe(true);
   });
@@ -85,9 +88,8 @@ describe('ScreenTransition', () => {
     try {
       renderAt('/');
       await userEvent.click(screen.getByRole('button', { name: 'library' }));
-      await act(async () => animations[0]?.finish());
 
-      const entering = animations.slice(1);
+      const entering = animations;
       expect(entering.length).toBeGreaterThan(0);
       expect(entering.every((a) => a.keyframes.every((frame) => Object.keys(frame).join() === 'opacity'))).toBe(true);
     } finally {
@@ -109,7 +111,8 @@ describe('ScreenTransition', () => {
     await userEvent.click(screen.getByRole('button', { name: 'users' }));
 
     expect(screen.getByText('screen /settings/users')).toBeInTheDocument();
-    expect(animations.map((a) => a.keyframes)).toEqual([[{ opacity: 0 }, { opacity: 1 }]]);
+    expect(animations).toHaveLength(1);
+    expect(Object.keys(animations[0]?.keyframes[0] ?? {})).toEqual(['opacity']);
   });
 
   it('swaps at once where nothing can animate', async () => {
