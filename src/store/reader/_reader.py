@@ -12,7 +12,6 @@ from store.models import (
     DocumentBrowseQuery,
     DocumentPage,
     DocumentSummary,
-    FailedDocument,
     FacetSet,
     FilterCatalog,
     IndexedDocument,
@@ -150,13 +149,6 @@ class StoreReader:
         See :func:`store.reader._lookups.get_stats`.
         """
         return _lookups.get_stats(self._conn, self._query_lock)
-
-    def get_failed_documents(self) -> list[FailedDocument]:
-        """Return the documents the indexer has failed to index.
-
-        See :func:`store.reader._lookups.get_failed_documents`.
-        """
-        return _lookups.get_failed_documents(self._conn, self._query_lock)
 
     def read_meta(self, key: str) -> str | None:
         """Return the index meta value for *key*, or ``None`` when absent.
