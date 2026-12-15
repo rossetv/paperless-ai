@@ -158,9 +158,17 @@ KNOWN_ANSWERS: dict[str, KnownAnswer] = {
     ),
     "what is the excess on the home insurance": KnownAnswer(
         "The home insurance excess is **250 EUR**; the annual premium is 312.50 EUR "
-        "[{0}]. The car policy has its own terms [{1}].",
+        "[{0}]. The car policy's excess is **400 EUR** [{1}].",
         ("Home insurance policy renewal", "Car insurance certificate"),
     ),
+    "what is the excess on the car insurance": KnownAnswer(
+        "The car insurance excess is **400 EUR**; the annual premium is 540.00 EUR [{0}].",
+        ("Car insurance certificate",),
+    ),
+}
+# Follow-ups the planner rewrites to a question that stands alone.
+FOLLOW_UPS: dict[str, str] = {
+    "and on the car": "What is the excess on the car insurance?",
 }
 # The judge keeps nothing for these, so the search ends with no answer.
 UNANSWERABLE_QUESTIONS = frozenset({"what is the wifi password at the beach house"})
