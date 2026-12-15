@@ -27,12 +27,7 @@ export function FieldRow({
   defaultKeys?: ReadonlySet<string> | undefined;
   onChange: (key: string, value: ConfigValue | null) => void;
 }): React.ReactElement {
-  let control = field.control;
-  // Empty, the address for links is the Paperless address: shown as the hint of what is used.
-  if (field.key === 'PAPERLESS_PUBLIC_URL' && control.kind === 'text' && typeof values['PAPERLESS_URL'] === 'string') {
-    control = { ...control, placeholder: values['PAPERLESS_URL'] };
-  }
-  const resolved = control === field.control ? field : { ...field, control };
+  const control = field.control;
   // A segmented group or a secret's buttons are not one element a label can focus.
   const labellable = control.kind !== 'segmented' && control.kind !== 'secret';
   const controlId = labellable ? `setting-${field.key}` : undefined;
@@ -47,7 +42,7 @@ export function FieldRow({
       keys={field.key}
     >
       <FieldControl
-        field={resolved}
+        field={field}
         value={values[field.key]}
         onChange={onChange}
         {...(controlId !== undefined ? { controlId } : {})}

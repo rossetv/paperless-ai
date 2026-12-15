@@ -3,6 +3,7 @@ import type { LlmProvider } from '../../../api/types';
 import { Icon } from '../../../components/primitives/Icon/Icon';
 import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { cn } from '../../../lib/cn';
+import { canAnimate, playExit, prefersReducedMotion, readDurationToken, usePresence } from '../../../lib/motion';
 import { NumberField } from '../controls/NumberField';
 import { SelectField } from '../controls/SelectField';
 import { SettingRow } from '../SettingRow/SettingRow';
@@ -229,10 +230,39 @@ interface JobRowProps extends EditorProps {
   onToggle: () => void;
 }
 
+/** The editor folds shut from the height it has; under reduced motion it goes at once. */
+function fold(element: HTMLDivElement, signal: AbortSignal): Promise<void> {
+  if (prefersReducedMotion()) return Promise.resolve();
+  return playExit(element, [
+    { height: `${element.offsetHeight}px`, overflow: 'clip' },
+    { height: '0px', opacity: 0, overflow: 'clip' },
+  ], signal);
+}
+
+/** Grows the editor from nothing to the height it needs, in the app's standard ease-out. */
+function unfold(element: HTMLDivElement): void {
+  if (!canAnimate() || prefersReducedMotion()) return;
+  const root = getComputedStyle(document.documentElement);
+  element.animate([
+      { height: '0px', opacity: 0, overflow: 'clip' },
+      { height: `${element.offsetHeight}px`, opacity: 1, overflow: 'clip' },
+    ], {
+    duration: readDurationToken('--duration-standard', 240),
+    easing: root.getPropertyValue('--easing-out').trim() || 'ease-out',
+  });
+}
+
 function JobRow(props: JobRowProps): React.ReactElement {
   const { job, open, onToggle, values, saved, catalogue, reindexKeys } = props;
   const def = jobDef(job);
   const reindexPending = [def.provider, def.model, def.third].some((key) => reindexing({ values, saved, reindexKeys }, key));
+  const { present, leaving, ref } = usePresence<HTMLDivElement>(open, fold);
+  // Opened on arrival (a link to the job) it is simply there; opened by hand it grows.
+  const opened = React.useRef(open);
+  React.useLayoutEffect(() => {
+    if (open && !opened.current && ref.current !== null) unfold(ref.current);
+    opened.current = open;
+  }, [open, ref]);
   return (
     <div
       className={cn(styles['job'], open && styles['job-open'])}
@@ -253,7 +283,11 @@ function JobRow(props: JobRowProps): React.ReactElement {
         {reindexPending && <span className={styles['job-note']}>Re-indexes on save</span>}
         <Icon name="chevron-down" size="small" className={styles['job-chevron']} />
       </button>
-      {open && <JobEditor {...props} />}
+      {present && (
+        <div ref={ref} className={styles['fold']} inert={leaving}>
+          <JobEditor {...props} />
+        </div>
+      )}
     </div>
   );
 }

@@ -148,4 +148,22 @@ describe('FieldControl', () => {
     await userEvent.type(screen.getByDisplayValue('hello'), '!');
     expect(onChange).toHaveBeenCalledWith('MY_TEXT', 'hello!');
   });
+
+  it('says the range and keeps an out-of-range number out of the settings, without changing what was typed', async () => {
+    const onChange = vi.fn();
+    render(<FieldControl field={numberField} value={42} onChange={onChange} controlId="setting-MY_NUMBER" />);
+    const box = screen.getByRole('spinbutton', { name: 'Number field' });
+    await userEvent.clear(box);
+    onChange.mockClear();
+    await userEvent.type(box, '150');
+    expect(box).toHaveValue(150);
+    expect(box).toHaveAttribute('aria-invalid', 'true');
+    expect(box).toHaveAccessibleDescription(/0 to 100/);
+    expect(onChange).not.toHaveBeenCalledWith('MY_NUMBER', 150);
+    expect(onChange).not.toHaveBeenCalledWith('MY_NUMBER', 100);
+    await userEvent.clear(box);
+    await userEvent.type(box, '15');
+    expect(box).not.toHaveAttribute('aria-invalid');
+    expect(onChange).toHaveBeenLastCalledWith('MY_NUMBER', 15);
+  });
 });

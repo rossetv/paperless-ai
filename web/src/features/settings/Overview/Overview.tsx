@@ -41,7 +41,7 @@ function Line({
  * each line leading to its page.
  */
 export function Overview(props: PageProps): React.ReactElement {
-  const s = useSummaries(props, true);
+  const s = useSummaries(props);
   const people = [
     s.users === undefined ? undefined : plural(s.users, 'person', 'people'),
     s.keys === undefined ? undefined : plural(s.keys, 'API key', 'API keys'),
@@ -118,7 +118,7 @@ function subtitleFor(to: string, s: Summaries): string | undefined {
  * state and opening its page. What is left to set up comes first.
  */
 export function SettingsList(props: PageProps): React.ReactElement {
-  const s = useSummaries(props, false);
+  const s = useSummaries(props);
   return (
     <>
       <PageHeader title="Settings" />

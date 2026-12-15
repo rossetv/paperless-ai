@@ -217,6 +217,12 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
 
   const handleSave = (): void => {
     if (!isDirty) return;
+    // A number outside its range never reaches the draft: saving now would quietly drop it.
+    const invalid = screenRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    if (invalid != null) {
+      invalid.focus();
+      return;
+    }
     const changes: Record<string, string> = {};
     for (const [key, value] of Object.entries(changedValues())) {
       changes[key] = serialiseValue(value);

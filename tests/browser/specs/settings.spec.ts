@@ -57,6 +57,9 @@ test('on a phone, Settings is a list that opens each page and changes a model th
   await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
   await expect(sidebar(page)).toBeHidden();
   await expect(page.getByRole('link', { name: /^AI/ })).toContainText('OpenAI for everything');
+  const people = page.getByRole('region', { name: 'People' });
+  await expect(people.getByRole('link', { name: /^Users/ })).toContainText(/\d+ (person|people)/);
+  await expect(people.getByRole('link', { name: /^API keys/ })).toContainText(/\d+ keys?/);
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'list');
 
@@ -167,6 +170,37 @@ test('the AI page fits the screen with Anthropic chosen and its job editors open
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'anthropic-editors');
   await page.getByRole('button', { name: 'Discard' }).click();
+});
+
+test('a job editor grows open and folds shut, and with reduced motion simply appears and goes', async ({ page }, testInfo) => {
+  await openSettings(page, 'populated', '/settings/ai');
+  const head = page.getByRole('button', { name: /^Reading scans/ });
+  /** Clicks the row in the page, then reports the editor two frames later: there, and moving? */
+  const toggle = () =>
+    head.evaluate(
+      (el) =>
+        new Promise<{ present: boolean; moving: boolean }>((resolve) => {
+          (el as HTMLElement).click();
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              const editor = document.getElementById('job-ocr-editor');
+              resolve({ present: editor !== null, moving: (editor?.parentElement?.getAnimations().length ?? 0) > 0 });
+            }),
+          );
+        }),
+    );
+  const editor = page.locator('#job-ocr-editor');
+
+  expect(await toggle()).toEqual({ present: true, moving: true });
+  await capture(page, testInfo, 'job growing');
+  await expect(page.getByRole('combobox', { name: 'Reading scans model' })).toBeVisible();
+  // Closing, the editor stays while it folds, then goes.
+  expect(await toggle()).toEqual({ present: true, moving: true });
+  await expect(editor).toHaveCount(0);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await toggle()).toEqual({ present: true, moving: false });
+  expect(await toggle()).toEqual({ present: false, moving: false });
 });
 
 test('leaving settings with edits asks first, and Stay keeps them', async ({ page }, testInfo) => {
