@@ -454,3 +454,26 @@ def test_validate_treats_blank_env_secrets_as_unset() -> None:
         },
     )
     assert changed == {"CHUNK_SIZE"}
+
+
+@pytest.mark.parametrize(
+    ("key", "value"), [("SEARCH_TOP_K", "9999"), ("CHUNK_SIZE", "6001")]
+)
+def test_validate_refuses_a_number_past_its_range(key: str, value: str) -> None:
+    """A save past a setting's sane range is refused, naming the range."""
+    with pytest.raises(ValueError, match=rf"{key} must be from \d+ to \d+"):
+        validate_change_set(
+            changes={key: value},
+            config_table={},
+            environ={"PAPERLESS_TOKEN": "t", "OPENAI_API_KEY": "k"},
+        )
+
+
+def test_validate_keeps_an_unchanged_stored_number_past_its_range() -> None:
+    """A value stored before the range existed still saves alongside other edits."""
+    changed = validate_change_set(
+        changes={"SEARCH_TOP_K": "9999", "OCR_DPI": "200"},
+        config_table={"SEARCH_TOP_K": "9999"},
+        environ={"PAPERLESS_TOKEN": "t", "OPENAI_API_KEY": "k"},
+    )
+    assert changed == {"OCR_DPI"}
