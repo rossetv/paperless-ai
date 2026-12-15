@@ -2,11 +2,11 @@ import React from 'react';
 import { useLocation } from 'react-router-dom';
 import type { LlmProvider } from '../../../api/types';
 import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader';
-import { prefersReducedMotion } from '../../../lib/motion';
 import { pageById } from '../fieldModel/sections';
 import { JOBS } from '../providerSwitch';
 import type { Job } from '../providerSwitch';
 import type { PageProps } from '../pageProps';
+import { bringIntoView, revealField } from '../revealField';
 import { Jobs } from './Jobs';
 import { Keys, PROVIDER_KEYS } from './Keys';
 import { Prices } from './Prices';
@@ -14,33 +14,37 @@ import { ProviderSwitch } from './ProviderSwitch';
 
 const PAGE = pageById('ai');
 
-/** What a link to the page asks for: a job's editor, or a provider's key or address. */
-type Target = { kind: 'job'; job: Job } | { kind: 'key'; provider: LlmProvider } | null;
+/** What a link to the page asks for: a job's editor, a provider's key or address, or one field. */
+type Target =
+  | { kind: 'job'; job: Job }
+  | { kind: 'key'; provider: LlmProvider }
+  | { kind: 'field'; key: string; job: Job | undefined }
+  | null;
 
 function targetOf(hash: string): Target {
   const job = /^#job-(\w+)$/.exec(hash)?.[1];
   if (job !== undefined && JOBS.some((def) => def.job === job)) return { kind: 'job', job: job as Job };
   const provider = /^#key-(\w+)$/.exec(hash)?.[1];
   if (provider === 'openai' || provider === 'anthropic' || provider === 'ollama') return { kind: 'key', provider };
+  const key = /^#setting-(\w+)$/.exec(hash)?.[1];
+  if (key !== undefined) {
+    return { kind: 'field', key, job: JOBS.find((def) => [def.provider, def.model, def.third].includes(key))?.job };
+  }
   return null;
-}
-
-function bringIntoView(el: HTMLElement | null): void {
-  // jsdom has no scrollIntoView.
-  if (el === null || typeof el.scrollIntoView !== 'function') return;
-  el.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
 }
 
 /**
  * The one place to choose any provider, key, model or thinking level: one switch for every job,
  * the keys and addresses the providers need, and what each job runs on. A link to `#job-<job>`
- * opens that job's editor; one to `#key-<provider>` opens that provider's row and focuses its key.
+ * opens that job's editor; one to `#key-<provider>` opens that provider's row and focuses its key;
+ * one to `#setting-<key>` opens the job editor the field is in and focuses it.
  */
 export function AiPage(props: PageProps): React.ReactElement {
   const location = useLocation();
   const [openJobs, setOpenJobs] = React.useState<ReadonlySet<Job>>(() => {
     const target = targetOf(location.hash);
-    return new Set(target?.kind === 'job' ? [target.job] : []);
+    const job = target?.kind === 'job' || target?.kind === 'field' ? target.job : undefined;
+    return new Set(job === undefined ? [] : [job]);
   });
   const [openKeys, setOpenKeys] = React.useState<ReadonlySet<LlmProvider>>(new Set());
   // A key to focus once its row has rendered.
@@ -58,6 +62,10 @@ export function AiPage(props: PageProps): React.ReactElement {
     if (target.kind === 'job') {
       setOpenJobs((open) => new Set([...open, target.job]));
       requestAnimationFrame(() => bringIntoView(document.getElementById(`job-${target.job}`)));
+    } else if (target.kind === 'field') {
+      const { job } = target;
+      if (job !== undefined) setOpenJobs((open) => new Set([...open, job]));
+      setFocusKey({ key: target.key });
     } else {
       openProvider(target.provider, true);
     }
@@ -65,9 +73,7 @@ export function AiPage(props: PageProps): React.ReactElement {
 
   React.useEffect(() => {
     if (focusKey === null) return;
-    const el = document.getElementById(`setting-${focusKey.key}`);
-    el?.focus({ preventScroll: true });
-    bringIntoView(el);
+    revealField(document.getElementById(`setting-${focusKey.key}`));
   }, [focusKey]);
 
   const choseOllama = (): void => openProvider('ollama', true);

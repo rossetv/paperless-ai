@@ -97,7 +97,7 @@ describe('SaveBar', () => {
   it('names a missing key or address and offers to add it in place of Save', async () => {
     const onSave = vi.fn();
     const onFix = vi.fn();
-    renderBar({ dirtyCount: 1, onSave, missingKey: { message: 'Ollama needs an address', action: 'Add address', onFix } });
+    renderBar({ dirtyCount: 1, onSave, blocked: { message: 'Ollama needs an address', action: 'Add address', onFix } });
     expect(screen.getByText('Ollama needs an address')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Save/ })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Add address' }));

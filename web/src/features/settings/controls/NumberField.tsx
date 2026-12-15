@@ -2,8 +2,16 @@ import React from 'react';
 import styles from './controls.module.css';
 
 export interface NumberFieldProps {
+  id?: string | undefined;
   value: number;
   onChange: (value: number) => void;
+  /**
+   * What the person typed outside [min, max], held by the owner so that it outlives the box (on
+   * another page, in a folded section) and is cleared with the other edits.
+   */
+  rejected: string | undefined;
+  /** Called with the text typed outside [min, max], or `null` once the box holds a number in range. */
+  onReject: (text: string | null) => void;
   /** The accessible name of the number box; the buttons are named after it. */
   label: string;
   min?: number;
@@ -16,12 +24,16 @@ export interface NumberFieldProps {
 
 /**
  * A number box between − and +. A number typed outside [min, max] stays in the box, marked and
- * with the range beside it, and never reaches the draft; an emptied box counts as min, so the
- * draft never holds something the server would refuse as a number.
+ * with the range beside it, and goes to `onReject`; the value goes back to what it was before
+ * the typing began, so no prefix of it ("1" of "1.5") stays behind. An emptied box counts as
+ * min, so the value is never something the server would refuse as a number.
  */
 export function NumberField({
+  id,
   value,
   onChange,
+  rejected,
+  onReject,
   label,
   min = 0,
   max = Number.MAX_SAFE_INTEGER,
@@ -34,6 +46,8 @@ export function NumberField({
     setShown(value);
     setDraft(String(value));
   }
+  // The value when the person last came to the box: what an entry out of range falls back to.
+  const before = React.useRef(value);
 
   const clamp = (n: number): number => Math.min(max, Math.max(min, n));
   const decimals = (String(step).split('.')[1] ?? '').length;
@@ -41,15 +55,31 @@ export function NumberField({
   const snap = (n: number): number => (decimals > 0 ? Number(n.toFixed(decimals)) : n);
 
   const errorId = React.useId();
-  const typed = Number(draft);
-  const outOfRange = draft !== '' && !Number.isNaN(typed) && clamp(typed) !== typed;
+  const outOfRange = rejected !== undefined;
+  const text = rejected ?? draft;
   const range = max === Number.MAX_SAFE_INTEGER ? `Enter ${min} or more.` : `Enter a number from ${min} to ${max}.`;
 
   const handleType = (raw: string): void => {
-    setDraft(raw);
     const parsed = raw === '' ? min : Number(raw);
-    if (Number.isNaN(parsed) || clamp(parsed) !== parsed) return;
+    if (Number.isNaN(parsed)) {
+      setDraft(raw);
+      return;
+    }
+    if (clamp(parsed) !== parsed) {
+      setDraft(String(before.current));
+      onChange(before.current);
+      onReject(raw);
+      return;
+    }
+    setDraft(raw);
+    if (outOfRange) onReject(null);
     onChange(parsed);
+  };
+
+  const stepTo = (next: number): void => {
+    if (outOfRange) onReject(null);
+    before.current = next;
+    onChange(next);
   };
 
   return (
@@ -60,24 +90,28 @@ export function NumberField({
           className={styles['step']}
           aria-label={`Decrease ${label}`}
           disabled={value <= min}
-          onClick={() => onChange(clamp(snap(value - step)))}
+          onClick={() => stepTo(clamp(snap(value - step)))}
         >
           <span aria-hidden="true">−</span>
         </button>
         <span className={styles['number-value']}>
           <input
+            id={id}
             type="number"
             inputMode={decimals > 0 ? 'decimal' : 'numeric'}
             aria-label={label}
             aria-invalid={outOfRange ? 'true' : undefined}
             aria-describedby={outOfRange ? errorId : undefined}
-            value={draft}
+            value={text}
             min={min}
             max={max}
             step={step}
+            onFocus={() => {
+              if (!outOfRange) before.current = value;
+            }}
             onChange={(event) => handleType(event.target.value)}
             className={styles['number-input']}
-            style={{ width: `${Math.max(2, draft.length) + 1}ch` }}
+            style={{ width: `${Math.max(2, text.length) + 1}ch` }}
           />
           {suffix !== undefined && <span className={styles['suffix']}>{suffix}</span>}
         </span>
@@ -86,7 +120,7 @@ export function NumberField({
           className={styles['step']}
           aria-label={`Increase ${label}`}
           disabled={value >= max}
-          onClick={() => onChange(clamp(snap(value + step)))}
+          onClick={() => stepTo(clamp(snap(value + step)))}
         >
           <span aria-hidden="true">+</span>
         </button>

@@ -19,11 +19,11 @@ export interface SaveBarProps {
   /** A changed key rebuilds the search index: the bar says so and Save says what it will do. */
   reindexPending?: boolean;
   /**
-   * A provider something runs on has no key or address, so a save would be refused: the bar
-   * says so ("Ollama needs an address") and offers the action that goes to the field ("Add
+   * Something stops the save: a provider with no key or address, or a number out of range. The
+   * bar says what ("Ollama needs an address") and offers the action that goes to the field ("Add
    * address") where Save would be.
    */
-  missingKey?: { message: string; action: string; onFix: () => void } | undefined;
+  blocked?: { message: string; action: string; onFix: () => void } | undefined;
 }
 
 function plural(count: number, noun: string): string {
@@ -56,12 +56,11 @@ export function SaveBar({
   onDiscard,
   onSave,
   reindexPending = false,
-  missingKey,
+  blocked,
 }: SaveBarProps): React.ReactElement {
   const isHidden = dirtyCount === 0;
   const detail = breakdown(changedKeys);
   const barRef = useRef<HTMLDivElement>(null);
-  const blocked = missingKey !== undefined;
 
   // `inert` is not in stable @types/react; setting it imperatively avoids a cast.
   useEffect(() => {
@@ -84,15 +83,15 @@ export function SaveBar({
       aria-busy={isPending ? true : undefined}
     >
       <p className={styles['message']}>
-        {blocked ? (
-          <span>{missingKey.message}</span>
+        {blocked !== undefined ? (
+          <span>{blocked.message}</span>
         ) : (
           <span className={styles['summary']} data-short={plural(dirtyCount, 'change')}>
             <span className={styles['count']}>{plural(dirtyCount, 'unsaved change')}</span>
             {detail !== '' && <span className={styles['breakdown']}> · {detail}</span>}
           </span>
         )}
-        {reindexPending && !blocked && (
+        {reindexPending && blocked === undefined && (
           <span className={styles['reindex']}>Saving re-indexes every document</span>
         )}
       </p>
@@ -107,9 +106,9 @@ export function SaveBar({
       >
         Discard
       </Button>
-      {blocked ? (
-        <Button variant="primary" size="small" className={styles['save']} onClick={missingKey.onFix}>
-          {missingKey.action}
+      {blocked !== undefined ? (
+        <Button variant="primary" size="small" className={styles['save']} onClick={blocked.onFix}>
+          {blocked.action}
         </Button>
       ) : (
         <Button

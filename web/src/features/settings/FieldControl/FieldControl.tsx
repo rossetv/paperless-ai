@@ -16,6 +16,9 @@ export interface FieldControlProps {
   field: SettingsField;
   value: ConfigValue | undefined;
   onChange: (key: string, value: ConfigValue | null) => void;
+  /** Numbers typed out of range, by key, and where a number box reports one. */
+  rejected: Readonly<Record<string, string>>;
+  onReject: (key: string, text: string | null) => void;
   /**
    * The id for the underlying input, for label association. Omit for controls that are not a
    * single labellable element (Segmented, SecretField).
@@ -28,6 +31,8 @@ export function FieldControl({
   field,
   value,
   onChange,
+  rejected,
+  onReject,
   controlId,
 }: FieldControlProps): React.ReactElement {
   const control = field.control;
@@ -36,6 +41,7 @@ export function FieldControl({
     case 'number':
       return (
         <NumberField
+          id={controlId}
           label={field.label}
           value={typeof value === 'number' ? value : 0}
           min={control.min}
@@ -43,6 +49,8 @@ export function FieldControl({
           {...(control.step !== undefined ? { step: control.step } : {})}
           suffix={control.suffix}
           onChange={(next) => onChange(field.key, next)}
+          rejected={rejected[field.key]}
+          onReject={(text) => onReject(field.key, text)}
         />
       );
 
@@ -76,6 +84,8 @@ export function FieldControl({
           label={field.label}
           value={typeof value === 'number' ? value : 0}
           onChange={(next) => onChange(field.key, next)}
+          rejected={rejected[field.key]}
+          onReject={(text) => onReject(field.key, text)}
         />
       );
 
