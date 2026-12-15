@@ -8,7 +8,6 @@ from PIL import Image
 
 from common.content_checks import (
     contains_redacted_marker,
-    is_error_content,
     is_redaction_dominant,
 )
 from ocr.provider import is_blank
@@ -96,39 +95,6 @@ class TestContainsRedactedMarker:
 
     def test_no_marker_returns_false(self):
         assert contains_redacted_marker("This is normal text.") is False
-
-
-class TestIsErrorContent:
-    def test_text_with_refusal_phrase(self):
-        phrases = ("i can't assist with that",)
-        text = "I can't assist with that request."
-        assert is_error_content(text, phrases) is True
-
-    def test_text_with_redaction_marker(self):
-        text = "Content: [REDACTED]"
-        assert is_error_content(text, ()) is True
-
-    def test_clean_text_returns_false(self):
-        phrases = ("i can't assist with that",)
-        text = "This is a normal document about taxes."
-        assert is_error_content(text, phrases) is False
-
-    def test_case_insensitive_phrase_matching(self):
-        phrases = ("sorry, i cannot help",)
-        text = "SORRY, I CANNOT HELP with this request."
-        assert is_error_content(text, phrases) is True
-
-    def test_empty_text_returns_false(self):
-        phrases = ("error phrase",)
-        assert is_error_content("", phrases) is False
-
-    def test_empty_phrases_only_checks_redaction(self):
-        assert is_error_content("Normal text", ()) is False
-        assert is_error_content("[REDACTED]", ()) is True
-
-    def test_multiple_phrases_any_match(self):
-        phrases = ("phrase one", "phrase two")
-        assert is_error_content("This has phrase two in it.", phrases) is True
 
 
 class TestIsRedactionDominant:
