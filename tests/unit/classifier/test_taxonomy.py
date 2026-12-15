@@ -174,6 +174,16 @@ class TestGetOrCreateCorrespondentId:
 
         assert cache.get_or_create_correspondent_id("Neon Energy Holdings") == 8
 
+    def test_new_name_inside_longer_stored_names_stays_ambiguous(self):
+        cache = _make_cache(
+            correspondents=[_corr(8, "Neon Energy"), _corr(9, "Neon Energy Holdings")]
+        )
+        cache.refresh()
+        cache._client.create_correspondent.side_effect = None
+        cache._client.create_correspondent.return_value = {"id": 99, "name": "x"}
+
+        assert cache.get_or_create_correspondent_id("Neon") == 99
+
     def test_unrelated_matches_stay_ambiguous(self):
         cache = _make_cache(
             correspondents=[_corr(7, "John Smith"), _corr(8, "Jane Smith")]

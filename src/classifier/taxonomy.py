@@ -95,11 +95,12 @@ def _match_item(
         if len(found) == 1:
             return found[0][1]
         # Nested matches ("Neon" in "Neon Energy") settle on the one that holds
-        # all the others; unrelated ones are a guess, and a new item beats that.
+        # all the others, among stored names the new name holds; unrelated ones are a guess, and a new item beats that.
         covering = [
             item
             for forms, item in found
-            if all(
+            if any(f" {f} " in f" {w} " for f in forms for w in wanted if w)
+            and all(
                 any(f" {o} " in f" {c} " for c in forms for o in other)
                 for other, other_item in found
                 if other_item is not item
