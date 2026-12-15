@@ -2,6 +2,7 @@ import React from 'react';
 import { Modal } from '../../../components/patterns/Modal/Modal';
 import { Button } from '../../../components/primitives/Button/Button';
 import { cn } from '../../../lib/cn';
+import { readDurationToken } from '../../../lib/motion';
 import { errorDetail } from '../../../api/client';
 import { useCreateApiKey } from '../../../api/hooks';
 import { KeyFields } from './KeyFields';
@@ -22,7 +23,10 @@ function CreateKeyForm({
   const form = useKeyForm({ name: '', scopes: ['api'] });
   const [serverError, setServerError] = React.useState<string | null>(null);
 
-  React.useEffect(() => onBusyChange(createKey.isPending), [createKey.isPending, onBusyChange]);
+  React.useEffect(() => {
+    onBusyChange(createKey.isPending);
+    return () => onBusyChange(false);
+  }, [createKey.isPending, onBusyChange]);
 
   async function handleSubmit(event: React.FormEvent): Promise<void> {
     event.preventDefault();
@@ -127,11 +131,22 @@ export function CreateKeySheet({ isOpen, onClose }: CreateKeySheetProps): React.
   const [secret, setSecret] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
 
-  // Cleared on opening, not on closing, so the secret stays put while the sheet leaves.
+  // The secret stays while the sheet leaves, then goes, so it is never in memory
+  // or on screen past the sheet that showed it.
   React.useEffect(() => {
-    if (isOpen) setSecret(null);
+    if (isOpen) return undefined;
+    const timer = setTimeout(() => setSecret(null), readDurationToken('--duration-exit', 160));
+    return () => clearTimeout(timer);
   }, [isOpen]);
+  // Reopened before the exit finished: start from the form, not the old secret.
+  const [wasOpen, setWasOpen] = React.useState(isOpen);
+  if (isOpen !== wasOpen) {
+    setWasOpen(isOpen);
+    if (isOpen) setSecret(null);
+  }
 
+  // While the key is being made the sheet stays, or its one-time secret would arrive unseen.
+  const close = busy ? () => undefined : onClose;
   const revealing = secret !== null;
   return (
     <Modal
@@ -142,17 +157,17 @@ export function CreateKeySheet({ isOpen, onClose }: CreateKeySheetProps): React.
           ? 'Copy it now. It is shown only once and cannot be looked up again.'
           : 'Anything that uses the key can do what you allow here, until it expires or you revoke it.'
       }
-      dismissible={!revealing}
-      onClose={onClose}
+      dismissible={!revealing && !busy}
+      onClose={close}
       footer={
         revealing ? (
           <Button onClick={onClose}>Done</Button>
         ) : (
           <>
-            <Button variant="ghost" onClick={onClose}>
+            <Button variant="ghost" disabled={busy} onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" form={FORM_ID} aria-busy={busy || undefined}>
+            <Button type="submit" form={FORM_ID} disabled={busy} aria-busy={busy || undefined}>
               {busy ? 'Creating…' : 'Create key'}
             </Button>
           </>

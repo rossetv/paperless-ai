@@ -157,6 +157,58 @@ describe('New key', () => {
     await waitFor(() => expect(screen.queryByTestId('key-secret')).not.toBeInTheDocument());
   });
 
+  it('cannot be closed while the key is being made, so its secret is never lost', async () => {
+    setup([], { 'POST /api/api-keys': { status: 201, json: { api_key: key(), secret: 'sk-pls-held' } } });
+    const answer = globalThis.fetch;
+    let release = (): void => undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+        init?.method === 'POST'
+          ? new Promise<Response>((resolve) => {
+              release = () => resolve(answer(input, init));
+            })
+          : answer(input, init),
+      ),
+    );
+    await open();
+    await userEvent.type(screen.getByLabelText('Name'), 'Plain');
+    await userEvent.click(submit());
+
+    const dialog = screen.getByRole('dialog');
+    expect(await within(dialog).findByRole('button', { name: 'Creating…' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByTestId('modal-backdrop'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    release();
+    expect(await screen.findByTestId('key-secret')).toHaveTextContent('sk-pls-held');
+  });
+
+  it('never shows the last secret again when the sheet is next opened', async () => {
+    setup([], { 'POST /api/api-keys': { status: 201, json: { api_key: key(), secret: 'sk-pls-old' } } });
+    await open();
+    await userEvent.type(screen.getByLabelText('Name'), 'Plain');
+    await userEvent.click(submit());
+    await screen.findByTestId('key-secret');
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    // A secret shown for a single commit is gone before any check runs, but the
+    // reveal takes focus as it mounts, so the focus is what gives it away.
+    let flashed = false;
+    const watch = (): void => {
+      if (document.querySelector('[data-testid="key-secret"]') !== null) flashed = true;
+    };
+    document.addEventListener('focusin', watch);
+    await open();
+    document.removeEventListener('focusin', watch);
+    expect(screen.getByLabelText('Name')).toBeInTheDocument();
+    expect(flashed).toBe(false);
+  });
+
   it('sends no expiry for a key left at never', async () => {
     const api = setup([], {
       'POST /api/api-keys': { status: 201, json: { api_key: key(), secret: 'sk-pls-x' } },
