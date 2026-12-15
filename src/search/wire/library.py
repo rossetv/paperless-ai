@@ -54,13 +54,16 @@ class DocumentTextResponse(BaseModel):
     """Response body for GET /api/documents/{id}/text: the document's text.
 
     ``text`` is capped like the MCP ``fetch_documents`` tool; ``truncated``
-    says the cap cut it and ``total_chars`` is the uncut length.
+    says the cap cut it and ``total_chars`` is the uncut length. ``source`` is
+    ``"index"`` when Paperless could not be reached and the text was joined
+    from the search index's chunks.
     """
 
     id: int
     text: str
     truncated: bool
     total_chars: int
+    source: Literal["paperless", "index"] = "paperless"
 
 
 class DocumentListResponse(BaseModel):
