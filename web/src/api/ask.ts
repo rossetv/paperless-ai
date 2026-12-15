@@ -52,10 +52,12 @@ export interface SuggestionsResponse {
   suggestions: Suggestion[];
 }
 
+export const SUGGESTIONS_KEY = ['search', 'suggestions'] as const;
+
 /** GET /api/suggestions: starter questions built from the archive's own names and newest documents. */
 export function useSuggestions(): UseQueryResult<SuggestionsResponse, Error> {
   return useQuery({
-    queryKey: ['search', 'suggestions'],
+    queryKey: SUGGESTIONS_KEY,
     queryFn: () => request<SuggestionsResponse>(`${BASE_URL}/api/suggestions`, { method: 'GET' }),
     // They change only when the indexer runs; an older server has no such route.
     staleTime: 60_000,

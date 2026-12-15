@@ -147,6 +147,15 @@ describe('Turn', () => {
     expect(screen.queryByText(/Nothing in your documents matched/)).toBeNull();
   });
 
+  it('says the documents are still being read for the first time on a new install', () => {
+    renderTurn({
+      state: done({ outcome_kind: 'no_match', no_match_reason: 'index_building', answer: '', sources: [] }),
+      firstSync: true,
+    });
+    expect(screen.getByText(/still being read for the first time/)).toBeInTheDocument();
+    expect(screen.queryByText(/being rebuilt/)).toBeNull();
+  });
+
   it('points an admin whose provider is out of credit to Connections, and nobody else', () => {
     const state: TurnState = {
       status: 'error',

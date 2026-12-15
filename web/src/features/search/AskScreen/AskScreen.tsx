@@ -15,7 +15,7 @@ import React from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRetryWhenIndexReady } from '../useRetryWhenIndexReady';
-import { ME_QUERY_KEY, useDocument, useFacets, useMe, useStats } from '../../../api/hooks';
+import { ME_QUERY_KEY, useDocument, useFacets, useIndexStatus, useMe, useStats } from '../../../api/hooks';
 import type { FacetsResponse, FilterRequest } from '../../../api/types';
 import { matchesMedia } from '../../../lib/motion';
 import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
@@ -100,7 +100,10 @@ export function AskScreen(): React.ReactElement {
   const { state, run, stop, reset, kept } = useStreamingSearch(reuseKept);
 
   const phone = usePhoneViewport();
-  const documentCount = useStats().data?.document_count ?? null;
+  const stats = useStats().data;
+  const documentCount = stats?.document_count ?? null;
+  // The index is on its first read when no sync has finished and it is not being rebuilt.
+  const firstSync = useIndexStatus().data?.rebuilding == null && stats?.last_reconcile_at == null;
   const admin = useMe().data?.user?.role === 'admin';
   const facets = useFacets().data;
 
@@ -134,7 +137,7 @@ export function AskScreen(): React.ReactElement {
   const turns = idle ? [] : threadOf(state, query, filters, documentIds);
   const current = turns[turns.length - 1];
   const answering = current?.state.status === 'streaming';
-  useRetryWhenIndexReady(current?.state.status === 'error' && current.state.error.status === 503, retry);
+  useRetryWhenIndexReady(current?.state.status === 'error' && current.state.error.status === 503, retry, query);
 
   // An answer that arrives while the screen is open is revealed; a kept one is simply there.
   const [liveQuery, setLiveQuery] = React.useState<string | null>(null);
@@ -249,7 +252,9 @@ export function AskScreen(): React.ReactElement {
       ? (() => {
           const result = current.state.result;
           const outcome = turnOutcome(result);
-          if (outcome === 'not_found') return 'Not found in your documents';
+          if (outcome === 'not_found') {
+            return result.no_match_reason === 'index_building' ? 'Not searchable yet' : 'Not found in your documents';
+          }
           if (outcome === 'clarify') return 'The question needs more detail';
           return `Answer ready, ${plural(shownSources(result).length, 'source')}`;
         })()
@@ -297,6 +302,7 @@ export function AskScreen(): React.ReactElement {
                   live={isLast && liveQuery === turn.question}
                   documentCount={documentCount}
                   narrowed={scoped || hasActiveFilters(turn.filters)}
+                  firstSync={firstSync}
                   admin={admin}
                   onOpenSource={openSource}
                   onOpenDocument={(id) => openDocument(id)}

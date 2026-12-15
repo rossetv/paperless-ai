@@ -433,6 +433,15 @@ describe('AskScreen', () => {
     expect(mockStream).toHaveBeenCalledTimes(1);
   });
 
+  it('announces a search stopped by the index as not searchable yet, not as not found', async () => {
+    answers(answer({ outcome_kind: 'no_match', no_match_reason: 'index_building', answer: '', sources: [] }));
+    const { container } = renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/still being read|being rebuilt/);
+    const live = container.querySelector('p[aria-live="polite"]');
+    expect(live).toHaveTextContent('Not searchable yet');
+  });
+
   it('asks a recent question again from the start', async () => {
     recentSearches = [{ query: 'When does the boiler warranty end?', created_at: '2026-12-01T10:00:00Z' }];
     answers(answer());
