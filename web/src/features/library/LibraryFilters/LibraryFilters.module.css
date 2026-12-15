@@ -1,0 +1,38 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-20);
+}
+
+.note {
+  font-size: var(--font-size-callout);
+  color: var(--colour-text-secondary);
+}
+
+.label {
+  font-size: var(--font-size-footnote);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-secondary);
+}
+
+.tags {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+/* A long tag list scrolls inside the dialog rather than pushing the dates out of reach. */
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+  max-height: var(--height-listbox);
+  overflow-y: auto;
+}
+
+.dates {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-12);
+  align-items: start;
+}
