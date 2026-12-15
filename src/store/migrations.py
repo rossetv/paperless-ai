@@ -69,28 +69,11 @@ def _migrate_v2(conn: sqlite3.Connection) -> None:
     )
 
 
-def _migrate_v3(conn: sqlite3.Connection) -> None:
-    """Rebuild ``chunks_fts`` with the porter stemmer over the stored chunk text.
-
-    Porter wraps the same ``unicode61`` tokenizer (diacritics still folded), so
-    "bands" finds "band". The new index is filled from ``chunks`` alone: nothing
-    is re-fetched or re-embedded. The whole rebuild is this migration's one
-    transaction, so an interrupted run leaves the old index and is redone at the
-    next start, and WAL readers keep searching the old index until it commits.
-    """
-    conn.execute("DROP TABLE chunks_fts")
-    conn.execute(
-        "CREATE VIRTUAL TABLE chunks_fts USING fts5 (text, tokenize = 'porter unicode61')"
-    )
-    conn.execute("INSERT INTO chunks_fts (rowid, text) SELECT id, text FROM chunks")
-
-
 # (version, migration) pairs in strictly ascending order; the version is the
 # schema_version written once the migration commits.
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (1, _migrate_v1),
     (2, _migrate_v2),
-    (3, _migrate_v3),
 ]
 
 
@@ -136,6 +119,37 @@ def run_migrations(conn: sqlite3.Connection) -> None:
             conn.rollback()
             raise
         current_version = version
+
+
+def ensure_stemmed_fts(conn: sqlite3.Connection) -> None:
+    """Rebuild ``chunks_fts`` with the porter stemmer unless it already uses it.
+
+    Porter wraps the same ``unicode61`` tokenizer (diacritics still folded), so
+    "bands" finds "band". The tokenizer is read from the table's own DDL rather
+    than from a schema_version bump, so a store stays readable and writable by
+    the release before it. The new index is filled from ``chunks`` alone:
+    nothing is re-fetched or re-embedded. The rebuild is one transaction, so an
+    interrupted run leaves the old index and is redone at the next start, and
+    WAL readers keep searching the old index until it commits.
+    """
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chunks_fts'"
+    ).fetchone()
+    if row is not None and "porter" in row[0].lower():
+        return
+    log.info("store.fts_rebuild_started", tokenizer="porter unicode61")
+    conn.execute("BEGIN")
+    try:
+        conn.execute("DROP TABLE IF EXISTS chunks_fts")
+        conn.execute(
+            "CREATE VIRTUAL TABLE chunks_fts USING fts5 "
+            "(text, tokenize = 'porter unicode61')"
+        )
+        conn.execute("INSERT INTO chunks_fts (rowid, text) SELECT id, text FROM chunks")
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
 
 
 def _read_schema_version(conn: sqlite3.Connection) -> int:

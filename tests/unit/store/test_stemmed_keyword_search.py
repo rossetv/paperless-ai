@@ -6,8 +6,7 @@ import sqlite3
 
 import pytest
 
-from store import migrations
-from store.migrations import run_migrations
+from store.migrations import ensure_stemmed_fts
 from store.schema import connect
 from tests.helpers.factories import (
     make_chunk_input,
@@ -110,30 +109,75 @@ def _embeddings(db_path: str) -> list[tuple[int, bytes]]:
     return rows
 
 
+def _add_stray_fts_row(db_path: str) -> None:
+    """Index a word no chunk holds; any rebuild from ``chunks`` drops it."""
+    conn = sqlite3.connect(db_path)
+    conn.execute("INSERT INTO chunks_fts (rowid, text) VALUES (999, 'sentinel')")
+    conn.commit()
+    conn.close()
+
+
+def _has_stray_fts_row(db_path: str) -> bool:
+    conn = sqlite3.connect(db_path)
+    row = conn.execute(
+        "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH 'sentinel'"
+    ).fetchone()
+    conn.close()
+    return row is not None
+
+
 @pytest.fixture()
-def unstemmed_db(db_path: str, monkeypatch: pytest.MonkeyPatch) -> str:
-    """A store as the release before stemming left it: schema v2, data indexed."""
-    with monkeypatch.context() as patch:
-        patch.setattr(migrations, "MIGRATIONS", migrations.MIGRATIONS[:2])
-        _seed(db_path)
-    assert _schema_version(db_path) == 2
+def unstemmed_db(db_path: str) -> str:
+    """A store as the release before stemming left it: schema v2, plain tokenizer."""
+    _seed(db_path)
+    conn = sqlite3.connect(db_path)
+    conn.execute("DROP TABLE chunks_fts")
+    conn.execute("CREATE VIRTUAL TABLE chunks_fts USING fts5 (text)")
+    conn.execute("INSERT INTO chunks_fts (rowid, text) SELECT id, text FROM chunks")
+    conn.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '2')"
+    )
+    conn.commit()
+    conn.close()
     return db_path
 
 
 def test_unstemmed_store_still_answers_exact_terms(unstemmed_db: str) -> None:
     assert _documents(unstemmed_db, ["band"]) == {1}
-
-
-def test_upgrade_rebuilds_the_index_from_stored_text_once(unstemmed_db: str) -> None:
-    before = _embeddings(unstemmed_db)
     assert _documents(unstemmed_db, ["bands"]) == set()
+
+
+def test_start_rebuilds_an_unstemmed_index_and_keeps_schema_version(
+    unstemmed_db: str,
+) -> None:
+    before = _embeddings(unstemmed_db)
 
     open_writer(unstemmed_db).close()
 
-    assert _schema_version(unstemmed_db) == migrations.MIGRATIONS[-1][0]
+    assert _schema_version(unstemmed_db) == 2
     assert _documents(unstemmed_db, ["bands"]) == {1}
     assert _documents(unstemmed_db, ["INV-2023-0042"]) == {3}
     assert _embeddings(unstemmed_db) == before
+
+
+def test_a_second_start_does_not_rebuild_the_index(unstemmed_db: str) -> None:
+    open_writer(unstemmed_db).close()
+    _add_stray_fts_row(unstemmed_db)
+
+    open_writer(unstemmed_db).close()
+
+    assert _has_stray_fts_row(unstemmed_db)
+
+
+def test_a_fresh_store_is_stemmed_and_left_alone_on_restart(db_path: str) -> None:
+    _seed(db_path)
+    assert _documents(db_path, ["bands"]) == {1}
+    _add_stray_fts_row(db_path)
+
+    open_writer(db_path).close()
+
+    assert _has_stray_fts_row(db_path)
+    assert _schema_version(db_path) == 2
 
 
 def test_a_reader_open_across_the_upgrade_sees_the_stemmed_index(
@@ -149,28 +193,33 @@ def test_a_reader_open_across_the_upgrade_sees_the_stemmed_index(
     assert {hit.document_id for hit in hits} == {1}
 
 
+class _InterruptAfterRefill:
+    """A connection that is interrupted once the new index has been filled."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def execute(self, sql: str, *args: object) -> sqlite3.Cursor:
+        cursor = self._conn.execute(sql, *args)
+        if sql.startswith("INSERT INTO chunks_fts"):
+            raise KeyboardInterrupt
+        return cursor
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._conn, name)
+
+
 def test_an_interrupted_rebuild_leaves_the_old_index_and_is_redone(
-    unstemmed_db: str, monkeypatch: pytest.MonkeyPatch
+    unstemmed_db: str,
 ) -> None:
-    version, rebuild = migrations.MIGRATIONS[-1]
+    conn = connect(unstemmed_db)
+    with pytest.raises(KeyboardInterrupt):
+        ensure_stemmed_fts(_InterruptAfterRefill(conn))  # type: ignore[arg-type]
+    conn.close()
 
-    def interrupted(conn: sqlite3.Connection) -> None:
-        rebuild(conn)
-        raise KeyboardInterrupt
-
-    with monkeypatch.context() as patch:
-        patch.setattr(
-            migrations,
-            "MIGRATIONS",
-            [*migrations.MIGRATIONS[:-1], (version, interrupted)],
-        )
-        conn = connect(unstemmed_db)
-        with pytest.raises(KeyboardInterrupt):
-            run_migrations(conn)
-        conn.close()
-
-    assert _schema_version(unstemmed_db) == 2
     assert _documents(unstemmed_db, ["band"]) == {1}
+    assert _documents(unstemmed_db, ["bands"]) == set()
+    assert _documents(unstemmed_db, ["INV-2023-0042"]) == {3}
 
     open_writer(unstemmed_db).close()
 
