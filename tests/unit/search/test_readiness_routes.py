@@ -107,7 +107,24 @@ def test_a_pipeline_tag_missing_in_paperless_is_named(
 
     ok, message = items["pipeline_tags"]
     assert not ok
-    assert "ERROR_TAG_ID (552)" in message
+    assert "Could not read" in message
+    assert "552" in message
+    assert "ERROR_TAG_ID" not in message
+
+
+def test_the_first_read_is_described_without_index_jargon(
+    app_db: sqlite3.Connection,
+) -> None:
+    config_store.set_many(app_db, _SECRETS)
+
+    _, items = _check(app_db, MagicMock(), _paperless())
+
+    for key in ("index_built", "embeddings_ready", "pipeline_tags"):
+        message = items[key][1].lower()
+        assert not any(word in message for word in ("embedding", "sync", "pipeline")), (
+            key,
+            message,
+        )
 
 
 def test_a_rejected_paperless_token_is_said_plainly(

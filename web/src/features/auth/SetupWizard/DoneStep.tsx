@@ -2,6 +2,9 @@ import React from 'react';
 import { Button } from '../../../components/primitives/Button/Button';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
 import { useReadiness, type ReadinessItem } from '../../../api/readiness';
+import { useIndexLive } from '../../../api/indexStatus';
+import type { SyncProgress } from '../../../api/types';
+import { documentCount } from '../../index/format';
 import type { FailedConnection, Service } from './ConnectionsStep';
 import entry from '../entry.module.css';
 import styles from './SetupWizard.module.css';
@@ -23,11 +26,21 @@ interface Check {
   failed?: boolean;
 }
 
+const TAGS_SKIPPED: Check = {
+  key: 'tags_skipped',
+  message: 'You skipped the tags that mark which documents to read. Choose them in Settings › Paperless.',
+};
+
 /**
  * The checklist as the admin should read it: a connection whose test failed is still to do,
- * whatever the server says about its key being set.
+ * whatever the server says about its key being set, and tags left at their defaults by a skip
+ * are not claimed as set up. The first read is shown apart, as a count.
  */
-function split(items: readonly ReadinessItem[], failed: readonly FailedConnection[]): { todo: Check[]; done: Check[] } {
+function split(
+  items: readonly ReadinessItem[],
+  failed: readonly FailedConnection[],
+  tagsSkipped: boolean,
+): { todo: Check[]; done: Check[] } {
   const todo: Check[] = [];
   const failedKeys = new Set<string>();
   for (const connection of failed) {
@@ -38,9 +51,47 @@ function split(items: readonly ReadinessItem[], failed: readonly FailedConnectio
       todo.push({ key: `${connection.service}_test`, message: `${connection.name} did not connect. Fix it in Settings.`, failed: true });
     }
   }
-  for (const item of items) if (!item.ok) todo.push(item);
-  const done = items.filter((item) => item.ok && !failedKeys.has(item.key));
+  const listed = items.filter((item) => !INDEX_ITEMS.has(item.key));
+  for (const item of listed) if (!item.ok) todo.push(item);
+  // The default tag ids may exist in Paperless by chance; a skip means nobody chose them.
+  if (tagsSkipped && listed.some((item) => item.key === 'pipeline_tags' && item.ok)) {
+    failedKeys.add('pipeline_tags');
+    todo.push(TAGS_SKIPPED);
+  }
+  const done = listed.filter((item) => item.ok && !failedKeys.has(item.key));
   return { todo, done };
+}
+
+function readCount(progress: SyncProgress | null | undefined): string {
+  if (progress == null) return 'Starting in a moment.';
+  return progress.total !== null
+    ? `${progress.done.toLocaleString('en-GB')} of ${documentCount(progress.total)} read`
+    : `${documentCount(progress.done)} read so far`;
+}
+
+/** The first read of the archive, counted as it goes, with the way to the index to watch it. */
+function Reading({ onWatch }: { onWatch: () => void }): React.ReactElement {
+  const progress = useIndexLive().data?.sync_progress;
+  return (
+    <section className={entry['group']} aria-labelledby="setup-reading-title">
+      <h2 id="setup-reading-title" className={entry['group-title']}>
+        Reading your documents
+      </h2>
+      <p className={styles['reading']} role="status">
+        {readCount(progress)}
+      </p>
+      <a
+        href="/index"
+        className={styles['watch']}
+        onClick={(event) => {
+          event.preventDefault();
+          onWatch();
+        }}
+      >
+        Watch progress
+      </a>
+    </section>
+  );
 }
 
 function CheckList({ label, checks, ok }: { label: string; checks: Check[]; ok: boolean }): React.ReactElement | null {
@@ -66,19 +117,23 @@ function CheckList({ label, checks, ok }: { label: string; checks: Check[]; ok: 
 /** The last step: what is still to do and what is done, and the way into the app. */
 export function DoneStep({
   failed,
+  tagsSkipped,
   onFinish,
   onBack,
 }: {
   failed: readonly FailedConnection[];
-  onFinish: () => void;
+  tagsSkipped: boolean;
+  /** Opens the app, on Ask or at the path given. */
+  onFinish: (path?: string) => void;
   onBack: () => void;
 }): React.ReactElement {
   const readiness = useReadiness();
   const data = readiness.data;
-  const { todo, done } = data === undefined ? { todo: [], done: [] } : split(data.items, failed);
-  const ready = data?.ready === true && todo.length === 0;
-  // Only the first sync left: the indexer does that by itself.
-  const setUp = data !== undefined && todo.every((check) => INDEX_ITEMS.has(check.key));
+  const { todo, done } = data === undefined ? { todo: [], done: [] } : split(data.items, failed, tagsSkipped);
+  // Only the first read left: the indexer does that by itself.
+  const setUp = data !== undefined && todo.length === 0;
+  const reading = data !== undefined && data.items.some((item) => INDEX_ITEMS.has(item.key) && !item.ok);
+  const ready = setUp && !reading;
 
   return (
     <>
@@ -89,18 +144,19 @@ export function DoneStep({
         {ready
           ? 'Everything is connected and your documents can be searched.'
           : setUp
-            ? 'Your documents are being read now. Search covers more of them as the first sync goes on.'
+            ? 'Your documents are being read now. Search finds more of them as the reading goes on.'
             : 'You can start now. What is still to do is also on the Settings page.'}
       </p>
       <div className={entry['form']}>
         {readiness.isPending && <LoadingState label="Checking your setup" layout="inline" />}
         <CheckList label="Still to do" checks={todo} ok={false} />
+        {reading && <Reading onWatch={() => onFinish('/index')} />}
         <CheckList label="Done" checks={done} ok={true} />
         <div className={entry['actions']}>
           <Button variant="ghost" size="large" onClick={onBack}>
             Back
           </Button>
-          <Button size="large" onClick={onFinish} className={entry['actions-end']}>
+          <Button size="large" onClick={() => onFinish()} className={entry['actions-end']}>
             Start using Paperless AI
           </Button>
         </div>
