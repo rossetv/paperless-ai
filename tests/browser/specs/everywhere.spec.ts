@@ -101,6 +101,6 @@ test('with reduced motion nothing moves on a screen change, and the answer is th
   await page.goto(askUrl(ASK.electricity));
   await expect(page.getByText('Answered from 1 document')).toBeVisible();
   // The whole answer is there at once instead of arriving word by word.
-  await expect(page.getByRole('article')).toContainText('Open a source to read the amounts, dates and references in full.');
+  await expect(page.getByRole('article')).toContainText('came to 120.00 EUR, paid by direct debit by 28 March');
   expect(await movement(), 'the answer arriving').toEqual([]);
 });
