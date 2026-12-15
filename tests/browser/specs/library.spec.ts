@@ -164,21 +164,34 @@ test('the pager moves between pages and keeps the end buttons honest', async ({ 
   await expect(page).not.toHaveURL(/page=/);
 });
 
-test('paging brings the next page to the top and reads out its first heading', async ({ page }) => {
-  const pager = page.getByRole('navigation', { name: 'Pages' });
-  await pager.scrollIntoViewIfNeeded();
+// The pager sits at the very end of the page, which is where a scroll is most easily lost.
+async function scrollToEnd(page: import('@playwright/test').Page): Promise<void> {
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
-  await pager.getByRole('button', { name: 'Next' }).click();
-  await expect(pager).toContainText('Page 2 of 101');
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThan(250);
-  await expect(page.getByRole('heading', { level: 2 }).first()).toBeInViewport();
-  await expect(page.getByRole('heading', { level: 2 }).first()).toBeFocused();
+}
+
+test('Next and Previous from the end of a page bring the new page to the top and read out its first heading', async ({ page }) => {
+  const pager = page.getByRole('navigation', { name: 'Pages' });
+  // Previous lands on a page already fetched, which swaps in at once with a different height.
+  for (const [move, to] of [
+    ['Next', 2],
+    ['Next', 3],
+    ['Previous', 2],
+  ] as const) {
+    await scrollToEnd(page);
+    await pager.getByRole('button', { name: move }).click();
+    await expect(pager).toContainText(`Page ${to} of 101`);
+    await expect(page.getByRole('heading', { level: 2 }).first()).toBeFocused();
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThan(250);
+    await expect(page.getByRole('heading', { level: 2 }).first()).toBeInViewport();
+  }
 });
 
 test('paging under a title order, which has no headings, moves focus to the first result below the top row', async ({ page }, testInfo) => {
   await page.goto(`${stage('populated').url}/library?sort=title`);
   const pager = page.getByRole('navigation', { name: 'Pages' });
-  await pager.scrollIntoViewIfNeeded();
+  await expect(pager).toContainText('Page 1 of 101');
+  await scrollToEnd(page);
   await pager.getByRole('button', { name: 'Next' }).click();
   await expect(pager).toContainText('Page 2 of 101');
   await expect(rows(page).first()).toBeFocused();

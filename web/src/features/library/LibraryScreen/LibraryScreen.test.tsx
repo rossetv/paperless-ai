@@ -532,7 +532,8 @@ describe('LibraryScreen', () => {
       mockUseDocuments.mockReturnValue(documentsResult(page([makeDoc(1, 'One')], 50)));
       renderScreen('/library?page=2');
       await userEvent.click(screen.getByRole('button', { name: 'Next' }));
-      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start', behavior: 'smooth' });
+      // Never smooth: Safari drops a smooth scroll when the new page changes the height under it.
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
       expect(screen.getAllByRole('heading', { level: 2 })[0]).toHaveFocus();
     });
 
@@ -543,22 +544,6 @@ describe('LibraryScreen', () => {
       expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
       await userEvent.click(screen.getByRole('button', { name: 'Next' }));
       expect(screen.getAllByRole('link')[0]).toHaveFocus();
-    });
-
-    it('jumps rather than glides to the top of the new page under reduced motion', async () => {
-      const scrollIntoView = vi.fn();
-      Element.prototype.scrollIntoView = scrollIntoView;
-      vi.stubGlobal('matchMedia', (q: string) => ({
-        matches: q.includes('reduce'),
-        media: q,
-        addEventListener: () => {},
-        removeEventListener: () => {},
-      }));
-      mockUseDocuments.mockReturnValue(documentsResult(page([makeDoc(1, 'One')], 50)));
-      renderScreen('/library?page=2');
-      await userEvent.click(screen.getByRole('button', { name: 'Previous' }));
-      vi.unstubAllGlobals();
-      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start', behavior: 'auto' });
     });
 
     it('shows no pager for a single page', () => {

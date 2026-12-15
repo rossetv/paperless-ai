@@ -21,7 +21,6 @@ import { LibraryFilters, datesReversed, type ExtraFilters } from '../LibraryFilt
 import { SORT_CHOICES, choiceFor, groupDocuments } from './librarySort';
 import { useLibraryUrlState, type LibraryQuery, type LibraryView } from './useLibraryUrlState';
 import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
-import { prefersReducedMotion } from '../../../lib/motion';
 import styles from './LibraryScreen.module.css';
 
 const VIEW_OPTIONS = [
@@ -148,11 +147,12 @@ export function LibraryScreen(): React.ReactElement {
   }
 
   // Paging leaves the screen where it is, so the new page is brought to the top and its first heading read out.
+  // The jump is instant: Safari drops a smooth scroll when the page's height changes under it, as a new page does.
   const results = useRef<HTMLDivElement>(null);
   const pageMoved = useRef(false);
   function goToPage(page: number): void {
     pageMoved.current = true;
-    results.current?.scrollIntoView?.({ block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    results.current?.scrollIntoView?.({ block: 'start' });
     setQuery({ ...query, page });
   }
   const pageSettled = documents.data !== undefined && !documents.isPlaceholderData;
