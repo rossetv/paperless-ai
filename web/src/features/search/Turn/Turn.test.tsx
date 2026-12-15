@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, within, fireEvent, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { PhaseRecord } from '../../../api/types';
 import type { AskResponse, AskSource } from '../../../api/ask';
 import { Turn, type TurnProps, type TurnState } from './Turn';
@@ -156,14 +156,45 @@ describe('Turn', () => {
     expect(screen.queryByText(/being rebuilt/)).toBeNull();
   });
 
-  it('points an admin whose provider is out of credit to the AI settings, and nobody else', () => {
+  it('points an admin whose provider is out of credit to the AI settings, beside the retry', async () => {
     const state: TurnState = {
       status: 'error',
       error: { kind: 'provider', message: 'The AI provider refused the request: your account is out of credit.' },
       phaseRecords: [],
     };
-    renderTurn({ state, admin: true });
-    expect(screen.getByRole('link', { name: 'Open AI settings' })).toHaveAttribute('href', '/settings/ai');
+    render(
+      <MemoryRouter>
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <Turn
+                question="What is the deposit?"
+                context={null}
+                state={state}
+                last
+                live={false}
+                documentCount={2421}
+                narrowed={false}
+                admin
+                onOpenSource={vi.fn()}
+                onOpenDocument={vi.fn()}
+                onRetry={vi.fn()}
+                onNewQuestion={vi.fn()}
+                onAskAbout={vi.fn()}
+                onAskEverything={vi.fn()}
+              />
+            }
+          />
+          <Route path="/settings/ai" element={<p>AI settings page</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const settings = screen.getByRole('button', { name: 'Open AI settings' });
+    // One row of equal actions, not a link of its own below the retry.
+    expect(settings.parentElement).toBe(screen.getByRole('button', { name: 'Try again' }).parentElement);
+    await userEvent.setup().click(settings);
+    expect(screen.getByText('AI settings page')).toBeInTheDocument();
   });
 
   it('shows a member no link to Connections when the provider is out of credit', () => {
@@ -171,7 +202,8 @@ describe('Turn', () => {
       state: { status: 'error', error: { kind: 'provider', message: 'out of credit' }, phaseRecords: [] },
       admin: false,
     });
-    expect(screen.queryByRole('link', { name: 'Open AI settings' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open AI settings' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
   it('says a scoped search found nothing within its limits', () => {
@@ -211,5 +243,13 @@ describe('Turn', () => {
       await user.click(screen.getByRole('button', { name: 'Deposit receipt' }));
     });
     expect(onOpenDocument).toHaveBeenCalledWith(9);
+  });
+
+  it('brings the actions of a long new answer in fully within a moment, not as the last word lands', () => {
+    const long = Array.from({ length: 400 }, (_, i) => `word${i}`).join(' ');
+    renderTurn({ state: done({ answer: `${long} [9].` }), live: true });
+    const settle = Number.parseInt(screen.getByRole('article').style.getPropertyValue('--settle'), 10);
+    // The fade itself takes the standard 240 ms; both together stay within 400 ms.
+    expect(settle + 240).toBeLessThanOrEqual(400);
   });
 });

@@ -608,7 +608,7 @@ describe('useStreamingSearch', () => {
 
   describe('a thread of questions', () => {
     function earlierTurn(question: string) {
-      return { question, documentIds: [], result: makeResponse(`answer to ${question}`) };
+      return { question, documentIds: [], filters: EMPTY_FILTERS, result: makeResponse(`answer to ${question}`) };
     }
 
     it('sends the earlier turns as history and the scope as document ids', async () => {

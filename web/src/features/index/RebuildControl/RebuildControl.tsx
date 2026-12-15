@@ -62,7 +62,8 @@ export function RebuildControl({
           Wipe the index and read every document again. Use it after changing the search index
           model, or if search results look wrong.
         </p>
-        <Button variant="destructive" disabled={busy} onClick={() => setOpen(true)}>
+        {/* A danger colour on a button that cannot be pressed reads as an error. */}
+        <Button variant={busy ? 'secondary' : 'destructive'} disabled={busy} onClick={() => setOpen(true)}>
           {busy ? 'Rebuild running' : 'Rebuild the index…'}
         </Button>
       </Card>

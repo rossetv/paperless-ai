@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { capture } from '../support/capture';
-import { expect, expectNoSidewaysScroll, freshFor, test } from '../support/app';
-import { stage, type StageState } from '../support/stage';
+import { expect, expectNoSidewaysScroll, freshFor, signIn, test } from '../support/app';
+import { stage, user, type StageState } from '../support/stage';
 
 const OWNER = { username: 'owner', password: 'Owner-Pass-Stage-2026' };
 
@@ -33,6 +33,19 @@ async function connect(page: Page, fresh: StageState): Promise<void> {
   await page.getByRole('button', { name: 'Save and continue' }).click();
 }
 
+/** A finger 21px above or below the middle of "Watch progress" still lands on it: a 44px target. */
+async function expectWatchTargetTall(page: Page): Promise<void> {
+  const hits = await page.evaluate(() => {
+    const link = [...document.querySelectorAll('a')].find((a) => a.textContent === 'Watch progress');
+    if (link === undefined) return [];
+    const box = link.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    return [y - 21, y + 21].map((at) => link.contains(document.elementFromPoint(x, at)));
+  });
+  expect(hits).toEqual([true, true]);
+}
+
 test('a blank install goes from the setup token to its first question', async ({ page, problems }, testInfo) => {
   // The first question meets an index that is still empty, which the server answers with a 503.
   problems.allow(/status of 503/);
@@ -54,8 +67,28 @@ test('a blank install goes from the setup token to its first question', async ({
   await page.getByRole('button', { name: 'Use these tags' }).click();
   await expect(page.getByRole('heading', { name: 'Setup is done' })).toBeVisible();
   await expect(page.getByRole('list', { name: 'Done', exact: true })).toContainText('An admin account exists');
+  const watch = page.getByRole('region', { name: 'Reading your documents' }).getByRole('link', { name: 'Watch progress' });
+  await expect(watch).toBeVisible();
+  await expectWatchTargetTall(page);
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'done');
+
+  // The step says the read is over soon after it ends, though no poll may ever have shown it running.
+  await expect
+    .poll(async () => ((await (await page.request.get(`${fresh.url}/api/stats`)).json()) as { last_reconcile_at?: string | null }).last_reconcile_at ?? null, {
+      timeout: 240_000,
+      intervals: [2_000],
+    })
+    .not.toBeNull();
+  const finished = page.getByRole('region', { name: 'Reading your documents' }).getByRole('status');
+  await expect(finished).toHaveText(/^(All [\d,]+ documents? read|[\d,]+ documents? read, [\d,]+ couldn’t be read)$/, {
+    timeout: 35_000,
+  });
+  // The count is the index's own, not one taken part-way through the read.
+  const indexed = ((await (await page.request.get(`${fresh.url}/api/stats`)).json()) as { document_count: number }).document_count;
+  await expect(finished).toHaveText(new RegExp(`^(All )?${indexed.toLocaleString('en-GB')} documents? read`));
+  await expect(page.getByRole('heading', { name: 'Paperless AI is ready' })).toBeVisible();
+  await capture(page, testInfo, 'done read');
 
   await page.getByRole('button', { name: 'Start using Paperless AI' }).click();
   await expect(page.getByRole('heading', { name: 'Ask your documents' })).toBeVisible();
@@ -79,11 +112,29 @@ test('a blank install goes from the setup token to its first question', async ({
   await capture(page, testInfo, 'first question');
 });
 
-test('a setup left unfinished picks up at the step still open', async ({ page }, testInfo) => {
+test('a setup left unfinished says so on Ask and the index, and picks up at the step still open', async ({ page, problems }, testInfo) => {
+  // Search refuses with a 503 until the services are connected.
+  problems.allow(/status of 503/);
   const fresh = stage(freshFor(testInfo, 1));
 
   await enterToken(page, fresh);
   await createAccount(page);
+  await expect(page.getByRole('heading', { name: 'Connect your services' })).toBeVisible();
+
+  await page.goto(`${fresh.url}/index`);
+  const workers = page.getByRole('region', { name: 'Workers' });
+  await expect(workers.getByText('Waiting for setup').first()).toBeVisible({ timeout: 30_000 });
+  await expect(workers).not.toContainText('Working');
+  await expect(page.getByText(/PAPERLESS_TOKEN|OPENAI_API_KEY/)).toHaveCount(0);
+  await capture(page, testInfo, 'index before setup');
+
+  await page.goto(fresh.url);
+  await page.getByRole('textbox', { name: 'Ask a question' }).fill('When does the boiler warranty end?');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText("Setup isn't finished.")).toBeVisible();
+  await expect(page.getByText(/initialising/)).toHaveCount(0);
+  await capture(page, testInfo, 'ask before setup');
+  await page.getByRole('button', { name: 'Finish setup' }).click();
   await expect(page.getByRole('heading', { name: 'Connect your services' })).toBeVisible();
 
   await page.goto(`${fresh.url}/setup`);
@@ -91,4 +142,21 @@ test('a setup left unfinished picks up at the step still open', async ({ page },
   await expect(page.getByText('Step 3 of 5 · Connections')).toBeVisible();
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'resumed');
+
+  // Signing in again with setup still open lands on the wizard, not on Ask.
+  await page.context().clearCookies();
+  await page.goto(`${fresh.url}/login`);
+  await page.getByLabel('Username').fill(OWNER.username);
+  await page.locator('input[type="password"]').fill(OWNER.password);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Connect your services' })).toBeVisible();
+  await expect(page).toHaveURL(/\/setup/);
+});
+
+test('an admin who signs in while Paperless is down goes to Ask, not back into setup', async ({ page, problems }) => {
+  problems.allow(/status of 5\d\d/);
+  const down = stage('paperless-down');
+  await signIn(page, down, user(down, 'admin'));
+  await expect(page.getByRole('heading', { name: 'Ask your documents' })).toBeVisible();
+  await expect(page).not.toHaveURL(/\/setup/);
 });

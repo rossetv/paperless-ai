@@ -303,6 +303,15 @@ function ConnectionsForm({
           error={errors.url}
           onChange={edit('paperless', setUrl)}
         />
+        {showInsecure && (
+          <Checkbox
+            checked={insecure}
+            onChange={setInsecure}
+            description="Only for servers on your own network: http:// sends tokens unencrypted. It covers Ollama too."
+          >
+            Allow http:// addresses
+          </Checkbox>
+        )}
         <PasswordInput
           id="setup-token"
           label="Access token"
@@ -358,7 +367,11 @@ function ConnectionsForm({
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
-              hint="Such as http://ollama:11434."
+              hint={
+                isPlainHttp(ollamaUrl)
+                  ? 'Such as http://ollama:11434. An http:// address needs “Allow http:// addresses” under the Paperless address.'
+                  : 'Such as http://ollama:11434.'
+              }
               error={errors.ollama}
               onChange={edit('ollama', setOllamaUrl)}
             />
@@ -372,16 +385,6 @@ function ConnectionsForm({
             'The search index runs on OpenAI, so it needs a key even when answers use another provider. Settings › AI can move the search index to Ollama.',
           )}
       </section>
-
-      {showInsecure && (
-        <Checkbox
-          checked={insecure}
-          onChange={setInsecure}
-          description="Only for servers on your own network: http:// sends tokens unencrypted."
-        >
-          Allow http:// addresses
-        </Checkbox>
-      )}
 
       {failed.length > 0 && (
         <div className={entry['alert']} role="alert">

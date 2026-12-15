@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -12,18 +12,20 @@ vi.mock('../../../api/client', async (importOriginal) => ({
   streamSearch: vi.fn(),
   parseNdjson: vi.fn(),
   request: vi.fn(),
+  getStats: vi.fn(() => Promise.resolve({ document_count: 2421, last_reconcile_at: lastReconcile })),
 }));
 
 let recentSearches: Array<{ query: string; created_at: string }> = [];
 let indexStatus: { rebuilding?: string | null; sync_progress?: { done: number; total: number | null } | null } | undefined;
 let indexedDocuments: number | undefined = 2421;
+let lastReconcile: string | null = null;
 let role = 'member';
 let setupReady = true;
 let failingKeys: string[] = [];
 
 vi.mock('../../../api/hooks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../api/hooks')>()),
-  useStats: () => ({ data: indexedDocuments === undefined ? undefined : { document_count: indexedDocuments, last_reconcile_at: null } }),
+  useStats: () => ({ data: indexedDocuments === undefined ? undefined : { document_count: indexedDocuments, last_reconcile_at: lastReconcile } }),
   useFacets: () => ({
     data: {
       tags: [{ id: 3, name: 'Receipt' }],
@@ -110,8 +112,8 @@ function Url(): React.ReactElement {
   return <output data-testid="url">{location.search}</output>;
 }
 
-function renderAsk(url = '/') {
-  return render(
+function screenAt(url: string): React.ReactElement {
+  return (
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
         <Routes>
@@ -127,8 +129,13 @@ function renderAsk(url = '/') {
           <Route path="/document/:id" element={<DocumentProbe />} />
         </Routes>
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+function renderAsk(url = '/') {
+  const view = render(screenAt(url));
+  return { ...view, again: () => view.rerender(screenAt(url)) };
 }
 
 async function ask(question: string, field = 'Ask a question'): Promise<void> {
@@ -138,6 +145,7 @@ async function ask(question: string, field = 'Ask a question'): Promise<void> {
 
 beforeEach(() => {
   indexedDocuments = 2421;
+  lastReconcile = null;
   mockStream.mockReset();
   mockParse.mockReset();
   mockRequest.mockReset();
@@ -157,6 +165,21 @@ beforeEach(() => {
   setupReady = true;
   failingKeys = [];
 });
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+/** Makes the screen a touch screen, as a phone is. */
+function coarsePointer(): void {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(pointer: coarse)',
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+}
+
+const INDEX_BUILDING: Partial<AskResponse> = { outcome_kind: 'no_match', no_match_reason: 'index_building', answer: '', sources: [] };
 
 describe('AskScreen', () => {
   it('starts with one heading and questions drawn from the archive, which ask when chosen', async () => {
@@ -494,5 +517,64 @@ describe('AskScreen', () => {
     answers(answer());
     renderAsk('/?q=total&tag=3&from=2024-01-01');
     expect(await screen.findByText('Filtered by Receipt · from 2024-01-01')).toBeInTheDocument();
+  });
+  it('puts the phone keyboard away once a question is sent', async () => {
+    coarsePointer();
+    answers(answer());
+    renderAsk();
+    const field = screen.getByRole('textbox', { name: 'Ask a question' });
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    expect(field).not.toHaveFocus();
+    expect(screen.getByRole('textbox', { name: 'Ask a follow-up' })).not.toHaveFocus();
+  });
+
+  it('keeps the filters an earlier turn was asked under once the newest asks every document', async () => {
+    answers(answer(), answer({ answer_status: 'not_found', answer: 'Not there.' }), answer());
+    renderAsk('/?q=total&tag=3');
+    await screen.findByText(/Answered from 1 document/);
+    await ask('And the due date?', 'Ask a follow-up');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Ask every document' }));
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(3));
+    expect(within(screen.getByRole('article', { name: 'total' })).getByText('Filtered by Receipt')).toBeInTheDocument();
+    expect(within(screen.getByRole('article', { name: 'And the due date?' })).queryByText(/Filtered/)).toBeNull();
+  });
+
+  it('offers to ask again a question the index was too busy for, in place of the turn', async () => {
+    indexStatus = { rebuilding: '2026-12-15T10:00:00Z' };
+    lastReconcile = '2026-12-14T10:00:00Z';
+    answers(answer(INDEX_BUILDING), answer());
+    renderAsk('/?q=bill');
+    expect(await screen.findByText(/being rebuilt/)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Ask again' }));
+    expect(await screen.findByText(/Answered from 1 document/)).toBeInTheDocument();
+    expect(mockStream).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+  });
+
+  it('asks a question the index was too busy for again by itself once the rebuild ends', async () => {
+    indexStatus = { rebuilding: '2026-12-15T10:00:00Z' };
+    lastReconcile = '2026-12-14T10:00:00Z';
+    answers(answer(INDEX_BUILDING), answer());
+    const view = renderAsk('/?q=bill');
+    await screen.findByText(/being rebuilt/);
+    expect(mockStream).toHaveBeenCalledTimes(1);
+    indexStatus = { rebuilding: null, sync_progress: null };
+    view.again();
+    expect(await screen.findByText(/Answered from 1 document/)).toBeInTheDocument();
+    expect(mockStream).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps saying a question came during the first read after that read finishes', async () => {
+    indexStatus = { rebuilding: null, sync_progress: { done: 1, total: 10 } };
+    answers(answer(INDEX_BUILDING));
+    const view = renderAsk('/?q=bill');
+    expect(await screen.findByText(/still being read for the first time/)).toBeInTheDocument();
+    lastReconcile = '2026-12-16T10:00:00Z';
+    indexStatus = { rebuilding: null, sync_progress: { done: 10, total: 10 } };
+    view.again();
+    expect(screen.getByText(/still being read for the first time/)).toBeInTheDocument();
+    expect(screen.queryByText(/being rebuilt/)).toBeNull();
   });
 });

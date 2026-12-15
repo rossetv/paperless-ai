@@ -1,9 +1,15 @@
 /* One column for the admin screens and the account page: the same width and left edge as the library and Settings. */
 .column {
   width: 100%;
-  max-width: calc(var(--width-column) + var(--space-16) * 2);
+  max-width: calc(var(--width-column) + var(--space-24) * 2);
   margin-inline: auto;
-  padding-inline: var(--space-16);
+  padding-inline: var(--space-24);
+}
+
+@media (width < 700px) {
+  .column {
+    padding-inline: var(--space-20);
+  }
 }
 
 .lede-gap {

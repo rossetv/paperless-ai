@@ -13,6 +13,7 @@ import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { Skeleton } from '../../../components/primitives/Skeleton/Skeleton';
 import { cn } from '../../../lib/cn';
 import { formatShortDate } from '../../../lib/formatDate';
+import { IndexNotReadyScreen } from '../../search/IndexNotReadyScreen/IndexNotReadyScreen';
 import { LibraryBar } from '../LibraryBar/LibraryBar';
 import { LibraryEntry } from '../LibraryEntry/LibraryEntry';
 import { offered } from '../LibraryFilters/facets';
@@ -145,6 +146,23 @@ export function LibraryScreen(): React.ReactElement {
     pause.current = setTimeout(() => latestSearch.current(text, { replace: urlText !== '' }), SEARCH_PAUSE_MS);
   }
 
+  // Paging leaves the screen where it is, so the new page is brought to the top and its first heading read out.
+  // The jump is instant: Safari drops a smooth scroll when the page's height changes under it, as a new page does.
+  const results = useRef<HTMLDivElement>(null);
+  const pageMoved = useRef(false);
+  function goToPage(page: number): void {
+    pageMoved.current = true;
+    results.current?.scrollIntoView?.({ block: 'start' });
+    setQuery({ ...query, page });
+  }
+  const pageSettled = documents.data !== undefined && !documents.isPlaceholderData;
+  useEffect(() => {
+    if (!pageMoved.current || !pageSettled) return;
+    pageMoved.current = false;
+    // Under an order with no headings the first result takes the focus instead.
+    results.current?.querySelector<HTMLElement>('h2, a')?.focus({ preventScroll: true });
+  }, [pageSettled, query.page]);
+
   const total = documents.data?.total ?? 0;
   const pageSize = documents.data?.page_size ?? query.page_size;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -217,13 +235,7 @@ export function LibraryScreen(): React.ReactElement {
       const error = documents.error;
       const status = error instanceof ApiError ? error.status : undefined;
       if (status === 503) {
-        return (
-          <ErrorState
-            message="The index is still starting up."
-            detail="Documents appear here once it has finished."
-            onRetry={() => void documents.refetch()}
-          />
-        );
+        return <IndexNotReadyScreen subject="library" onRetry={() => void documents.refetch()} retrying={documents.isFetching} />;
       }
       if (status === 422) {
         return (
@@ -259,7 +271,7 @@ export function LibraryScreen(): React.ReactElement {
     if (pastEnd) return null;
     return (
       <>
-        <div className={cn(styles['groups'], documents.isPlaceholderData && styles['stale'])}>
+        <div ref={results} className={cn(styles['groups'], documents.isPlaceholderData && styles['stale'])}>
           {groups.map((group) => (
             <section
               key={group.key}
@@ -267,7 +279,7 @@ export function LibraryScreen(): React.ReactElement {
               {...(group.label === null ? {} : { 'aria-label': group.sub === null ? group.label : `${group.label} ${group.sub}` })}
             >
               {group.label !== null && (
-                <h2 className={cn(styles['heading'], view === 'list' && styles['gutter'])}>
+                <h2 tabIndex={-1} className={cn(styles['heading'], view === 'list' && styles['gutter'])}>
                   {group.label}
                   {group.sub !== null && (
                     <>
@@ -293,13 +305,13 @@ export function LibraryScreen(): React.ReactElement {
         </div>
         {pageCount > 1 && (
           <nav className={styles['pager']} aria-label="Pages">
-            <Button variant="secondary" disabled={query.page <= 1} onClick={() => setQuery({ ...query, page: query.page - 1 })}>
+            <Button variant="secondary" disabled={query.page <= 1} onClick={() => goToPage(query.page - 1)}>
               Previous
             </Button>
             <span className={styles['page-status']}>
               Page {query.page.toLocaleString('en-GB')} of {pageCount.toLocaleString('en-GB')}
             </span>
-            <Button variant="secondary" disabled={query.page >= pageCount} onClick={() => setQuery({ ...query, page: query.page + 1 })}>
+            <Button variant="secondary" disabled={query.page >= pageCount} onClick={() => goToPage(query.page + 1)}>
               Next
             </Button>
           </nav>

@@ -1,7 +1,13 @@
 /* The column the Settings pages use, so the Index page sits beside the same sidebar. */
 .column {
-  width: min(100% - var(--space-40), var(--width-column));
+  width: min(100% - var(--space-24) * 2, var(--width-column));
   margin-inline: auto;
+}
+
+@media (width < 700px) {
+  .column {
+    width: min(100% - var(--space-40), var(--width-column));
+  }
 }
 
 .stack {

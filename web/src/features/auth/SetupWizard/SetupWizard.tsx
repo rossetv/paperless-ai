@@ -104,11 +104,11 @@ export function SetupWizard(): React.ReactElement {
     if (moved) stepRef.current?.querySelector<HTMLElement>('h1')?.focus();
   }, [step, moved]);
 
-  function finish(): void {
+  function finish(path = '/'): void {
     queryClient.setQueryData<SetupStatus>(queryKeys.setupStatus(), { needed: false });
     if (user !== undefined) queryClient.setQueryData<MeResponse>(queryKeys.me(), { user });
     void queryClient.invalidateQueries({ queryKey: queryKeys.me() });
-    navigate('/', { replace: true });
+    navigate(path, { replace: true });
   }
 
   function body(id: StepId): React.ReactElement {
@@ -170,7 +170,9 @@ export function SetupWizard(): React.ReactElement {
           />
         );
       case 'done':
-        return <DoneStep failed={failedConnections} onFinish={finish} onBack={() => go('tags')} />;
+        return (
+          <DoneStep failed={failedConnections} tagsSkipped={tagsSkipped} onFinish={finish} onBack={() => go('tags')} />
+        );
     }
   }
 

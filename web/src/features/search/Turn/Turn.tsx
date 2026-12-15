@@ -1,10 +1,11 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { Button } from '../../../components/primitives/Button/Button';
 import { Icon, type IconName } from '../../../components/primitives/Icon/Icon';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
 import type { PhaseRecord, SearchPhase } from '../../../api/types';
 import { cn } from '../../../lib/cn';
+import { readDurationToken } from '../../../lib/motion';
 import { AnswerText, revealStep } from '../AnswerText/AnswerText';
 import { IndexNotReadyScreen } from '../IndexNotReadyScreen/IndexNotReadyScreen';
 import { SourceNotes } from '../SourceNotes/SourceNotes';
@@ -77,13 +78,19 @@ function statusLine(outcome: TurnOutcome, result: AskResponse, sourceCount: numb
   }
 }
 
+/** By when a new answer's actions are fully in, however long the answer takes to reveal. */
+const ACTIONS_IN_MS = 400;
+
 /** Why nothing came back, in the person's terms, for a search that found no match. */
-function noMatchLine(result: AskResponse, narrowed: boolean, firstSync: boolean): string {
+function noMatchLine(result: AskResponse, narrowed: boolean, firstSync: boolean, last: boolean): string {
   switch (result.no_match_reason) {
-    case 'index_building':
+    case 'index_building': {
+      // Only the newest turn is asked again by itself once the index is ready.
+      const then = last ? 'It will be asked again when that finishes.' : 'Try again when it finishes.';
       return firstSync
-        ? 'Your documents are still being read for the first time, so what you asked about may not be searchable yet. Try again when it finishes.'
-        : 'The index is being rebuilt, so what you asked about may not be searchable yet. Try again when it finishes.';
+        ? `Your documents are still being read for the first time, so what you asked about may not be searchable yet. ${then}`
+        : `The index is being rebuilt, so what you asked about may not be searchable yet. ${then}`;
+    }
     case 'judge_rejected': {
       const n = result.candidate_count;
       return n != null
@@ -140,6 +147,7 @@ export function Turn({
   onAskAbout,
   onAskEverything,
 }: TurnProps): React.ReactElement {
+  const navigate = useNavigate();
   const [pointed, setPointed] = React.useState<number | null>(null);
   const headingId = React.useId();
 
@@ -149,7 +157,9 @@ export function Turn({
 
   // The actions wait until the last word is in, so nothing moves under the reader.
   const words = result !== null && live ? readAnswer(result.answer, sources).reduce((n, units) => n + units.length, 0) : 0;
-  const settleStyle = live ? ({ '--settle': `${Math.round(words * revealStep(words))}ms` } as React.CSSProperties) : undefined;
+  // A long answer would otherwise hold them back so long they read as disabled.
+  const settle = Math.min(words * revealStep(words), ACTIONS_IN_MS - readDurationToken('--duration-standard', 240));
+  const settleStyle = live ? ({ '--settle': `${Math.max(0, Math.round(settle))}ms` } as React.CSSProperties) : undefined;
 
   function body(): React.ReactNode {
     if (state.status === 'streaming') {
@@ -200,16 +210,22 @@ export function Turn({
         );
       }
       if (state.error.status === 503) return <IndexNotReadyScreen onRetry={onRetry} className={styles['error']} />;
-      return (
-        <>
-          <ErrorState message="The search did not finish." detail={state.error.message} onRetry={onRetry} className={styles['error']} />
-          {admin && state.error.kind === 'provider' && (
-            <p className={styles['note']}>
-              <Link to="/settings/ai">Open AI settings</Link>
-            </p>
-          )}
-        </>
-      );
+      if (admin && state.error.kind === 'provider') {
+        return (
+          <>
+            <ErrorState message="The search did not finish." detail={state.error.message} className={styles['error']} />
+            <div className={cn(styles['actions'], styles['error-actions'])}>
+              <Button variant="secondary" onClick={onRetry}>
+                Try again
+              </Button>
+              <Button variant="secondary" icon="settings" onClick={() => navigate('/settings/ai')}>
+                Open AI settings
+              </Button>
+            </div>
+          </>
+        );
+      }
+      return <ErrorState message="The search did not finish." detail={state.error.message} onRetry={onRetry} className={styles['error']} />;
     }
 
     const done = state.result;
@@ -221,7 +237,7 @@ export function Turn({
           {statusLine(kind, done, sources.length)}
         </p>
         {done.outcome_kind === 'no_match' ? (
-          <p className={styles['note']}>{noMatchLine(done, narrowed, firstSync)}</p>
+          <p className={styles['note']}>{noMatchLine(done, narrowed, firstSync, last)}</p>
         ) : (
           <AnswerText
             answer={done.answer}
@@ -238,6 +254,11 @@ export function Turn({
         {kind === 'clarify' && !ASKS_FOR_DETAIL.test(done.answer) && <p className={styles['hint']}>Ask again with a date, a sender or a kind of document in the question.</p>}
         <div className={cn(styles['actions'], live && styles['settle'])}>
           {(kind === 'direct' || kind === 'partial') && <CopyButton text={plainAnswer(done.answer, sources)} />}
+          {last && done.no_match_reason === 'index_building' && (
+            <Button variant="secondary" icon="arrows-rotate" onClick={onRetry}>
+              Ask again
+            </Button>
+          )}
           {kind === 'not_found' && narrowed && (
             <Button variant="secondary" icon="search" onClick={onAskEverything}>
               Ask every document
