@@ -9,7 +9,7 @@ import styles from './LibraryBar.module.css';
 export interface LibraryBarProps {
   searchText: string;
   onSearchTextChange: (text: string) => void;
-  /** Called on Enter, and when the field is emptied. */
+  /** Called at once on Enter, and when the field is emptied; typing in between goes to `onSearchTextChange`. */
   onSearch: (text: string) => void;
   searchPlaceholder: string;
   /** The kind menu; left out on a phone, where the kinds are chips under the title. */

@@ -25,6 +25,11 @@
   background-color: var(--colour-accent-wash-strong);
 }
 
+.track-step[data-state='skipped'] {
+  background-color: var(--colour-line-strong);
+  opacity: 0.6;
+}
+
 .track-step[data-state='current'] {
   background-color: var(--colour-accent);
 }

@@ -32,6 +32,12 @@ describe('SetupWizard: setup token', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('tells where in the server log the token is', async () => {
+    fakeServer({});
+    renderWizard();
+    expect(await screen.findByText(/Look in the log for/)).toBeInTheDocument();
+  });
+
   it('sends the trimmed token in the setup-token header and moves to the account', async () => {
     const calls = fakeServer(TOKEN_OK);
     renderWizard();
@@ -160,6 +166,13 @@ describe('SetupWizard: connections', () => {
       'paperless',
     ]);
     expect(bodiesOf(calls, 'PUT /api/settings')).toHaveLength(0);
+  });
+
+  it('offers Back to the account step, which an account already made moves past', async () => {
+    connectionsServer();
+    renderWizard({ needed: false, me: ADMIN });
+    await userEvent.click(await screen.findByRole('button', { name: 'Back' }));
+    expect(await screen.findByRole('heading', { name: 'Create your admin account' })).toBeInTheDocument();
   });
 
   it('goes on when asked, and the last step lists the failed connection as still to do', async () => {
@@ -315,6 +328,7 @@ describe('SetupWizard: tags', () => {
     expect(await screen.findByRole('heading', { name: 'A few things are left' })).toBeInTheDocument();
     expect(bodiesOf(calls, 'POST /api/setup/tags')).toHaveLength(0);
     expect(bodiesOf(calls, 'PUT /api/settings')).toHaveLength(0);
+    expect(within(screen.getByRole('list', { name: 'Setup steps' })).getByText('Tags, skipped')).toBeInTheDocument();
   });
 
   it('can still be skipped when Paperless cannot be reached', async () => {

@@ -345,7 +345,9 @@ def test_resolve_tag_names_omits_unknown_ids(populated_db: str) -> None:
 
 
 def _seed(
-    db_path: str, rows: list[tuple[int, str | None, int | None, int | None]]
+    db_path: str,
+    rows: list[tuple[int, str | None, int | None, int | None]],
+    created: dict[int, str] | None = None,
 ) -> None:
     """Index one single-chunk document per (id, title, correspondent, type)."""
     from store.models import ChunkInput, DocumentMeta, TaxonomyEntry
@@ -368,7 +370,7 @@ def _seed(
                 correspondent_id=corr,
                 document_type_id=dtype,
                 tag_ids=(),
-                created="2024-01-01T00:00:00+00:00",
+                created=(created or {}).get(doc_id, "2024-01-01T00:00:00+00:00"),
                 modified="2024-01-01T00:00:00+00:00",
                 content_hash=f"h{doc_id}",
                 page_count=1,
@@ -429,6 +431,28 @@ def test_sort_by_sender_and_type_puts_missing_last(db_path: str) -> None:
     assert [d.id for d in sender_desc.documents] == [1, 2, 4, 3]
     assert [d.id for d in type_asc.documents][:1] == [2]
     assert [d.id for d in type_asc.documents][-1] == 3
+
+
+@pytest.mark.parametrize("sort", ["correspondent", "document_type"])
+@pytest.mark.parametrize("descending", [False, True])
+def test_a_sender_or_type_group_lists_its_documents_newest_first(
+    db_path: str, sort: str, descending: bool
+) -> None:
+    _seed(
+        db_path,
+        [(1, "a", 1, 1), (2, "b", 1, 1), (3, "c", 1, 1), (4, "d", 2, 2)],
+        created={
+            1: "2023-10-08T00:00:00+00:00",
+            2: "2025-02-02T00:00:00+00:00",
+            3: "2024-07-09T00:00:00+00:00",
+            4: "2020-01-01T00:00:00+00:00",
+        },
+    )
+    reader = open_reader(db_path, dimensions=4)
+    page = reader.list_documents(_query(sort=sort, descending=descending))
+    reader.close()
+    group = [d.id for d in page.documents if d.id != 4]
+    assert group == [2, 3, 1]
 
 
 def test_text_search_folds_non_ascii_case(db_path: str) -> None:

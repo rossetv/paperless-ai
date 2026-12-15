@@ -97,9 +97,11 @@ function TestRow({
 function ConnectionsForm({
   items,
   onSaved,
+  onBack,
 }: {
   items: SettingItem[];
   onSaved: (failed: FailedConnection[]) => void;
+  onBack: () => void;
 }): React.ReactElement {
   const initial = React.useMemo(() => {
     const provider = valueOf(items, 'LLM_PROVIDER');
@@ -386,6 +388,9 @@ function ConnectionsForm({
       )}
 
       <div className={entry['actions']}>
+        <Button variant="ghost" size="large" disabled={save.isPending || checking} onClick={onBack}>
+          Back
+        </Button>
         <Button type="submit" size="large" disabled={save.isPending || checking} className={entry['actions-end']}>
           {checking ? 'Testing…' : save.isPending ? 'Saving…' : 'Save and continue'}
         </Button>
@@ -397,8 +402,10 @@ function ConnectionsForm({
 /** The third step: Paperless and the AI provider, each with a Test that says plainly what happened. */
 export function ConnectionsStep({
   onSaved,
+  onBack,
 }: {
   onSaved: (failed: FailedConnection[]) => void;
+  onBack: () => void;
 }): React.ReactElement {
   const settings = useSettings();
   return (
@@ -417,7 +424,7 @@ export function ConnectionsStep({
           retrying={settings.isFetching}
         />
       )}
-      {settings.data !== undefined && <ConnectionsForm items={settings.data.settings} onSaved={onSaved} />}
+      {settings.data !== undefined && <ConnectionsForm items={settings.data.settings} onSaved={onSaved} onBack={onBack} />}
     </>
   );
 }

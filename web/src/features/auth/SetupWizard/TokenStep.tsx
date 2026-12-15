@@ -75,7 +75,7 @@ export function TokenStep({ initialToken, rejected, onVerified }: TokenStepProps
             onChange={(e) => setToken(e.target.value)}
           />
           <p className={entry['note']}>
-            The server prints it to its log when it starts. Look for the line that begins{' '}
+            The server writes it to its log when it starts. Look in the log for{' '}
             <span className={entry['code']}>SETUP TOKEN</span>.
           </p>
         </div>

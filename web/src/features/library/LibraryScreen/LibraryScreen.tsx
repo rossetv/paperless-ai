@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../../api/client';
 import { useDocuments, useFacets, useIndexStatus, useStats } from '../../../api/hooks';
 import type { FacetsResponse, TaxonomyEntry } from '../../../api/types';
@@ -28,6 +28,9 @@ const VIEW_OPTIONS = [
 ];
 
 const SKELETON_ROWS = 8;
+
+/** How long typing must pause before the library searches on its own. */
+const SEARCH_PAUSE_MS = 280;
 
 function nameFor(entries: ReadonlyArray<TaxonomyEntry>, id: number): string {
   return entries.find((e) => e.id === id)?.name ?? `#${id}`;
@@ -112,16 +115,34 @@ export function LibraryScreen(): React.ReactElement {
 
   const urlText = query.query ?? '';
   const [searchText, setSearchText] = useState(urlText);
-  useEffect(() => setSearchText(urlText), [urlText]);
+  const pause = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    clearTimeout(pause.current);
+    setSearchText(urlText);
+  }, [urlText]);
+  useEffect(() => () => clearTimeout(pause.current), []);
 
-  function change(patch: Partial<LibraryQuery>): void {
-    setQuery({ ...query, ...patch, page: 1 });
+  function change(patch: Partial<LibraryQuery>, options?: { replace?: boolean }): void {
+    setQuery({ ...query, ...patch, page: 1 }, options);
   }
 
-  function search(text: string): void {
+  function search(text: string, options?: { replace?: boolean }): void {
+    clearTimeout(pause.current);
     const trimmed = text.trim();
     if (trimmed === '') setSearchText('');
-    change({ query: trimmed === '' ? null : trimmed });
+    change({ query: trimmed === '' ? null : trimmed }, options);
+  }
+
+  // The timer fires later than the render that set it, so it must call the latest search.
+  const latestSearch = useRef(search);
+  latestSearch.current = search;
+
+  // Searching while typing replaces one history entry rather than adding one per pause.
+  function typeSearch(text: string): void {
+    setSearchText(text);
+    clearTimeout(pause.current);
+    if (text.trim() === '' || text.trim() === urlText) return;
+    pause.current = setTimeout(() => latestSearch.current(text, { replace: urlText !== '' }), SEARCH_PAUSE_MS);
   }
 
   const total = documents.data?.total ?? 0;
@@ -144,6 +165,7 @@ export function LibraryScreen(): React.ReactElement {
     [facets, query.document_type_id],
   );
   const chosenKind = query.document_type_id == null ? undefined : kinds.find((k) => k.id === query.document_type_id);
+  const searchCount = kindActive ? (chosenKind?.count ?? totalIndexed) : totalIndexed;
   const kindLabel = kindActive ? (chosenKind?.name ?? 'Kind') : 'All kinds';
   const kindItems: MenuItem[] = [
     { id: '', label: 'All kinds', ...(totalIndexed === undefined ? {} : { count: totalIndexed }) },
@@ -343,13 +365,13 @@ export function LibraryScreen(): React.ReactElement {
         </div>
       )}
 
-      <div className={styles['results']}>{body()}</div>
+      <div className={styles['results']} aria-busy={documents.isPlaceholderData}>{body()}</div>
 
       <LibraryBar
         searchText={searchText}
-        onSearchTextChange={setSearchText}
+        onSearchTextChange={typeSearch}
         onSearch={search}
-        searchPlaceholder={totalIndexed === undefined ? 'Search' : `Search ${totalIndexed.toLocaleString('en-GB')} documents`}
+        searchPlaceholder={searchCount === undefined ? 'Search' : `Search ${searchCount.toLocaleString('en-GB')} documents`}
         {...(phone ? {} : { kind: { label: kindLabel, items: kindItems, selected: kindActive ? String(query.document_type_id) : '', onSelect: chooseKind } })}
         sort={choiceFor(query.sort, query.descending)}
         onSortSelect={chooseSort}

@@ -16,11 +16,24 @@ import { DoneStep } from './DoneStep';
 import entry from '../entry.module.css';
 import styles from './SetupWizard.module.css';
 
-function StepTrack({ current }: { current: number }): React.ReactElement {
+function StepTrack({
+  current,
+  skipped,
+}: {
+  current: number;
+  skipped: StepId | null;
+}): React.ReactElement {
   return (
     <ol className={styles['track']} aria-label="Setup steps">
       {STEPS.map((step, index) => {
-        const state = index < current ? 'done' : index === current ? 'current' : 'next';
+        const state =
+          index < current
+            ? step.id === skipped
+              ? 'skipped'
+              : 'done'
+            : index === current
+              ? 'current'
+              : 'next';
         return (
           <li
             key={step.id}
@@ -30,7 +43,7 @@ function StepTrack({ current }: { current: number }): React.ReactElement {
           >
             <span className="visually-hidden">
               {step.label}
-              {state === 'done' ? ', done' : ''}
+              {state === 'done' ? ', done' : state === 'skipped' ? ', skipped' : ''}
             </span>
           </li>
         );
@@ -54,6 +67,7 @@ export function SetupWizard(): React.ReactElement {
   );
   const [step, setStep] = React.useState<StepId | null>(resuming ? null : 'token');
   const [direction, setDirection] = React.useState<1 | -1>(1);
+  const [tagsSkipped, setTagsSkipped] = React.useState(false);
   const [moved, setMoved] = React.useState(false);
   const [token, setToken] = React.useState('');
   const [tokenRejected, setTokenRejected] = React.useState(false);
@@ -123,7 +137,11 @@ export function SetupWizard(): React.ReactElement {
               setTokenRejected(true);
               go('token');
             }}
-            onAlreadySetUp={() => void queryClient.invalidateQueries({ queryKey: queryKeys.setupStatus() })}
+            onAlreadySetUp={() =>
+              user === undefined
+                ? void queryClient.invalidateQueries({ queryKey: queryKeys.setupStatus() })
+                : go('connections')
+            }
             onBack={() => go('token')}
           />
         );
@@ -134,10 +152,23 @@ export function SetupWizard(): React.ReactElement {
               setFailedConnections(failed);
               go('tags');
             }}
+            onBack={() => go('account')}
           />
         );
       case 'tags':
-        return <TagsStep onDone={() => go('done')} onSkip={() => go('done')} onBack={() => go('connections')} />;
+        return (
+          <TagsStep
+            onDone={() => {
+              setTagsSkipped(false);
+              go('done');
+            }}
+            onSkip={() => {
+              setTagsSkipped(true);
+              go('done');
+            }}
+            onBack={() => go('connections')}
+          />
+        );
       case 'done':
         return <DoneStep failed={failedConnections} onFinish={finish} onBack={() => go('tags')} />;
     }
@@ -154,14 +185,18 @@ export function SetupWizard(): React.ReactElement {
           <LoadingState label="Picking up where you left off" />
         ) : (
           <>
-            <StepTrack current={index} />
+            <StepTrack current={index} skipped={tagsSkipped ? 'tags' : null} />
             <p className={entry['eyebrow']}>
               Step {index + 1} of {STEPS.length} · {STEPS[index]?.label}
             </p>
             <div
               key={step}
               ref={stepRef}
-              className={cn(styles['step'], direction < 0 && styles['back'], moved && styles['animate'])}
+              className={cn(
+                styles['step'],
+                direction < 0 && styles['back'],
+                moved && styles['animate'],
+              )}
             >
               {body(step)}
             </div>

@@ -45,10 +45,12 @@ function buildDocumentsQuery(q: DocumentsQuery): string {
 /** GET /api/documents — the paginated, sortable, filterable library list. */
 export async function getDocuments(
   query: DocumentsQuery,
+  signal?: AbortSignal,
 ): Promise<DocumentsResponse> {
   const qs = buildDocumentsQuery(query);
   return request<DocumentsResponse>(`${BASE_URL}/api/documents?${qs}`, {
     method: 'GET',
+    ...(signal === undefined ? {} : { signal }),
   });
 }
 
