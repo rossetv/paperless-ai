@@ -304,3 +304,28 @@ class TestSingletonAccessor:
         reset_search_result_cache()
         second = get_search_result_cache(100)
         assert first is not second
+
+
+def test_different_day_makes_a_different_key() -> None:
+    from search.cache import build_cache_key
+
+    monday = build_cache_key(
+        query="spend last month", filters=None, index_version="1:1", today="2026-12-14"
+    )
+    tuesday = build_cache_key(
+        query="spend last month", filters=None, index_version="1:1", today="2026-12-15"
+    )
+    assert monday != tuesday
+
+
+def test_history_makes_a_different_key() -> None:
+    from search.cache import build_cache_key
+
+    fresh = build_cache_key(query="and 2024?", filters=None, index_version="1:1")
+    follow_up = build_cache_key(
+        query="and 2024?",
+        filters=None,
+        index_version="1:1",
+        history=(("tax in 2023?", "It was 100."),),
+    )
+    assert fresh != follow_up
