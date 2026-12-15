@@ -562,7 +562,9 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
     titles = dict(
         (int(i), t.strip())
         for i, t in re.findall(
-            r"^\[(\d+)\] (?:title: )?(.+?)(?: \(\d{4}-\d\d-\d\d\)| \|.*)?$", user, re.M
+            r"^\[(\d+)\] (?:title: )?(.+?)(?: \(\d{4}-\d\d-\d\d\))?(?: \|.*)?$",
+            user,
+            re.M,
         )
     )
     kind = _kind(system, schema)
@@ -594,6 +596,9 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
                 },
             ],
             "clarify": None,
+            # A follow-up already stands on its own; joining it to the earlier
+            # question would hide the scripted answer.
+            "standalone_query": question if "Earlier turns of this" in user else None,
         }
     if kind == "search_relevance_verdict":
         known = KNOWN_ANSWERS.get(key)

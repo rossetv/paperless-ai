@@ -271,8 +271,16 @@ class Stage:
             status, _ = client.call("GET", "/api/healthz")
             if status != 200:
                 raise StageError(f"{self.state}: healthz answered {status}, not 200")
+            # As in compose, the workers run from the start and wait for setup.
+            self._spawn_daemons()
         else:
             self._populate(client)
+
+    def _spawn_daemons(self) -> None:
+        # One at a time: each daemon runs the databases' migrations on start.
+        for name, module in _DAEMONS.items():
+            self._spawn(name, module)
+            time.sleep(1)
 
     def _populate(self, client: _Client) -> None:
         admin, *others = USERS
@@ -305,10 +313,7 @@ class Stage:
             client.expect(
                 "POST", "/api/users", {k: v for k, v in user.items() if v is not None}
             )
-        # One at a time: each daemon runs the databases' migrations on start.
-        for name, module in _DAEMONS.items():
-            self._spawn(name, module)
-            time.sleep(1)
+        self._spawn_daemons()
         expected = self.archive.indexable_count()
         self._wait(
             f"{expected} documents to be indexed",
@@ -418,11 +423,13 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(sig, lambda *_: stop.set())
 
     root = Path(tempfile.mkdtemp(prefix="paperless-ai-stage-"))
-    stages = [
-        Stage(state, root, args.documents, stop) for state in dict.fromkeys(args.states)
-    ]
+    stages: list[Stage] = []
     code = 0
     try:
+        for state in dict.fromkeys(args.states):
+            if stop.is_set():
+                raise StageError("stopped before the stage was ready")
+            stages.append(Stage(state, root, args.documents, stop))
         with ThreadPoolExecutor(len(stages)) as pool:
             for future in [pool.submit(stage.boot) for stage in stages]:
                 try:

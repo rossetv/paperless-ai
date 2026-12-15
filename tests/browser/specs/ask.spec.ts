@@ -56,9 +56,12 @@ test('a follow-up becomes a second turn and the same question can be asked again
   await page.goto(askUrl(ASK.electricity));
   await expect(answers(page)).toHaveCount(1);
   await expect(answers(page).getByText('Answered from 1 document')).toBeVisible();
+  await expect(answers(page)).toContainText('120.00 EUR');
 
   await ask(page, ASK.boiler);
   await expect(answers(page)).toHaveCount(2);
+  await expect(answers(page).last()).toContainText('12 October 2026');
+  await expect(answers(page).last()).not.toContainText('The closest matches');
   await expect(answers(page).last().getByText(/^Answered from \d+ documents?$/)).toBeVisible();
   await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(ASK.boiler);
   await capture(page, testInfo, 'follow-up');

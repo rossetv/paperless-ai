@@ -178,6 +178,23 @@ def test_a_known_question_is_answered_citing_its_document(ai: FakeAI) -> None:
     assert "120.00 EUR" in reply["answer"]
 
 
+def test_a_known_question_is_answered_when_the_header_names_sender_and_type(
+    ai: FakeAI,
+) -> None:
+    user = build_synthesiser_user_message(
+        "When does the boiler warranty end?",
+        [(4, "Warranty until 12 October 2026.")],
+        documents_by_id={4: ("Boiler service and warranty", "2025-10-12")},
+        doc_labels={4: ("Hartley Plumbing", "Warranty")},
+    )
+
+    reply = _chat(_openai(ai), SYNTHESISER_SYSTEM_PROMPT, user)
+
+    assert reply["citations"] == [4]
+    assert "12 October 2026" in reply["answer"]
+    assert "2025-10-12" not in reply["answer"]
+
+
 def test_the_judge_keeps_nothing_for_an_unanswerable_question(ai: FakeAI) -> None:
     user = build_judge_user_message(
         "What is the wifi password at the beach house?",
@@ -198,6 +215,18 @@ def test_the_planner_asks_for_more_on_a_too_broad_question(ai: FakeAI) -> None:
 
     assert reply["specs"] == []
     assert reply["clarify"]["reason"]
+
+
+def test_the_planner_gives_a_follow_up_as_its_own_question(ai: FakeAI) -> None:
+    user = build_planner_user_message(
+        "When does the boiler warranty end?",
+        "2026-12-15",
+        history=(("How much was the electricity bill?", "120.00 EUR [1]."),),
+    )
+
+    reply = _chat(_openai(ai), PLANNER_SYSTEM_PROMPT, user)
+
+    assert reply["standalone_query"] == "When does the boiler warranty end?"
 
 
 def test_quota_exhaustion_hits_openai_and_anthropic_but_not_ollama(ai: FakeAI) -> None:
