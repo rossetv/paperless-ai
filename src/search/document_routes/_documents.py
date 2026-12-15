@@ -239,10 +239,15 @@ async def _patch_document(
                 summary = DocumentSummary(
                     id=document_id,
                     title=body.title if "title" in fields_set else None,
-                    correspondent=None,
-                    document_type=None,
-                    tags=(),
-                    created=None,
+                    # Names are unknown here, so a set id stands in for its name.
+                    correspondent=_set_id(body.correspondent_id),
+                    document_type=_set_id(body.document_type_id),
+                    tags=tuple(str(t) for t in (body.tags or ()))
+                    if "tags" in fields_set
+                    else (),
+                    created=body.document_date
+                    if "document_date" in fields_set
+                    else None,
                     page_count=None,
                 )
     finally:
@@ -251,6 +256,10 @@ async def _patch_document(
         summary,
         paperless_url=f"{settings.PAPERLESS_PUBLIC_URL.rstrip('/')}/documents/{document_id}/",
     )
+
+
+def _set_id(value: int | None) -> str | None:
+    return None if value is None else str(value)
 
 
 def _summary_from_paperless(

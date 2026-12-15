@@ -856,6 +856,40 @@ def test_patch_document_answers_a_minimal_summary_when_the_reread_fails(
     assert body["correspondent"] is None
 
 
+def test_the_minimal_patch_summary_carries_the_fields_the_request_set(
+    app_db_path, conn
+) -> None:
+    """Set fields come back as sent (ids for names); unset fields stay null."""
+    paperless = PaperlessStub()
+
+    def _down(_doc_id):
+        raise httpx.ConnectError("paperless went away")
+
+    paperless.get_document = _down
+    store_reader = MagicMock()
+    store_reader.get_document_summary.return_value = None
+    app = _build_app_with_paperless_url(
+        app_db_path, paperless, "https://paperless.example", store_reader=store_reader
+    )
+    client = TestClient(
+        app, raise_server_exceptions=False, base_url="https://testserver"
+    )
+    client.cookies.set(SESSION_COOKIE_NAME, _login(conn, role="member"))
+
+    response = client.patch(
+        "/api/documents/42",
+        json={"title": "Fresh", "tags": [3, 5], "correspondent_id": 7},
+    )
+
+    body = response.json()
+    assert (body["title"], body["tags"], body["correspondent"]) == (
+        "Fresh",
+        ["3", "5"],
+        "7",
+    )
+    assert body["document_type"] is None
+
+
 def test_patch_document_with_notes_field(app_db_path, conn) -> None:
     """PATCH with only ``notes`` passes the note text through to Paperless."""
     paperless = PaperlessStub()
