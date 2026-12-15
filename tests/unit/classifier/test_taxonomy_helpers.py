@@ -73,12 +73,12 @@ class TestMatchItem:
         assert result == {"id": 7, "name": "Revolut"}
 
     def test_substring_match_normalised_in_key(self):
-        """Query 'acme' found inside existing key 'acme holdings'."""
-        mapping = {"acme holdings": {"id": 8, "name": "Acme Holdings"}}
+        """Query 'acme labs' found inside existing key 'acme labs holdings'."""
+        mapping = {"acme labs holdings": {"id": 8, "name": "Acme Labs Holdings"}}
 
-        result = _match_item("Acme", mapping, normalise_name, allow_substring=True)
+        result = _match_item("Acme Labs", mapping, normalise_name, allow_substring=True)
 
-        assert result == {"id": 8, "name": "Acme Holdings"}
+        assert result == {"id": 8, "name": "Acme Labs Holdings"}
 
     def test_substring_not_allowed(self):
         mapping = {"revolut": {"id": 7, "name": "Revolut"}}

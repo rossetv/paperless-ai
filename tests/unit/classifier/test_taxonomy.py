@@ -148,12 +148,9 @@ class TestGetOrCreateCorrespondentId:
     @pytest.mark.parametrize(
         ("existing", "name"),
         [
-            ("Amazon.co.uk", "Amazon"),
             ("Amazon", "Amazon.co.uk"),
-            ("Booking.com", "Booking"),
-            ("Coca-Cola", "Cola"),
-            ("AT&T Mobility", "AT&T"),
-            ("E.ON UK", "EON"),
+            ("Booking", "Booking.com"),
+            ("E.ON", "E.ON UK"),
         ],
     )
     def test_punctuation_separates_words_for_containment(self, existing, name):
@@ -162,17 +159,63 @@ class TestGetOrCreateCorrespondentId:
 
         assert cache.get_or_create_correspondent_id(name) == 7
 
-    def test_whole_word_containment_matches(self):
-        cache = _make_cache(correspondents=[_corr(7, "Neon Energy")])
+    @pytest.mark.parametrize(
+        ("existing", "name"),
+        [
+            ("John Smith", "Smith"),
+            ("Deutsche Bank", "Bank"),
+            ("Amazon.co.uk", "Amazon"),
+            ("Coca-Cola", "Cola"),
+            ("AT&T Mobility", "AT&T"),
+        ],
+    )
+    def test_a_one_word_name_inside_a_stored_name_is_created(self, existing, name):
+        cache = _make_cache(correspondents=[_corr(7, existing)])
+        cache.refresh()
+        cache._client.create_correspondent.side_effect = None
+        cache._client.create_correspondent.return_value = {"id": 99, "name": name}
+
+        assert cache.get_or_create_correspondent_id(name) == 99
+
+    def test_a_longer_name_inside_one_stored_name_reuses_it(self):
+        cache = _make_cache(correspondents=[_corr(7, "Neon Energy Holdings")])
         cache.refresh()
 
-        assert cache.get_or_create_correspondent_id("Neon") == 7
+        assert cache.get_or_create_correspondent_id("Neon Energy") == 7
 
-    def test_most_specific_of_nested_matches_wins(self):
-        cache = _make_cache(correspondents=[_corr(7, "Neon"), _corr(8, "Neon Energy")])
+    def test_a_longer_name_inside_two_stored_names_is_created(self):
+        cache = _make_cache(
+            correspondents=[
+                _corr(7, "Neon Energy Holdings"),
+                _corr(8, "Neon Energy Trading"),
+            ]
+        )
+        cache.refresh()
+        cache._client.create_correspondent.side_effect = None
+        cache._client.create_correspondent.return_value = {"id": 99, "name": "x"}
+
+        assert cache.get_or_create_correspondent_id("Neon Energy") == 99
+
+    @pytest.mark.parametrize(
+        ("stored", "name", "expected"),
+        [
+            (["Neon", "Neon Energy", "Energy"], "Neon Energy Holdings", "Neon Energy"),
+            (
+                ["Deutsche Bank", "Bank", "Berlin"],
+                "Deutsche Bank AG Berlin",
+                "Deutsche Bank",
+            ),
+        ],
+    )
+    def test_the_longest_stored_name_inside_the_new_name_wins(
+        self, stored, name, expected
+    ):
+        cache = _make_cache(
+            correspondents=[_corr(i, n) for i, n in enumerate(stored, start=1)]
+        )
         cache.refresh()
 
-        assert cache.get_or_create_correspondent_id("Neon Energy Holdings") == 8
+        assert cache.get_or_create_correspondent_id(name) == stored.index(expected) + 1
 
     def test_new_name_inside_longer_stored_names_stays_ambiguous(self):
         cache = _make_cache(
