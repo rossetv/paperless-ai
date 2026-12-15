@@ -108,6 +108,21 @@ def run_incremental_sync(
     to ``max(modified) - OVERLAP_MARGIN`` whenever the page held a document,
     regardless of failures; retried documents do not move it.
     """
+    try:
+        return _run_cycle(paperless, store_writer, indexer, worker_count)
+    except Exception:
+        # Nothing runs until the next cycle resumes from the checkpoint, so
+        # progress left behind would show a backfill in flight.
+        _drop_progress(store_writer)
+        raise
+
+
+def _run_cycle(
+    paperless: PaperlessClient,
+    store_writer: StoreWriter,
+    indexer: DocumentIndexer,
+    worker_count: int,
+) -> SyncReport:
     watermark = store_writer.read_meta(_WATERMARK_META_KEY)
     log.info("reconcile.incremental_started", watermark=watermark)
     clear_failure_errors()
@@ -139,23 +154,17 @@ def run_incremental_sync(
                 "Iterator[PaperlessDocument]",
                 paperless.iter_all_documents(modified_after=resume_from),
             )
-            try:
-                outcomes, page_ids, latest_modified = _index_page_stream(
-                    pool,
-                    indexer,
-                    page_stream,
-                    index_state,
-                    _BackfillTracker(
-                        store_writer,
-                        done=len(index_state),
-                        total=_count_documents(paperless),
-                    ),
-                )
-            except Exception:
-                # Nothing runs until the next cycle resumes from the checkpoint,
-                # so progress left behind would show a backfill in flight.
-                _drop_progress(store_writer)
-                raise
+            outcomes, page_ids, latest_modified = _index_page_stream(
+                pool,
+                indexer,
+                page_stream,
+                index_state,
+                _BackfillTracker(
+                    store_writer,
+                    done=len(index_state),
+                    total=_count_documents(paperless),
+                ),
+            )
         else:
             light_rows = cast(
                 "Iterator[_LightDocumentRow]",
