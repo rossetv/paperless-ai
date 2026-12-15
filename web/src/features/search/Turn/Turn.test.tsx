@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, within, fireEvent, act } from '@testing-library/react';
+import { render, screen, within, fireEvent, act, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { PhaseRecord } from '../../../api/types';
@@ -150,10 +150,39 @@ describe('Turn', () => {
   it('says the documents are still being read for the first time on a new install', () => {
     renderTurn({
       state: done({ outcome_kind: 'no_match', no_match_reason: 'index_building', answer: '', sources: [] }),
-      firstSync: true,
+      indexWork: 'first-read',
     });
     expect(screen.getByText(/still being read for the first time/)).toBeInTheDocument();
     expect(screen.queryByText(/being rebuilt/)).toBeNull();
+  });
+
+  it('offers to ask again an older turn the index was too busy for, without promising it will be', async () => {
+    const { onRetry } = renderTurn({
+      state: done({ outcome_kind: 'no_match', no_match_reason: 'index_building', answer: '', sources: [] }),
+      last: false,
+    });
+    expect(screen.queryByText(/will be asked again/)).toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Ask again' }));
+    expect(onRetry).toHaveBeenCalled();
+  });
+
+  it('promises the question will be asked again only when it will be', () => {
+    const state = done({ outcome_kind: 'no_match', no_match_reason: 'index_building', answer: '', sources: [] });
+    renderTurn({ state, asksAgain: true });
+    expect(screen.getByText(/will be asked again when that finishes/)).toBeInTheDocument();
+    cleanup();
+    renderTurn({ state, asksAgain: false });
+    expect(screen.queryByText(/will be asked again/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Ask again' })).toBeInTheDocument();
+  });
+
+  it('does not speak of a rebuild when none was running', () => {
+    renderTurn({
+      state: done({ outcome_kind: 'no_match', no_match_reason: 'index_building', answer: '', sources: [] }),
+      indexWork: 'update',
+    });
+    expect(screen.getByText(/may not be searchable yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/rebuilt|first time/)).toBeNull();
   });
 
   it('points an admin whose provider is out of credit to the AI settings, beside the retry', async () => {

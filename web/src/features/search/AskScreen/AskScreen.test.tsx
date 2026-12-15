@@ -516,8 +516,15 @@ describe('AskScreen', () => {
   it('names the filters a question was asked under', async () => {
     answers(answer());
     renderAsk('/?q=total&tag=3&from=2024-01-01');
-    expect(await screen.findByText('Filtered by Receipt · from 2024-01-01')).toBeInTheDocument();
+    expect(await screen.findByText('Filtered by Receipt · since 1 January 2024')).toBeInTheDocument();
   });
+  it('names dates a question was limited to in words, on their own when nothing else limits it', async () => {
+    answers(answer());
+    renderAsk('/?q=total&from=2026-03-01&to=2026-03-31');
+    expect(await screen.findByText('March 2026')).toBeInTheDocument();
+    expect(screen.queryByText(/Filtered/)).toBeNull();
+  });
+
   it('puts the phone keyboard away once a question is sent', async () => {
     coarsePointer();
     answers(answer());
@@ -564,6 +571,35 @@ describe('AskScreen', () => {
     view.again();
     expect(await screen.findByText(/Answered from 1 document/)).toBeInTheDocument();
     expect(mockStream).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks an older turn the index was too busy for again, as a new turn under its own filters', async () => {
+    indexStatus = { rebuilding: '2026-12-15T10:00:00Z' };
+    lastReconcile = '2026-12-14T10:00:00Z';
+    answers(answer(INDEX_BUILDING), answer(), answer());
+    renderAsk('/?q=bill&tag=3');
+    await screen.findByText(/being rebuilt/);
+    await ask('And the due date?', 'Ask a follow-up');
+    await screen.findByText(/Answered from 1 document/);
+    await userEvent.setup().click(within(screen.getByRole('article', { name: 'bill' })).getByRole('button', { name: 'Ask again' }));
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(3));
+    expect(sentBodies()[2]).toMatchObject({ query: 'bill', filters: { tag_ids: [3] } });
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3));
+  });
+
+  it('stops promising to ask again once its one retry still finds the index not ready', async () => {
+    indexStatus = { rebuilding: '2026-12-15T10:00:00Z' };
+    lastReconcile = '2026-12-14T10:00:00Z';
+    answers(answer(INDEX_BUILDING), answer(INDEX_BUILDING));
+    const view = renderAsk('/?q=bill');
+    expect(await screen.findByText(/will be asked again/)).toBeInTheDocument();
+    indexStatus = { rebuilding: null, sync_progress: null };
+    view.again();
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText(/will be asked again/)).toBeNull());
+    expect(screen.getByText(/may not be searchable yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/being rebuilt/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Ask again' })).toBeInTheDocument();
   });
 
   it('keeps saying a question came during the first read after that read finishes', async () => {
