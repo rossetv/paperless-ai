@@ -10,15 +10,17 @@ function makeWrapper(initialEntry: string) {
   };
 }
 
+function read(url: string) {
+  return renderHook(() => useLibraryUrlState(), { wrapper: makeWrapper(url) }).result.current;
+}
+
 describe('useLibraryUrlState', () => {
-  it('returns the default query when no params are present', () => {
-    const { result } = renderHook(() => useLibraryUrlState(), {
-      wrapper: makeWrapper('/library'),
-    });
-    expect(result.current.query).toEqual({
+  it('starts on newest first as a list, with no filters', () => {
+    const { query, view } = read('/library');
+    expect(query).toEqual({
       page: 1,
       page_size: 24,
-      sort: 'added',
+      sort: 'created',
       descending: true,
       query: null,
       correspondent_id: null,
@@ -27,91 +29,94 @@ describe('useLibraryUrlState', () => {
       date_from: null,
       date_to: null,
     });
-    expect(result.current.view).toBe('grid');
+    expect(view).toBe('list');
   });
 
-  it('parses each query parameter into the typed query', () => {
-    const url =
-      '/library?q=invoice&type=4&corr=2&tag=12&tag=33&from=2024-01-01&to=2024-12-31&sort=created&desc=0&page=3&view=list';
-    const { result } = renderHook(() => useLibraryUrlState(), {
-      wrapper: makeWrapper(url),
+  it('parses each parameter into the typed query', () => {
+    const { query, view } = read(
+      '/library?q=invoice&type=4&corr=2&tag=12&tag=33&from=2024-01-01&to=2024-12-31&sort=sender&desc=1&page=3&view=grid',
+    );
+    expect(query).toMatchObject({
+      query: 'invoice',
+      document_type_id: 4,
+      correspondent_id: 2,
+      tag_ids: [12, 33],
+      date_from: '2024-01-01',
+      date_to: '2024-12-31',
+      sort: 'sender',
+      descending: true,
+      page: 3,
     });
-    expect(result.current.query.query).toBe('invoice');
-    expect(result.current.query.document_type_id).toBe(4);
-    expect(result.current.query.correspondent_id).toBe(2);
-    expect(result.current.query.tag_ids).toEqual([12, 33]);
-    expect(result.current.query.date_from).toBe('2024-01-01');
-    expect(result.current.query.date_to).toBe('2024-12-31');
-    expect(result.current.query.sort).toBe('created');
-    expect(result.current.query.descending).toBe(false);
-    expect(result.current.query.page).toBe(3);
-    expect(result.current.view).toBe('list');
+    expect(view).toBe('grid');
   });
 
-  it('ignores non-integer tag values silently', () => {
-    const { result } = renderHook(() => useLibraryUrlState(), {
-      wrapper: makeWrapper('/library?tag=12&tag=abc&tag=33'),
-    });
-    expect(result.current.query.tag_ids).toEqual([12, 33]);
+  it('reads titles, senders and types from A unless the URL says otherwise', () => {
+    expect(read('/library?sort=title').query.descending).toBe(false);
+    expect(read('/library?sort=sender').query.descending).toBe(false);
+    expect(read('/library?sort=type').query.descending).toBe(false);
+    expect(read('/library?sort=title&desc=1').query.descending).toBe(true);
+    expect(read('/library?desc=0').query).toMatchObject({ sort: 'created', descending: false });
   });
 
-  it('setQuery writes a clean URL with defaults stripped', () => {
-    function Probe() {
-      const state = useLibraryUrlState();
-      const loc = useLocation();
-      return (
-        <>
-          <button
-            onClick={() =>
-              state.setQuery({
-                ...state.query,
-                query: 'invoice',
-                tag_ids: [5],
-                page: 1, // default — must be stripped
-                sort: 'added', // default — must be stripped
-                descending: true, // default — must be stripped
-              })
-            }
-          >
-            apply
-          </button>
-          <span data-testid="url">
-            {loc.pathname}
-            {loc.search}
-          </span>
-        </>
-      );
-    }
-    const { container, getByTestId } = render(
-      <MemoryRouter initialEntries={['/library']}>
-        <Probe />
+  it('falls back to the default order for a sort it does not know', () => {
+    expect(read('/library?sort=added').query).toMatchObject({ sort: 'created', descending: true });
+    expect(read('/library?sort=nonsense').query.sort).toBe('created');
+  });
+
+  it('ignores non-integer ids and pages', () => {
+    const { query } = read('/library?tag=12&tag=abc&tag=33&corr=-4&page=0');
+    expect(query).toMatchObject({ tag_ids: [12, 33], correspondent_id: null, page: 1 });
+  });
+
+  function Probe({ next }: { next: Parameters<ReturnType<typeof useLibraryUrlState>['setQuery']>[0] | null }) {
+    const state = useLibraryUrlState();
+    const loc = useLocation();
+    return (
+      <>
+        <button onClick={() => state.setQuery({ ...state.query, ...next })}>apply</button>
+        <button onClick={() => state.setView('grid')}>grid</button>
+        <button onClick={() => state.setView('list')}>list</button>
+        <span data-testid="url">
+          {loc.pathname}
+          {loc.search}
+        </span>
+      </>
+    );
+  }
+
+  function applied(next: object, from = '/library'): string {
+    const { getByText, getByTestId, unmount } = render(
+      <MemoryRouter initialEntries={[from]}>
+        <Probe next={next as never} />
       </MemoryRouter>,
     );
-    fireEvent.click(container.querySelector('button')!);
-    expect(getByTestId('url').textContent).toBe('/library?q=invoice&tag=5');
+    fireEvent.click(getByText('apply'));
+    const result = getByTestId('url').textContent ?? '';
+    unmount();
+    return result;
+  }
+
+  it('writes a clean URL with the defaults left out', () => {
+    expect(applied({ query: 'invoice', tag_ids: [5], page: 1, sort: 'created', descending: true })).toBe(
+      '/library?q=invoice&tag=5',
+    );
   });
 
-  it('setView writes view=list and strips it when set back to grid', () => {
-    function Probe() {
-      const { view, setView } = useLibraryUrlState();
-      const loc = useLocation();
-      return (
-        <>
-          <button data-testid="to-list" onClick={() => setView('list')}>list</button>
-          <button data-testid="to-grid" onClick={() => setView('grid')}>grid</button>
-          <span data-testid="url">{loc.pathname}{loc.search}</span>
-          <span data-testid="view">{view}</span>
-        </>
-      );
-    }
-    const { getByTestId } = render(
+  it('writes a direction only when it differs from the key\'s default', () => {
+    expect(applied({ sort: 'title', descending: false })).toBe('/library?sort=title');
+    expect(applied({ sort: 'title', descending: true })).toBe('/library?sort=title&desc=1');
+    expect(applied({ sort: 'created', descending: false })).toBe('/library?desc=0');
+  });
+
+  it('writes view=grid and drops it when set back to the list', () => {
+    const { getByText, getByTestId } = render(
       <MemoryRouter initialEntries={['/library']}>
-        <Probe />
+        <Probe next={null} />
       </MemoryRouter>,
     );
-    fireEvent.click(getByTestId('to-list'));
-    expect(getByTestId('url').textContent).toBe('/library?view=list');
-    fireEvent.click(getByTestId('to-grid'));
+    fireEvent.click(getByText('grid'));
+    expect(getByTestId('url').textContent).toBe('/library?view=grid');
+    fireEvent.click(getByText('list'));
     expect(getByTestId('url').textContent).toBe('/library');
   });
 });

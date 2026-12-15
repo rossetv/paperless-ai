@@ -1,139 +1,132 @@
+/* The reading column every screen hangs on; the bar floating at the foot needs room under the last row. */
 .screen {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-11);
+  width: min(var(--width-column), calc(100% - var(--space-20) * 2));
+  margin-inline: auto;
+  padding-bottom: calc(var(--size-bar) + var(--space-40));
 }
 
-.header {
+.chips,
+.kinds {
   display: flex;
-  align-items: flex-end;
-  gap: var(--spacing-10);
   flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  margin-top: var(--space-16);
 }
 
-.heading-block {
-  flex: 1;
+/* A phone's kinds are a row that slides sideways under the thumb. */
+.kinds {
+  flex-wrap: nowrap;
+  margin-inline: calc(var(--space-20) * -1);
+  padding: var(--space-4) var(--space-20);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.kinds::-webkit-scrollbar {
+  display: none;
+}
+
+.kinds > * {
+  flex: none;
+}
+
+.results {
+  margin-top: var(--space-28);
+}
+
+.group {
+  position: relative;
+  margin-top: var(--space-28);
+}
+
+.group:first-child {
+  margin-top: 0;
+}
+
+.groups {
+  transition: opacity var(--duration-quick) var(--easing-out);
+}
+
+/* The page being replaced stays on screen, quieter, until the next one is in. */
+.stale {
+  opacity: 0.55;
 }
 
 .heading {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--font-size-heading);
-  font-weight: var(--font-weight-heading);
-  line-height: var(--line-height-heading);
+  padding-bottom: var(--space-4);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-snug);
+  letter-spacing: var(--letter-spacing-headline);
   color: var(--colour-text-primary);
 }
 
-.subheading {
-  margin-block: var(--spacing-4) 0;
-  font-family: var(--font-text);
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
-  letter-spacing: var(--letter-spacing-caption);
+.sub {
+  margin-left: var(--space-6);
+  font-weight: var(--font-weight-regular);
   color: var(--colour-text-tertiary);
 }
 
-.subheading strong {
-  color: var(--colour-text-primary);
-  font-weight: var(--font-weight-caption-bold);
-}
-
-.header-controls {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-8);
-}
-
-.chip-strip {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--spacing-6);
-}
-
-.chip-strip-label {
-  font-family: var(--font-text);
-  font-size: var(--font-size-micro);
-  line-height: var(--line-height-micro);
-  letter-spacing: var(--letter-spacing-micro);
-  color: var(--colour-text-tertiary);
-}
-
-.clear-all {
-  padding: 0;
-  border: none;
-  background: none;
-  cursor: pointer;
-  font-family: var(--font-text);
-  font-size: var(--font-size-micro);
-  letter-spacing: var(--letter-spacing-micro);
-  color: var(--colour-link);
-}
-
-.clear-all:focus-visible {
-  outline: var(--spacing-1) solid var(--colour-focus-ring);
-  outline-offset: var(--spacing-1);
-  border-radius: var(--radius-micro);
-}
-
-.grid {
+.cards {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: var(--spacing-10);
+  grid-template-columns: repeat(auto-fill, minmax(var(--width-label), 1fr));
+  gap: var(--space-12);
 }
 
-/* align-items: start keeps each row content-sized, not stretched to the tallest. */
-.list {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--spacing-8);
-  align-items: start;
-}
-
-/* Step the grid down on smaller viewports so cards never crush. */
-@media (width <= 1024px) {
-  .grid {
-    grid-template-columns: repeat(3, 1fr);
+/* Wide enough for margins: a heading stands in the gutter beside its first row, like the admin sections. */
+@media (width >= 1180px) {
+  .gutter {
+    position: absolute;
+    top: var(--space-20);
+    right: calc(100% + var(--space-40));
+    width: var(--width-gutter);
+    padding: 0;
+    text-align: right;
   }
-}
 
-@media (width <= 834px) {
-  .grid {
-    grid-template-columns: repeat(2, 1fr);
+  .gutter .sub {
+    display: block;
+    margin: var(--space-1) 0 0;
+    font-size: var(--font-size-footnote);
   }
-}
-
-@media (width <= 640px) {
-  .grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* Loading, empty and error blocks. */
-.state {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding-block: var(--spacing-section);
 }
 
 .pager {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: var(--spacing-10);
-  padding-block-start: var(--spacing-8);
+  justify-content: space-between;
+  gap: var(--space-12);
+  margin-top: var(--space-32);
 }
 
-.pager-status {
-  font-family: var(--font-text);
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
-  letter-spacing: var(--letter-spacing-caption);
-  color: var(--colour-text-tertiary);
+.page-status {
+  font-size: var(--font-size-callout);
+  color: var(--colour-text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
-/* The long placeholder is cut mid-word on a phone; end it with an ellipsis. */
-.search input {
-  text-overflow: ellipsis;
+.skeletons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+.skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-16);
+}
+
+.skeleton-thumb {
+  flex: none;
+  width: var(--size-thumb);
+  height: calc(var(--size-thumb) * var(--paper-ratio));
+}
+
+.skeleton-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-8);
 }
