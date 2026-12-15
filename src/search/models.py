@@ -265,6 +265,12 @@ class SearchResult:
     - the distinct-document count over the retrieved chunks for
       ``"weak_relevance"`` and ``"judge_rejected"``.
     """
+    warning: str | None = None
+    """Why the result is less than it should be, safe to show; ``None`` normally.
+
+    Set by :meth:`~search.core.SearchCore.retrieve` when the embedding account
+    is out of credit and only keyword matches could be returned.
+    """
     synthesised_document_ids: tuple[int, ...] = ()
     """Ids of every document a synthesiser call was given text from, ascending.
 
@@ -367,11 +373,14 @@ class RetrievalSignal:
 
     Lets the core decide, without another LLM call, whether the chunks are
     strong enough to synthesise from. ``best_vector_similarity`` is ``None``
-    when no vector search ran or returned results.
+    when no vector search ran or returned results. ``embedding_out_of_credit``
+    is True when the vector passes were skipped because the embedding account
+    is out of credit.
     """
 
     best_vector_similarity: float | None
     has_keyword_hit: bool
+    embedding_out_of_credit: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -137,11 +137,28 @@ def test_an_answer_step_out_of_credit_fails_the_ask_instead_of_a_fallback() -> N
         core.answer("when does my passport expire")
 
 
-def test_semantic_retrieval_with_the_embedding_out_of_credit_says_so() -> None:
-    core = _core(
-        _RefusingClient(_openai_quota_error(), ()),
-        _embedding_client(_openai_quota_error()),
+def test_semantic_retrieval_keeps_keyword_matches_and_flags_the_empty_account() -> None:
+    reset_search_result_cache()
+    store_reader = _store_reader()
+    store_reader.keyword_search.return_value = [
+        make_chunk_hit(chunk_id=7, document_id=1)
+    ]
+    core = build_search_core(
+        settings=make_search_settings(),
+        llm_client=_RefusingClient(_openai_quota_error(), ()),
+        store_reader=store_reader,
+        embedding_client=_embedding_client(_openai_quota_error()),
     )
 
-    with pytest.raises(ProviderOutOfCreditError):
-        core.retrieve("when does my passport expire")
+    result = core.retrieve("passport expiry date")
+
+    assert [source.document_id for source in result.sources] == [1]
+    assert result.warning is not None
+    assert "out of credit" in result.warning
+    store_reader.vector_search.assert_not_called()
+
+
+def test_semantic_retrieval_with_a_working_embedding_carries_no_warning() -> None:
+    core = _core(_RefusingClient(_openai_quota_error(), ()), _embedding_client())
+
+    assert core.retrieve("passport expiry date").warning is None
