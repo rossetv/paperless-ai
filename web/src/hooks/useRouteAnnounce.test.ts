@@ -6,6 +6,8 @@ describe('pageName', () => {
     ['/library', 'Library'],
     ['/library/document/12', 'Document'],
     ['/document/12', 'Document'],
+    ['/settings', 'Connections'],
+    ['/settings/advanced', 'Advanced'],
     ['/settings/keys', 'API Keys'],
     ['/settings/account', 'Account'],
     ['/login', 'Sign in'],

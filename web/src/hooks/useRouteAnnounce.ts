@@ -10,7 +10,8 @@ export function pageName(pathname: string): string | undefined {
   if (pathname === '/setup') return 'Set up';
   if (pathname === '/library') return 'Library';
   if (pathname === '/index') return 'Index';
-  if (pathname === '/settings') return 'Settings';
+  if (pathname === '/settings') return 'Connections';
+  if (pathname === '/settings/advanced') return 'Advanced';
   if (pathname === '/settings/users') return 'Users';
   if (pathname === '/settings/keys') return 'API Keys';
   if (pathname === '/settings/account') return 'Account';
