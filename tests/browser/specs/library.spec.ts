@@ -163,6 +163,32 @@ test('the grid flows cards on across months, so a month of a few documents leave
   await capture(page, testInfo, 'grid across months');
 });
 
+test('a grid heading too long for its card wraps, keeps the whole name in its title and leaves rows level', async ({ page }, testInfo) => {
+  await page.goto(`${stage('populated').url}/library?view=grid&sort=sender`);
+  await expect(page.getByText('2,421 documents')).toBeVisible();
+  const headings = page.getByRole('heading', { level: 2 });
+  await expect(headings.first()).toBeVisible();
+  const marks = await headings.evaluateAll((hs) =>
+    hs.map((h) => ({ title: h.getAttribute('title'), text: h.textContent, wrapped: getComputedStyle(h).whiteSpace !== 'nowrap' })),
+  );
+  for (const mark of marks) {
+    expect(mark.title).toBe(mark.text);
+    expect(mark.wrapped).toBe(true);
+  }
+  const tops = await rows(page).evaluateAll((links) => links.map((a) => Math.round(a.getBoundingClientRect().top)));
+  const perRow = tops.filter((top) => top === tops[0]).length;
+  expect(new Set(tops).size).toBe(Math.ceil(tops.length / perRow));
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'grid by sender');
+});
+
+test('under a date sort each card names its full date, year included', async ({ page }) => {
+  await page.goto(`${stage('populated').url}/library?view=grid`);
+  await expect(rows(page).first()).toBeVisible();
+  const label = await rows(page).first().locator('time').getAttribute('aria-label');
+  expect(label).toMatch(/\d{4}$/);
+});
+
 // How far from its centre a tap still lands on the control, across and down.
 async function touchArea(control: import('@playwright/test').Locator): Promise<{ width: number; height: number }> {
   return control.evaluate((el) => {
