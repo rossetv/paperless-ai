@@ -400,7 +400,6 @@ export function SettingsScreen(): React.ReactElement {
         {query.isError ? (
           <ErrorState
             message="Could not load settings."
-            detail={errorDetail(query.error, 'The server did not answer.')}
             onRetry={() => void query.refetch()}
             retrying={query.isFetching}
             className={styles['state']}

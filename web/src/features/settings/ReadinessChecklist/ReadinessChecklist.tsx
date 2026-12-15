@@ -1,6 +1,7 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { cn } from '../../../lib/cn';
-import { ApiError, errorDetail } from '../../../api/client';
+import { ApiError } from '../../../api/client';
 import { SettingsGroup } from '../SettingsGroup/SettingsGroup';
 import { useReadiness } from '../../../api/readiness';
 import type { ReadinessItem } from '../../../api/readiness';
@@ -20,7 +21,7 @@ function Check({ item }: { item: ReadinessItem }): React.ReactElement {
 
 /**
  * What is set up and what is left, as the server sees it. When everything passes it folds to
- * one line; what is still to do comes first.
+ * one line; what is still to do comes first, with a way back into the setup wizard.
  */
 export function ReadinessChecklist(): React.ReactElement | null {
   const query = useReadiness();
@@ -36,7 +37,7 @@ export function ReadinessChecklist(): React.ReactElement | null {
       <div className={styles['line']} role="alert">
         <span className={cn(styles['dot'], styles['dot-bad'])} aria-hidden="true" />
         <span className={styles['message']}>
-          Could not check the setup. {errorDetail(query.error, '')}
+          Could not check the setup.
         </span>
         <button
           type="button"
@@ -71,6 +72,12 @@ export function ReadinessChecklist(): React.ReactElement | null {
               ? 'Everything is set up.'
               : `${todo.length} ${todo.length === 1 ? 'thing' : 'things'} left to set up.`}
           </span>
+          {todo.length > 0 && (
+            // The wizard picks up at the first step still open.
+            <Link to="/setup" className={cn(styles['action'], styles['continue'])}>
+              Continue setup
+            </Link>
+          )}
           {done.length > 0 && (
             <button
               type="button"
