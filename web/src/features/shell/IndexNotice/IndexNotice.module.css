@@ -32,7 +32,7 @@
   background-color: var(--colour-bad);
 }
 
-/* A rebuild is work under way, not a fault. */
+/* A rebuild is work under way, and a wait for a service is not a fault. */
 .busy {
   background-color: var(--colour-accent);
 }

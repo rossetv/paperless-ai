@@ -42,6 +42,7 @@ describe('IndexNotice', () => {
       },
     });
     expect(screen.getByRole('status')).toHaveTextContent('Waiting for Paperless');
+    expect(screen.getByRole('link').querySelector('span')?.className).toMatch(/busy/);
   });
 
   it('does not count a worker that has never reported as stopped', () => {

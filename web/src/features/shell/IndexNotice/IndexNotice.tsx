@@ -39,12 +39,14 @@ export function IndexNotice({ className }: { className?: string | undefined }): 
   const status = useIndexStatus();
   const problem = indexProblem(status);
   const rebuild = rebuildProgress(status);
+  // Workers waiting out a failure are not a fault: the dot takes the caution colour.
+  const waiting = !status.isError && status.data !== undefined && indexHealth(status.data) === 'ok';
   const pill = cn(styles['notice'], glass['glass'], glass['regular'], motion['fade-in']);
   return (
     <div role="status" className={className}>
       {problem !== null ? (
         <Link to="/index" className={pill}>
-          <span className={styles['dot']} aria-hidden="true" />
+          <span className={cn(styles['dot'], waiting && styles['busy'])} aria-hidden="true" />
           {problem}
         </Link>
       ) : (
