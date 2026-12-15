@@ -87,3 +87,7 @@
     padding-left: var(--space-10);
   }
 }
+
+.ask {
+  color: var(--colour-accent);
+}

@@ -315,6 +315,11 @@ describe('DocumentScreen', () => {
     expect(screen.getByTestId('search-state')).toHaveTextContent(JSON.stringify(RETURN_TO_RESULTS));
   });
 
+  it('offers to ask a question kept to this document', () => {
+    renderScreen({ role: 'readonly' });
+    expect(screen.getByRole('link', { name: 'Ask about this' })).toHaveAttribute('href', `/?doc=${DOC.id}`);
+  });
+
   it('Download carries the document title as the suggested filename', () => {
     renderScreen({ role: 'readonly' });
     // The "/" in 'eBay Payslip 05/2026' is stripped.

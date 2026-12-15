@@ -5,6 +5,7 @@ import { Icon } from '../../../components/primitives/Icon/Icon';
 import { Menu, type MenuItem } from '../../../components/patterns/Menu/Menu';
 import { cn } from '../../../lib/cn';
 import { RETURN_TO_RESULTS } from '../../search/useStreamingSearch';
+import { askPath, EMPTY_FILTERS } from '../../search/useSearchUrlState';
 import glass from '../../../styles/glass.module.css';
 import styles from './DocumentBar.module.css';
 
@@ -42,8 +43,9 @@ export interface DocumentBarProps {
 
 /**
  * The document's own bar, floating at the bottom: back to where it was opened
- * from, download, open in Paperless and the rest under More. On a phone the
- * nav steps aside on a document, so this bar is the way back.
+ * from, download, open in Paperless, the rest under More, and a question
+ * kept to this document. On a phone the nav steps aside on a document, so
+ * this bar is the way back.
  */
 export function DocumentBar({ parent, document, actions = [], onAction }: DocumentBarProps): React.ReactElement {
   const label = parent.screen === 'library' ? 'Library' : 'Answer';
@@ -100,6 +102,11 @@ export function DocumentBar({ parent, document, actions = [], onAction }: Docume
               />
             </>
           )}
+          <span className={styles['sep']} aria-hidden="true" />
+          <Link to={askPath('', EMPTY_FILTERS, [document.id])} className={cn(styles['tool'], styles['ask'])} aria-label="Ask about this">
+            <Icon name="ask" size="small" />
+            <span className={styles['tool-label']}>Ask about this</span>
+          </Link>
         </>
       )}
     </nav>
