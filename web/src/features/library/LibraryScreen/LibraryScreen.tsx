@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../../api/client';
 import { useDocuments, useFacets, useIndexStatus, useStats } from '../../../api/hooks';
-import type { FacetsResponse, TaxonomyEntry } from '../../../api/types';
+import type { FacetsResponse, LibraryDocument, TaxonomyEntry } from '../../../api/types';
 import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
@@ -18,7 +18,7 @@ import { LibraryBar } from '../LibraryBar/LibraryBar';
 import { LibraryEntry } from '../LibraryEntry/LibraryEntry';
 import { offered } from '../LibraryFilters/facets';
 import { LibraryFilters, datesReversed, type ExtraFilters } from '../LibraryFilters/LibraryFilters';
-import { SORT_CHOICES, choiceFor, groupDocuments } from './librarySort';
+import { SORT_CHOICES, choiceFor, groupDocuments, type LedgerGroup } from './librarySort';
 import { useLibraryUrlState, type LibraryQuery, type LibraryView } from './useLibraryUrlState';
 import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
 import styles from './LibraryScreen.module.css';
@@ -269,40 +269,53 @@ export function LibraryScreen(): React.ReactElement {
       );
     }
     if (pastEnd) return null;
+    const entry = (doc: LibraryDocument): React.ReactElement => (
+      <LibraryEntry key={doc.id} document={doc} to={`/library/document/${doc.id}${searchString}`} view={view} sort={shownSort} />
+    );
+    const heading = (group: LedgerGroup, className: string | undefined): React.ReactElement => (
+      <h2 tabIndex={-1} className={className}>
+        {group.label}
+        {group.sub !== null && (
+          <>
+            {' '}
+            <span className={styles['sub']}>{group.sub}</span>
+          </>
+        )}
+      </h2>
+    );
+    const stale = documents.isPlaceholderData && styles['stale'];
     return (
       <>
-        <div ref={results} className={cn(styles['groups'], documents.isPlaceholderData && styles['stale'])}>
-          {groups.map((group) => (
-            <section
-              key={group.key}
-              className={styles['group']}
-              {...(group.label === null ? {} : { 'aria-label': group.sub === null ? group.label : `${group.label} ${group.sub}` })}
-            >
-              {group.label !== null && (
-                <h2 tabIndex={-1} className={cn(styles['heading'], view === 'list' && styles['gutter'])}>
-                  {group.label}
-                  {group.sub !== null && (
-                    <>
-                      {' '}
-                      <span className={styles['sub']}>{group.sub}</span>
-                    </>
-                  )}
-                </h2>
-              )}
-              <div className={view === 'grid' ? styles['cards'] : styles['rows']}>
-                {group.documents.map((doc) => (
-                  <LibraryEntry
-                    key={doc.id}
-                    document={doc}
-                    to={`/library/document/${doc.id}${searchString}`}
-                    view={view}
-                    sort={shownSort}
-                  />
-                ))}
-              </div>
-            </section>
-          ))}
-        </div>
+        {view === 'grid' ? (
+          // One grid for the whole page, so a month of one card does not take a row of its own:
+          // a group's heading rides above its first card, and every card keeps the room for one.
+          <div
+            ref={results}
+            className={cn(styles['groups'], styles['cards'], groups.some((g) => g.label !== null) && styles['labelled'], stale)}
+          >
+            {groups.flatMap((group) =>
+              group.documents.map((doc, i) => (
+                <div key={doc.id} className={styles['cell']}>
+                  {i === 0 && group.label !== null && heading(group, styles['mark'])}
+                  {entry(doc)}
+                </div>
+              )),
+            )}
+          </div>
+        ) : (
+          <div ref={results} className={cn(styles['groups'], stale)}>
+            {groups.map((group) => (
+              <section
+                key={group.key}
+                className={styles['group']}
+                {...(group.label === null ? {} : { 'aria-label': group.sub === null ? group.label : `${group.label} ${group.sub}` })}
+              >
+                {group.label !== null && heading(group, cn(styles['heading'], styles['gutter']))}
+                <div>{group.documents.map(entry)}</div>
+              </section>
+            ))}
+          </div>
+        )}
         {pageCount > 1 && (
           <nav className={styles['pager']} aria-label="Pages">
             <Button variant="secondary" disabled={query.page <= 1} onClick={() => goToPage(query.page - 1)}>

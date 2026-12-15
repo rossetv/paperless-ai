@@ -82,6 +82,35 @@
   gap: var(--space-12);
 }
 
+.cell {
+  min-width: 0;
+}
+
+/* Every card keeps a line above it, so a heading over a group's first card leaves its row level. */
+.labelled .cell {
+  position: relative;
+  padding-top: var(--space-28);
+}
+
+.mark {
+  position: absolute;
+  top: var(--space-4);
+  right: 0;
+  left: var(--space-8);
+  overflow: hidden;
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-snug);
+  letter-spacing: var(--letter-spacing-headline);
+  color: var(--colour-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mark .sub {
+  margin-left: var(--space-4);
+}
+
 /* Wide enough for margins: a heading stands in the gutter beside its first row, like the admin sections. */
 @media (width >= 1180px) {
   .gutter {
