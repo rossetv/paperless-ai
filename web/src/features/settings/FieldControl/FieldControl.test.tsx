@@ -153,6 +153,64 @@ describe('FieldControl', () => {
     expect(onChange).toHaveBeenCalledWith('MY_TEXT', 'hello!');
   });
 
+  it('lets the box stand empty while a new number is typed, so it does not fill with its minimum', async () => {
+    const onChange = vi.fn();
+    const field: SettingsField = { ...numberField, control: { kind: 'number', min: 1, max: 100 } };
+    function Host(): React.ReactElement {
+      const [value, setValue] = React.useState<ConfigValue>(5);
+      return (
+        <FieldControl
+          field={field}
+          value={value}
+          onChange={(key, next) => {
+            onChange(key, next);
+            if (next !== null) setValue(next);
+          }}
+          {...UNREJECTED}
+        />
+      );
+    }
+    render(<Host />);
+    const box = screen.getByRole('spinbutton', { name: 'Number field' });
+    await userEvent.tripleClick(box);
+    await userEvent.keyboard('{Backspace}');
+    expect(box).toHaveDisplayValue('');
+    await userEvent.keyboard('20');
+    expect(box).toHaveValue(20);
+    expect(onChange).toHaveBeenLastCalledWith('MY_NUMBER', 20);
+  });
+
+  it('judges a box left empty as out of range, and lets Discard bring the number back', async () => {
+    function Host(): React.ReactElement {
+      const [rejected, setRejected] = React.useState<Record<string, string>>({});
+      return (
+        <>
+          <FieldControl
+            field={numberField}
+            value={42}
+            onChange={noop}
+            rejected={rejected}
+            onReject={(key, text) => setRejected(text === null ? {} : { [key]: text })}
+          />
+          <button type="button" onClick={() => setRejected({})}>
+            Discard
+          </button>
+          <span data-testid="rejected">{JSON.stringify(rejected)}</span>
+        </>
+      );
+    }
+    render(<Host />);
+    const box = screen.getByRole('spinbutton', { name: 'Number field' });
+    await userEvent.clear(box);
+    expect(box).not.toHaveAttribute('aria-invalid');
+    await userEvent.tab();
+    expect(box).toHaveAttribute('aria-invalid', 'true');
+    expect(box).toHaveAccessibleDescription(/0 to 100/);
+    expect(screen.getByTestId('rejected')).toHaveTextContent('{"MY_NUMBER":""}');
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(box).toHaveValue(42);
+  });
+
   it('says the range and keeps an out-of-range number out of the settings, without changing what was typed', async () => {
     const onChange = vi.fn();
     function Host(): React.ReactElement {

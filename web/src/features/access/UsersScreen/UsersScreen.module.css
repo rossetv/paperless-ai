@@ -92,6 +92,11 @@
   text-align: end;
 }
 
+.chevron {
+  flex: none;
+  color: var(--colour-text-tertiary);
+}
+
 .muted .name,
 .muted .email,
 .muted .role {

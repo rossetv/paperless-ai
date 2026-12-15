@@ -139,9 +139,9 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
         title: 'Tags in Paperless',
         subtitle: 'The tags that queue a document and say how it went.',
         fields: [
-          tag('PRE_TAG_ID', 'To be read', 'Documents with this tag are read next.'),
+          tag('PRE_TAG_ID', 'To read', 'Documents with this tag are read next.'),
           tag('POST_TAG_ID', 'Read', 'Added once a document has been read. Unless set, the same as To be sorted.'),
-          tag('ERROR_TAG_ID', 'Failed', 'Added when reading or sorting fails, in place of the tags above.'),
+          tag('ERROR_TAG_ID', 'Could not read', 'Added when reading or sorting fails, in place of the tags above.'),
           tag(
             'OCR_BORN_DIGITAL_TAG_ID',
             'Already had text',

@@ -152,9 +152,12 @@ describe('New key', () => {
     expect(days).toBeGreaterThan(29);
     expect(days).toBeLessThan(31);
 
-    // Escape does not close it: the secret would be lost.
+    // Escape and a stray click on the backdrop do not close it: the secret would be lost.
     await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByTestId('modal-backdrop'));
     expect(screen.getByTestId('key-secret')).toBeInTheDocument();
+    expect(screen.getByText(/Close without copying/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Keep it open' }));
 
     await userEvent.click(screen.getByRole('button', { name: 'Copy key' }));
     expect(writeText).toHaveBeenCalledWith('sk-pls-aF82C-the-whole-secret');
@@ -195,6 +198,19 @@ describe('New key', () => {
 
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
     expect(screen.queryByText(/Close without copying/)).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId('key-secret')).not.toBeInTheDocument());
+  });
+
+  it('closes on Escape once the key was copied', async () => {
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
+    setup([], { 'POST /api/api-keys': { status: 201, json: { api_key: key(), secret: 'sk-pls-copied' } } });
+    await open();
+    await userEvent.type(screen.getByLabelText('Name'), 'Plain');
+    await userEvent.click(submit());
+    await userEvent.click(await screen.findByRole('button', { name: 'Copy key' }));
+    await screen.findByRole('button', { name: 'Copied' });
+
+    await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByTestId('key-secret')).not.toBeInTheDocument());
   });
 

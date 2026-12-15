@@ -155,8 +155,8 @@ export interface CreateKeySheetProps {
 }
 
 /**
- * Make a key. Once made, the sheet shows the secret one time; a stray click or
- * Escape does not dismiss it, and the x asks first until the key was copied.
+ * Make a key. Once made, the sheet shows the secret one time; a stray click does not
+ * dismiss it, and the x and Escape ask first until the key was copied.
  */
 export function CreateKeySheet({ isOpen, onClose }: CreateKeySheetProps): React.ReactElement {
   const [created, setCreated] = React.useState<{ secret: string; quota: number } | null>(null);
@@ -185,6 +185,20 @@ export function CreateKeySheet({ isOpen, onClose }: CreateKeySheetProps): React.
   // The x on a key not yet copied asks first: closing it unread loses the key for good.
   const revealing = created !== null;
   const close = busy ? () => undefined : revealing && !copied ? () => setAskingToClose(true) : onClose;
+  // The sheet takes no dismissal while the key shows, so a stray click on the backdrop cannot lose
+  // it; Escape is a deliberate close, so it closes as the x does, asking first until the key was copied.
+  const escapeCloses = isOpen && revealing && !busy;
+  React.useEffect(() => {
+    if (!escapeCloses) return undefined;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      if (copied) onClose();
+      else setAskingToClose(true);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [escapeCloses, copied, onClose]);
   return (
     <Modal
       isOpen={isOpen}

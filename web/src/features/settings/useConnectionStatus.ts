@@ -56,6 +56,13 @@ function text(values: SettingsDraft, key: string): string {
   return typeof value === 'string' ? value : '';
 }
 
+/** The connections a change to these keys needs tested again. */
+export function servicesOf(keys: readonly string[]): Service[] {
+  return (Object.keys(SERVICE_KEYS) as Service[]).filter((service) =>
+    SERVICE_KEYS[service].some((key) => keys.includes(key)),
+  );
+}
+
 export function isConfigured(service: Service, values: SettingsDraft): boolean {
   return text(values, CREDENTIAL[service]).trim().length > 0;
 }
@@ -97,7 +104,8 @@ function probeBody(service: Service, values: SettingsDraft): TestConnectionReque
 
 export interface ConnectionStatus {
   status: (service: Service) => ServiceStatus;
-  test: (service: Service) => void;
+  /** Tests the connection with the values on screen; resolves to the verdict, or nothing when it is not set. */
+  test: (service: Service) => Promise<ServiceStatus | undefined>;
 }
 
 /**
@@ -122,8 +130,8 @@ export function useConnectionStatus(
       }),
     );
 
-  const test = (service: Service): void => {
-    if (!isConfigured(service, values)) return;
+  const test = (service: Service): Promise<ServiceStatus | undefined> => {
+    if (!isConfigured(service, values)) return Promise.resolve(undefined);
     const fields = fingerprint(service);
     const run = ++runs.current[service];
     const put = (status: ServiceStatus, onlyIfLatest: boolean): void =>
@@ -133,28 +141,29 @@ export function useConnectionStatus(
           : { ...prev, [service]: { ...prev[service], [fields]: { status, run } } },
       );
     put({ tone: 'testing', label: 'Testing…' }, false);
-    mutation
+    return mutation
       .mutateAsync(probeBody(service, values))
-      .then((result) => {
-        if (!result.ok) {
-          put({ tone: 'err', label: result.detail || 'Error' }, true);
-          return;
-        }
+      .then((result): ServiceStatus => {
+        if (!result.ok) return { tone: 'err', label: result.detail || 'Error' };
         const count = result.document_count;
         const label =
           service === 'paperless'
             ? `Connected · ${count.toLocaleString()} ${count === 1 ? 'document' : 'documents'}`
             : 'Connected';
-        put({ tone: 'ok', label }, true);
+        return { tone: 'ok', label };
       })
-      .catch((error: unknown) => put({ tone: 'err', label: errorDetail(error, 'Error') }, true));
+      .catch((error: unknown): ServiceStatus => ({ tone: 'err', label: errorDetail(error, 'Error') }))
+      .then((status) => {
+        put(status, true);
+        return status;
+      });
   };
 
   // Tests the values the page opened with, once.
   React.useEffect(() => {
     const timers = autoTest
       .filter((service) => isConfigured(service, values))
-      .map((service, index) => setTimeout(() => test(service), index * 200));
+      .map((service, index) => setTimeout(() => void test(service), index * 200));
     return () => timers.forEach((timer) => clearTimeout(timer));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

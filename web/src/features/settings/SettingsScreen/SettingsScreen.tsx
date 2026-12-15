@@ -13,7 +13,7 @@ import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
 import type { ConfigValue, SettingsDraft } from '../fieldModel';
 import { HIDDEN_KEYS, SETTINGS_PAGES, fieldByKey, pageKeys, parseKey, parseValue, serialiseValue } from '../fieldModel';
 import { useUnsavedSettings } from '../useUnsavedSettings';
-import { useConnectionStatus } from '../useConnectionStatus';
+import { isConfigured, servicesOf, useConnectionStatus } from '../useConnectionStatus';
 import type { Service } from '../useConnectionStatus';
 import { missingCredential, providersInUse } from '../aiSummary';
 import { PROVIDER_NAMES } from '../providerSwitch';
@@ -36,6 +36,8 @@ function titleOf(pathname: string, phone: boolean): string {
   if (page !== undefined) return page.title;
   return phone ? 'Settings' : 'Overview';
 }
+
+const SERVICE_NAMES: Record<Service, string> = { paperless: 'Paperless', ...PROVIDER_NAMES };
 
 /** The setting that, when empty, uses another one's value. */
 const FALLBACK_KEY = 'PAPERLESS_PUBLIC_URL';
@@ -112,10 +114,12 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
   const location = useLocation();
   const navigate = useNavigate();
   const phone = usePhoneViewport();
-  // A re-index-forcing save (embedding model / chunking) shows a toast: the whole library is
-  // being re-embedded server-side.
-  const [reindexNotice, setReindexNotice] = React.useState(false);
-  const [savedNotice, setSavedNotice] = React.useState(false);
+  // What a save did, in one toast. A re-index-forcing save (embedding model / chunking) says the
+  // whole library is being re-embedded; a connection the save changed that does not answer is
+  // added to it, so one toast never says saved beside another that says it failed.
+  // `ms` is how long it stays; without one it stays until dismissed.
+  const [notice, setNotice] = React.useState<{ id: number; message: string; ms?: number } | null>(null);
+  const noticeId = React.useRef(0);
   const [saveError, setSaveError] = React.useState<string | null>(null);
   // The server sends a saved secret back masked; the connection checks need to know what it holds.
   const [savedSecrets, setSavedSecrets] = React.useState<Record<string, string>>({});
@@ -260,20 +264,35 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
     }
     const fromKeyboard = keyboardRef.current;
     setSaveError(null);
-    setSavedNotice(false);
-    setReindexNotice(false);
+    setNotice(null);
+    // The connections this save changed, tested with what was saved.
+    const retest = servicesOf(Object.keys(changes)).filter((service) => isConfigured(service, draft));
     save.mutate(
       { changes },
       {
         onSuccess: (data) => {
           const secrets = Object.entries(changes).filter(([key]) => fieldByKey(key)?.secret === true);
           if (secrets.length > 0) setSavedSecrets((prev) => ({ ...prev, ...Object.fromEntries(secrets) }));
-          if (data.reindex_triggered) {
-            setReindexNotice(true);
-          } else {
-            setSavedNotice(true);
-          }
+          const message = data.reindex_triggered
+            ? 'Settings saved. Re-indexing every document; search draws on the documents done so far until it finishes.'
+            : 'Settings saved.';
+          const id = ++noticeId.current;
+          setNotice({ id, message, ms: data.reindex_triggered ? 8000 : 4000 });
           restoreFocus(fromKeyboard);
+          void Promise.all(retest.map((service) => connections.test(service).then((status) => ({ service, status })))).then(
+            (verdicts) => {
+              const problems = verdicts.flatMap(({ service, status }) => {
+                if (status?.tone !== 'err') return [];
+                const name = SERVICE_NAMES[service];
+                return [status.label.includes(name) ? status.label : `${name}: ${status.label}`];
+              });
+              if (problems.length === 0) return;
+              // Only while no later save has spoken; a toast already dismissed comes back to say it.
+              if (noticeId.current !== id) return;
+              noticeId.current += 1;
+              setNotice({ id: noticeId.current, message: [message, ...problems].join(' ') });
+            },
+          );
         },
         onError: (error) => {
           setSaveError(errorDetail(error, 'Could not save the settings. Try again.'));
@@ -372,20 +391,14 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
       {saveError !== null && (
         <Toast message={saveError} variant="error" onDismiss={() => setSaveError(null)} />
       )}
-      {savedNotice && (
+      {notice !== null && (
         <Toast
-          message="Settings saved."
-          variant="info"
-          onDismiss={() => setSavedNotice(false)}
-          dismissAfterMs={4000}
-        />
-      )}
-      {reindexNotice && (
-        <Toast
-          message="Settings saved. Re-indexing every document; search draws on the documents done so far until it finishes."
-          variant="info"
-          onDismiss={() => setReindexNotice(false)}
-          dismissAfterMs={8000}
+          key={notice.id}
+          message={notice.message}
+          // A connection that does not answer stays said until it is read.
+          variant={notice.ms === undefined ? 'error' : 'info'}
+          onDismiss={() => setNotice(null)}
+          {...(notice.ms === undefined ? {} : { dismissAfterMs: notice.ms })}
         />
       )}
     </>

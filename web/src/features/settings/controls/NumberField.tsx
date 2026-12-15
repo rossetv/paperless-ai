@@ -25,8 +25,8 @@ export interface NumberFieldProps {
 /**
  * A number box between − and +. A number typed outside [min, max] stays in the box, marked and
  * with the range beside it, and goes to `onReject`; the value goes back to what it was before
- * the typing began, so no prefix of it ("1" of "1.5") stays behind. An emptied box counts as
- * min, so the value is never something the server would refuse as a number.
+ * the typing began, so no prefix of it ("1" of "1.5") stays behind. An emptied box stays empty
+ * while the person types, and is refused like a number out of range once they leave it.
  */
 export function NumberField({
   id,
@@ -60,7 +60,12 @@ export function NumberField({
   const range = max === Number.MAX_SAFE_INTEGER ? `Enter ${min} or more.` : `Enter a number from ${min} to ${max}.`;
 
   const handleType = (raw: string): void => {
-    const parsed = raw === '' ? min : Number(raw);
+    if (raw === '') {
+      if (outOfRange) onReject('');
+      else setDraft('');
+      return;
+    }
+    const parsed = Number(raw);
     if (Number.isNaN(parsed)) {
       setDraft(raw);
       return;
@@ -108,6 +113,11 @@ export function NumberField({
             step={step}
             onFocus={() => {
               if (!outOfRange) before.current = value;
+            }}
+            onBlur={() => {
+              if (outOfRange || draft !== '') return;
+              setDraft(String(before.current));
+              onReject('');
             }}
             onChange={(event) => handleType(event.target.value)}
             className={styles['number-input']}
