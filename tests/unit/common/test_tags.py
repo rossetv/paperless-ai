@@ -443,3 +443,14 @@ class TestFinaliseRecordsReason:
 
         client.update_document_metadata.assert_called_once()
         assert not (tmp_path / "absent.db").exists()
+
+    def test_no_row_when_the_error_tag_is_not_applied(self, tmp_path):
+        path, conn = self._db(tmp_path)
+        client = MagicMock()
+        client.update_document_metadata.side_effect = _http_status_error(400)
+
+        finalise_document_with_error(
+            client, 7, {443}, self._settings(path), reason="refusal", stage="ocr"
+        )
+
+        assert get_error(conn, 7) is None

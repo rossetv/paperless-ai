@@ -154,8 +154,6 @@ def finalise_document_with_error(
     A *reason* code and plain *detail* (never document text) are recorded in
     ``app.db`` for the UI; recording is best-effort and never raises.
     """
-    if reason is not None:
-        _record_reason(settings, doc_id, stage, reason, detail)
     stripped = clean_pipeline_tags(tags, settings)
     updated = set(stripped)
     if settings.ERROR_TAG_ID is not None:
@@ -190,6 +188,9 @@ def finalise_document_with_error(
         )
         return
 
+    # Recorded only once the tag is on, so no reason outlives a failed write.
+    if reason is not None:
+        _record_reason(settings, doc_id, stage, reason, detail)
     if settings.ERROR_TAG_ID is not None:
         log.warning(
             "Marked document with error tag",
