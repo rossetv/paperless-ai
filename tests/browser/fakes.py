@@ -631,7 +631,15 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
         targets = {i for i, t in titles.items() if known and t in known.titles}
         verdicts = []
         in_month = asked_month.strftime("%Y-%m") if asked_month else None
-        for n, i in enumerate(ids):
+        # A month listing ranks earliest first (undated last), so the sources and
+        # the citation numbers follow the dates.
+        order = (
+            sorted(ids, key=lambda i: dates.get(i, "9999-12-31"))
+            if in_month and not targets
+            else ids
+        )
+        for i in ids:
+            n = order.index(i)
             keep = key not in UNANSWERABLE_QUESTIONS and (not targets or i in targets)
             if in_month and not targets:
                 keep = keep and dates.get(i, "").startswith(in_month)

@@ -335,6 +335,31 @@ def test_the_judge_keeps_only_documents_dated_in_the_month_asked(ai: FakeAI) -> 
     assert kept == {2: True, 1: False}
 
 
+def test_the_judge_ranks_a_months_documents_earliest_first(ai: FakeAI) -> None:
+    def candidate(i: int, day: str | None) -> JudgeCandidate:
+        return JudgeCandidate(
+            document_id=i,
+            snippet="Text.",
+            title=f"Doc {i}",
+            created=f"2026-04-{day}T00:00:00+00:00" if day else None,
+        )
+
+    user = build_judge_user_message(
+        "What came in April 2026?",
+        [
+            candidate(3, "16"),
+            candidate(4, None),
+            candidate(1, "25"),
+            candidate(2, "01"),
+        ],
+    )
+
+    reply = _chat(_openai(ai), JUDGE_SYSTEM_PROMPT, user)
+
+    ranked = sorted(reply["verdicts"], key=lambda v: -v["score"])
+    assert [v["document_id"] for v in ranked] == [2, 3, 1, 4]
+
+
 def test_a_fresh_install_answers_without_the_similarity_gate(tmp_path: Path) -> None:
     stage = Stage("fresh", tmp_path, 0, threading.Event())
     try:
