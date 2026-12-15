@@ -177,6 +177,20 @@ describe('New key', () => {
     await waitFor(() => expect(screen.queryByTestId('key-secret')).not.toBeInTheDocument());
   });
 
+  it('lets the x close a key once it was copied, without asking', async () => {
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
+    setup([], { 'POST /api/api-keys': { status: 201, json: { api_key: key(), secret: 'sk-pls-copied' } } });
+    await open();
+    await userEvent.type(screen.getByLabelText('Name'), 'Plain');
+    await userEvent.click(submit());
+    await userEvent.click(await screen.findByRole('button', { name: 'Copy key' }));
+    await screen.findByRole('button', { name: 'Copied' });
+
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByText(/Close without copying/)).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId('key-secret')).not.toBeInTheDocument());
+  });
+
   it('shows the daily limit the server set on the new key', async () => {
     setup([], {
       'POST /api/api-keys': {
