@@ -57,6 +57,9 @@ test('on a phone, Settings is a list that opens each page and changes a model th
   await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
   await expect(sidebar(page)).toBeHidden();
   await expect(page.getByRole('link', { name: /^AI/ })).toContainText('OpenAI for everything');
+  const people = page.getByRole('region', { name: 'People' });
+  await expect(people.getByRole('link', { name: /^Users/ })).toContainText(/\d+ (person|people)/);
+  await expect(people.getByRole('link', { name: /^API keys/ })).toContainText(/\d+ keys?/);
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'list');
 
@@ -157,6 +160,35 @@ test('Fix in the save bar lands on the key that is missing, from another setting
   await expect(page.getByText(/needs a key/)).toBeHidden();
 });
 
+test('a number typed out of range is never saved from another page, and Fix number leads back to it', async ({ page }, testInfo) => {
+  await openSettings(page, 'populated', '/settings/search');
+  const closest = page.getByRole('spinbutton', { name: 'Closest match needed' });
+  const original = await closest.inputValue();
+  await closest.selectText();
+  await closest.pressSequentially('1.5');
+  await expect(closest).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByText('Number out of range', { exact: true })).toBeVisible();
+
+  if (isPhone(testInfo)) {
+    await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
+    await page.getByRole('link', { name: /^Reading scans/ }).click();
+  } else {
+    await sidebar(page).getByRole('link', { name: 'Reading scans' }).click();
+  }
+  await expect(page.getByRole('heading', { name: 'Reading scans', level: 1 })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Save/ })).toHaveCount(0);
+  await capture(page, testInfo, 'out of range elsewhere');
+  await page.getByRole('button', { name: 'Fix number' }).click();
+  await expect(page).toHaveURL(/\/settings\/search/);
+  await expect(closest).toBeFocused();
+  await expect(closest).toHaveValue('1.5');
+
+  await page.getByRole('button', { name: 'Discard' }).click();
+  await expect(closest).toHaveValue(original);
+  await expect(closest).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByText(/out of range|unsaved change/)).toBeHidden();
+});
+
 test('the AI page fits the screen with Anthropic chosen and its job editors open', async ({ page }, testInfo) => {
   await openSettings(page, 'populated', '/settings/ai');
   await page.getByRole('radiogroup', { name: 'Provider for every job' }).getByRole('radio', { name: 'Anthropic' }).click();
@@ -167,6 +199,37 @@ test('the AI page fits the screen with Anthropic chosen and its job editors open
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'anthropic-editors');
   await page.getByRole('button', { name: 'Discard' }).click();
+});
+
+test('a job editor grows open and folds shut, and with reduced motion simply appears and goes', async ({ page }, testInfo) => {
+  await openSettings(page, 'populated', '/settings/ai');
+  const head = page.getByRole('button', { name: /^Reading scans/ });
+  /** Clicks the row in the page, then reports the editor two frames later: there, and moving? */
+  const toggle = () =>
+    head.evaluate(
+      (el) =>
+        new Promise<{ present: boolean; moving: boolean }>((resolve) => {
+          (el as HTMLElement).click();
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              const editor = document.getElementById('job-ocr-editor');
+              resolve({ present: editor !== null, moving: (editor?.parentElement?.getAnimations().length ?? 0) > 0 });
+            }),
+          );
+        }),
+    );
+  const editor = page.locator('#job-ocr-editor');
+
+  expect(await toggle()).toEqual({ present: true, moving: true });
+  await capture(page, testInfo, 'job growing');
+  await expect(page.getByRole('combobox', { name: 'Reading scans model' })).toBeVisible();
+  // Closing, the editor stays while it folds, then goes.
+  expect(await toggle()).toEqual({ present: true, moving: true });
+  await expect(editor).toHaveCount(0);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await toggle()).toEqual({ present: true, moving: false });
+  expect(await toggle()).toEqual({ present: false, moving: false });
 });
 
 test('leaving settings with edits asks first, and Stay keeps them', async ({ page }, testInfo) => {

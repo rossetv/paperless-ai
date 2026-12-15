@@ -11,7 +11,7 @@ import { errorDetail } from '../../../api/client';
 import type { SettingItem } from '../../../api/types';
 import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
 import type { ConfigValue, SettingsDraft } from '../fieldModel';
-import { HIDDEN_KEYS, SETTINGS_PAGES, fieldByKey, parseKey, parseValue, serialiseValue } from '../fieldModel';
+import { HIDDEN_KEYS, SETTINGS_PAGES, fieldByKey, pageKeys, parseKey, parseValue, serialiseValue } from '../fieldModel';
 import { useUnsavedSettings } from '../useUnsavedSettings';
 import { useConnectionStatus } from '../useConnectionStatus';
 import type { Service } from '../useConnectionStatus';
@@ -99,8 +99,13 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
   const baseline = React.useMemo(() => toDraft(items), [items]);
   const reindexKeys = React.useMemo(() => reindexKeySet(items), [items]);
   const unsetKeys = React.useMemo(() => unsetKeySet(items), [items]);
-  const { draft, setValue, setValues, changedKeys, isDirty, changedValues, discard } =
+  const { draft, setValue, setValues, changedKeys, isDirty: draftDirty, changedValues, discard } =
     useUnsavedSettings(baseline);
+  // Numbers typed out of range, by key. They never reach the draft, yet they are unsaved work:
+  // leaving asks, and Save waits until each is put right.
+  const [rejected, setRejected] = React.useState<Readonly<Record<string, string>>>({});
+  const rejectedKeys = Object.keys(rejected);
+  const isDirty = draftDirty || rejectedKeys.length > 0;
   const defaultKeys = React.useMemo(() => defaultKeySet(items, draft, baseline), [items, draft, baseline]);
   const catalogueQuery = useProviderCatalogue();
   const save = useUpdateSettings();
@@ -215,8 +220,30 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
     setValue(key, value === null ? (baseline[key] ?? '') : value);
   };
 
+  const handleReject = (key: string, text: string | null): void => {
+    setRejected(({ [key]: _, ...rest }) => (text === null ? rest : { ...rest, [key]: text }));
+  };
+
+  /** Takes the person to the first number out of range, on whichever page it is. */
+  const showRejected = (): void => {
+    const key = rejectedKeys[0];
+    const home = SETTINGS_PAGES.find((candidate) => key !== undefined && pageKeys(candidate).includes(key));
+    if (key === undefined || home === undefined) return;
+    navigate(`${home.path}#setting-${key}`, { replace: location.pathname === home.path });
+  };
+
+  const handleDiscard = (): void => {
+    discard();
+    setRejected({});
+  };
+
   const handleSave = (): void => {
     if (!isDirty) return;
+    // A number out of range is not in the draft: saving now would quietly drop it.
+    if (rejectedKeys.length > 0) {
+      showRejected();
+      return;
+    }
     const changes: Record<string, string> = {};
     for (const [key, value] of Object.entries(changedValues())) {
       changes[key] = serialiseValue(value);
@@ -260,6 +287,8 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
     saved: baseline,
     onChange: handleChange,
     onChangeMany: handleChangeMany,
+    rejected,
+    onReject: handleReject,
     reindexKeys,
     defaultKeys,
     unsetKeys,
@@ -284,6 +313,15 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
 
   // The LLM_PROVIDER the switch writes follows the jobs; it is counted only when nothing else changed.
   const shownChanges = changedKeys.filter((key) => !HIDDEN_KEYS.has(key));
+  const outOfRange =
+    rejectedKeys.length === 0
+      ? undefined
+      : {
+          // Short enough for a phone's bar; Fix number shows which.
+          message: rejectedKeys.length === 1 ? 'Number out of range' : `${rejectedKeys.length} numbers out of range`,
+          action: 'Fix number',
+          onFix: showRejected,
+        };
 
   return (
     <>
@@ -294,14 +332,15 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
       </SettingsFrame>
       <div ref={barRef} className={styles['bar-slot']}>
         <SaveBar
-          dirtyCount={shownChanges.length > 0 ? shownChanges.length : changedKeys.length}
+          dirtyCount={(shownChanges.length > 0 ? shownChanges.length : changedKeys.length) + rejectedKeys.length}
           changedKeys={changedKeys}
           isPending={save.isPending}
-          onDiscard={discard}
+          onDiscard={handleDiscard}
           onSave={handleSave}
           reindexPending={changedKeys.some((k) => reindexKeys.has(k))}
-          missingKey={
-            missing === undefined
+          blocked={
+            outOfRange ??
+            (missing === undefined
               ? undefined
               : {
                   message: `${PROVIDER_NAMES[missing.provider]} ${missing.need}`,
@@ -310,7 +349,7 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
                     navigate(`/settings/ai#key-${missing.provider}`, {
                       replace: location.pathname === '/settings/ai',
                     }),
-                }
+                })
           }
         />
       </div>

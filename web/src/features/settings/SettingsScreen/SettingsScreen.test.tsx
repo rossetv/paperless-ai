@@ -250,8 +250,10 @@ describe('SettingsScreen', () => {
       ]);
       expect(within(screen.getByRole('region', { name: 'Connections' })).getByRole('link', { name: /^AI/ })).toHaveTextContent('OpenAI for everything');
       expect(within(screen.getByRole('region', { name: 'System' })).getByRole('link', { name: /^System/ })).toHaveTextContent('Logs: Info');
-      // The people are not fetched for the list alone.
-      expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some(([url]) => String(url).endsWith('/api/users'))).toBe(false);
+      const people = screen.getByRole('region', { name: 'People' });
+      await waitFor(() =>
+        expect(within(people).getAllByRole('link').map((link) => link.textContent)).toEqual(['Users0 people', 'API keys0 keys']),
+      );
     } finally {
       // @ts-expect-error jsdom has no matchMedia of its own
       delete window.matchMedia;
@@ -611,6 +613,81 @@ describe('SettingsScreen', () => {
     expect(fire()).toBe(false);
     await userEvent.click(screen.getByRole('button', { name: /discard/i }));
     expect(fire()).toBe(true);
+  });
+
+  it('saves nothing while a number is out of its range, and takes the person to it', async () => {
+    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+    renderScreen();
+    await userEvent.click(await screen.findByRole('button', { name: 'Increase Documents per answer' }));
+    const closest = screen.getByRole('spinbutton', { name: 'Closest match needed' });
+    await userEvent.clear(closest);
+    await userEvent.type(closest, '5');
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(screen.queryByRole('button', { name: /^save/i })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Fix number' }));
+    expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
+    await waitFor(() => expect(closest).toHaveFocus());
+    await userEvent.clear(closest);
+    await userEvent.type(closest, '0.5');
+    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
+    await waitFor(() =>
+      expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === 'PUT')).toBe(true),
+    );
+  });
+
+  it('never saves a number typed out of range from another page, and leads back to it', async () => {
+    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+    const router = renderScreen();
+    const closest = await screen.findByRole('spinbutton', { name: 'Closest match needed' });
+    await userEvent.clear(closest);
+    await userEvent.type(closest, '1.5');
+    await act(() => router.navigate('/settings/reading'));
+    await screen.findByRole('spinbutton', { name: 'Scan resolution' });
+    expect(screen.getByText(saveBarMessage(/^Number out of range$/))).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^save/i })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Fix number' }));
+    expect(router.state.location.pathname).toBe('/settings/search');
+    const back = await screen.findByRole('spinbutton', { name: 'Closest match needed' });
+    await waitFor(() => expect(back).toHaveFocus());
+    expect(back).toHaveValue(1.5);
+    expect(back).toHaveAttribute('aria-invalid', 'true');
+    expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
+  });
+
+  it('opens the folded More to reach a number out of range', async () => {
+    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+    renderScreen();
+    const good = await screen.findByRole('spinbutton', { name: 'Good match from', hidden: true });
+    fireEvent.change(good, { target: { value: '5' } });
+    const more = good.closest('details');
+    expect(more).not.toBeNull();
+    expect(more).not.toHaveAttribute('open');
+    await userEvent.click(screen.getByRole('button', { name: 'Fix number' }));
+    expect(more).toHaveAttribute('open');
+    await waitFor(() => expect(good).toHaveFocus());
+  });
+
+  it('asks before leaving while a number is out of range', async () => {
+    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+    const router = renderScreen();
+    const closest = await screen.findByRole('spinbutton', { name: 'Closest match needed' });
+    fireEvent.change(closest, { target: { value: '5' } });
+    await act(() => router.navigate('/library'));
+    expect(await screen.findByRole('dialog', { name: 'Leave without saving?' })).toBeInTheDocument();
+  });
+
+  it('Discard clears a number typed out of range, so leaving no longer asks', async () => {
+    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+    const router = renderScreen();
+    const closest = await screen.findByRole('spinbutton', { name: 'Closest match needed' });
+    fireEvent.change(closest, { target: { value: '5' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await userEvent.click(screen.getByRole('button', { name: /discard/i }));
+    expect(closest).toHaveValue(0.6);
+    expect(closest).not.toHaveAttribute('aria-invalid');
+    await act(() => router.navigate('/library'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/library');
   });
 
   describe('leaving with unsaved changes', () => {
@@ -1030,6 +1107,18 @@ describe('SettingsScreen', () => {
       expect(within(index).getByText(/1,536/)).toBeInTheDocument();
     });
 
+    it('reopens a folded job editor to reach a number out of range', async () => {
+      await renderApi({ ...SETTINGS, EMBEDDING_DIMENSIONS: 64 });
+      const index = await openJob('Search index');
+      fireEvent.change(within(index).getByRole('spinbutton', { name: 'Search index dimensions' }), { target: { value: '0' } });
+      await userEvent.click(within(index).getByRole('button', { name: /^Search index/ }));
+      expect(within(index).queryByRole('spinbutton', { name: 'Search index dimensions' })).toBeNull();
+      await userEvent.click(screen.getByRole('button', { name: 'Fix number' }));
+      const width = await within(index).findByRole('spinbutton', { name: 'Search index dimensions' });
+      await waitFor(() => expect(width).toHaveFocus());
+      expect(width).toHaveAttribute('aria-invalid', 'true');
+    });
+
     it('marks the search index for re-indexing only once a change to it is pending', async () => {
       await renderApi();
       const head = screen.getByRole('button', { name: /^Search index/ });
@@ -1186,7 +1275,7 @@ describe('SettingsScreen', () => {
       expect(within(openai).getByRole('button', { name: 'Test OpenAI' })).toBeInTheDocument();
       const anthropic = screen.getByRole('region', { name: 'Anthropic' });
       expect(within(anthropic).getByText('Not used')).toBeInTheDocument();
-      await userEvent.click(within(anthropic).getByRole('button', { name: 'Add Anthropic key' }));
+      await userEvent.click(within(anthropic).getByRole('button', { name: 'Add key for Anthropic' }));
       expect(within(anthropic).getByLabelText('API key')).toHaveFocus();
       expect(within(anthropic).getByRole('button', { name: 'Test Anthropic' })).toBeInTheDocument();
     });
@@ -1209,7 +1298,7 @@ describe('SettingsScreen', () => {
       );
       renderScreen('/settings/ai');
       const anthropic = await screen.findByRole('region', { name: 'Anthropic' });
-      await userEvent.click(within(anthropic).getByRole('button', { name: 'Add Anthropic key' }));
+      await userEvent.click(within(anthropic).getByRole('button', { name: 'Add key for Anthropic' }));
       await userEvent.type(within(anthropic).getByLabelText('API key'), 'sk-ant-new');
       await userEvent.click(within(anthropic).getByRole('button', { name: 'Test Anthropic' }));
       await waitFor(() => expect(within(anthropic).getByRole('status')).toHaveTextContent('Connected'));
@@ -1225,6 +1314,73 @@ describe('SettingsScreen', () => {
       await userEvent.type(within(openai).getByLabelText('API key'), 'sk-new');
       await userEvent.click(screen.getByRole('button', { name: /^save/i }));
       await waitFor(() => expect(savedChanges()).toEqual({ OPENAI_API_KEY: 'sk-new' }));
+    });
+
+    it('keeps a closing job editor in place until its fold has played', async () => {
+      let finish = (): void => undefined;
+      const animate = vi.fn(() => ({
+        finished: new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+        cancel: vi.fn(),
+      }));
+      Element.prototype.animate = animate as unknown as typeof Element.prototype.animate;
+      Element.prototype.getAnimations = () => [];
+      try {
+        await renderApi();
+        const row = await openJob('Reading scans');
+        expect(animate).toHaveBeenCalled();
+        const head = within(row).getByRole('button', { name: /^Reading scans/ });
+        await userEvent.click(head);
+        expect(head).toHaveAttribute('aria-expanded', 'false');
+        const editor = row.querySelector('#job-ocr-editor');
+        expect(editor).not.toBeNull();
+        expect(editor?.closest('[inert]')).not.toBeNull();
+        await act(async () => finish());
+        await waitFor(() => expect(row.querySelector('#job-ocr-editor')).toBeNull());
+      } finally {
+        delete (Element.prototype as { animate?: unknown }).animate;
+        delete (Element.prototype as { getAnimations?: unknown }).getAnimations;
+      }
+    });
+
+    it('reopening a job while it folds grows it from where it stands to its full height', async () => {
+      // A folding editor stands 100px tall while its fold holds; unanimated it needs 300px.
+      const running: { element: Element; frames: Keyframe[]; options: KeyframeAnimationOptions; cancel: () => void; live: boolean }[] = [];
+      Element.prototype.animate = function (this: Element, frames: Keyframe[], options: KeyframeAnimationOptions) {
+        const animation = {
+          element: this,
+          frames,
+          options,
+          live: true,
+          cancel: () => {
+            animation.live = false;
+          },
+          finished: new Promise<void>(() => undefined),
+        };
+        running.push(animation);
+        return animation;
+      } as unknown as typeof Element.prototype.animate;
+      Element.prototype.getAnimations = function (this: Element) {
+        return running.filter((a) => a.element === this && a.live);
+      } as unknown as typeof Element.prototype.getAnimations;
+      const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+        return running.some((a) => a.element === this && a.live && a.options.fill === 'forwards') ? 100 : 300;
+      });
+      try {
+        await renderApi();
+        const row = await openJob('Reading scans');
+        const head = within(row).getByRole('button', { name: /^Reading scans/ });
+        await userEvent.click(head);
+        await userEvent.click(head);
+        const grow = running.at(-1);
+        expect(grow?.frames.map((frame) => frame['height'])).toEqual(['100px', '300px']);
+        expect(running.filter((a) => a.options.fill === 'forwards').every((a) => !a.live)).toBe(true);
+      } finally {
+        height.mockRestore();
+        delete (Element.prototype as { animate?: unknown }).animate;
+        delete (Element.prototype as { getAnimations?: unknown }).getAnimations;
+      }
     });
 
     it('opens the job named in the address and brings it into view', async () => {
@@ -1260,7 +1416,7 @@ describe('SettingsScreen', () => {
   });
 
   describe('the address for links', () => {
-    it('shows empty with the Paperless address as its placeholder when not set, and saves nothing for it', async () => {
+    it('shows empty with words, not an address, as its placeholder when not set, and saves nothing for it', async () => {
       const body = toSettingsBody(SETTINGS, {
         defaultKeys: new Set(['PAPERLESS_PUBLIC_URL']),
         defaultValues: { PAPERLESS_PUBLIC_URL: 'http://paperless:8000' },
@@ -1269,7 +1425,7 @@ describe('SettingsScreen', () => {
       renderScreen('/settings/paperless');
       const field = await screen.findByRole('textbox', { name: 'Address for links' });
       expect(field).toHaveValue('');
-      expect(field).toHaveAttribute('placeholder', 'http://paperless.lan:8000');
+      expect(field).toHaveAttribute('placeholder', 'Same as the Paperless address');
       expect(screen.queryByText('Default', { selector: 'span' })).toBeNull();
       await userEvent.click(screen.getByRole('switch', { name: 'Allow unencrypted connections' }));
       await userEvent.click(await screen.findByRole('button', { name: /^save/i }));

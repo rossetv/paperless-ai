@@ -47,6 +47,19 @@
 
 /* ---------- number ---------- */
 
+.number-field {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-6);
+}
+
+.number-error {
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-snug);
+  color: var(--colour-bad);
+}
+
 .number {
   display: inline-flex;
   align-items: center;
@@ -60,6 +73,10 @@
 
 .number:has(input:focus) {
   box-shadow: var(--edge-field-focus);
+}
+
+.number:has(input[aria-invalid='true']) {
+  box-shadow: var(--edge-field-invalid);
 }
 
 .step {
