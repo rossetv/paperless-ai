@@ -37,26 +37,29 @@ _MONTH_NAMES: dict[str, int] = {
 # Longest first so the regex prefers "september" over "sep".
 _MONTH_PATTERN = "|".join(sorted(_MONTH_NAMES, key=len, reverse=True))
 
+# Only years 1900-2199 count, so a reference such as "4471-02" is not a date.
+_YEAR = r"(?:19|20|21)\d{2}"
+
 # Rule 1: an ISO date, e.g. "2025-04-25"
 _RE_ISO_DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 
 # Rule 1b: a year and month, e.g. "2024-03". The lookahead leaves a malformed
 # full date such as "2025-04-31" to fail rather than widen to the month.
-_RE_YEAR_MONTH = re.compile(r"\b(\d{4})-(0[1-9]|1[0-2])\b(?!-)")
+_RE_YEAR_MONTH = re.compile(rf"\b({_YEAR})-(0[1-9]|1[0-2])\b(?!-)")
 
 # Rule 2: quarter notation, e.g. "Q2 2025"
-_RE_QUARTER = re.compile(r"\bQ([1-4])\s+(\d{4})\b", re.IGNORECASE)
+_RE_QUARTER = re.compile(rf"\bQ([1-4])\s+({_YEAR})\b", re.IGNORECASE)
 
 # Rule 3: month + year, e.g. "April 2025" or "Apr 2025"
 _RE_MONTH_YEAR = re.compile(
-    rf"\b({_MONTH_PATTERN})\s+(\d{{4}})\b",
+    rf"\b({_MONTH_PATTERN})\s+({_YEAR})\b",
     re.IGNORECASE,
 )
 
-# Rule 4: bare 4-digit year in 1900–2199. The ``(?!-)`` lookahead stops a
+# Rule 4: bare 4-digit year. The ``(?!-)`` lookahead stops a
 # malformed date such as "2025-13-99" (rejected by Rule 1) from falling through
 # here and widening the range to the whole year.
-_RE_YEAR = re.compile(r"\b((?:19|20|21)\d{2})\b(?!-)")
+_RE_YEAR = re.compile(rf"\b({_YEAR})\b(?!-)")
 
 # Rule 5: relative temporal phrases
 _RE_LAST_MONTH = re.compile(r"\blast\s+month\b", re.IGNORECASE)
