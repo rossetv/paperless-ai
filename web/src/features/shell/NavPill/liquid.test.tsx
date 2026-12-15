@@ -46,6 +46,58 @@ describe('useLiquidHighlight', () => {
     );
   }
 
+  function Tabs({ active }: { active: string }): React.ReactElement {
+    const container = useRef<HTMLDivElement>(null);
+    const blob = useRef<HTMLDivElement>(null);
+    useLiquidHighlight(container, blob, active);
+    return (
+      <div ref={container}>
+        <span data-key="a" />
+        <span data-key="b" />
+        <div ref={blob} data-testid="blob" />
+      </div>
+    );
+  }
+
+  it('slides to a tab across the bar and comes to rest in about 300ms, never passing it', () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      const { container, rerender, getByTestId } = render(<Tabs active="a" />);
+      const [a, b] = Array.from(container.querySelectorAll('span'));
+      for (const [el, left] of [[a, 0], [b, 300]] as const) {
+        Object.defineProperty(el, 'offsetLeft', { value: left });
+        Object.defineProperty(el, 'offsetWidth', { value: 80 });
+      }
+      rerender(<Tabs active="a" />);
+      rerender(<Tabs active="b" />);
+      const blob = getByTestId('blob');
+      const left = (): number => Number(/translateX\(([-\d.]+)px/.exec(blob.style.transform)?.[1]);
+      let ms = 0;
+      let furthest = 0;
+      let restedAt: number | null = null;
+      while (frames.length > 0 && ms < 2000) {
+        ms += 1000 / 60;
+        frames.shift()?.(ms);
+        const right = left() + parseFloat(blob.style.width);
+        furthest = Math.max(furthest, right);
+        const resting = Math.abs(left() - 300) < 0.5 && Math.abs(right - 380) < 0.5;
+        if (!resting) restedAt = null;
+        else restedAt ??= ms;
+      }
+      expect(restedAt).not.toBeNull();
+      expect(restedAt).toBeLessThan(320);
+      // The loop stops soon after, once the last fraction of a pixel is gone.
+      expect(ms).toBeLessThan(450);
+      expect(furthest).toBeLessThan(381);
+    } finally {
+      now.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('lets go of a press when the browser cancels the touch', () => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
