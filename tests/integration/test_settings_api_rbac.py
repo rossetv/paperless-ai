@@ -99,6 +99,28 @@ def test_test_connection_reports_an_unreachable_host(tmp_path) -> None:
         app_db.close()
 
 
+def test_test_connection_reports_a_non_json_answer_without_a_500(tmp_path) -> None:
+    """A 200 that is not Paperless's JSON is a plain failure, not a 500."""
+    client, app_db, store_reader = _admin_client(tmp_path)
+    try:
+        with patch(
+            "search.settings_routes.PaperlessClient.count_documents",
+            side_effect=ValueError("Expecting value"),
+        ):
+            response = client.post(
+                "/api/settings/test-connection",
+                json={"paperless_url": "http://x", "paperless_token": "tok"},
+            )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["ok"] is False
+        assert "points at Paperless" in body["detail"]
+        assert "Expecting value" not in body["detail"]
+    finally:
+        store_reader.close()
+        app_db.close()
+
+
 def test_test_connection_paperless_is_default_when_service_omitted(tmp_path) -> None:
     """Omitting ``service`` still probes Paperless (back-compat)."""
     client, app_db, store_reader = _admin_client(tmp_path)
