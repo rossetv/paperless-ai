@@ -228,16 +228,20 @@ describe('IndexScreen', () => {
     expect(screen.getByRole('button', { name: 'Rebuild running' }).className).not.toMatch(/destructive/);
   });
 
-  it('lists the running rebuild at the top of the history, with how far it has got', () => {
+  it('lists the running rebuild once, at the top of the history, with how far it has got', () => {
     load({
       status: { rebuilding: '2026-12-15T09:00:00Z', sync_progress: { done: 1, total: null } },
-      cycles: [{ id: 3, ...REBUILD_CYCLE, kind: 'rebuild' }],
+      cycles: [
+        { id: 3, ...REBUILD_CYCLE, kind: 'rebuild' },
+        { id: 2, ...REBUILD_CYCLE, kind: 'rebuild', started_at: '2026-12-01T09:00:00Z', finished_at: '2026-12-01T09:00:01Z' },
+      ],
     });
     view();
     const rows = within(screen.getByRole('region', { name: 'Sync history' })).getAllByRole('listitem');
+    expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent('Rebuild running');
     expect(rows[0]).toHaveTextContent('1 document so far');
-    expect(rows[1]).toHaveTextContent('Rebuild started');
+    expect(rows[1]).toHaveTextContent('Index rebuilt');
   });
 
   it('says why the failed list is empty while a rebuild runs, when the history still counts failures', () => {

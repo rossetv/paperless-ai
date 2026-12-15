@@ -64,8 +64,8 @@ export function summaryText(summary: Record<string, number>): string {
 /** What the cycle was, with how it ended: "Sync failed", "Rebuild finished". */
 export function cycleTitle(cycle: ReconcileCycle): string {
   const ok = cycleOk(cycle);
-  // The indexer records a rebuild when it wipes the index; the sync after it reads the documents again.
-  if (cycle.kind === 'rebuild') return ok ? 'Rebuild started' : 'Rebuild failed';
+  // The history leaves out the row of a rebuild still running, so one shown here has finished.
+  if (cycle.kind === 'rebuild') return ok ? 'Index rebuilt' : 'Rebuild failed';
   if (cycle.kind === 'sweep') return ok ? 'Cleanup finished' : 'Cleanup failed';
   return ok ? 'Sync finished' : 'Sync failed';
 }
@@ -89,7 +89,7 @@ export function plainDetail(text: string): string {
 
 /** What a cycle did, in words: its counts, else its own line. */
 export function cycleDetail(cycle: ReconcileCycle): string {
-  if (cycle.kind === 'rebuild' && cycleOk(cycle)) return 'The index was cleared and every document is read again.';
+  if (cycle.kind === 'rebuild' && cycleOk(cycle)) return 'The index was cleared and every document read again.';
   const counts = summaryText(cycle.summary);
   return counts !== '' ? counts : plainDetail(cycle.detail);
 }
