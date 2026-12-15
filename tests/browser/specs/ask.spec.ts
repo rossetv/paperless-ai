@@ -83,8 +83,10 @@ test('a follow-up is read against the question before it', async ({ page }, test
   await expect(answers(page)).toHaveCount(2);
   const car = answers(page).last();
   await expect(car).toContainText('The car insurance excess is 400 EUR');
-  await expect(car.getByRole('button', { name: /^Source/ })).toHaveCount(1);
-  await expect(car.getByText('Car insurance certificate').first()).toBeVisible();
+  await expect(car.getByText('Answered from 1 document')).toBeVisible();
+  const sources = car.getByRole('region', { name: 'Sources' }).getByRole('listitem');
+  await expect(sources).toHaveCount(1);
+  await expect(sources.first()).toContainText('Car insurance certificate');
   await capture(page, testInfo, 'follow-up-rewritten');
 });
 
@@ -92,8 +94,9 @@ test('a question about a month only finds what was dated in it', async ({ page }
   await page.goto(askUrl('Show me my bills from April 2026'));
   const answer = answers(page).first();
   await expect(answer.getByText(/^Answered from \d+ documents?$/)).toBeVisible();
-  await expect(answer).toContainText('Electricity bill April 2026');
-  await expect(answer).not.toContainText('March 2026');
+  const sources = answer.getByRole('region', { name: 'Sources' }).getByRole('listitem');
+  expect(await sources.count()).toBeGreaterThan(0);
+  for (const source of await sources.all()) await expect(source).toContainText('Apr 2026');
 });
 
 test('stopping an answer that never comes ends it and offers to ask again', async ({ page }, testInfo) => {
