@@ -92,8 +92,10 @@ export function TagEditor({
           value={selectedIds}
           onSelect={(id) => onAdd(id)}
           onCreate={onCreate}
+          className={styles['add']}
           multiple
-          triggerLabel="+ Add tag"
+          placeholder="Find or add a tag"
+          triggerLabel="Add tag"
           existingNames={allTagNames}
         />
       )}

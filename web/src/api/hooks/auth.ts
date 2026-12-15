@@ -1,4 +1,4 @@
-/** Auth hooks: login, logout, me, setup and public stats. */
+/** Auth hooks: login, logout, me, setup status and public stats. */
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { UseQueryResult, UseMutationResult } from '@tanstack/react-query';
@@ -6,7 +6,6 @@ import {
   login,
   logout,
   me,
-  setup,
   setupStatus,
   publicStats,
 } from '../client';
@@ -14,8 +13,6 @@ import type {
   LoginRequest,
   LoginResponse,
   MeResponse,
-  SetupRequest,
-  SetupResponse,
   SetupStatus,
   PublicStats,
 } from '../types';
@@ -108,30 +105,12 @@ export function useLogout(): UseMutationResult<void, Error, void> {
   return useMutation({
     mutationFn: logout,
     meta: skipSessionCheck,
-    // onSettled, not onSuccess: AppNavBar goes to /login either way, and a stale
+    // onSettled, not onSuccess: the shell goes to /login either way, and a stale
     // `me` entry after a failed logout would bounce that redirect back into the app.
     onSettled: () => {
       // Clear everything, not just `me`, so the next user on a shared machine
       // never sees the previous session's cached data.
       queryClient.clear();
-    },
-  });
-}
-
-/**
- * First-run setup mutation — POST /api/setup; creates the first admin.
- *
- * The response's session cookie signs the new admin in, so `setup-status` and
- * `me` are invalidated. Fails with `ApiError` 403 (bad token) or 409 (already set up).
- */
-export function useSetup(): UseMutationResult<SetupResponse, Error, SetupRequest> {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: setup,
-    meta: skipSessionCheck,
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.setupStatus() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.me() });
     },
   });
 }

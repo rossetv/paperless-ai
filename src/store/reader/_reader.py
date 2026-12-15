@@ -129,6 +129,15 @@ class StoreReader:
         """
         return _lookups.get_chunks(self._conn, self._query_lock, ids)
 
+    def get_document_chunk_texts(self, document_id: int) -> list[str]:
+        """Return the text of every chunk of one document, in chunk order.
+
+        See :func:`store.reader._lookups.get_document_chunk_texts`.
+        """
+        return _lookups.get_document_chunk_texts(
+            self._conn, self._query_lock, document_id
+        )
+
     def get_taxonomy(self, kind: str) -> list[TaxonomyEntry]:
         """Return every taxonomy entry of the given *kind*, ordered by name.
 

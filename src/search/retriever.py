@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+import openai
 import structlog
 
 from common.embeddings import EMBEDDING_FAILURE_EXCEPTIONS
@@ -530,6 +531,7 @@ class _RetrievalPasses:
     best_vector_distance: float | None
     vector_distance_by_chunk: dict[int, float]
     has_keyword_hit: bool
+    embedding_out_of_credit: bool
 
 
 class Retriever:
@@ -550,22 +552,29 @@ class Retriever:
         self._store_reader = store_reader
         self._embedding_client = embedding_client
 
-    def _embed_queries(self, texts: list[str]) -> list[list[float]]:
-        """Embed *texts*, returning ``[]`` on any embedding failure.
+    def _embed_queries(self, texts: list[str]) -> tuple[list[list[float]], bool]:
+        """Embed *texts*; on failure return no vectors.
 
         A search must not 500 because the embedding backend is down; it just
-        gets no vector results.
+        gets no vector results. The flag says the failure was an account out of
+        credit, which the caller must not pass off as a poor match.
         """
         try:
-            return self._embedding_client.embed(texts)
+            return self._embedding_client.embed(texts), False
         except EMBEDDING_FAILURE_EXCEPTIONS as exc:
+            if (
+                isinstance(exc, openai.RateLimitError)
+                and exc.code == "insufficient_quota"
+            ):
+                log.warning("retriever.embedding_out_of_credit")
+                return [], True
             log.warning(
                 "retriever.embedding_failed",
                 error=describe_error(exc),
                 error_type=type(exc).__name__,
                 query_count=len(texts),
             )
-            return []
+            return [], False
 
     def retrieve(
         self,
@@ -583,6 +592,7 @@ class Retriever:
         signal = RetrievalSignal(
             best_vector_similarity=best_vector_similarity,
             has_keyword_hit=passes.has_keyword_hit,
+            embedding_out_of_credit=passes.embedding_out_of_credit,
         )
 
         if not passes.ranked_lists:
@@ -626,10 +636,10 @@ class Retriever:
         semantic_specs = [
             spec for spec in specs if spec.mode == "semantic" and spec.semantic
         ]
-        embeddings = (
+        embeddings, out_of_credit = (
             self._embed_queries([spec.semantic for spec in semantic_specs])  # type: ignore[misc]
             if semantic_specs
-            else []
+            else ([], False)
         )
         # On embedding failure embeddings is [], so no vector passes run.
         for spec, embedding in zip(semantic_specs, embeddings):
@@ -676,6 +686,7 @@ class Retriever:
             best_vector_distance=best_vector_distance,
             vector_distance_by_chunk=vector_distance_by_chunk,
             has_keyword_hit=has_keyword_hit,
+            embedding_out_of_credit=out_of_credit,
         )
 
     def _build_capped_chunks(

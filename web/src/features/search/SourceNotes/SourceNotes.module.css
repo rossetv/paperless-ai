@@ -1,0 +1,165 @@
+.heading {
+  margin: 0 0 var(--space-4);
+  font-size: var(--font-size-footnote);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-tertiary);
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  position: relative;
+}
+
+/* A hairline between notes, hidden beside the one under the pointer. */
+.item + .item::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: var(--space-10);
+  left: var(--space-10);
+  height: var(--space-1);
+  background-color: var(--colour-line);
+  transition: opacity var(--duration-quick) var(--easing-out);
+}
+
+.item:has(.pointed)::before,
+.item:has(.pointed) + .item::before,
+.item:has(.source:hover)::before,
+.item:has(.source:hover) + .item::before {
+  opacity: 0;
+}
+
+.source {
+  display: grid;
+  grid-template-columns: var(--size-thumb) minmax(0, 1fr);
+  gap: var(--space-14);
+  align-items: start;
+  width: calc(100% + var(--space-20));
+  margin: 0 calc(var(--space-10) * -1);
+  padding: var(--space-14) var(--space-10);
+  border: 0;
+  border-radius: var(--radius-row);
+  background-color: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-quick) var(--easing-out);
+}
+
+.source:hover,
+.pointed {
+  background-color: var(--colour-fill-hover);
+}
+
+.source:active {
+  background-color: var(--colour-fill);
+}
+
+.source:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--space-2) * -1);
+}
+
+.thumb {
+  width: var(--size-thumb);
+}
+
+.body {
+  display: block;
+  min-width: 0;
+}
+
+.title {
+  display: block;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-snug);
+  letter-spacing: var(--letter-spacing-headline);
+  color: var(--colour-text-primary);
+}
+
+.n {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--size-cite);
+  height: var(--size-cite);
+  margin-right: var(--space-6);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-small);
+  background-color: var(--colour-accent-wash);
+  color: var(--colour-accent);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-none);
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  vertical-align: 0.08em;
+}
+
+.meta {
+  display: block;
+  margin-top: var(--space-2);
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
+}
+
+.passage,
+.snippet {
+  display: -webkit-box;
+  margin-top: var(--space-8);
+  overflow: hidden;
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-body);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+
+.passage {
+  padding-left: var(--space-10);
+  box-shadow: inset var(--space-2) 0 0 var(--colour-accent-wash-strong);
+  color: var(--colour-text-primary);
+}
+
+.snippet {
+  color: var(--colour-text-secondary);
+}
+
+.passage + .passage {
+  margin-top: var(--space-6);
+}
+
+/* Notes for an answer that has just arrived come in one after another. */
+.reveal {
+  animation:
+    note-fade var(--duration-standard) var(--easing-out) both,
+    note-rise var(--duration-sheet) var(--easing-spring) both;
+  animation-delay: calc(var(--i, 0) * var(--duration-quick) / 2);
+}
+
+@keyframes note-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes note-rise {
+  from {
+    transform: translateY(var(--motion-rise));
+  }
+}
+
+/* Under reduced motion the notes only fade. */
+@media (prefers-reduced-motion: reduce) {
+  .reveal {
+    animation: note-fade var(--duration-standard) var(--easing-out) both;
+    animation-delay: calc(var(--i, 0) * var(--duration-quick) / 2);
+  }
+}

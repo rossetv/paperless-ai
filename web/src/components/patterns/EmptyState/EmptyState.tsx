@@ -5,8 +5,8 @@ import { cn } from '../../../lib/cn';
 import styles from './EmptyState.module.css';
 
 export interface EmptyStateProps {
-  /** Icon matching the empty scenario, e.g. "search" for no search results. */
-  icon: IconName;
+  /** A quiet icon above the message. Most empty states need none: the words carry it. */
+  icon?: IconName;
   /** Primary message explaining the empty state. */
   message: string;
   /** Element for the message; a heading when the empty state is the page's main content. */
@@ -19,8 +19,8 @@ export interface EmptyStateProps {
 }
 
 /**
- * Placeholder for an empty list or result set: an icon, a message, and an
- * optional description and call to action.
+ * What an empty list or result says: a plain message in the column, an
+ * optional description, and usually one way forward (`action`).
  */
 export function EmptyState({
   icon,
@@ -34,11 +34,13 @@ export function EmptyState({
 
   return (
     <div className={rootClasses}>
-      <span className={styles['icon-wrapper']} aria-hidden="true">
-        <Icon name={icon} size="xlarge" />
-      </span>
+      {icon !== undefined && (
+        <span className={styles['icon']} aria-hidden="true">
+          <Icon name={icon} size="large" />
+        </span>
+      )}
 
-      <Message className={styles['message']}>{message}</Message>
+      <Message className={cn(styles['message'], Message === 'h1' && styles['message-heading'])}>{message}</Message>
 
       {description !== undefined && (
         <p className={styles['description']}>{description}</p>

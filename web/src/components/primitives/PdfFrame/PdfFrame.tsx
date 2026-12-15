@@ -11,9 +11,9 @@ export interface PdfFrameProps {
    */
   title: string;
   /**
-   * Called once when the PDF fails to load: on an `error` event, or when `load`
-   * has not fired within LOAD_TIMEOUT_MS. The caller renders its own fallback
-   * over the frame.
+   * Called once when the PDF fails to load: when the server answers its first
+   * byte with an error, on an `error` event, or when `load` has not fired
+   * within LOAD_TIMEOUT_MS. The caller renders its own fallback over the frame.
    */
   onLoadError?: () => void;
   className?: string;
@@ -25,6 +25,21 @@ export interface PdfFrameProps {
  * so a timeout is the only signal; 8 s avoids misreporting a slow first paint.
  */
 const LOAD_TIMEOUT_MS = 8000;
+
+/**
+ * Whether the server answers `src` with a PDF, asking for its first byte only:
+ * false for an error answer, null when the server could not be reached or the
+ * check was called off.
+ */
+export function pdfServed(src: string, signal: AbortSignal): Promise<boolean | null> {
+  return fetch(src.split('#')[0] ?? src, { headers: { Range: 'bytes=0-0' }, signal }).then(
+    (response) => {
+      void response.body?.cancel();
+      return response.ok && (response.headers.get('Content-Type') ?? '').includes('pdf');
+    },
+    () => null,
+  );
+}
 
 /**
  * An embedded PDF, rendered by the browser's built-in viewer in an `<iframe>`.
@@ -69,7 +84,20 @@ export function PdfFrame({
     loadedRef.current = false;
     reportedRef.current = false;
     const timer = window.setTimeout(reportFailure, LOAD_TIMEOUT_MS);
-    return () => window.clearTimeout(timer);
+    // An error page loads in the frame like a PDF would, so the frame's own
+    // events cannot tell them apart; the first byte, asked for beside it, can.
+    // Unreachable, the frame cannot load either, and the timeout reports it.
+    const controller = new AbortController();
+    void pdfServed(src, controller.signal).then((served) => {
+      if (served === false) {
+        loadedRef.current = false;
+        reportFailure();
+      }
+    });
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
   }, [src, reportFailure]);
 
   return (

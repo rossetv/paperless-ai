@@ -52,38 +52,6 @@ const listField: SettingsField = {
   control: { kind: 'list' },
 };
 
-const selectField: SettingsField = {
-  key: 'MY_SELECT',
-  label: 'Select field',
-  hint: 'A select field',
-  control: {
-    kind: 'select',
-    options: [
-      { value: 'gpt-5.4-nano', label: 'gpt-5.4-nano' },
-      { value: 'gpt-5.4', label: 'gpt-5.4' },
-    ],
-  },
-};
-
-const selectWithReasoningField: SettingsField = {
-  key: 'MY_MODEL',
-  label: 'Model',
-  hint: 'Which model to use',
-  control: {
-    kind: 'select',
-    options: [
-      { value: 'gpt-5.4-nano', label: 'gpt-5.4-nano' },
-      { value: 'gpt-5.4', label: 'gpt-5.4' },
-    ],
-    reasoningKey: 'MY_MODEL_REASONING',
-    reasoningOptions: [
-      { value: 'low', label: 'Low' },
-      { value: 'medium', label: 'Medium' },
-      { value: 'high', label: 'High' },
-    ],
-  },
-};
-
 function noop(_key: string, _value: ConfigValue | null) {}
 
 describe('FieldControl', () => {
@@ -163,83 +131,6 @@ describe('FieldControl', () => {
     );
     expect(screen.getByText('x')).toBeInTheDocument();
     expect(screen.getByText('y')).toBeInTheDocument();
-  });
-
-  it('renders a select combobox for kind=select without reasoningKey', () => {
-    render(
-      <FieldControl
-        field={selectField}
-        value="gpt-5.4-nano"
-        onChange={noop}
-        controlId="setting-MY_SELECT"
-      />,
-    );
-    expect(screen.getByRole('combobox', { name: 'Select field' })).toBeInTheDocument();
-    // No reasoning segmented is present.
-    expect(screen.queryByRole('radiogroup', { name: 'Reasoning' })).not.toBeInTheDocument();
-  });
-
-  // Composite model + reasoning
-
-  it('renders a Reasoning segmented beneath a select with reasoningKey', () => {
-    render(
-      <FieldControl
-        field={selectWithReasoningField}
-        value="gpt-5.4-nano"
-        onChange={noop}
-        reasoningValue="medium"
-        controlId="setting-MY_MODEL"
-      />,
-    );
-    expect(screen.getByRole('combobox', { name: 'Model' })).toBeInTheDocument();
-    expect(screen.getByRole('radiogroup', { name: 'Reasoning' })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'Medium' })).toHaveAttribute('aria-checked', 'true');
-  });
-
-  it('fires onChange with the reasoningKey when a reasoning option is selected', async () => {
-    const onChange = vi.fn();
-    render(
-      <FieldControl
-        field={selectWithReasoningField}
-        value="gpt-5.4-nano"
-        onChange={onChange}
-        reasoningValue="low"
-        controlId="setting-MY_MODEL"
-      />,
-    );
-    await userEvent.click(screen.getByRole('radio', { name: 'High' }));
-    expect(onChange).toHaveBeenCalledWith('MY_MODEL_REASONING', 'high');
-  });
-
-  it('fires onChange with the field key when the model select changes', async () => {
-    const onChange = vi.fn();
-    render(
-      <FieldControl
-        field={selectWithReasoningField}
-        value="gpt-5.4-nano"
-        onChange={onChange}
-        reasoningValue="low"
-        controlId="setting-MY_MODEL"
-      />,
-    );
-    await userEvent.selectOptions(
-      screen.getByRole('combobox', { name: 'Model' }),
-      'gpt-5.4',
-    );
-    expect(onChange).toHaveBeenCalledWith('MY_MODEL', 'gpt-5.4');
-  });
-
-  it('renders no Reasoning segmented when reasoningKey is set but reasoningValue is not passed', () => {
-    // Without reasoningValue the segmented still renders, defaulting to '' (no selection).
-    render(
-      <FieldControl
-        field={selectWithReasoningField}
-        value="gpt-5.4-nano"
-        onChange={noop}
-        controlId="setting-MY_MODEL"
-      />,
-    );
-    expect(screen.getByRole('radiogroup', { name: 'Reasoning' })).toBeInTheDocument();
   });
 
   // onChange wiring

@@ -1,166 +1,110 @@
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  border-radius: var(--radius-micro);
-  padding: var(--spacing-2) var(--spacing-6);
-  background-color: var(--colour-button-light-bg);
-  border: var(--spacing-1) solid var(--colour-border);
-  font-family: var(--font-text);
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-caption);
-  line-height: var(--line-height-caption);
-  letter-spacing: var(--letter-spacing-caption);
-  color: var(--colour-text-secondary);
-  white-space: nowrap;
-  vertical-align: middle;
+/* A filter chip (pressable), a tag (static) or a removable token. */
 
-  /* Follow a narrow container; the label ellipsises instead of the frame being cut. */
-  max-width: 100%;
-  min-width: 0;
-}
-
-.selected {
-  background-color: var(--colour-accent);
-  color: var(--colour-text-on-dark);
-  border-color: transparent;
-}
-
-.chip-interactive {
-  cursor: pointer;
-  transition:
-    background-color var(--duration-standard) var(--easing-out),
-    border-color var(--duration-standard) var(--easing-out),
-    transform var(--duration-fast) var(--easing-out);
-}
-
-.chip-interactive:not(.selected) {
-  background-color: transparent;
-}
-
-.chip-interactive:hover {
-  background-color: var(--colour-button-light-bg);
-  border-color: var(--colour-text-tertiary);
-}
-
-.chip-interactive.selected:hover {
-  background-color: var(--colour-link);
-  border-color: transparent;
-}
-
-/* Press scale-down, matching Button. */
-.chip-interactive:active {
-  transform: scale(0.96);
-}
-
-.chip-interactive:focus-visible {
-  outline: var(--spacing-1) solid var(--colour-focus-ring);
-  outline-offset: var(--spacing-1);
-}
-
-/* Clickable + removable: the outer span carries the visual frame so the toggle
-   and remove buttons can be siblings (no button-in-button). */
+.chip,
 .chip-outer {
+  position: relative;
   display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: 0;
-  border-radius: var(--radius-micro);
-  border: var(--spacing-1) solid var(--colour-border);
-  background-color: var(--colour-button-light-bg);
-  vertical-align: middle;
-  white-space: nowrap;
-  overflow: hidden;
+  gap: var(--space-2);
   max-width: 100%;
-  min-width: 0;
+  height: var(--size-control);
+  padding: 0 var(--space-14);
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-fill);
+  color: var(--colour-text-primary);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-none);
+  white-space: nowrap;
+  transition:
+    background-color var(--duration-quick) var(--easing-out),
+    color var(--duration-quick) var(--easing-out);
 }
 
-/* Toggle button inside chip-outer — visual frame comes from the wrapper. */
+.chip-outer {
+  padding: 0;
+}
+
+.chip-interactive::after {
+  content: '';
+  position: absolute;
+  inset: min(0%, calc((100% - var(--size-touch)) / 2)) 0;
+}
+
 .chip-inner-toggle {
   display: inline-flex;
-  min-width: 0;
   align-items: center;
-  padding: var(--spacing-2) var(--spacing-6);
-  background: none;
-  border: none;
-  cursor: pointer;
-  font-family: var(--font-text);
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-caption);
-  line-height: var(--line-height-caption);
-  letter-spacing: var(--letter-spacing-caption);
-  color: var(--colour-text-secondary);
-  transition:
-    background-color var(--duration-standard) var(--easing-out),
-    color var(--duration-standard) var(--easing-out);
+  gap: var(--space-2);
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--space-4) 0 var(--space-14);
+  border-radius: var(--radius-pill);
+  transition: background-color var(--duration-quick) var(--easing-out);
 }
 
+.chip-interactive:hover,
 .chip-inner-toggle:hover {
-  background-color: var(--colour-button-light-bg);
-  color: var(--colour-text-primary);
+  background-color: var(--colour-fill-pressed);
 }
 
-.chip-inner-toggle.selected {
-  background-color: var(--colour-accent);
-  color: var(--colour-text-on-dark);
+.selected,
+.chip-outer:has(.selected) {
+  background-color: var(--colour-accent-wash);
+  color: var(--colour-accent);
 }
 
+.chip-interactive.selected:hover,
 .chip-inner-toggle.selected:hover {
-  background-color: var(--colour-link);
-}
-
-.chip-inner-toggle:focus-visible {
-  outline: var(--spacing-1) solid var(--colour-focus-ring);
-  outline-offset: calc(-1 * var(--spacing-1));
-  border-radius: var(--radius-micro);
+  background-color: var(--colour-accent-wash-strong);
 }
 
 .chip-label {
-  display: inline-block;
-  max-width: 24ch;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  vertical-align: bottom;
+  line-height: var(--line-height-snug);
+}
+
+.count {
+  margin-left: var(--space-4);
+  font-size: var(--font-size-footnote);
+  font-weight: var(--font-weight-regular);
+  color: var(--colour-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.selected .count {
+  color: inherit;
+  opacity: 0.8;
+}
+
+.chip:has(.chip-remove) {
+  padding-right: var(--space-4);
 }
 
 .chip-remove {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  margin: 0;
-  background: none;
-  border: none;
-  cursor: pointer;
-  color: inherit;
-  font-size: var(--font-size-body);
-  line-height: var(--line-height-tight);
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--size-avatar-small);
+  height: var(--size-avatar-small);
+  margin-left: var(--space-2);
+  border-radius: var(--radius-circle);
+  color: var(--colour-text-secondary);
+  transition:
+    background-color var(--duration-quick) var(--easing-out),
+    color var(--duration-quick) var(--easing-out);
+}
 
-  /* Tighten the touch target; add spacing-1 breathing room */
-  margin-inline-start: var(--spacing-1);
-
-  /* The × fades to full strength on hover and dips on press. */
-  opacity: var(--opacity-muted);
-  transition: opacity var(--duration-standard) var(--easing-out);
+.chip-remove::after {
+  content: '';
+  position: absolute;
+  inset: calc((var(--size-touch) - var(--size-avatar-small)) / -2);
 }
 
 .chip-remove:hover {
-  opacity: 1;
-}
-
-.chip-remove:active {
-  opacity: var(--opacity-pressed);
-}
-
-.chip-remove:focus-visible {
-  outline: var(--spacing-1) solid var(--colour-focus-ring);
-  outline-offset: var(--spacing-1);
-  border-radius: var(--radius-micro);
-}
-
-/* Reduced motion: keep the colour shifts, drop the press scale. */
-@media (prefers-reduced-motion: reduce) {
-  .chip-interactive:active {
-    transform: none;
-  }
+  background-color: var(--colour-fill-pressed);
+  color: var(--colour-text-primary);
 }

@@ -54,15 +54,16 @@ def resolve_daemon_statuses(
 def overall_health(statuses: list[DaemonStatus]) -> OverallHealth:
     """Roll the per-daemon states into the dashboard's overall verdict.
 
-    - ``ok`` — every daemon is ``running`` or ``idle``.
+    - ``ok`` — every daemon is ``running`` or ``idle``, none waiting out a failure.
     - ``down`` — every daemon is ``stopped``.
-    - ``degraded`` — anything in between (at least one stopped, not all).
+    - ``degraded`` — anything in between: at least one stopped, not all, or
+      one retrying or paused because a service it needs is not answering.
     """
     stopped = sum(1 for s in statuses if s.state == "stopped")
-    if stopped == 0:
-        return "ok"
-    if stopped == len(statuses):
+    if stopped == len(statuses) and statuses:
         return "down"
+    if stopped == 0 and not any(s.waiting for s in statuses):
+        return "ok"
     return "degraded"
 
 

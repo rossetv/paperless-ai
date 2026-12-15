@@ -1,0 +1,168 @@
+/* A row in the ledger: a small paper thumbnail, the title over the sender, the kind and the date. */
+.entry {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-16);
+  width: calc(100% + var(--space-24));
+  margin: 0 calc(var(--space-12) * -1);
+  padding: var(--space-10) var(--space-12);
+  border-radius: var(--radius-row);
+  color: inherit;
+  text-align: left;
+  text-decoration: none;
+  transition: background-color var(--duration-quick) var(--easing-out);
+}
+
+/* Hover only where a pointer can hover: on a phone it would stay on the row last tapped. */
+@media (hover: hover) {
+  .entry:hover {
+    background-color: var(--colour-fill-hover);
+    text-decoration: none;
+  }
+}
+
+.entry:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+/* The hairline sits inside the row's text, clear of the thumbnail, and gives way to a hover. */
+.entry + .entry::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: var(--space-12);
+  left: calc(var(--space-12) + var(--size-thumb) + var(--space-16));
+  height: var(--space-1);
+  background-color: var(--colour-line);
+}
+
+@media (hover: hover) {
+  .entry:hover::before,
+  .entry:hover + .entry::before {
+    opacity: 0;
+  }
+}
+
+.thumb {
+  flex: none;
+  width: var(--size-thumb);
+  aspect-ratio: 1 / var(--paper-ratio);
+  overflow: hidden;
+  border-radius: var(--radius-thumb);
+  background-color: var(--colour-paper);
+  box-shadow: var(--elevation-thumb);
+}
+
+.thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.title {
+  overflow: hidden;
+  font-size: var(--font-size-headline);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-snug);
+  letter-spacing: var(--letter-spacing-headline);
+  color: var(--colour-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sub {
+  overflow: hidden;
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.phone-kind {
+  display: none;
+}
+
+.kind {
+  flex: none;
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
+}
+
+.date {
+  flex: none;
+  min-width: var(--space-64);
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-secondary);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (width < 700px) {
+  .entry {
+    gap: var(--space-14);
+  }
+
+  .entry + .entry::before {
+    left: calc(var(--space-12) + var(--size-thumb) + var(--space-14));
+  }
+
+  .title {
+    font-size: var(--font-size-headline);
+  }
+
+  .kind {
+    display: none;
+  }
+
+  .phone-kind {
+    display: inline;
+  }
+
+  .date {
+    min-width: 0;
+  }
+}
+
+/* The grid: a card is the thumbnail with its words under it. */
+.entry.grid {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-10);
+  width: auto;
+  margin: 0;
+  padding: var(--space-8);
+}
+
+.grid::before,
+.entry.grid + .entry.grid::before {
+  display: none;
+}
+
+.grid .thumb {
+  width: 100%;
+}
+
+.grid .title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--font-size-body);
+  white-space: normal;
+}
+
+.grid .date {
+  min-width: 0;
+  text-align: left;
+}

@@ -1,28 +1,35 @@
 import React from 'react';
 import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
-import styles from './DocumentErrorScreen.module.css';
+import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
 
-export interface DocumentErrorScreenProps {
-  /** True for a 404; false shows a generic load-failure message. */
-  notFound: boolean;
-}
+export type DocumentErrorScreenProps =
+  | { notFound: true }
+  | {
+      notFound: false;
+      onRetry: () => void;
+      /** True while the document is being asked for again. */
+      retrying: boolean;
+    };
 
-/** Error / not-found state for any route that resolves a single document by id. */
-export function DocumentErrorScreen({
-  notFound,
-}: DocumentErrorScreenProps): React.ReactElement {
-  return (
-    <div className={styles['state']}>
+/** In place of the page when the document cannot be shown: gone from the index, or failed to load. */
+export function DocumentErrorScreen(props: DocumentErrorScreenProps): React.ReactElement {
+  if (props.notFound) {
+    return (
       <EmptyState
-        icon={notFound ? 'search' : 'warning'}
+        icon="document"
         messageAs="h1"
-        message={notFound ? 'Document not found' : 'Could not load document'}
-        description={
-          notFound
-            ? 'This document is no longer in the index.'
-            : 'The document is unavailable. Try again in a moment.'
-        }
+        message="Document not found"
+        description="This document is no longer in the index."
       />
-    </div>
+    );
+  }
+  return (
+    <ErrorState
+      messageAs="h1"
+      message="Could not load document"
+      detail="The document is unavailable right now."
+      onRetry={props.onRetry}
+      retrying={props.retrying}
+    />
   );
 }

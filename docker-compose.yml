@@ -1,0 +1,56 @@
+# Starts with no secrets: the web app asks for them on first run. Anything set
+# in .env (see .env.example) fills in the first start instead; a blank value
+# counts as unset.
+x-paperless-ai: &paperless-ai
+  image: rossetv/paperless-ai:latest
+  restart: unless-stopped
+  volumes:
+    - paperless-ai-data:/data
+  environment:
+    PAPERLESS_URL: ${PAPERLESS_URL:-}
+    PAPERLESS_TOKEN: ${PAPERLESS_TOKEN:-}
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    LLM_PROVIDER: ${LLM_PROVIDER:-}
+    PRE_TAG_ID: ${PRE_TAG_ID:-}
+    POST_TAG_ID: ${POST_TAG_ID:-}
+    ERROR_TAG_ID: ${ERROR_TAG_ID:-}
+    APP_SECRET_KEY: ${APP_SECRET_KEY:-}
+
+services:
+  ocr:
+    <<: *paperless-ai
+  classifier:
+    <<: *paperless-ai
+    command: paperless-classifier-daemon
+  indexer:
+    <<: *paperless-ai
+    command: paperless-indexer-daemon
+  search:
+    <<: *paperless-ai
+    command: paperless-search-server
+    ports:
+      # Loopback only: the server speaks plain HTTP. To reach it from other
+      # machines, put it behind HTTPS first (docs/tls.md), then publish it.
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      # The image has no curl. Healthy on any 200, including "unconfigured"
+      # before first-run setup, and on the 503 "index-not-ready" while the
+      # first index is built; any other answer is unhealthy.
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import urllib.error, urllib.request
+          try:
+              urllib.request.urlopen('http://127.0.0.1:8080/api/healthz', timeout=5)
+          except urllib.error.HTTPError as e:
+              raise SystemExit(0 if e.code == 503 and b'index-not-ready' in e.read() else 1)
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+volumes:
+  paperless-ai-data:

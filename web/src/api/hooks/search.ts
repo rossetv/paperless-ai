@@ -58,7 +58,7 @@ export function useDocuments(
 ): UseQueryResult<DocumentsResponse, Error> {
   return useQuery({
     queryKey: queryKeys.documents(query),
-    queryFn: () => getDocuments(query),
+    queryFn: ({ signal }) => getDocuments(query, signal),
     placeholderData: (previous) => previous,
   });
 }

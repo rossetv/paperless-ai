@@ -1,0 +1,40 @@
+.cited {
+  padding-left: var(--space-14);
+  border-left: var(--space-2) solid var(--colour-accent);
+}
+
+.label {
+  font-size: var(--font-size-footnote);
+  font-weight: var(--font-weight-regular);
+  color: var(--colour-text-tertiary);
+}
+
+.quote {
+  margin: var(--space-4) 0 0;
+  scroll-margin-block: calc(var(--safe-top) + var(--space-96)) calc(var(--safe-bottom) + var(--space-96) + var(--space-24));
+}
+
+.quote + .quote {
+  margin-top: var(--space-12);
+}
+
+.quote > p:first-child {
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-primary);
+  quotes: '“' '”';
+}
+
+.quote > p:first-child::before {
+  content: open-quote;
+}
+
+.quote > p:first-child::after {
+  content: close-quote;
+}
+
+.page {
+  margin-top: var(--space-2);
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
+}

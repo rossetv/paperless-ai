@@ -1,271 +1,181 @@
-import React, { useRef, useState } from 'react';
-import { Button } from '../../../components/primitives/Button/Button';
-import { Icon } from '../../../components/primitives/Icon/Icon';
-import { Link } from '../../../components/primitives/Link/Link';
-import { Spinner } from '../../../components/primitives/Spinner/Spinner';
-import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
-import { Toast } from '../../../components/patterns/Toast/Toast';
-import { cn } from '../../../lib/cn';
+import React, { useEffect, useState } from 'react';
 import { errorDetail } from '../../../api/client';
+import { useFailedDocuments, useIndexActivity, useReconcile, useStats } from '../../../api/hooks';
+import { useIndexLive, useRetryFailed } from '../../../api/indexStatus';
+import type { ReconcileCycle } from '../../../api/types';
+import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
+import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
+import { Toast } from '../../../components/patterns/Toast/Toast';
+import { Button } from '../../../components/primitives/Button/Button';
+import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader';
 import { useAuth } from '../../../hooks/useAuth';
-import {
-  useIndexStatus,
-  useIndexActivity,
-  useFailedDocuments,
-  useStats,
-  useReconcile,
-} from '../../../api/hooks';
-import { IndexHealthHero } from '../IndexHealthHero/IndexHealthHero';
-import { StatTile } from '../../../components/primitives/StatTile/StatTile';
-import { DaemonCard } from '../DaemonCard/DaemonCard';
-import { ActivityRow } from '../ActivityRow/ActivityRow';
-import { FailedDocumentsPanel } from '../FailedDocumentsPanel/FailedDocumentsPanel';
-import { RebuildIndexCard } from '../RebuildIndexCard/RebuildIndexCard';
-import { DocumentPreviewScreen } from '../../search/DocumentPreviewScreen/DocumentPreviewScreen';
-import { relativeTime } from '../../../lib/relativeTime';
-import { formatShortDate } from '../../../lib/formatDate';
+import { SettingsFrame } from '../../shell/SettingsFrame/SettingsFrame';
+import { FailedDocuments } from '../FailedDocuments/FailedDocuments';
+import { IndexOverview } from '../IndexOverview/IndexOverview';
+import { RebuildControl } from '../RebuildControl/RebuildControl';
+import { SyncHistory } from '../SyncHistory/SyncHistory';
+import { SyncProgress } from '../SyncProgress/SyncProgress';
 import styles from './IndexScreen.module.css';
 
-/** Number of activity rows to show before the "View full log" link appears. */
-const ACTIVITY_ROW_LIMIT = 5;
+type Notice = { variant: 'info' | 'error'; message: string };
 
-/** Model names get a soft break after each separator so a narrow tile wraps between parts, not inside one. */
-function breakableName(name: string): React.ReactNode {
-  return name.split(/(?<=[/\-.:_])/).map((part, i) => (
-    <React.Fragment key={i}>
-      {i > 0 && <wbr />}
-      {part}
-    </React.Fragment>
-  ));
+/** How long an asked-for rebuild holds the button when no poll ever sees it run. */
+const REBUILD_WAIT_MS = 2 * 60_000;
+
+/** The newest rebuild in the sync history; the indexer records one as a sync with `rebuilt` in its summary. */
+function lastRebuildId(cycles: ReconcileCycle[] | undefined): number {
+  let newest = 0;
+  for (const cycle of cycles ?? []) {
+    if ((cycle.summary['rebuilt'] ?? 0) > 0) newest = Math.max(newest, cycle.id);
+  }
+  return newest;
 }
 
 /**
- * The Index operations dashboard.
+ * The index page: its health, what the indexer is doing now, the documents it
+ * could not index, the sync history, and for an admin the rebuild.
  *
- * Composes the health hero, a stat-tile row (from GET /api/stats), the
- * daemon-status cards, the reconcile-activity list, the failed-documents
- * panel and — for an admin — the destructive rebuild card. Owns the status /
- * activity / failed-document / stats queries (the first two poll) and the
- * reconcile mutation.
- *
- * "View" on a failed document opens the in-app `DocumentPreviewScreen`
- * overlay via `previewDocumentId`.
- *
- * Only the status query gates the dashboard (spinner, then an error
- * `EmptyState`); the activity and failed-document panels degrade to empty
- * lists instead of blocking the page.
- *
- * "Reconcile now" is hidden for read-only callers: the backend requires
- * Member+ and would answer 403. The `IndexPage` host supplies the `AppNavBar`.
+ * Only the status gates the page; the history and failed documents each fail on
+ * their own. A read-only person sees everything but the actions; the reconcile
+ * is for members and admins, the retry and rebuild for admins.
  */
 export function IndexScreen(): React.ReactElement {
   const { role } = useAuth();
-  const statusQuery = useIndexStatus();
-  const activityQuery = useIndexActivity();
-  const failedQuery = useFailedDocuments();
-  const statsQuery = useStats();
+  const isAdmin = role === 'admin';
+  // Set while a rebuild is asked for; `after` is the newest rebuild in the history then, or
+  // null when the history had not loaded, so an older rebuild cannot pass for this one.
+  const [rebuildAsked, setRebuildAsked] = useState<{ after: number | null } | null>(null);
+  const rebuildRequested = rebuildAsked !== null;
+  const status = useIndexLive(rebuildRequested);
+  const activity = useIndexActivity();
+  const failed = useFailedDocuments();
+  const stats = useStats();
   const reconcile = useReconcile();
+  const retry = useRetryFailed();
+  const [notice, setNotice] = useState<Notice | null>(null);
 
-  const [previewDocumentId, setPreviewDocumentId] = useState<number | null>(null);
-  const [showAllActivity, setShowAllActivity] = useState(false);
-  const activityRef = useRef<HTMLElement>(null);
+  const rebuilding = status.data?.rebuilding != null;
+  const newestRebuild = lastRebuildId(activity.data?.cycles);
+  // The request is over once the indexer has picked the rebuild up, or once the
+  // history shows it done, as a short one can finish between two polls.
+  const rebuildSeen =
+    rebuilding || (rebuildAsked?.after != null && newestRebuild > rebuildAsked.after);
+  useEffect(() => {
+    if (rebuildSeen) setRebuildAsked(null);
+  }, [rebuildSeen]);
+  // Last resort, so the button never stays disabled until a reload.
+  useEffect(() => {
+    if (!rebuildRequested) return undefined;
+    const timer = setTimeout(() => setRebuildAsked(null), REBUILD_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [rebuildRequested]);
 
-  const failedDocuments = failedQuery.data?.documents ?? [];
-  const stats = statsQuery.data;
+  function retryAll(): void {
+    retry.mutate(undefined, {
+      onSuccess: (result) => setNotice({ variant: 'info', message: result.detail }),
+      onError: (error) =>
+        setNotice({
+          variant: 'error',
+          message: errorDetail(error, 'Could not ask for a retry. Try again.'),
+        }),
+    });
+  }
+
+  function reconcileNow(): void {
+    reconcile.mutate(undefined, {
+      onSuccess: () => setNotice({ variant: 'info', message: 'Checking Paperless for changes.' }),
+      onError: (error) =>
+        setNotice({
+          variant: 'error',
+          message: errorDetail(error, 'Could not start a check. Try again.'),
+        }),
+    });
+  }
 
   return (
-    <div className={styles['screen']}>
-      <header className={styles['header']}>
-        <div className={styles['title-block']}>
-          <h1 className={styles['title']}>Index</h1>
-          <p className={styles['subtitle']}>
-            Health and throughput of the local SQLite search index and the
-            four daemons that keep it warm.
-          </p>
-        </div>
-        <div className={styles['header-actions']}>
-          {role !== 'readonly' && (
-            <Button
-              variant="secondary"
-              disabled={reconcile.isPending}
-              onClick={() => reconcile.mutate()}
-            >
-              {reconcile.isPending ? 'Reconciling…' : 'Reconcile now'}
-            </Button>
-          )}
-          <Button
-            variant="primary"
-            onClick={() =>
-              activityRef.current?.scrollIntoView({ behavior: 'smooth' })
-            }
-          >
-            View live log
-          </Button>
-        </div>
-      </header>
-
-      {statusQuery.isLoading && (
-        <div className={styles['state-box']}>
-          <Spinner label="Loading the index status…" size="large" />
-        </div>
-      )}
-
-      {statusQuery.isError && statusQuery.data === undefined && (
-        <div className={styles['state-box']} role="alert">
-          <EmptyState
-            icon="warning"
-            message="Could not load the index status"
-            description="The search server may be unreachable — retrying automatically."
-          />
-        </div>
-      )}
-
-      {statusQuery.data !== undefined && (
-        <div className={styles['body']}>
-          {statusQuery.isError && (
-            <p className={styles['stale-notice']} role="status">
-              <Icon name="warning" size="small" />
-              Could not refresh the index status — showing the last data received.
-            </p>
-          )}
-          <IndexHealthHero health={statusQuery.data.health} />
-
-          {stats !== undefined && (
-            <div className={cn(styles['quad-row'], styles['stat-row'])}>
-              <StatTile
-                value={(stats.document_count ?? 0).toLocaleString('en-GB')}
-                label="Documents indexed"
-                {...(stats.last_reconcile_at !== null
-                  ? { sub: `synced ${relativeTime(stats.last_reconcile_at)}` }
-                  : {})}
-                accent
-              />
-              <StatTile
-                value={(stats.chunk_count ?? 0).toLocaleString('en-GB')}
-                label="Semantic chunks"
-                {...((stats.document_count ?? 0) > 0
-                  ? {
-                      sub: `≈ ${Math.round(
-                        (stats.chunk_count ?? 0) / (stats.document_count ?? 1),
-                      ).toLocaleString('en-GB')} chunks per document`,
-                    }
-                  : {})}
-              />
-              {/* No dimension sub-line: GET /api/stats does not expose it, and a
-                  hard-coded figure is wrong for any non-default model. */}
-              <StatTile
-                value={breakableName(stats.embedding_model ?? '—')}
-                label="Embedding model"
-                className={cn(styles['model-tile'])}
-              />
-              <StatTile
-                value={
-                  stats.last_reconcile_at !== null
-                    ? relativeTime(stats.last_reconcile_at)
-                    : '—'
-                }
-                label="Last reconcile"
-                className={cn(styles['reconcile-tile'])}
-                {...(stats.last_reconcile_at !== null
-                  ? {
-                      sub: formatShortDate(stats.last_reconcile_at),
-                    }
-                  : {})}
-              />
-            </div>
-          )}
-
-          <section>
-            <div className={styles['section-head']}>
-              <h2 className={styles['section-title']}>Daemons</h2>
-              <span className={styles['section-hint']}>
-                four worker processes — all running in the same container
-              </span>
-            </div>
-            <div className={styles['quad-row']}>
-              {statusQuery.data.daemons.map((daemon) => (
-                <DaemonCard key={daemon.name} daemon={daemon} />
-              ))}
-            </div>
-          </section>
-
-          <div className={styles['split-row']}>
-            <section className={styles['activity-panel']} id="recent-activity" ref={activityRef}>
-              <div className={styles['activity-panel-head']}>
-                <h3 className={styles['activity-head']}>Recent activity</h3>
-                {(activityQuery.data?.cycles ?? []).length > ACTIVITY_ROW_LIMIT && (
-                  <Link
-                    href="#"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      setShowAllActivity((prev) => !prev);
-                    }}
-                  >
-                    {showAllActivity ? 'Show less ›' : 'View full log ›'}
-                  </Link>
-                )}
-              </div>
-              {activityQuery.data !== undefined && activityQuery.data.cycles.length === 0 && (
-                <p className={styles['activity-empty']}>No activity yet.</p>
-              )}
-              <div>
-                {(showAllActivity
-                  ? (activityQuery.data?.cycles ?? [])
-                  : (activityQuery.data?.cycles ?? []).slice(0, ACTIVITY_ROW_LIMIT)
-                ).map((cycle, i, visible) => (
-                  <ActivityRow
-                    key={cycle.id}
-                    cycle={cycle}
-                    last={i === visible.length - 1}
-                  />
-                ))}
-              </div>
-            </section>
-
-            <FailedDocumentsPanel
-              documents={failedDocuments}
-              onOpen={setPreviewDocumentId}
-            />
-          </div>
-
-          {role === 'admin' && <RebuildIndexCard />}
-        </div>
-      )}
-
-      {reconcile.isError && (
-        <Toast
-          message={errorDetail(reconcile.error, 'Could not start a reconcile. Try again.')}
-          variant="error"
-          onDismiss={reconcile.reset}
+    <SettingsFrame>
+      <div className={styles['column']}>
+        <PageHeader
+          title="Index"
+          description="How documents are picked up and made searchable."
+          actions={
+            role !== null && role !== 'readonly' ? (
+              <Button variant="secondary" disabled={reconcile.isPending} onClick={reconcileNow}>
+                {reconcile.isPending ? 'Checking…' : 'Check Paperless now'}
+              </Button>
+            ) : undefined
+          }
         />
-      )}
 
-      {previewDocumentId !== null && (() => {
-        const previewDoc = failedDocuments.find(
-          (d) => d.document_id === previewDocumentId,
-        );
-        if (previewDoc === undefined) {
-          return null;
-        }
-        // DocumentPreviewScreen expects a SourceDocument; FailedDocument carries
-        // only id/title, so the remaining fields get harmless defaults.
-        const source = {
-          document_id: previewDoc.document_id,
-          title: previewDoc.title ?? '',
-          correspondent: null,
-          document_type: null,
-          created: null,
-          snippet: '',
-          paperless_url: null,
-          score: 0,
-        };
-        return (
-          <DocumentPreviewScreen
-            source={source}
-            onClose={() => setPreviewDocumentId(null)}
+        {status.isLoading && <LoadingState label="Loading the index" />}
+
+        {status.isError && status.data === undefined && (
+          <ErrorState
+            message="Could not load the index."
+            detail="The search server may be unreachable."
+            onRetry={() => void status.refetch()}
+            retrying={status.isFetching}
           />
-        );
-      })()}
-    </div>
+        )}
+
+        {status.data !== undefined && (
+          <div className={styles['stack']}>
+            {status.isError && (
+              <p className={styles['stale']} role="status">
+                Could not refresh. Showing what was last received.
+              </p>
+            )}
+            <SyncProgress status={status.data} rebuildRequested={rebuildRequested && !rebuildSeen} />
+            <IndexOverview status={status.data} stats={stats.data} />
+
+            {failed.isError && failed.data === undefined ? (
+              <ErrorState
+                message="Could not load the failed documents."
+                onRetry={() => void failed.refetch()}
+                retrying={failed.isFetching}
+              />
+            ) : (
+              failed.data !== undefined && (
+                <FailedDocuments
+                  documents={failed.data.documents}
+                  isAdmin={isAdmin}
+                  retrying={retry.isPending}
+                  onRetry={retryAll}
+                />
+              )
+            )}
+
+            {activity.isError && activity.data === undefined ? (
+              <ErrorState
+                message="Could not load the sync history."
+                onRetry={() => void activity.refetch()}
+                retrying={activity.isFetching}
+              />
+            ) : (
+              activity.data !== undefined && <SyncHistory cycles={activity.data.cycles} />
+            )}
+
+            {isAdmin && (
+              <RebuildControl
+                documentCount={stats.data?.document_count}
+                busy={rebuilding || (rebuildRequested && !rebuildSeen)}
+                onRequested={() =>
+                  setRebuildAsked({ after: activity.data === undefined ? null : newestRebuild })
+                }
+              />
+            )}
+          </div>
+        )}
+
+        {notice !== null && (
+          <Toast
+            message={notice.message}
+            variant={notice.variant}
+            onDismiss={() => setNotice(null)}
+            {...(notice.variant === 'info' ? { dismissAfterMs: 6000 } : {})}
+          />
+        )}
+      </div>
+    </SettingsFrame>
   );
 }

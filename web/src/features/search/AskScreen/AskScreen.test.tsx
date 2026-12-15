@@ -1,0 +1,498 @@
+import React from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import type { StreamEvent } from '../../../api/types';
+import type { AskResponse, AskSource } from '../../../api/ask';
+
+vi.mock('../../../api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../api/client')>()),
+  streamSearch: vi.fn(),
+  parseNdjson: vi.fn(),
+  request: vi.fn(),
+}));
+
+let recentSearches: Array<{ query: string; created_at: string }> = [];
+let indexStatus: { rebuilding?: string | null; sync_progress?: { done: number; total: number | null } | null } | undefined;
+let indexedDocuments: number | undefined = 2421;
+let role = 'member';
+let setupReady = true;
+let failingKeys: string[] = [];
+
+vi.mock('../../../api/hooks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../api/hooks')>()),
+  useStats: () => ({ data: indexedDocuments === undefined ? undefined : { document_count: indexedDocuments, last_reconcile_at: null } }),
+  useFacets: () => ({
+    data: {
+      tags: [{ id: 3, name: 'Receipt' }],
+      correspondents: [{ id: 1, name: 'Acme Energy', count: 12 }],
+      document_types: [],
+    },
+  }),
+  useRecentSearches: () => ({ data: { searches: recentSearches } }),
+  useDocument: (id: number | null) => ({ data: id === 7 ? { title: 'Electricity bill March 2026' } : undefined }),
+  useIndexStatus: () => ({ data: indexStatus }),
+  useMe: () => ({ data: { user: { id: 1, role } } }),
+}));
+
+vi.mock('../../../api/readiness', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../api/readiness')>()),
+  useReadiness: ({ enabled = true }: { enabled?: boolean } = {}) => ({
+    data: enabled
+      ? { ready: setupReady, missing: [], items: failingKeys.map((key) => ({ key, ok: false, message: '' })) }
+      : undefined,
+  }),
+}));
+
+import { ApiError, Unauthenticated, parseNdjson, request, streamSearch } from '../../../api/client';
+import { AskScreen } from './AskScreen';
+
+const mockStream = streamSearch as ReturnType<typeof vi.fn>;
+const mockParse = parseNdjson as ReturnType<typeof vi.fn>;
+const mockRequest = request as ReturnType<typeof vi.fn>;
+
+const BILL: AskSource = {
+  document_id: 7,
+  title: 'Electricity bill March 2026',
+  correspondent: 'Acme Energy',
+  document_type: null,
+  created: '2026-03-01',
+  tags: [],
+  snippet: 'Your electricity bill',
+  score: 0.9,
+  paperless_url: '',
+  relevance_tier: 'strong',
+  passages: [{ text: 'Total due 120.00 EUR.', page_hint: 1 }],
+};
+
+function answer(overrides: Partial<AskResponse> = {}): AskResponse {
+  return {
+    answer: 'The bill was 120.00 EUR [7].',
+    sources: [BILL],
+    plan: { specs: [] },
+    stats: { llm_calls: 1, latency_ms: 1800, refined: false },
+    trace: { phases: [] },
+    cost: { tokens: { prompt: 0, completion: 0, reasoning: 0, total: 0 }, usd: 0, local: false, llm_calls: 1 },
+    outcome_kind: 'answered',
+    answer_status: 'direct',
+    ...overrides,
+  } as AskResponse;
+}
+
+function answers(...results: AskResponse[]): void {
+  mockStream.mockResolvedValue({ body: {} } as Response);
+  for (const result of results) {
+    mockParse.mockImplementationOnce(() =>
+      (async function* (): AsyncGenerator<StreamEvent> {
+        yield { type: 'result', seq: 1, result } as StreamEvent;
+      })(),
+    );
+  }
+}
+
+function sentBodies(): Array<{ query: string; history?: unknown; filters: { document_ids?: number[]; tag_ids?: number[] } }> {
+  return mockStream.mock.calls.map((call) => call[0]);
+}
+
+let client: QueryClient;
+let opened: { search: string; state: unknown } | null;
+
+function DocumentProbe(): React.ReactElement {
+  const location = useLocation();
+  opened = { search: `${location.pathname}${location.search}`, state: location.state };
+  return <p>document page</p>;
+}
+
+function Url(): React.ReactElement {
+  const location = useLocation();
+  return <output data-testid="url">{location.search}</output>;
+}
+
+function renderAsk(url = '/') {
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <>
+                <AskScreen />
+                <Url />
+              </>
+            }
+          />
+          <Route path="/document/:id" element={<DocumentProbe />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+async function ask(question: string, field = 'Ask a question'): Promise<void> {
+  const user = userEvent.setup();
+  await user.type(screen.getByRole('textbox', { name: field }), `${question}{Enter}`);
+}
+
+beforeEach(() => {
+  indexedDocuments = 2421;
+  mockStream.mockReset();
+  mockParse.mockReset();
+  mockRequest.mockReset();
+  mockRequest.mockImplementation((url: string) =>
+    url.endsWith('/api/suggestions')
+      ? Promise.resolve({
+          suggestions: [{ question: 'What was the last thing Acme Energy sent me?', kind: 'correspondent', count: 12 }],
+        })
+      : Promise.reject(new Error(`unexpected ${url}`)),
+  );
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['auth', 'me'], { user: { id: 1 } });
+  opened = null;
+  recentSearches = [];
+  indexStatus = undefined;
+  role = 'member';
+  setupReady = true;
+  failingKeys = [];
+});
+
+describe('AskScreen', () => {
+  it('starts with one heading and questions drawn from the archive, which ask when chosen', async () => {
+    answers(answer());
+    renderAsk();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Acme Energy/ }));
+    expect(screen.getByTestId('url')).toHaveTextContent(/\?q=.*Acme\+Energy/);
+    expect(sentBodies()[0]?.query).toMatch(/Acme Energy/);
+  });
+
+  it('leaves the field where it rests on arrival, and moves it only once a question is asked', async () => {
+    answers(answer());
+    renderAsk();
+    const bar = screen.getByRole('search', { name: 'Ask' });
+    await screen.findByRole('button', { name: /Acme Energy/ });
+    expect(bar.className).not.toMatch(/moving/);
+    await ask('How much was the bill?');
+    expect(screen.getByRole('search', { name: 'Ask' }).className).toMatch(/moving/);
+  });
+
+  it('names the sender the server gives for an idea drawn from a recent document', async () => {
+    mockRequest.mockImplementation((url: string) =>
+      url.endsWith('/api/suggestions')
+        ? Promise.resolve({
+            suggestions: [
+              { question: 'What does “Pension statement 2019” say?', kind: 'recent', sender: 'Westbrook Pensions', count: null },
+            ],
+          })
+        : Promise.reject(new Error(`unexpected ${url}`)),
+    );
+    renderAsk();
+    const idea = await screen.findByRole('button', { name: /Pension statement 2019/ });
+    expect(idea).toHaveTextContent('What does “Pension statement 2019” say?');
+    expect(idea).toHaveTextContent('Westbrook Pensions');
+  });
+
+  it('offers questions about the document, not the archive, when arriving to ask about one', async () => {
+    answers(answer());
+    renderAsk('/?doc=7');
+    expect(screen.getByRole('textbox', { name: 'Ask about this document' })).toHaveFocus();
+    const idea = await screen.findByRole('button', { name: 'What is this document about?' });
+    expect(screen.queryByRole('button', { name: /Acme Energy/ })).not.toBeInTheDocument();
+    await userEvent.setup().click(idea);
+    await waitFor(() => expect(sentBodies()[0]?.filters.document_ids).toEqual([7]));
+  });
+
+  it('says the index is being rebuilt instead of counting its documents', () => {
+    indexStatus = { rebuilding: '2026-12-15T10:00:00Z' };
+    renderAsk();
+    expect(screen.getAllByText(/Rebuilding the index/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/2,421 documents/)).not.toBeInTheDocument();
+  });
+
+  it('says the first read of the documents is under way, with its count, and keeps the field open', () => {
+    indexedDocuments = 12;
+    indexStatus = { rebuilding: null, sync_progress: { done: 12, total: 40 } };
+    renderAsk();
+    expect(screen.getAllByText(/Reading your documents for the first time · 12 of 40 documents/).length).toBeGreaterThan(0);
+    expect(screen.getByRole('textbox', { name: /ask/i })).toBeEnabled();
+    expect(screen.queryByText(/Finish setup/)).not.toBeInTheDocument();
+  });
+
+  it('says the first read is under way without numbers while the total is unknown', () => {
+    indexedDocuments = 0;
+    indexStatus = { rebuilding: null, sync_progress: { done: 0, total: null } };
+    renderAsk();
+    expect(screen.getAllByText('Reading your documents for the first time').length).toBeGreaterThan(0);
+  });
+
+  it('points an admin with setup left to finish it, and nobody else', () => {
+    role = 'admin';
+    setupReady = false;
+    failingKeys = ['openai_key'];
+    const { unmount } = renderAsk();
+    expect(screen.getByRole('link', { name: 'Finish setup' })).toHaveAttribute('href', '/setup');
+    unmount();
+    role = 'member';
+    renderAsk();
+    expect(screen.queryByRole('link', { name: 'Finish setup' })).not.toBeInTheDocument();
+  });
+
+  it('says nothing of setup while a configured Paperless is only unreachable', () => {
+    role = 'admin';
+    setupReady = false;
+    failingKeys = ['paperless_reachable', 'pipeline_tags'];
+    renderAsk();
+    expect(screen.queryByRole('link', { name: 'Finish setup' })).not.toBeInTheDocument();
+  });
+
+  it('says nothing of setup while the first sync is still running', () => {
+    role = 'admin';
+    setupReady = false;
+    failingKeys = ['index_built', 'embeddings_ready'];
+    renderAsk();
+    expect(screen.queryByRole('link', { name: 'Finish setup' })).not.toBeInTheDocument();
+  });
+
+  it('asks again without filters the server would not take, never showing its words', async () => {
+    mockStream.mockRejectedValue(new ApiError(422, undefined, 'date_from must not be after date_to'));
+    renderAsk('/?q=total&tag=3');
+    expect(await screen.findByText(/can't be used together/)).toBeInTheDocument();
+    expect(screen.queryByText(/date_from/)).not.toBeInTheDocument();
+    answers(answer());
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Ask without filters' }));
+    await waitFor(() => expect(sentBodies()[1]?.filters.tag_ids).toEqual([]));
+  });
+
+  it('asks the typed question and shows the answer with its sources beside it', async () => {
+    answers(answer());
+    renderAsk();
+    await ask('How much was the bill?');
+    expect(await screen.findByText(/Answered from 1 document in 1.8 s/)).toBeInTheDocument();
+    const sources = screen.getByRole('region', { name: 'Sources' });
+    expect(within(sources).getByText('Total due 120.00 EUR.')).toBeInTheDocument();
+  });
+
+  it('shows no sources for an answer the documents did not hold', async () => {
+    answers(answer({ answer_status: 'not_found', answer: 'Your documents do not say.' }));
+    renderAsk();
+    await ask('What is the wifi password?');
+    const turn = screen.getByRole('article', { name: 'What is the wifi password?' });
+    expect(await within(turn).findByText('Not found in your documents')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Sources' })).toBeNull();
+  });
+
+  it('opens a source at its citation, with the cited passages, without asking again', async () => {
+    answers(answer());
+    renderAsk();
+    await ask('How much was the bill?');
+    const user = userEvent.setup();
+    const sources = await screen.findByRole('region', { name: 'Sources' });
+    await user.click(within(sources).getByRole('button', { name: /Electricity bill March 2026/ }));
+    expect(opened?.search).toBe('/document/7?q=How+much+was+the+bill%3F&cite=1');
+    expect(opened?.state).toEqual({ passages: [{ text: 'Total due 120.00 EUR.', page_hint: 1 }], openedFromAnswer: true });
+    expect(mockStream).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends a follow-up with the thread as history and keeps the first answer on screen', async () => {
+    answers(answer(), answer({ answer: 'It was paid by direct debit [7].' }));
+    renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    await ask('How was it paid?', 'Ask a follow-up');
+
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(2));
+    expect(sentBodies()[1]?.history).toEqual([{ question: 'How much was the bill?', answer: 'The bill was 120.00 EUR [7].' }]);
+    expect(screen.getByRole('heading', { name: 'How much was the bill?' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'How was it paid?' })).toBeInTheDocument();
+    expect(screen.getByTestId('url')).toHaveTextContent('?q=How+was+it+paid%3F');
+  });
+
+  it('asks the current question again as a new turn', async () => {
+    answers(answer(), answer({ answer: 'Still 120.00 EUR [7].' }));
+    renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    await ask('How much was the bill?', 'Ask a follow-up');
+
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(2));
+    expect(sentBodies()[1]?.history).toEqual([{ question: 'How much was the bill?', answer: 'The bill was 120.00 EUR [7].' }]);
+    expect(await screen.findAllByRole('heading', { name: 'How much was the bill?' })).toHaveLength(2);
+    expect(screen.getByRole('textbox', { name: 'Ask a follow-up' })).toHaveValue('');
+  });
+
+  it('keeps an answer that is still coming when a follow-up is typed, and sends it only once the answer is in', async () => {
+    let finish = (): void => undefined;
+    mockStream.mockResolvedValue({ body: {} } as Response);
+    mockParse
+      .mockImplementationOnce(() =>
+        (async function* (): AsyncGenerator<StreamEvent> {
+          yield { type: 'result', seq: 1, result: answer() } as StreamEvent;
+        })(),
+      )
+      .mockImplementationOnce(() =>
+        (async function* (): AsyncGenerator<StreamEvent> {
+          await new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+          yield { type: 'result', seq: 1, result: answer({ answer: 'By direct debit [7].' }) } as StreamEvent;
+        })(),
+      );
+    renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    await ask('How was it paid?', 'Ask a follow-up');
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(2));
+
+    await ask('When is the next one due?', 'Ask a follow-up');
+    expect(mockStream).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('textbox', { name: 'Ask a follow-up' })).toHaveValue('When is the next one due?');
+    expect(screen.queryByRole('button', { name: 'Ask' })).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Ask a follow-up' })).toHaveAccessibleDescription(/once this answer is in/);
+
+    finish();
+    await waitFor(() => expect(screen.getAllByText(/Answered from 1 document/)).toHaveLength(2));
+    expect(screen.getByRole('heading', { name: 'How was it paid?' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ask' })).toBeEnabled();
+  });
+
+  it('stops an answer that does not come, and asks the question again', async () => {
+    mockStream.mockResolvedValue({ body: {} } as Response);
+    mockParse
+      .mockImplementationOnce(() =>
+        (async function* (): AsyncGenerator<StreamEvent> {
+          await new Promise<void>(() => {});
+          yield undefined as never;
+        })(),
+      )
+      .mockImplementationOnce(() =>
+        (async function* (): AsyncGenerator<StreamEvent> {
+          yield { type: 'result', seq: 1, result: answer() } as StreamEvent;
+        })(),
+      );
+    const user = userEvent.setup();
+    renderAsk();
+    await ask('How much was the bill?');
+    await user.click(await screen.findByRole('button', { name: 'Stop answering' }));
+
+    expect(await screen.findByText('Stopped')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Stop answering' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Ask again' }));
+    expect(await screen.findByText(/Answered from 1 document/)).toBeInTheDocument();
+    expect(mockStream).toHaveBeenCalledTimes(2);
+    expect(sentBodies()[1]?.query).toBe('How much was the bill?');
+  });
+
+  it('asks a follow-up opened from a link on its own, as the start of a new thread', async () => {
+    answers(answer());
+    renderAsk('/?q=How+was+it+paid%3F');
+    await screen.findByText(/Answered from 1 document/);
+    expect(mockStream).toHaveBeenCalledTimes(1);
+    expect(sentBodies()[0]?.history).toBeUndefined();
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+  });
+
+  it('keeps a question to the document in the link, until the chip is cleared', async () => {
+    answers(answer(), answer());
+    renderAsk('/?doc=7');
+    expect(screen.getByText('Electricity bill March 2026')).toBeInTheDocument();
+    await ask('What is the total due?', 'Ask about this document');
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(1));
+    expect(sentBodies()[0]?.filters.document_ids).toEqual([7]);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Ask about every document again' }));
+    expect(screen.getByRole('textbox', { name: 'Ask a follow-up' })).toBeInTheDocument();
+  });
+
+  it('shows the index-not-ready state when the index is still being built', async () => {
+    mockStream.mockRejectedValue(new ApiError(503));
+    renderAsk('/?q=bill');
+    expect(await screen.findByText('The index is initialising.')).toBeInTheDocument();
+  });
+
+  it('sends the person to sign in when the session has ended', async () => {
+    mockStream.mockRejectedValue(new Unauthenticated());
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    renderAsk('/?q=bill');
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['auth', 'me'] }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Ask your documents' })).toBeInTheDocument();
+  });
+
+  it('shows the kept thread again on return, without asking again', async () => {
+    answers(answer());
+    const first = renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    first.unmount();
+
+    renderAsk('/?q=How+much+was+the+bill%3F');
+    expect(await screen.findByText(/Answered from 1 document/)).toBeInTheDocument();
+    expect(mockStream).toHaveBeenCalledTimes(1);
+  });
+
+  it('announces a search stopped by the index as not searchable yet, not as not found', async () => {
+    answers(answer({ outcome_kind: 'no_match', no_match_reason: 'index_building', answer: '', sources: [] }));
+    const { container } = renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/still being read|being rebuilt/);
+    const live = container.querySelector('p[aria-live="polite"]');
+    expect(live).toHaveTextContent('Not searchable yet');
+  });
+
+  it('asks a recent question again from the start', async () => {
+    recentSearches = [{ query: 'When does the boiler warranty end?', created_at: '2026-12-01T10:00:00Z' }];
+    answers(answer());
+    renderAsk();
+    await userEvent.setup().click(screen.getByRole('button', { name: /When does the boiler warranty end\?/ }));
+    expect(sentBodies()[0]?.query).toBe('When does the boiler warranty end?');
+  });
+
+  it('starts a new question and can go back to the last answer without asking again', async () => {
+    answers(answer());
+    renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'New question' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Ask your documents' })).toBeInTheDocument();
+    expect(screen.getByTestId('url')).toHaveTextContent(/^$/);
+
+    await user.click(screen.getByRole('button', { name: /How much was the bill\?.*Last answer/ }));
+    expect(await screen.findByText(/Answered from 1 document/)).toBeInTheDocument();
+    expect(mockStream).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the next question to the documents of an answer when asked', async () => {
+    answers(answer());
+    renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Ask about this' }));
+    expect(screen.getByRole('textbox', { name: 'Ask about this document' })).toHaveFocus();
+  });
+
+  it('asks every document when a question kept to some found nothing', async () => {
+    answers(answer({ answer_status: 'not_found', answer: 'Not in this one.' }), answer());
+    renderAsk('/?q=total&doc=7&tag=3');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Ask every document' }));
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(2));
+    expect(sentBodies()[1]?.filters).toEqual({
+      tag_ids: [],
+      correspondent_id: null,
+      document_type_id: null,
+      date_from: null,
+      date_to: null,
+    });
+    expect(screen.getByTestId('url')).toHaveTextContent(/^\?q=total$/);
+  });
+
+  it('names the filters a question was asked under', async () => {
+    answers(answer());
+    renderAsk('/?q=total&tag=3&from=2024-01-01');
+    expect(await screen.findByText('Filtered by Receipt · from 2024-01-01')).toBeInTheDocument();
+  });
+});

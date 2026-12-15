@@ -11,7 +11,7 @@ describe('IndexNotReadyScreen', () => {
   it('explains what is happening', () => {
     render(<IndexNotReadyScreen onRetry={() => {}} />);
     expect(
-      screen.getByText(/embedding your library/i),
+      screen.getByText(/indexed for the first time/i),
     ).toBeInTheDocument();
   });
 

@@ -287,7 +287,7 @@ class TestSuggestionsIntegration:
             response = client.get("/api/suggestions", headers=_bearer(raw_key))
             assert response.status_code == 200
             questions = [s["question"] for s in response.json()["suggestions"]]
-            assert "What did BritishGas send me?" in questions
+            assert "What was the last thing BritishGas sent me?" in questions
         finally:
             store_reader.close()
 
@@ -548,10 +548,11 @@ class TestSecurityHeaders:
         assert "frame-ancestors 'none'" in csp
         assert "object-src 'none'" in csp
         assert "base-uri 'self'" in csp
-        # SPA-safe: the built index.html carries one inline script and the
-        # Vite/React runtime injects <style> elements, so both must be allowed
-        # or the app blanks.
-        assert "'unsafe-inline'" in csp
+        directives = dict(d.strip().split(" ", 1) for d in csp.split(";"))
+        # index.html has no inline script, so none may run.
+        assert directives["script-src"] == "'self'"
+        # The React runtime sets style attributes and injects <style>, so styles stay inline-safe.
+        assert "'unsafe-inline'" in directives["style-src"]
 
     def test_headers_present_on_an_api_response(self, tmp_path: Path) -> None:
         """The security headers are on a JSON API response (healthz)."""

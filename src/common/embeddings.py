@@ -67,7 +67,8 @@ def _build_embedding_client(settings: Settings) -> openai.OpenAI:
     """Build the ``openai.OpenAI`` client for ``settings.EMBEDDING_PROVIDER``.
 
     The explicit timeout makes a hung provider fail fast into retry instead of
-    blocking on the SDK's ~600 s default. ``DefaultHttpxClient`` keeps the SDK's
+    blocking on the SDK's ~600 s default. The SDK's own retries are off: they
+    would multiply ``@retry``'s and retry an empty account's 429 as well. ``DefaultHttpxClient`` keeps the SDK's
     own pool limits, redirects and ``trust_env=True``, so only the TLS context
     (built with ``trust_env=True`` to match) differs from the SDK's default.
     """
@@ -76,6 +77,7 @@ def _build_embedding_client(settings: Settings) -> openai.OpenAI:
             api_key=_OLLAMA_PLACEHOLDER_API_KEY,
             base_url=settings.OLLAMA_BASE_URL,
             timeout=settings.REQUEST_TIMEOUT,
+            max_retries=0,
             http_client=_EmbeddingHttpxClient(
                 timeout=settings.REQUEST_TIMEOUT,
                 verify=self_hosted_ssl_context(
@@ -86,6 +88,7 @@ def _build_embedding_client(settings: Settings) -> openai.OpenAI:
     return openai.OpenAI(
         api_key=settings.OPENAI_API_KEY,
         timeout=settings.REQUEST_TIMEOUT,
+        max_retries=0,
         http_client=_EmbeddingHttpxClient(
             timeout=settings.REQUEST_TIMEOUT,
             verify=openai_ssl_context(trust_env=True),

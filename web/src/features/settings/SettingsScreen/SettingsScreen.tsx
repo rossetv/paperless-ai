@@ -1,42 +1,58 @@
 import React from 'react';
-import { useBlocker, useLocation } from 'react-router-dom';
-import { SettingsLayout } from '../../../components/layout/SettingsLayout/SettingsLayout';
-import { Spinner } from '../../../components/primitives/Spinner/Spinner';
-import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
+import { useBlocker, useLocation, useNavigate } from 'react-router-dom';
+import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader';
+import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
+import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
+import { Toast } from '../../../components/patterns/Toast/Toast';
+import { SettingsFrame } from '../../shell/SettingsFrame/SettingsFrame';
+import { SETTINGS_ROOT } from '../../shell/settingsNav';
 import { useProviderCatalogue, useSettings, useUpdateSettings } from '../../../api/hooks';
 import { errorDetail } from '../../../api/client';
 import type { SettingItem } from '../../../api/types';
+import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
 import type { ConfigValue, SettingsDraft } from '../fieldModel';
-import {
-  SETTINGS_SECTIONS,
-  fieldByKey,
-  parseValue,
-  serialiseValue,
-} from '../fieldModel';
+import { HIDDEN_KEYS, SETTINGS_PAGES, fieldByKey, parseKey, parseValue, serialiseValue } from '../fieldModel';
 import { useUnsavedSettings } from '../useUnsavedSettings';
-import { STEP_BY_PROVIDER_KEY, applyStepProvider } from '../providerSwitch';
-import { SettingsSection } from '../SettingsSection/SettingsSection';
-import { ConnectionsPanel } from '../ConnectionsPanel/ConnectionsPanel';
-import { readStickyOffset } from '../../../components/layout/SettingsSideNav/SettingsSideNav';
+import { useConnectionStatus } from '../useConnectionStatus';
+import type { Service } from '../useConnectionStatus';
+import { missingCredential, providersInUse } from '../aiSummary';
+import { PROVIDER_NAMES } from '../providerSwitch';
+import { AiPage } from '../AiPage/AiPage';
+import { FieldPage } from '../FieldPage/FieldPage';
+import { Overview, SettingsList } from '../Overview/Overview';
 import { LeaveSettingsModal } from '../LeaveSettingsModal/LeaveSettingsModal';
+import type { LeaveReason } from '../LeaveSettingsModal/LeaveSettingsModal';
 import { SaveBar } from '../SaveBar/SaveBar';
-import { Toast } from '../../../components/patterns/Toast/Toast';
+import { useSignOutGuard } from '../signOutGuard';
+import type { PageProps } from '../pageProps';
+import styles from './SettingsScreen.module.css';
+
+/** The pages that edit settings. They share one set of unsaved edits, so moving between them keeps them. */
+export const FIELD_PATHS: ReadonlySet<string> = new Set([SETTINGS_ROOT, ...SETTINGS_PAGES.map((page) => page.path)]);
+
+/** The heading shown while settings load: the page's own. */
+function titleOf(pathname: string, phone: boolean): string {
+  const page = SETTINGS_PAGES.find((candidate) => candidate.path === pathname);
+  if (page !== undefined) return page.title;
+  return phone ? 'Settings' : 'Overview';
+}
+
+/** The setting that, when empty, uses another one's value. */
+const FALLBACK_KEY = 'PAPERLESS_PUBLIC_URL';
 
 /**
- * Parse the server's `SettingItem[]` into the typed draft the screen edits.
+ * Parse the server's `SettingItem[]` into the typed draft the pages edit.
  *
  * A null `value` (key on its coded default) falls back to `default_value`, so the control shows
- * a real value rather than its empty state. Items with no field-model entry are skipped: the
- * model decides what is editable.
+ * a real value rather than its empty state. Keys the model does not know are skipped.
  */
 function toDraft(items: SettingItem[]): SettingsDraft {
   const draft: SettingsDraft = {};
   for (const item of items) {
-    const field = fieldByKey(item.key);
-    if (field) {
-      const raw = item.value ?? item.default_value ?? null;
-      draft[item.key] = parseValue(field, raw);
-    }
+    // Its default is only the Paperless address it falls back to: shown as a placeholder, never as a value.
+    const raw = item.value ?? (item.key === FALLBACK_KEY ? null : item.default_value) ?? null;
+    const value = parseKey(item.key, raw);
+    if (value !== undefined) draft[item.key] = value;
   }
   return draft;
 }
@@ -76,14 +92,10 @@ function defaultKeySet(items: SettingItem[], draft: SettingsDraft, baseline: Set
 }
 
 /**
- * The screen once settings have loaded. Split out so `useUnsavedSettings` only ever mounts with
- * a real baseline, never a placeholder, which keeps dirty-tracking honest.
+ * Every settings page once settings have loaded. Split out so `useUnsavedSettings` only ever
+ * mounts with a real baseline, never a placeholder, which keeps dirty-tracking honest.
  */
-function SettingsContent({
-  items,
-}: {
-  items: SettingItem[];
-}): React.ReactElement {
+function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElement {
   const baseline = React.useMemo(() => toDraft(items), [items]);
   const reindexKeys = React.useMemo(() => reindexKeySet(items), [items]);
   const unsetKeys = React.useMemo(() => unsetKeySet(items), [items]);
@@ -91,15 +103,20 @@ function SettingsContent({
     useUnsavedSettings(baseline);
   const defaultKeys = React.useMemo(() => defaultKeySet(items, draft, baseline), [items, draft, baseline]);
   const catalogueQuery = useProviderCatalogue();
-  const catalogue = catalogueQuery.data;
   const save = useUpdateSettings();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const phone = usePhoneViewport();
   // A re-index-forcing save (embedding model / chunking) shows a toast: the whole library is
   // being re-embedded server-side.
   const [reindexNotice, setReindexNotice] = React.useState(false);
   const [savedNotice, setSavedNotice] = React.useState(false);
   const [saveError, setSaveError] = React.useState<string | null>(null);
-  // The server sends a saved secret back masked; the connection cards need to know what it holds.
+  // The server sends a saved secret back masked; the connection checks need to know what it holds.
   const [savedSecrets, setSavedSecrets] = React.useState<Record<string, string>>({});
+  // Paperless and each provider something runs on are checked once, for every page to show.
+  const [checked] = React.useState<Service[]>(() => ['paperless', ...providersInUse(baseline)]);
+  const connections = useConnectionStatus(draft, savedSecrets, checked);
   const screenRef = React.useRef<HTMLDivElement>(null);
   const barRef = React.useRef<HTMLDivElement>(null);
   // The last settings control the person focused, where focus returns after a save.
@@ -146,7 +163,6 @@ function SettingsContent({
       field.focus({ preventScroll: true });
       return;
     }
-    // SettingsLayout takes no ref, so the heading is found within this screen.
     const heading = screenRef.current?.querySelector('h1');
     heading?.setAttribute('tabindex', '-1');
     heading?.focus({ preventScroll: true });
@@ -163,21 +179,32 @@ function SettingsContent({
     return () => window.removeEventListener('beforeunload', warn);
   }, [isDirty]);
 
-  // A hash or search change within /settings moves between sections and never asks.
+  // Moving between the settings pages keeps the edits, so never asks.
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
       isDirty &&
       currentLocation.pathname !== nextLocation.pathname &&
-      // Sign-out and a lapsed session end here; they must never wait on a prompt.
+      !(FIELD_PATHS.has(currentLocation.pathname) && FIELD_PATHS.has(nextLocation.pathname)) &&
+      // A lapsed session ends here and must never wait on a prompt; a sign-out asks before it starts.
       nextLocation.pathname !== '/login',
   );
+
+  // The sign-out the person asked for, held until they choose.
+  const [heldSignOut, setHeldSignOut] = React.useState<(() => void) | null>(null);
+  useSignOutGuard(isDirty, (proceed) => setHeldSignOut(() => proceed));
+  const leaving: LeaveReason | null = heldSignOut !== null ? 'sign-out' : blocker.state === 'blocked' ? 'navigate' : null;
+  // Kept after the dialog closes, so its words do not change while it fades out.
+  const [lastLeaving, setLastLeaving] = React.useState<LeaveReason>('navigate');
+  if (leaving !== null && leaving !== lastLeaving) setLastLeaving(leaving);
+
+  const missing = missingCredential(draft);
 
   /** Apply wire-string changes (as the provider switch builds them) to the draft at once. */
   const handleChangeMany = (changes: Record<string, string>): void => {
     const typed: SettingsDraft = {};
     for (const [key, raw] of Object.entries(changes)) {
-      const field = fieldByKey(key);
-      if (field) typed[key] = parseValue(field, raw);
+      const value = parseKey(key, raw);
+      if (value !== undefined) typed[key] = value;
     }
     setValues(typed);
   };
@@ -185,20 +212,7 @@ function SettingsContent({
   const handleChange = (key: string, value: ConfigValue | null): void => {
     // `null` is an untouched secret: restore the baseline (the server mask) so the key counts as
     // unchanged. The baseline is undefined for a key the server never sent, hence the ''.
-    const base = baseline[key];
-    const step = STEP_BY_PROVIDER_KEY[key];
-    // A step's provider brings its models and effort along: the old provider's would not run.
-    if (step !== undefined && typeof value === 'string') {
-      // Without the catalogue the new provider's models are unknown, so the switch waits.
-      if (catalogue === undefined) return;
-      const current: Record<string, string> = {};
-      for (const [k, v] of Object.entries(draft)) current[k] = serialiseValue(v);
-      if (value === 'openai' || value === 'anthropic' || value === 'ollama') {
-        handleChangeMany(applyStepProvider(current, step, value, catalogue));
-        return;
-      }
-    }
-    setValue(key, value === null ? (base ?? '') : value);
+    setValue(key, value === null ? (baseline[key] ?? '') : value);
   };
 
   const handleSave = (): void => {
@@ -241,72 +255,83 @@ function SettingsContent({
     );
   };
 
-  // The sections only exist once the data has loaded, so the browser's own jump to the
-  // landing hash finds nothing; do it once they have rendered.
-  const landingHash = useLocation().hash.slice(1);
-  React.useEffect(() => {
-    const el = landingHash === '' ? null : document.getElementById(landingHash);
-    if (el === null) return;
-    window.scrollTo({
-      top: el.getBoundingClientRect().top + window.scrollY - readStickyOffset(),
-      behavior: 'instant',
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const pageProps: PageProps = {
+    values: draft,
+    saved: baseline,
+    onChange: handleChange,
+    onChangeMany: handleChangeMany,
+    reindexKeys,
+    defaultKeys,
+    unsetKeys,
+    catalogue: catalogueQuery.data,
+    catalogueFailed: catalogueQuery.isError,
+    connections,
+  };
+
+  const page = SETTINGS_PAGES.find((candidate) => candidate.path === location.pathname);
+  const body =
+    page === undefined ? (
+      phone ? (
+        <SettingsList {...pageProps} />
+      ) : (
+        <Overview {...pageProps} />
+      )
+    ) : page.id === 'ai' ? (
+      <AiPage {...pageProps} />
+    ) : (
+      <FieldPage page={page} {...pageProps} />
+    );
+
+  // The LLM_PROVIDER the switch writes follows the jobs; it is counted only when nothing else changed.
+  const shownChanges = changedKeys.filter((key) => !HIDDEN_KEYS.has(key));
 
   return (
     <>
-      <div ref={screenRef}>
-        <SettingsLayout
-          title="Settings"
-          subtitle="Configure your Paperless AI deployment. Saved changes apply immediately — daemons hot-load them with no restart."
-        >
-          {SETTINGS_SECTIONS.map((section) =>
-            section.id === 'connections' ? (
-              <ConnectionsPanel
-                key={section.id}
-                section={section}
-                values={draft}
-                onChange={handleChange}
-                onChangeMany={handleChangeMany}
-                reindexKeys={reindexKeys}
-                defaultKeys={defaultKeys}
-                savedSecrets={savedSecrets}
-              />
-            ) : (
-              <SettingsSection
-                key={section.id}
-                section={section}
-                values={draft}
-                reindexKeys={reindexKeys}
-                defaultKeys={defaultKeys}
-                onChange={handleChange}
-                {...(catalogue !== undefined ? { catalogue } : {})}
-                catalogueFailed={catalogueQuery.isError}
-              />
-            ),
-          )}
-        </SettingsLayout>
-      </div>
-      <div ref={barRef} style={{ display: 'contents' }}>
+      <SettingsFrame>
+        <div ref={screenRef} className={styles['screen']}>
+          {body}
+        </div>
+      </SettingsFrame>
+      <div ref={barRef} className={styles['bar-slot']}>
         <SaveBar
-          dirtyCount={changedKeys.length}
+          dirtyCount={shownChanges.length > 0 ? shownChanges.length : changedKeys.length}
           changedKeys={changedKeys}
           isPending={save.isPending}
           onDiscard={discard}
           onSave={handleSave}
           reindexPending={changedKeys.some((k) => reindexKeys.has(k))}
+          missingKey={
+            missing === undefined
+              ? undefined
+              : {
+                  message: `${PROVIDER_NAMES[missing.provider]} ${missing.need}`,
+                  action: missing.action,
+                  onFix: () =>
+                    navigate(`/settings/ai#key-${missing.provider}`, {
+                      replace: location.pathname === '/settings/ai',
+                    }),
+                }
+          }
         />
       </div>
-      {blocker.state === 'blocked' && (
-        <LeaveSettingsModal onStay={() => blocker.reset()} onLeave={() => blocker.proceed()} />
-      )}
+      <LeaveSettingsModal
+        isOpen={leaving !== null}
+        reason={leaving ?? lastLeaving}
+        onStay={() => {
+          setHeldSignOut(null);
+          if (blocker.state === 'blocked') blocker.reset();
+        }}
+        onLeave={() => {
+          if (heldSignOut !== null) {
+            setHeldSignOut(null);
+            heldSignOut();
+          } else if (blocker.state === 'blocked') {
+            blocker.proceed();
+          }
+        }}
+      />
       {saveError !== null && (
-        <Toast
-          message={saveError}
-          variant="error"
-          onDismiss={() => setSaveError(null)}
-        />
+        <Toast message={saveError} variant="error" onDismiss={() => setSaveError(null)} />
       )}
       {savedNotice && (
         <Toast
@@ -318,7 +343,7 @@ function SettingsContent({
       )}
       {reindexNotice && (
         <Toast
-          message="Settings saved. Re-indexing all documents — re-embedding your library, which may take a few minutes."
+          message="Settings saved. Re-indexing every document; search draws on the documents done so far until it finishes."
           variant="info"
           onDismiss={() => setReindexNotice(false)}
           dismissAfterMs={8000}
@@ -329,31 +354,32 @@ function SettingsContent({
 }
 
 /**
- * The Settings screen: every configuration value, editable in-app. Save sends only the changed
- * keys, each serialised back to a string.
+ * Settings, editable in-app: an overview at `/settings` (the list of places, on a phone) and a
+ * page for each part. Every page shares one set of unsaved edits and one save bar; Save sends
+ * only the changed keys, each serialised back to a string.
  */
 export function SettingsScreen(): React.ReactElement {
   const query = useSettings();
-
-  if (query.isPending) {
-    return (
-      <SettingsLayout title="Settings">
-        <Spinner size="large" label="Loading settings…" />
-      </SettingsLayout>
-    );
-  }
+  const { pathname } = useLocation();
+  const phone = usePhoneViewport();
 
   if (query.data === undefined) {
     return (
-      <SettingsLayout title="Settings">
-        <div role="alert">
-          <EmptyState
-            icon="warning"
-            message="Could not load settings."
-            description="Refresh the page to try again."
-          />
+      <SettingsFrame>
+        <div className={styles['screen']}>
+          <PageHeader title={titleOf(pathname, phone)} />
+          {query.isError ? (
+            <ErrorState
+              message="Could not load settings."
+              onRetry={() => void query.refetch()}
+              retrying={query.isFetching}
+              className={styles['state']}
+            />
+          ) : (
+            <LoadingState label="Loading settings…" className={styles['state']} />
+          )}
         </div>
-      </SettingsLayout>
+      </SettingsFrame>
     );
   }
 

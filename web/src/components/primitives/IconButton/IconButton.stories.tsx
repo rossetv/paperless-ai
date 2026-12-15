@@ -59,7 +59,7 @@ export const Disabled: Story = {
 
 export const AllVariants: StoryObj = {
   render: () => (
-    <div style={{ display: 'flex', gap: 'var(--spacing-14)', alignItems: 'center' }}>
+    <div style={{ display: 'flex', gap: 'var(--space-24)', alignItems: 'center' }}>
       <IconButton label="Search">
         <SearchIcon />
       </IconButton>

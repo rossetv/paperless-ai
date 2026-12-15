@@ -5,6 +5,7 @@ import type {
   DocumentsResponse,
   LibraryDocument,
   DocumentPatch,
+  DocumentText,
 } from '../types';
 import { BASE_URL, request } from './core';
 
@@ -44,10 +45,12 @@ function buildDocumentsQuery(q: DocumentsQuery): string {
 /** GET /api/documents — the paginated, sortable, filterable library list. */
 export async function getDocuments(
   query: DocumentsQuery,
+  signal?: AbortSignal,
 ): Promise<DocumentsResponse> {
   const qs = buildDocumentsQuery(query);
   return request<DocumentsResponse>(`${BASE_URL}/api/documents?${qs}`, {
     method: 'GET',
+    ...(signal === undefined ? {} : { signal }),
   });
 }
 
@@ -59,6 +62,13 @@ export async function getDocuments(
  */
 export async function getDocument(documentId: number): Promise<LibraryDocument> {
   return request<LibraryDocument>(`${BASE_URL}/api/documents/${documentId}`, {
+    method: 'GET',
+  });
+}
+
+/** GET /api/documents/{id}/text — the document's text, in order, capped by the server. */
+export async function getDocumentText(documentId: number): Promise<DocumentText> {
+  return request<DocumentText>(`${BASE_URL}/api/documents/${documentId}/text`, {
     method: 'GET',
   });
 }

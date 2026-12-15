@@ -1,22 +1,17 @@
 /** Form data shared by the API-key create and edit panels. */
-import type { ApiScope } from '../../api/types';
+import type { ApiKey, ApiScope } from '../../api/types';
 
 /** The selectable scopes, with their human descriptions. */
-export const SCOPES: { id: ApiScope; description: string }[] = [
-  {
-    id: 'api',
-    description: 'REST endpoints under /api/* — search, facets, stats, reconcile.',
-  },
-  {
-    id: 'mcp',
-    description:
-      'The MCP server at /mcp — semantic_search, keyword_search, fetch_documents, list_filters, deep_search.',
-  },
-  {
-    id: 'admin',
-    description: 'Manage users and other keys. Grant sparingly.',
-  },
+export const SCOPES: { id: ApiScope; label: string; description: string }[] = [
+  { id: 'api', label: 'REST API', description: 'Search and read documents from scripts and apps, under /api.' },
+  { id: 'mcp', label: 'MCP', description: 'Let an assistant search your documents through the MCP server at /mcp.' },
+  { id: 'admin', label: 'Admin', description: 'Manage users and other keys. Give this sparingly.' },
 ];
+
+/** The scope's name as people read it. */
+export function scopeLabel(scope: ApiScope): string {
+  return SCOPES.find((s) => s.id === scope)?.label ?? scope;
+}
 
 /** Expiry quick-pick options, in days. `null` means "never expires". */
 export const EXPIRY_CHOICES: { label: string; days: number | null }[] = [
@@ -33,4 +28,12 @@ export function expiryIso(days: number | null): string | null {
   const d = new Date();
   d.setDate(d.getDate() + days);
   return d.toISOString();
+}
+
+export type KeyState = 'active' | 'expired' | 'revoked';
+
+export function keyStateOf(key: ApiKey, now: number = Date.now()): KeyState {
+  if (key.revoked_at !== null) return 'revoked';
+  if (key.expires_at !== null && new Date(key.expires_at).getTime() < now) return 'expired';
+  return 'active';
 }

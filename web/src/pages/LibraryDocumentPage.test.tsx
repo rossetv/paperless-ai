@@ -116,7 +116,7 @@ describe('LibraryDocumentPage', () => {
     await Promise.resolve();
     expect(stub).not.toHaveBeenCalled();
     await waitFor(() =>
-      expect(screen.getByText(/could not load document/i)).toBeInTheDocument(),
+      expect(screen.getByText(/document not found/i)).toBeInTheDocument(),
     );
   });
 

@@ -1,0 +1,191 @@
+import type { Page } from '@playwright/test';
+import { capture } from '../support/capture';
+import { expect, expectNoSidewaysScroll, isPhone, signIn, test } from '../support/app';
+import { stage, user, type StateName } from '../support/stage';
+
+async function openSettings(page: Page, state: StateName, path = '/settings') {
+  const target = stage(state);
+  await signIn(page, target, user(target, 'admin'));
+  await page.goto(`${target.url}${path}`);
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  return target;
+}
+
+const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Settings sections' });
+
+// A service's status line and its Test button share one parent.
+const status = (page: Page, name: string) =>
+  page.getByRole('button', { name: `Test ${name}` }).locator('xpath=..').getByRole('status');
+
+const PAGES = [
+  ['Paperless', 'Paperless'],
+  ['AI', 'AI'],
+  ['Reading scans', 'Reading scans'],
+  ['Sorting and tagging', 'Sorting and tagging'],
+  ['Search and answers', 'Search and answers'],
+  ['Users', 'Users'],
+  ['API keys', 'API keys'],
+  ['Index', 'Index'],
+  ['System', 'System'],
+] as const;
+
+test('the nav says Settings, and the sidebar walks every settings page', async ({ page }, testInfo) => {
+  test.skip(isPhone(testInfo), 'a phone shows the list of places instead of a sidebar');
+  await openSettings(page, 'populated');
+  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible();
+  // With everything set up, the overview says nothing about setup.
+  await expect(page.getByRole('heading', { name: 'Setup' })).toHaveCount(0);
+  await expect(page.getByRole('group', { name: 'Status' }).getByRole('link', { name: /^Paperless/ })).toContainText(/Connected · [\d,]+ documents/);
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'overview');
+
+  for (const [link, heading] of PAGES) {
+    await sidebar(page).getByRole('link', { name: link, exact: true }).click();
+    await expect(page.getByRole('heading', { name: heading, level: 1 })).toBeVisible();
+    await expect(sidebar(page).getByRole('link', { name: link, exact: true })).toHaveAttribute('aria-current', 'page');
+    await expectNoSidewaysScroll(page);
+    await capture(page, testInfo, link);
+  }
+  await page.goto(`${stage('populated').url}/settings/advanced`);
+  await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible();
+});
+
+test('on a phone, Settings is a list that opens each page and changes a model there', async ({ page }, testInfo) => {
+  test.skip(!isPhone(testInfo), 'a wide screen shows the sidebar instead');
+  await openSettings(page, 'populated');
+  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
+  await expect(sidebar(page)).toBeHidden();
+  await expect(page.getByRole('link', { name: /^AI/ })).toContainText('OpenAI for everything');
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'list');
+
+  await page.getByRole('link', { name: /^AI/ }).click();
+  await expect(page.getByRole('heading', { name: 'AI', level: 1 })).toBeVisible();
+  const answers = page.getByRole('button', { name: /^Writing answers/ });
+  await answers.click();
+  const model = page.getByRole('combobox', { name: 'Writing answers model' });
+  const before = await model.inputValue();
+  const other = await model.locator('option').evaluateAll(
+    (options, current) => (options as HTMLOptionElement[]).map((o) => o.value).find((v) => v !== current && v !== '' && !v.startsWith('__')),
+    before,
+  );
+  expect(other).toBeDefined();
+  await model.selectOption(other as string);
+  await expect(page.getByText('1 unsaved change')).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'changed');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Settings saved.')).toBeVisible();
+
+  // Put it back, so the shared stage stays as it was.
+  await model.selectOption(before);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText(/unsaved change/)).toBeHidden();
+
+  await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
+  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
+});
+
+test('Test on a connection reports what it found', async ({ page }, testInfo) => {
+  await openSettings(page, 'populated', '/settings/paperless');
+  await page.getByRole('button', { name: 'Test Paperless' }).click();
+  await expect(status(page, 'Paperless')).toHaveText(/^Connected · [\d,]+ documents$/);
+
+  await page.goto(`${stage('populated').url}/settings/ai`);
+  await page.getByRole('button', { name: 'Test OpenAI' }).click();
+  await expect(status(page, 'OpenAI')).toHaveText('Connected');
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'tested');
+});
+
+test('a connection that fails says why', async ({ page }) => {
+  await openSettings(page, 'ai-quota', '/settings/ai');
+  await page.getByRole('button', { name: 'Test OpenAI' }).click();
+  await expect(status(page, 'OpenAI')).toContainText('OpenAI answered with an error (429)');
+});
+
+test('Paperless being down shows in the test, not as a broken page', async ({ page }, testInfo) => {
+  await openSettings(page, 'paperless-down', '/settings/paperless');
+  await page.getByRole('button', { name: 'Test Paperless' }).click();
+  await expect(status(page, 'Paperless')).toContainText('Could not reach Paperless');
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'down');
+});
+
+test('an edit on Reading scans is carried to AI without asking, and Discard puts both back', async ({ page }, testInfo) => {
+  const target = await openSettings(page, 'populated', '/settings/reading');
+  const dpi = page.getByRole('spinbutton', { name: 'Scan resolution' });
+  const original = await dpi.inputValue();
+  await page.getByRole('button', { name: 'Increase Scan resolution' }).click();
+  await expect(page.getByText('1 unsaved change')).toBeVisible();
+
+  await page.getByRole('link', { name: /^AI model/ }).click();
+  await expect(page.getByRole('heading', { name: 'AI', level: 1 })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Reading scans/ })).toHaveAttribute('aria-expanded', 'true');
+  await page.getByRole('switch', { name: 'Cheaper, slower processing' }).click();
+  await expect(page.getByText('2 unsaved changes')).toBeVisible();
+  await capture(page, testInfo, 'carried');
+
+  await page.getByRole('button', { name: 'Discard' }).click();
+  await expect(page.getByText(/unsaved change/)).toBeHidden();
+  await page.goto(`${target.url}/settings/reading`);
+  await expect(dpi).toHaveValue(original);
+});
+
+test('Fix in the save bar lands on the key that is missing, from another settings page', async ({ page }, testInfo) => {
+  await openSettings(page, 'populated', '/settings/ai');
+  await page.getByRole('radiogroup', { name: 'Provider for every job' }).getByRole('radio', { name: 'Anthropic' }).click();
+  await expect(page.getByText('Anthropic needs a key')).toBeVisible();
+  const fix = page.getByRole('button', { name: 'Add key', exact: true });
+  await expect(fix).toBeVisible();
+
+  if (isPhone(testInfo)) {
+    await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
+    await page.getByRole('link', { name: /^Search and answers/ }).click();
+  } else {
+    await sidebar(page).getByRole('link', { name: 'Search and answers' }).click();
+  }
+  await expect(page.getByRole('heading', { name: 'Search and answers', level: 1 })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await fix.click();
+  await expect(page).toHaveURL(/\/settings\/ai/);
+  await expect(page.getByRole('region', { name: 'Anthropic' }).getByLabel('API key')).toBeFocused();
+  await capture(page, testInfo, 'fix');
+  await page.getByRole('button', { name: 'Discard' }).click();
+  await expect(page.getByText(/needs a key/)).toBeHidden();
+});
+
+test('the AI page fits the screen with Anthropic chosen and its job editors open', async ({ page }, testInfo) => {
+  await openSettings(page, 'populated', '/settings/ai');
+  await page.getByRole('radiogroup', { name: 'Provider for every job' }).getByRole('radio', { name: 'Anthropic' }).click();
+  for (const job of ['Reading scans', 'Writing answers', 'Search index']) {
+    await page.getByRole('button', { name: new RegExp(`^${job}`) }).click();
+  }
+  await expect(page.getByRole('combobox', { name: 'Reading scans thinking' })).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'anthropic-editors');
+  await page.getByRole('button', { name: 'Discard' }).click();
+});
+
+test('leaving settings with edits asks first, and Stay keeps them', async ({ page }, testInfo) => {
+  await openSettings(page, 'populated', '/settings/paperless');
+  const address = page.getByRole('textbox', { name: 'Address', exact: true });
+  await address.fill('http://paperless.example.test:8001');
+  await expect(page.getByText('1 unsaved change')).toBeVisible();
+
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Library' }).click();
+  const ask = page.getByRole('dialog', { name: 'Leave without saving?' });
+  await expect(ask).toBeVisible();
+  await expect(page).toHaveURL(/\/settings/);
+  await capture(page, testInfo, 'leave asked');
+
+  await ask.getByRole('button', { name: 'Stay' }).click();
+  await expect(ask).toBeHidden();
+  await expect(address).toHaveValue('http://paperless.example.test:8001');
+
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Library' }).click();
+  await page.getByRole('dialog', { name: 'Leave without saving?' }).getByRole('button', { name: 'Leave' }).click();
+  await expect(page).toHaveURL(/\/library/);
+});

@@ -1,0 +1,65 @@
+/*
+ * The page sits in the same centred column as the library and admin screens;
+ * the details take the margin to its right where there is room for them.
+ */
+.frame {
+  display: grid;
+  grid-template-columns: minmax(0, var(--width-column));
+  row-gap: var(--space-32);
+  justify-content: center;
+  padding: 0 var(--space-24) var(--space-56);
+}
+
+.page {
+  min-width: 0;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-24);
+  min-width: 0;
+}
+
+/* The details follow the page in, a beat behind it. */
+.side-in {
+  animation: side-in var(--duration-standard) var(--easing-out) var(--duration-quick) backwards;
+}
+
+@keyframes side-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Room for the details beside the column: the column stays centred, the details fill the right margin. */
+@media (width >= 1240px) {
+  .frame {
+    grid-template-columns: 1fr var(--width-column) 1fr;
+    justify-content: stretch;
+    padding-inline: 0;
+  }
+
+  .page {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .side {
+    position: sticky;
+    top: calc(var(--safe-top) + var(--space-96));
+    grid-row: 1;
+    grid-column: 3;
+    align-self: start;
+    width: 100%;
+    max-width: calc(var(--width-notes) + var(--space-56));
+    padding: 0 var(--space-24) 0 var(--space-56);
+  }
+}
+
+@media (width < 700px) {
+  .frame {
+    padding-inline: var(--space-16);
+    padding-bottom: 0;
+  }
+}

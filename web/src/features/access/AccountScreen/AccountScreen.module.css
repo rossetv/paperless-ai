@@ -1,0 +1,38 @@
+.section + .section {
+  margin-top: var(--space-32);
+}
+
+.heading {
+  margin-bottom: var(--space-10);
+  font-size: var(--font-size-headline);
+  letter-spacing: var(--letter-spacing-headline);
+}
+
+.card {
+  padding: var(--space-16);
+}
+
+.after {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8) var(--space-14);
+  margin-top: var(--space-20);
+}
+
+.status {
+  font-size: var(--font-size-callout);
+  color: var(--colour-ok);
+  animation: appear var(--duration-standard) var(--easing-out) both;
+}
+
+.problem {
+  font-size: var(--font-size-callout);
+  color: var(--colour-bad);
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}

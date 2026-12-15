@@ -1,14 +1,31 @@
 .spinner {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  position: relative;
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+}
+
+.small {
+  width: var(--size-spinner-small);
+  height: var(--size-spinner-small);
+}
+
+.medium {
+  width: var(--size-spinner);
+  height: var(--size-spinner);
+}
+
+.large {
+  width: var(--size-spinner-large);
+  height: var(--size-spinner-large);
 }
 
 .ring {
-  display: block;
+  position: absolute;
+  inset: 0;
+  border: var(--size-spinner-stroke) solid var(--colour-fill-pressed);
+  border-top-color: var(--colour-text-primary);
   border-radius: var(--radius-circle);
-  border-style: solid;
-  border-color: var(--colour-border) var(--colour-border) var(--colour-border) var(--colour-accent);
   animation: spin var(--duration-spin) var(--easing-linear) infinite;
 }
 
@@ -18,33 +35,21 @@
   }
 }
 
-/* Respect prefers-reduced-motion — pulse instead of spin */
+@keyframes pulse {
+  from {
+    opacity: 0.35;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* No turning under reduced motion: a soft pulse says it is still working. */
 @media (prefers-reduced-motion: reduce) {
   .ring {
-    animation: pulse var(--duration-pulse) var(--easing-emphasis) infinite;
-    border-color: var(--colour-accent);
+    border-top-color: var(--colour-fill-pressed);
+    background-color: var(--colour-text-tertiary);
+    animation: pulse var(--duration-pulse) var(--easing-standard) infinite alternate;
   }
-
-  @keyframes pulse {
-    0%, 100% { opacity: 1; }
-    50%       { opacity: 0.3; }
-  }
-}
-
-.small .ring {
-  width: calc(var(--spacing-6) * 2);    /* 16 px */
-  height: calc(var(--spacing-6) * 2);
-  border-width: var(--spacing-1);       /* 2 px */
-}
-
-.medium .ring {
-  width: var(--spacing-13);             /* 20 px */
-  height: var(--spacing-13);
-  border-width: var(--spacing-1);       /* 2 px */
-}
-
-.large .ring {
-  width: calc(var(--spacing-14) + var(--spacing-2));  /* 28 px */
-  height: calc(var(--spacing-14) + var(--spacing-2));
-  border-width: calc(var(--spacing-1) + var(--spacing-1));  /* 4 px */
 }

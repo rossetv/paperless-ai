@@ -68,9 +68,9 @@ export const AllIcons: StoryObj = {
       style={{
         display: 'flex',
         flexWrap: 'wrap',
-        gap: 'var(--spacing-14)',
+        gap: 'var(--space-24)',
         alignItems: 'center',
-        padding: 'var(--spacing-14)',
+        padding: 'var(--space-24)',
       }}
     >
       {ALL_NAMES.map((name) => (
@@ -80,7 +80,7 @@ export const AllIcons: StoryObj = {
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
-            gap: 'var(--spacing-2)',
+            gap: 'var(--space-4)',
           }}
         >
           <Icon name={name} size="medium" />
@@ -93,7 +93,7 @@ export const AllIcons: StoryObj = {
 
 export const Sizes: StoryObj = {
   render: () => (
-    <div style={{ display: 'flex', gap: 'var(--spacing-14)', alignItems: 'center' }}>
+    <div style={{ display: 'flex', gap: 'var(--space-24)', alignItems: 'center' }}>
       <Icon name="search" size="small" />
       <Icon name="search" size="medium" />
       <Icon name="search" size="large" />

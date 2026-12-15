@@ -499,3 +499,43 @@ def test_put_settings_answers_an_empty_body_with_422(admin_client) -> None:
         "/api/settings", content=b"", headers={"content-type": "application/json"}
     )
     assert response.status_code == 422
+
+
+def test_test_connection_treats_blank_env_secrets_as_unset(
+    admin_client, monkeypatch
+) -> None:
+    """Compose passes unset secrets as empty strings; a first-run Paperless
+    test must not fail on them."""
+    from unittest.mock import patch
+
+    client, _ = admin_client
+    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "PAPERLESS_TOKEN"):
+        monkeypatch.setenv(name, "")
+    with patch(
+        "search.settings_routes.PaperlessClient.count_documents", return_value=7
+    ):
+        response = client.post(
+            "/api/settings/test-connection",
+            json={"paperless_url": "http://x", "paperless_token": "tok"},
+        )
+    assert response.json()["ok"] is True
+    assert response.json()["document_count"] == 7
+
+
+def test_put_settings_saves_the_first_run_secrets_over_blank_env(
+    admin_client, monkeypatch
+) -> None:
+    client, _ = admin_client
+    for name in ("PAPERLESS_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.setenv(name, "")
+    response = client.put(
+        "/api/settings",
+        json={
+            "changes": {
+                "PAPERLESS_URL": "http://paperless:8000",
+                "PAPERLESS_TOKEN": "tok",
+                "OPENAI_API_KEY": "sk-new",
+            }
+        },
+    )
+    assert response.status_code == 200, response.text

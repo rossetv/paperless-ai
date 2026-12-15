@@ -5,7 +5,7 @@
  */
 
 import type { PhaseRecord } from '../../../api/types';
-import type { StageVerdict } from '../../../components/primitives/PipelineStages/PipelineStages';
+import type { StageVerdict } from './stages';
 
 /** Read a key as a string, or null for any other shape. */
 export function str(detail: Record<string, unknown>, key: string): string | null {
@@ -95,8 +95,6 @@ export function verdictsOf(record: PhaseRecord): StageVerdict[] | undefined {
       keep: item['keep'] === true,
       reason: typeof item['reason'] === 'string' ? item['reason'] : '',
       score: typeof item['score'] === 'number' ? item['score'] : null,
-      paperlessUrl:
-        typeof item['paperless_url'] === 'string' ? item['paperless_url'] : null,
     };
   });
 }

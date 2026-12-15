@@ -18,12 +18,14 @@ export interface SetupStatus {
   needed: boolean;
 }
 
-/** Body for POST /api/setup — create the first admin account. */
+/** Body for POST /api/setup — create the first admin account; empty optional fields are left out. */
 export interface SetupRequest {
   /** The setup token printed to the container logs. */
   token: string;
   username: string;
   password: string;
+  display_name?: string;
+  email?: string;
 }
 
 /** Response body for POST /api/setup — the freshly created admin. */

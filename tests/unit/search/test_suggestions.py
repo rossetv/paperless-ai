@@ -1,4 +1,4 @@
-"""Tests for search.suggestions: template questions from facets and recent documents."""
+"""Tests for search.suggestions: questions drawn from facets and recent documents."""
 
 from __future__ import annotations
 
@@ -13,11 +13,13 @@ from tests.unit.search.conftest import build_test_client
 from tests.unit.search.test_api import _bearer_headers, _seed_api_key, _settings
 
 
-def _summary(doc_id: int, title: str | None) -> DocumentSummary:
+def _summary(
+    doc_id: int, title: str | None, correspondent: str | None = None
+) -> DocumentSummary:
     return DocumentSummary(
         id=doc_id,
         title=title,
-        correspondent=None,
+        correspondent=correspondent,
         document_type=None,
         created=None,
         tags=(),
@@ -36,18 +38,18 @@ def _catalog(**kwargs: tuple[FilterFacet, ...]) -> FilterCatalog:
     )
 
 
-def test_busiest_facet_of_each_kind_leads_with_a_template() -> None:
+def test_busiest_facet_of_each_kind_leads_with_a_natural_question() -> None:
     catalog = _catalog(
         correspondents=(FilterFacet(1, "Small Co", 1), FilterFacet(2, "Acme", 9)),
         document_types=(FilterFacet(3, "Invoice", 4),),
         tags=(FilterFacet(4, "tax", 2),),
     )
-    out = build_suggestions(catalog, (_summary(7, "Boiler Service"),))
-    assert [(s.kind, s.question) for s in out[:4]] == [
-        ("correspondent", "What did Acme send me?"),
-        ("document_type", "Show me my Invoice documents"),
-        ("tag", "Which documents are tagged tax?"),
-        ("recent", "What is Boiler Service about?"),
+    out = build_suggestions(catalog, (_summary(7, "Boiler Service", "Heatwell"),))
+    assert [(s.kind, s.question, s.sender, s.count) for s in out[:4]] == [
+        ("correspondent", "What was the last thing Acme sent me?", None, 9),
+        ("document_type", "What\u2019s in my latest invoice?", None, 4),
+        ("tag", "What\u2019s filed under tax?", None, 2),
+        ("recent", "What does \u201cBoiler Service\u201d say?", "Heatwell", None),
     ]
 
 
@@ -56,10 +58,11 @@ def test_unused_facets_and_untitled_documents_are_skipped() -> None:
     assert build_suggestions(catalog, (_summary(1, None), _summary(2, "  "))) == []
 
 
-def test_a_name_keeps_its_case() -> None:
+def test_an_acronym_keeps_its_capitals_inside_the_question() -> None:
     catalog = _catalog(document_types=(FilterFacet(1, "NHS letter", 2),))
     assert (
-        build_suggestions(catalog, ())[0].question == "Show me my NHS letter documents"
+        build_suggestions(catalog, ())[0].question
+        == "What\u2019s in my latest NHS letter?"
     )
 
 
@@ -68,7 +71,7 @@ def test_two_facets_with_one_name_give_one_question() -> None:
         correspondents=(FilterFacet(1, "Acme", 5), FilterFacet(2, "Acme", 3))
     )
     assert [s.question for s in build_suggestions(catalog, ())] == [
-        "What did Acme send me?"
+        "What was the last thing Acme sent me?"
     ]
 
 
@@ -76,7 +79,7 @@ def test_long_names_and_filename_titles_are_left_out() -> None:
     catalog = _catalog(correspondents=(FilterFacet(1, "A" * 61, 9),))
     recent = (_summary(1, "scan_0001.pdf"), _summary(2, "T" * 61), _summary(3, "Lease"))
     assert [s.question for s in build_suggestions(catalog, recent)] == [
-        "What is Lease about?"
+        "What does \u201cLease\u201d say?"
     ]
 
 
@@ -93,7 +96,7 @@ def test_suggestions_endpoint_returns_templates_without_an_llm_call() -> None:
         correspondents=(FilterFacet(1, "Acme", 3),)
     )
     store_reader.list_documents.return_value = DocumentPage(
-        documents=(_summary(5, "Lease"),), total=1, offset=0, limit=3
+        documents=(_summary(5, "Lease", "Agent Co"),), total=1, offset=0, limit=3
     )
     core = MagicMock()
     settings = _settings()
@@ -105,8 +108,18 @@ def test_suggestions_endpoint_returns_templates_without_an_llm_call() -> None:
     assert response.status_code == 200
     assert response.json() == {
         "suggestions": [
-            {"question": "What did Acme send me?", "kind": "correspondent"},
-            {"question": "What is Lease about?", "kind": "recent"},
+            {
+                "question": "What was the last thing Acme sent me?",
+                "kind": "correspondent",
+                "sender": None,
+                "count": 3,
+            },
+            {
+                "question": "What does \u201cLease\u201d say?",
+                "kind": "recent",
+                "sender": "Agent Co",
+                "count": None,
+            },
         ]
     }
     core.answer.assert_not_called()

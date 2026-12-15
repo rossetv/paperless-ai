@@ -15,15 +15,16 @@ describe('DocumentErrorScreen', () => {
   it('heads each variant with a level-one heading holding the message', () => {
     const { rerender } = render(<DocumentErrorScreen notFound={true} />);
     expect(screen.getByRole('heading', { level: 1, name: 'Document not found' })).toBeInTheDocument();
-    rerender(<DocumentErrorScreen notFound={false} />);
+    rerender(<DocumentErrorScreen notFound={false} onRetry={() => {}} retrying={false} />);
     expect(screen.getByRole('heading', { level: 1, name: 'Could not load document' })).toBeInTheDocument();
   });
 
   it('renders the generic-error variant when notFound is false', () => {
-    render(<DocumentErrorScreen notFound={false} />);
+    render(<DocumentErrorScreen notFound={false} onRetry={() => {}} retrying={false} />);
     expect(screen.getByText('Could not load document')).toBeInTheDocument();
     expect(
-      screen.getByText('The document is unavailable. Try again in a moment.'),
+      screen.getByText('The document is unavailable right now.'),
     ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 });

@@ -17,7 +17,8 @@ export interface DeleteConfirmModalProps {
 
 /**
  * Asks the user to confirm an irreversible document deletion. Always open: the
- * parent mounts and unmounts it instead of toggling `isOpen`.
+ * parent mounts and unmounts it instead of toggling `isOpen`. Cancel takes the
+ * first focus, so a stray Enter deletes nothing.
  */
 export function DeleteConfirmModal({
   title,
@@ -27,24 +28,29 @@ export function DeleteConfirmModal({
   error = null,
 }: DeleteConfirmModalProps): React.ReactElement {
   return (
-    <Modal isOpen title="Delete document" onClose={onCancel}>
+    <Modal
+      isOpen
+      title="Delete document"
+      onClose={onCancel}
+      footer={
+        <>
+          <Button variant="secondary" disabled={pending} onClick={onCancel} data-autofocus>
+            Cancel
+          </Button>
+          <Button variant="destructive" disabled={pending} onClick={onConfirm}>
+            {pending ? 'Deleting…' : 'Delete'}
+          </Button>
+        </>
+      }
+    >
       <p className={styles['body']}>
-        Delete <strong>{title}</strong>? This deletes the document in
-        Paperless-ngx — it cannot be undone here.
+        <strong className={styles['title']}>{title}</strong> will be deleted in Paperless. This cannot be undone.
       </p>
       {error !== null && (
         <p className={styles['error']} role="alert">
           {error}
         </p>
       )}
-      <div className={styles['buttons']}>
-        <Button variant="ghost" disabled={pending} onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button variant="destructive" disabled={pending} onClick={onConfirm}>
-          {pending ? 'Deleting…' : 'Delete'}
-        </Button>
-      </div>
     </Modal>
   );
 }

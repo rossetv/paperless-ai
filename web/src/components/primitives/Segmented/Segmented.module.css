@@ -1,49 +1,69 @@
 .group {
+  position: relative;
   display: inline-flex;
-  gap: var(--spacing-1);
-  padding: var(--spacing-1);
-  border-radius: var(--radius-standard);
-  background-color: var(--colour-segmented-track);
+  align-items: stretch;
+  height: var(--size-control);
+  padding: var(--space-2);
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-field-bg);
+  box-shadow: var(--edge-track);
 }
 
 .group-disabled {
   opacity: var(--opacity-disabled);
 }
 
-.segment {
-  padding: var(--spacing-4) var(--spacing-10);
-  border: none;
-  border-radius: var(--radius-micro);
-  background-color: transparent;
-  font-family: var(--font-text);
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-caption);
-  letter-spacing: var(--letter-spacing-caption);
-  color: var(--colour-text-secondary);
-  cursor: pointer;
+.highlight {
+  position: absolute;
+  top: var(--space-2);
+  bottom: var(--space-2);
+  left: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-fill-pressed);
+  box-shadow: var(--elevation-raised);
+  pointer-events: none;
+}
+
+.highlight-moving {
   transition:
-    background-color var(--duration-fast) var(--easing-standard),
-    color var(--duration-fast) var(--easing-standard);
+    transform var(--duration-standard) var(--easing-spring),
+    width var(--duration-standard) var(--easing-spring);
 }
 
-.segment:disabled {
-  cursor: not-allowed;
+.segment {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--space-14);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-secondary);
+  white-space: nowrap;
+  transition: color var(--duration-quick) var(--easing-out);
 }
 
-/* A single locked option (e.g. Ollama before its connection is configured) —
-   greyed but the rest of the control stays live. */
+.segment::after {
+  content: '';
+  position: absolute;
+  inset: min(0%, calc((100% - var(--size-touch)) / 2)) 0;
+}
+
 .segment-disabled {
   opacity: var(--opacity-disabled);
 }
 
-.segment:focus-visible {
-  outline: var(--spacing-1) solid var(--colour-focus-ring);
-  outline-offset: var(--spacing-1);
+.segment:hover:not(:disabled) {
+  color: var(--colour-text-primary);
 }
 
 .segment-selected {
-  background-color: var(--colour-surface);
   color: var(--colour-text-primary);
-  font-weight: var(--font-weight-caption-bold);
-  box-shadow: var(--shadow-card);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .highlight-moving {
+    transition: none;
+  }
 }

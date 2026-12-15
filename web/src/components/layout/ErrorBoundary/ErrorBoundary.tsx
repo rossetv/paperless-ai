@@ -58,7 +58,8 @@ export class ErrorBoundary extends React.Component<Props, State> {
       return (
         <main className={styles['boundary']}>
           <div role="alert" aria-live="assertive">
-            <h1 className={styles['heading']}>Something went wrong</h1>
+            <h1 className={styles['heading']}>This page could not be shown</h1>
+            <p className={styles['detail']}>Reloading it usually brings it back.</p>
           </div>
           <Button onClick={() => window.location.reload()}>Reload page</Button>
         </main>

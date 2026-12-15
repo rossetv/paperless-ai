@@ -1,0 +1,133 @@
+.line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-10);
+  min-height: var(--size-touch);
+  padding: var(--space-12) var(--space-16);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-snug);
+  color: var(--colour-text-primary);
+}
+
+.message {
+  flex: 1;
+  min-width: 0;
+}
+
+.dot {
+  flex: none;
+  width: var(--size-status-dot);
+  height: var(--size-status-dot);
+  margin-top: calc((1lh - var(--size-status-dot)) / 2);
+  border-radius: var(--radius-circle);
+  background-color: var(--colour-neutral-dot);
+}
+
+.dot-ok,
+.ok .dot {
+  background-color: var(--colour-ok);
+}
+
+.dot-bad,
+.todo .dot {
+  background-color: var(--colour-bad);
+}
+
+.action {
+  position: relative;
+  flex: none;
+  margin: calc((1lh - var(--size-control-small)) / 2) 0;
+  height: var(--size-control-small);
+  padding: 0 var(--space-12);
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-fill);
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-primary);
+  transition: background-color var(--duration-quick) var(--easing-out);
+}
+
+.action::after {
+  content: '';
+  position: absolute;
+  inset: min(0%, calc((100% - var(--size-touch)) / 2)) 0;
+}
+
+.action:disabled {
+  opacity: var(--opacity-disabled);
+}
+
+.action:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.action:hover:not(:disabled) {
+  background-color: var(--colour-fill-pressed);
+}
+
+.action.continue {
+  display: inline-flex;
+  align-items: center;
+  background-color: var(--colour-accent);
+  color: var(--colour-on-accent);
+  font-weight: var(--font-weight-semibold);
+  text-decoration: none;
+}
+
+.action.continue:hover {
+  background-color: var(--colour-accent-hover);
+}
+
+.list {
+  padding: 0 0 var(--space-6);
+  list-style: none;
+}
+
+.item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-10);
+  padding: var(--space-10) var(--space-16);
+  font-size: var(--font-size-callout);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-primary);
+  animation: item-in var(--duration-standard) var(--easing-out) both;
+}
+
+.item::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: calc(var(--space-16) + var(--size-status-dot) + var(--space-10));
+  border-top: var(--space-1) solid var(--colour-line);
+}
+
+.ok,
+.wait {
+  color: var(--colour-text-secondary);
+}
+
+@keyframes item-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* On a phone the actions go under the message, lined up with its text. */
+@media (width < 700px) {
+  .line {
+    flex-wrap: wrap;
+    row-gap: var(--space-8);
+  }
+
+  .message {
+    flex-basis: calc(100% - var(--size-status-dot) - var(--space-10));
+  }
+
+  .message + .action {
+    margin-left: calc(var(--size-status-dot) + var(--space-10));
+  }
+}

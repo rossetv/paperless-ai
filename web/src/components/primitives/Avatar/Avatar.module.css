@@ -1,14 +1,12 @@
 .avatar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
   border-radius: var(--radius-circle);
-  flex-shrink: 0;
-
-  /* Background, width, height, font-size are applied inline — they are dynamic. */
-  color: var(--colour-text-on-dark);
-  font-family: var(--font-text);
-  font-weight: var(--font-weight-body-emphasis);
-  letter-spacing: var(--letter-spacing-micro);
+  background-color: var(--colour-fill-strong);
+  color: var(--colour-text-primary);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-none);
+  letter-spacing: var(--letter-spacing-wide);
   user-select: none;
 }

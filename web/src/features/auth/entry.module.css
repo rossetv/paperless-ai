@@ -1,0 +1,151 @@
+/* The frame shared by sign-in and setup: the wordmark where the app's sits, and one calm column. */
+
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  padding:
+    calc(var(--safe-top) + var(--space-16)) var(--space-24)
+    calc(var(--safe-bottom) + var(--space-32)) var(--space-28);
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  height: var(--size-touch);
+  color: var(--colour-text-primary);
+}
+
+.column {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  width: 100%;
+  max-width: var(--width-modal);
+  margin: 0 auto;
+  padding: var(--space-40) 0 var(--space-64);
+}
+
+.eyebrow {
+  margin: 0 0 var(--space-8);
+  color: var(--colour-text-tertiary);
+  font-size: var(--font-size-footnote);
+  font-weight: var(--font-weight-medium);
+}
+
+.title {
+  margin: 0;
+  color: var(--colour-text-strong);
+  font-family: var(--font-display);
+  font-size: var(--font-size-title-1);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-title);
+  letter-spacing: var(--letter-spacing-title);
+}
+
+.title:focus {
+  outline: none;
+}
+
+.lede {
+  margin: var(--space-10) 0 0;
+  color: var(--colour-text-secondary);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-24);
+  margin-top: var(--space-28);
+}
+
+/* Fields sit in a quiet card, as Settings groups them. */
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  padding: var(--space-20);
+  border-radius: var(--radius-card);
+  background-color: var(--colour-fill-card);
+  box-shadow: var(--elevation-card);
+}
+
+.group-title {
+  margin: 0 0 calc(var(--space-6) * -1);
+  color: var(--colour-text-primary);
+  font-size: var(--font-size-headline);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--letter-spacing-headline);
+}
+
+.note {
+  margin: 0;
+  color: var(--colour-text-tertiary);
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-snug);
+}
+
+.alert {
+  margin: 0;
+  padding: var(--space-12) var(--space-14);
+  border-radius: var(--radius-row);
+  background-color: var(--colour-bad-wash);
+  color: var(--colour-bad);
+  font-size: var(--font-size-callout);
+  line-height: var(--line-height-snug);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.actions-end {
+  margin-left: auto;
+}
+
+.wide {
+  width: 100%;
+}
+
+/* Text inline with copy that reads as code: the log line, a tag name. */
+.code {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-callout);
+  color: var(--colour-text-primary);
+  white-space: nowrap;
+}
+
+@media (width < 700px) {
+  .screen {
+    padding-right: var(--space-20);
+    padding-left: var(--space-20);
+  }
+
+  .column {
+    justify-content: flex-start;
+    padding-top: var(--space-24);
+  }
+
+  .title {
+    font-size: var(--font-size-title-1-phone);
+  }
+
+  .group {
+    padding: var(--space-16);
+  }
+
+  /* The main action sits first and full width, with the quieter ones below it. */
+  .actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .actions-end {
+    margin-left: 0;
+  }
+}

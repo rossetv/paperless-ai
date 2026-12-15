@@ -455,6 +455,27 @@ class TestEmptyRetrieval:
 
         assert result.answer != ""
 
+    def test_nothing_found_during_a_rebuild_says_the_index_is_building(self) -> None:
+        """A rebuilding index cannot say the documents lack the answer."""
+        llm_client = ScriptedLLMClient(
+            planner_response=planner_response_json(),
+            synthesiser_responses=[answered_response_json("unreachable", citations=[])],
+        )
+        store_reader = self._empty_store_reader()
+        store_reader.read_meta.side_effect = lambda key: (
+            "2026-12-15T10:00:00+00:00" if key == "rebuilding" else None
+        )
+        core = build_search_core(
+            settings=make_search_settings(),
+            llm_client=llm_client,
+            store_reader=store_reader,
+            embedding_client=_embedding_client(),
+        )
+        result = core.answer("nothing matches")
+
+        assert result.outcome_kind == "no_match"
+        assert result.no_match_reason == "index_building"
+
     def test_empty_retrieval_no_match_reason_is_empty_retrieval(self) -> None:
         """Empty retrieval sets no_match_reason='empty_retrieval'."""
         llm_client = ScriptedLLMClient(

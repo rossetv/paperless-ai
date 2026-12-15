@@ -1,0 +1,56 @@
+import type React from 'react';
+
+/* The shapes of the search pipeline's stages, as the trace panel draws them. */
+
+/**
+ * A single document's keep/drop verdict from the relevance judge, rendered as
+ * a sublist under the judge stage. `title` falls back to the doc id when null;
+ * `reason` is model-generated text shown as escaped text (never HTML).
+ *
+ * `score` is the judge's 0–1 relevance score (null when the wire omitted it),
+ * from the judge phase's per-document detail.
+ */
+export interface StageVerdict {
+  docId: number;
+  title: string | null;
+  keep: boolean;
+  reason: string;
+  score: number | null;
+}
+
+/** One stage of the agentic-search pipeline. */
+export interface PipelineStage {
+  /** Short stage name, e.g. "Planning the query". */
+  label: string;
+  /** One-line description, used when no richer `detailNode` is supplied. */
+  detail: string;
+  /**
+   * A rich detail node rendered in place of `detail` when present (e.g. the
+   * planner's rewritten query as an emphasised run). Falls back to `detail`.
+   */
+  detailNode?: React.ReactNode;
+  /**
+   * A one-line phase summary shown on the stage row (e.g. "3 searches planned").
+   * Always visible on the row, whether or not the body is open. Falls back to
+   * `detailNode`/`detail`.
+   */
+  summary?: React.ReactNode;
+  /**
+   * The expandable rich detail for the phase, shown inside the row's
+   * disclosure (e.g. the per-spec search list, the resolved
+   * filters, the retrieved chunks). Absent for phases with nothing to expand.
+   */
+  body?: React.ReactNode;
+  /**
+   * A compact "tokens · cost" label (e.g. "1.2k tok · $0.004"), shown as a chip
+   * on the stage row. Absent for non-LLM stages.
+   */
+  costLabel?: string;
+  /** Friendly model name, shown muted beside the label on the row. Absent when unknown. */
+  model?: string;
+  /**
+   * The judge's per-document verdicts, rendered as a kept/dropped sublist under
+   * the stage. Only the judge stage supplies these.
+   */
+  verdicts?: StageVerdict[];
+}

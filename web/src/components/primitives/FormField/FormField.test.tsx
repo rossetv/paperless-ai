@@ -83,21 +83,20 @@ describe('FormField', () => {
     expect((container.firstChild as Element).className).toContain('my-field');
   });
 
-  it('applies the dark surface class when surface="dark"', () => {
-    const { container } = render(
-      <FormField id="d" label="Username" surface="dark">
-        {probeControl('d')}
+  it('describes the control by its hint, and by the error instead once there is one', () => {
+    const { rerender } = render(
+      <FormField id="h" label="Address" hint="Where Paperless runs">
+        {({ errorId }) => <input id="h" aria-describedby={errorId} />}
       </FormField>,
     );
-    expect((container.firstChild as Element).className).toMatch(/field-dark/);
-  });
+    expect(screen.getByLabelText('Address')).toHaveAccessibleDescription('Where Paperless runs');
 
-  it('does not apply the dark surface class by default', () => {
-    const { container } = render(
-      <FormField id="l" label="Username">
-        {probeControl('l')}
+    rerender(
+      <FormField id="h" label="Address" hint="Where Paperless runs" error="Not a web address">
+        {({ errorId }) => <input id="h" aria-describedby={errorId} />}
       </FormField>,
     );
-    expect((container.firstChild as Element).className).not.toMatch(/field-dark/);
+    expect(screen.getByLabelText('Address')).toHaveAccessibleDescription('Not a web address');
+    expect(screen.queryByText('Where Paperless runs')).not.toBeInTheDocument();
   });
 });

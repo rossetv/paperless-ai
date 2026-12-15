@@ -9,7 +9,7 @@ import pytest
 from appdb import daemon_status
 from appdb.connection import connect
 from appdb.schema import ensure_schema
-from common.heartbeat import Heartbeat
+from common.heartbeat import Heartbeat, fetch_failure_detail
 
 
 @pytest.fixture()
@@ -236,3 +236,16 @@ def test_run_stall_ticker_never_clobbers_the_processed_count(conn) -> None:
     rows = daemon_status.read_statuses(conn)
     assert rows[0].detail == "working — waiting on a slow upstream call"
     assert rows[0].processed_count == 5
+
+
+def test_a_fetch_failure_in_an_outage_gets_the_fixed_paperless_line():
+    detail = fetch_failure_detail(ConnectionError("boom"), outage=True)
+    assert detail == daemon_status.PAPERLESS_DOWN_DETAIL
+
+
+def test_any_other_fetch_failure_names_the_error():
+    detail = fetch_failure_detail(ValueError("bad page"), outage=False)
+    assert detail.startswith(
+        f"{daemon_status.RETRYING_PREFIX}: could not list documents"
+    )
+    assert detail.endswith("(ValueError)")

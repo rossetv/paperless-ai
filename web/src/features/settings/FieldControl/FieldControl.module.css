@@ -1,8 +1,0 @@
-/* `composite` stacks a select above its companion Reasoning segmented. */
-.composite {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--spacing-6);
-  width: 100%;
-}

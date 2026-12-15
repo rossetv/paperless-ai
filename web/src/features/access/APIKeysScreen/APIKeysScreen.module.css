@@ -1,106 +1,89 @@
-.key-cell {
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8) var(--space-16);
+  padding: var(--space-14) var(--space-16);
+}
+
+.item + .item::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--space-16);
+  height: var(--space-1);
+  background-color: var(--colour-line);
+}
+
+.main {
+  flex: 1 1 var(--width-notes);
   min-width: 0;
 }
 
-.key-name {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-6);
-  font-family: var(--font-text);
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-caption-bold);
-  color: var(--colour-text-primary);
-
-  /* A name with no break points wraps inside its cell instead of widening the table. */
+.name {
+  display: block;
   overflow-wrap: anywhere;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
 }
 
-[data-muted='true'] .key-name {
+.aside {
+  font-weight: var(--font-weight-regular);
   color: var(--colour-text-tertiary);
 }
 
-.key-meta {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-6);
-  flex-wrap: wrap;
-  margin-top: var(--spacing-3);
+.line {
+  display: block;
+  margin-top: var(--space-2);
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.prefix {
   font-family: var(--font-mono);
-  font-size: var(--font-size-micro);
+}
+
+.muted .name,
+.muted .line {
   color: var(--colour-text-tertiary);
 }
 
-.key-count {
-  font-family: var(--font-text);
-  color: var(--colour-text-tertiary);
+.meter {
+  display: block;
+  width: 100%;
+  max-width: var(--width-gutter);
+  height: var(--space-4);
+  margin-top: var(--space-6);
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-fill-strong);
+  overflow: hidden;
 }
 
-.scopes {
+.meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background-color: var(--colour-accent);
+  transition: width var(--duration-standard) var(--easing-out);
+}
+
+.meter-full {
+  background-color: var(--colour-bad);
+}
+
+.actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-2);
-}
-
-.expiry-expired {
-  color: var(--colour-status-danger-fg);
-}
-
-/* The key prefix and the expired tag beside the name stay whole. */
-.key-prefix,
-.key-name .expiry-expired {
-  white-space: nowrap;
-}
-
-/* Beside the side nav the masked tail may drop under the prefix, never split,
-   and the expired tag under the name. */
-@media (width >= 700px) {
-  .key-name {
-    flex-wrap: wrap;
-  }
-
-  .key-prefix {
-    display: flex;
-    flex-wrap: wrap;
-  }
-
-  /* The buttons stay right-aligned; the negative start margin lets the column
-     close up so the table fits its card where the side nav first appears. */
-  .row-actions {
-    margin-inline-start: calc(-1 * var(--spacing-10));
-  }
-}
-
-/* Phones: the Expires cell's label stays whole too. */
-@media (width <= 699.98px) {
-  .expiry-expired {
-    white-space: nowrap;
-  }
-}
-
-.row-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--spacing-4);
-}
-
-.note {
-  margin-top: var(--spacing-10);
-  padding: var(--spacing-9) var(--spacing-13);
-  border-radius: var(--radius-large);
-  background-color: var(--colour-button-light-bg);
-  font-family: var(--font-text);
-  font-size: var(--font-size-micro);
-  line-height: var(--line-height-caption);
-  color: var(--colour-text-tertiary);
-}
-
-
-/* Looks disabled while the request runs; the button stays enabled so focus stays. */
-.pending.pending,
-.pending.pending:hover,
-.pending.pending:active {
-  opacity: var(--opacity-disabled);
-  cursor: not-allowed;
-  transform: none;
-  box-shadow: none;
+  flex: none;
+  margin-inline-start: auto;
+  gap: var(--space-4);
 }

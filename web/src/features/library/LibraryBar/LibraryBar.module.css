@@ -1,0 +1,115 @@
+/* Floats over the ledger; the page ends clear of it. */
+.bar {
+  position: fixed;
+  bottom: calc(var(--safe-bottom) + var(--space-20));
+  left: 50%;
+  z-index: var(--z-bar);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: min(calc(var(--width-column) - var(--space-40)), calc(100% - var(--space-24) * 2));
+  height: var(--size-bar);
+  padding: 0 var(--space-8) 0 var(--space-20);
+  border-radius: var(--radius-pill);
+  translate: -50% 0;
+}
+
+.find {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-10);
+  min-width: 0;
+  height: 100%;
+  color: var(--colour-text-tertiary);
+}
+
+.find-icon {
+  flex: none;
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--font-size-field-touch);
+  color: var(--colour-text-primary);
+  appearance: none;
+}
+
+.input:focus {
+  outline: none;
+}
+
+.input::placeholder {
+  color: var(--colour-text-tertiary);
+}
+
+.input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.sep {
+  flex: none;
+  width: var(--space-1);
+  height: var(--size-separator);
+  margin: 0 var(--space-4);
+  background-color: var(--colour-line-strong);
+}
+
+.tool {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-8);
+  height: var(--size-touch);
+  padding: 0 var(--space-14);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-primary);
+  transition: background-color var(--duration-quick) var(--easing-out);
+}
+
+.tool[aria-expanded='true'] {
+  background-color: var(--colour-fill-strong);
+}
+
+@media (hover: hover) {
+  .tool:hover {
+    background-color: var(--colour-fill-strong);
+  }
+}
+
+.tool:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+.tool-label {
+  max-width: calc(var(--width-gutter) - var(--space-40));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* On a phone the bar rides above the nav, and the order is just its icon. */
+@media (width < 700px) {
+  .bar {
+    bottom: calc(var(--safe-bottom) + var(--space-10) + var(--size-touch) + var(--space-16) + var(--space-10));
+    width: calc(100% - var(--space-24));
+    height: var(--size-bar-phone);
+    padding-left: var(--space-16);
+  }
+
+  .tool-label {
+    display: none;
+  }
+
+  .tool {
+    padding: 0 var(--space-12);
+  }
+}

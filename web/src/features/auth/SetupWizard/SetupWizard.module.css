@@ -1,0 +1,155 @@
+/* The steps differ in height, so the column hangs from the top instead of re-centring on every step. */
+.column {
+  justify-content: flex-start;
+  max-width: calc(var(--width-modal) + var(--space-64));
+  padding-top: var(--space-56);
+}
+
+.track {
+  display: flex;
+  gap: var(--space-6);
+  margin: 0 0 var(--space-20);
+  padding: 0;
+  list-style: none;
+}
+
+.track-step {
+  flex: 1;
+  height: var(--space-4);
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-line-strong);
+  transition: background-color var(--duration-standard) var(--easing-out);
+}
+
+.track-step[data-state='done'] {
+  background-color: var(--colour-accent-wash-strong);
+}
+
+.track-step[data-state='skipped'] {
+  background-color: var(--colour-line-strong);
+  opacity: 0.6;
+}
+
+.track-step[data-state='current'] {
+  background-color: var(--colour-accent);
+}
+
+/* Each new step slides in from the side it comes from; the old one is already gone, so two never show. */
+.step {
+  --slide: 20px;
+  --from: var(--slide);
+}
+
+.back {
+  --from: calc(var(--slide) * -1);
+}
+
+.animate {
+  animation:
+    step-fade var(--duration-standard) var(--easing-out) both,
+    step-slide var(--duration-standard) var(--easing-spring) both;
+}
+
+@keyframes step-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes step-slide {
+  from {
+    transform: translateX(var(--from));
+  }
+}
+
+/* The provider choice hugs its three options instead of stretching across the card. */
+.provider {
+  align-self: flex-start;
+}
+
+/* A connection's Test button and what the last test said. */
+.test-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: var(--size-touch);
+  padding-top: var(--space-12);
+  border-top: var(--space-1) solid var(--colour-line);
+}
+
+.result {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: var(--space-8);
+  min-width: 0;
+  margin: 0;
+  color: var(--colour-text-secondary);
+  font-size: var(--font-size-callout);
+  line-height: var(--line-height-snug);
+}
+
+.dot {
+  flex: none;
+  width: var(--size-status-dot);
+  height: var(--size-status-dot);
+  border-radius: var(--radius-circle);
+  background-color: var(--colour-neutral-dot);
+  transform: translateY(-1px);
+}
+
+.result[data-tone='ok'] .dot,
+.check[data-ok='true'] .dot {
+  background-color: var(--colour-ok);
+}
+
+.result[data-tone='bad'] .dot,
+.check[data-failed='true'] .dot {
+  background-color: var(--colour-bad);
+}
+
+.result[data-tone='idle'] {
+  color: var(--colour-text-tertiary);
+}
+
+.checklist {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.check {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-12);
+  padding: var(--space-12) 0;
+  color: var(--colour-text-primary);
+  font-size: var(--font-size-callout);
+  line-height: var(--line-height-snug);
+}
+
+.check + .check {
+  border-top: var(--space-1) solid var(--colour-line);
+}
+
+.check[data-ok='false'] {
+  color: var(--colour-text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .step {
+    --slide: 0px;
+  }
+}
+
+@media (width < 700px) {
+  .column {
+    padding-top: var(--space-24);
+  }
+}
+
+.failed {
+  margin: 0 0 var(--space-10);
+}

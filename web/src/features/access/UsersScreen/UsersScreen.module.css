@@ -1,87 +1,129 @@
-.stat-row {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: var(--spacing-9);
-  margin-bottom: var(--spacing-13);
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-/* Tablet (after the settings rail collapses at 960 px): 2-up instead of 4. */
-@media (width <= 833.98px) {
-  .stat-row {
-    grid-template-columns: repeat(2, 1fr);
-  }
+.item {
+  position: relative;
 }
 
-/* Mobile: still 2-up, with a tighter gap to fit 360 px. */
-@media (width <= 699.98px) {
-  .stat-row {
-    gap: var(--spacing-8);
-  }
+/* The hairline starts under the name, past the avatar. */
+.item + .item::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: calc(var(--space-16) + var(--size-avatar) + var(--space-14));
+  height: var(--space-1);
+  background-color: var(--colour-line);
 }
 
-.toolbar {
+.row {
   display: flex;
   align-items: center;
-  gap: var(--spacing-8);
-  margin-bottom: var(--spacing-9);
-  max-width: var(--width-search-narrow);
+  gap: var(--space-14);
+  width: 100%;
+  min-height: calc(var(--size-touch) + var(--space-16) + var(--space-2));
+  padding: var(--space-10) var(--space-16);
+  border-radius: var(--radius-card);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+  background: none;
+  transition: background-color var(--duration-quick) var(--easing-out);
 }
 
-@media (width <= 699.98px) {
-  .toolbar {
-    max-width: 100%;
-  }
+.row:hover {
+  background-color: var(--colour-fill-hover);
+  text-decoration: none;
 }
 
-.identity {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-9);
+.row:active {
+  background-color: var(--colour-fill);
+}
+
+.row:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+.who {
+  flex: 1;
   min-width: 0;
-}
-
-.identity-text {
-  min-width: 0;
-}
-
-.name-row {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-6);
 }
 
 .name {
-  font-family: var(--font-text);
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-caption-bold);
-  letter-spacing: var(--letter-spacing-caption);
-  color: var(--colour-text-primary);
-}
-
-[data-muted='true'] .name {
-  color: var(--colour-text-tertiary);
-}
-
-.username {
-  font-family: var(--font-mono);
-  font-size: var(--font-size-micro);
-  color: var(--colour-text-tertiary);
-}
-
-.tag {
-  padding: var(--spacing-1) var(--spacing-6);
-  border-radius: var(--radius-micro);
-  background-color: var(--colour-status-info-bg);
-  color: var(--colour-status-info-fg);
-  font-family: var(--font-text);
-  font-size: var(--font-size-nano);
-  font-weight: var(--font-weight-micro-bold);
+  display: block;
+  overflow: hidden;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.row-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--spacing-4);
+.aside {
+  font-weight: var(--font-weight-regular);
+  color: var(--colour-text-tertiary);
 }
 
+.email {
+  display: block;
+  overflow: hidden;
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.role {
+  flex: none;
+  width: calc(var(--space-64) + var(--space-12));
+  font-size: var(--font-size-footnote);
+}
+
+.last {
+  flex: none;
+  width: var(--space-128);
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.muted .name,
+.muted .email,
+.muted .role {
+  color: var(--colour-text-tertiary);
+}
+
+@media (width < 700px) {
+  .last {
+    display: none;
+  }
+
+  .role {
+    width: auto;
+    color: var(--colour-text-secondary);
+  }
+}
+
+.arrive {
+  animation: arrive var(--duration-standard) var(--easing-spring) both;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--motion-rise) * -1));
+  }
+}
+
+.skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-14);
+  min-height: calc(var(--size-touch) + var(--space-16) + var(--space-2));
+  padding: var(--space-10) var(--space-16);
+}

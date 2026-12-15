@@ -1,252 +1,218 @@
-import { render, screen, within, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
-import type { UseQueryResult } from '@tanstack/react-query';
-import type { ApiKey, UsersResponse, User } from '../../../api/types';
+import { ADMIN, fakeApi, key, renderScreen, user } from '../testApi';
+import type { FakeApi } from '../testApi';
 import { UsersScreen } from './UsersScreen';
 
-vi.mock('../../../api/hooks', () => ({ useUsers: vi.fn(), useApiKeys: vi.fn() }));
-vi.mock('../../../hooks/useAuth', () => ({ useAuth: vi.fn() }));
-// The drawer is a separate unit — stub it so this test is about the screen.
-vi.mock('../UserEditDrawer/UserEditDrawer', () => ({
-  UserEditDrawer: ({
-    user,
-    activeKeyCount,
-    onClose,
-  }: {
-    user: User | null;
-    activeKeyCount?: number;
-    onClose: () => void;
-  }) => (
-    <div
-      data-testid="user-drawer"
-      data-mode={user === null ? 'create' : 'edit'}
-      data-active-keys={activeKeyCount}
-    >
-      <button type="button" onClick={onClose}>
-        close-drawer
-      </button>
-    </div>
-  ),
-}));
+const SAM = user();
+const PAT = user({ id: 3, username: 'pat.kim', display_name: null, email: null, role: 'readonly', status: 'suspended' });
 
-import { useApiKeys, useUsers } from '../../../api/hooks';
-import { useAuth } from '../../../hooks/useAuth';
-const mockUseUsers = useUsers as ReturnType<typeof vi.fn>;
-const mockUseApiKeys = useApiKeys as ReturnType<typeof vi.fn>;
-const mockUseAuth = useAuth as ReturnType<typeof vi.fn>;
-
-const USERS: User[] = [
-  {
-    id: 1,
-    username: 'alex.morgan',
-    display_name: 'Alex Morgan',
-    email: 'alex@home.lan',
-    role: 'admin',
-    status: 'active',
-    created_at: '2024-09-12T00:00:00Z',
-    last_login_at: '2026-05-22T00:00:00Z',
-  },
-  {
-    id: 2,
-    username: 'sam.patel',
-    display_name: 'Sam Patel',
-    email: 'sam@home.lan',
-    role: 'member',
-    status: 'active',
-    created_at: '2025-01-01T00:00:00Z',
-    last_login_at: '2026-05-19T00:00:00Z',
-  },
-  {
-    id: 6,
-    username: 'pat.kim',
-    display_name: 'Pat Kim',
-    email: 'pat@home.lan',
-    role: 'member',
-    status: 'suspended',
-    created_at: '2025-02-01T00:00:00Z',
-    last_login_at: '2026-04-20T00:00:00Z',
-  },
-];
-
-function usersResult(
-  overrides: Partial<UseQueryResult<UsersResponse, Error>>,
-): UseQueryResult<UsersResponse, Error> {
-  return {
-    data: undefined,
-    error: null,
-    isLoading: false,
-    isError: false,
-    isSuccess: false,
-    isPending: false,
-    ...overrides,
-  } as UseQueryResult<UsersResponse, Error>;
+function setup(extra: Parameters<typeof fakeApi>[0] = {}): FakeApi {
+  const api = fakeApi({
+    'GET /api/auth/me': { json: { user: ADMIN } },
+    'GET /api/users': { json: { users: [ADMIN, SAM, PAT] } },
+    'GET /api/api-keys': {
+      json: {
+        keys: [
+          key({ id: 1, owner_id: SAM.id }),
+          key({ id: 2, owner_id: SAM.id, revoked_at: '2026-02-01T00:00:00Z' }),
+          key({ id: 3, owner_id: SAM.id, expires_at: '2020-01-01T00:00:00Z' }),
+        ],
+      },
+    },
+    ...extra,
+  });
+  renderScreen(<UsersScreen />);
+  return api;
 }
 
-function renderScreen() {
-  return render(
-    <MemoryRouter initialEntries={['/settings/users']}>
-      <UsersScreen />
-    </MemoryRouter>,
-  );
-}
+afterEach(() => vi.unstubAllGlobals());
 
-function aKey(overrides: Partial<ApiKey>): ApiKey {
-  return {
-    id: 1,
-    name: 'ci',
-    key_prefix: 'sk-pls-abcd',
-    scopes: ['api'],
-    owner_id: 2,
-    owner_name: 'sam.patel',
-    created_at: '2026-01-01T00:00:00Z',
-    expires_at: null,
-    last_used_at: null,
-    revoked_at: null,
-    request_count: 0,
-    ...overrides,
-  };
-}
+describe('UsersScreen list', () => {
+  it('shows each person with their role, and sends your own row to the account page', async () => {
+    setup();
+    expect(await screen.findByRole('button', { name: 'Edit Sam Rivera' })).toBeInTheDocument();
+    expect(screen.getByText('Read-only')).toBeInTheDocument();
+    // No display name: the username stands in, and the suspension is said.
+    const pat = screen.getByRole('button', { name: 'Edit pat.kim' });
+    expect(within(pat).getByText(/suspended/)).toBeInTheDocument();
+    // You are not edited here: that is where your current password is asked for.
+    const own = screen.getByRole('link', { name: /Alex Morgan/ });
+    expect(own).toHaveAttribute('href', '/settings/account');
+    expect(within(own).getByText('(you)')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Edit Alex Morgan/ })).not.toBeInTheDocument();
+  });
 
-beforeEach(() => {
-  mockUseApiKeys.mockReturnValue({ data: { keys: [] } });
-  mockUseAuth.mockReturnValue({
-    user: USERS[0],
-    role: 'admin',
-    isAuthenticated: true,
-    isLoading: false,
+  it('says so and offers a retry when the list cannot load', async () => {
+    const api = setup({ 'GET /api/users': { status: 500, json: { detail: 'boom' } } });
+    await userEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(api.count('GET /api/users')).toBe(2));
   });
 });
 
-describe('UsersScreen', () => {
-  it('shows a loading status while users are loading', () => {
-    mockUseUsers.mockReturnValue(usersResult({ isLoading: true, isPending: true }));
-    renderScreen();
-    expect(screen.getByRole('status')).toBeInTheDocument();
+describe('Add user', () => {
+  async function openAdd(): Promise<void> {
+    await userEvent.click(await screen.findByRole('button', { name: 'Add user' }));
+  }
+
+  it('refuses a short password and a mismatch without asking the server', async () => {
+    const api = setup();
+    await openAdd();
+    await userEvent.type(screen.getByLabelText('Username'), 'robin.hale');
+    await userEvent.type(screen.getByLabelText('Password'), 'short');
+    await userEvent.type(screen.getByLabelText('Confirm password'), 'short');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add user' }));
+    expect(await screen.findByText('Password must be at least 12 characters.')).toBeInTheDocument();
+
+    await userEvent.clear(screen.getByLabelText('Password'));
+    await userEvent.type(screen.getByLabelText('Password'), 'a long enough one');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add user' }));
+    expect(await screen.findByText('The two passwords do not match.')).toBeInTheDocument();
+    expect(api.count('POST /api/users')).toBe(0);
   });
 
-  it('shows an error message when the users query fails', () => {
-    mockUseUsers.mockReturnValue(
-      usersResult({ isError: true, error: new Error('nope') }),
-    );
-    renderScreen();
-    expect(screen.getByText(/could not load users/i)).toBeInTheDocument();
-  });
+  it('creates the account with the password the admin set, leaving blank name and email out', async () => {
+    const created = user({ id: 9, username: 'robin.hale', display_name: null, email: null });
+    const api = setup({ 'POST /api/users': { status: 201, json: { user: created } } });
+    await openAdd();
+    await userEvent.type(screen.getByLabelText('Username'), 'robin.hale');
+    await userEvent.click(screen.getByRole('radio', { name: 'Admin' }));
+    await userEvent.type(screen.getByLabelText('Password'), 'a long enough one');
+    await userEvent.type(screen.getByLabelText('Confirm password'), 'a long enough one');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add user' }));
 
-  it('keeps the loaded users when a background refetch fails', () => {
-    mockUseUsers.mockReturnValue(
-      usersResult({ isError: true, error: new Error('nope'), data: { users: USERS } }),
-    );
-    renderScreen();
-    expect(screen.queryByText(/could not load users/i)).not.toBeInTheDocument();
-    expect(screen.getByText('total accounts')).toBeInTheDocument();
-  });
-
-  it('renders the Users page title', () => {
-    mockUseUsers.mockReturnValue(usersResult({ isSuccess: true, data: { users: USERS } }));
-    renderScreen();
-    expect(screen.getByRole('heading', { level: 1, name: 'Users' })).toBeInTheDocument();
-  });
-
-  it('names the actions column for screen readers', () => {
-    mockUseUsers.mockReturnValue(usersResult({ isSuccess: true, data: { users: USERS } }));
-    renderScreen();
-    expect(screen.getByRole('columnheader', { name: 'Actions' })).toBeInTheDocument();
-  });
-
-  it('renders a table row for each user', () => {
-    mockUseUsers.mockReturnValue(usersResult({ isSuccess: true, data: { users: USERS } }));
-    renderScreen();
-    expect(screen.getByText('Alex Morgan')).toBeInTheDocument();
-    expect(screen.getByText('Sam Patel')).toBeInTheDocument();
-    expect(screen.getByText('Pat Kim')).toBeInTheDocument();
-  });
-
-  it('shows the total-accounts stat', () => {
-    mockUseUsers.mockReturnValue(usersResult({ isSuccess: true, data: { users: USERS } }));
-    renderScreen();
-    expect(screen.getByText('total accounts')).toBeInTheDocument();
-    expect(screen.getByText('3')).toBeInTheDocument();
-  });
-
-  it('marks the current user with a "You" indicator', () => {
-    mockUseUsers.mockReturnValue(usersResult({ isSuccess: true, data: { users: USERS } }));
-    renderScreen();
-    expect(screen.getByText('You')).toBeInTheDocument();
-  });
-
-  it('renders the user initials in the row', () => {
-    mockUseUsers.mockReturnValue(usersResult({ isSuccess: true, data: { users: USERS } }));
-    renderScreen();
-    // "Alex Morgan" -> "AM"
-    expect(screen.getByText('AM')).toBeInTheDocument();
-  });
-
-  it('filters the table by the search box', async () => {
-    mockUseUsers.mockReturnValue(usersResult({ isSuccess: true, data: { users: USERS } }));
-    renderScreen();
-    await userEvent.type(screen.getByPlaceholderText(/search users/i), 'pat');
-    expect(screen.getByText('Pat Kim')).toBeInTheDocument();
-    expect(screen.queryByText('Alex Morgan')).not.toBeInTheDocument();
-  });
-
-  it('opens the create drawer when "Add user" is clicked', async () => {
-    mockUseUsers.mockReturnValue(usersResult({ isSuccess: true, data: { users: USERS } }));
-    renderScreen();
-    await userEvent.click(screen.getByRole('button', { name: /add user/i }));
-    const drawer = screen.getByTestId('user-drawer');
-    expect(drawer).toHaveAttribute('data-mode', 'create');
-  });
-
-  it("tells the edit drawer how many of that user's keys are still active", async () => {
-    mockUseUsers.mockReturnValue(usersResult({ isSuccess: true, data: { users: USERS } }));
-    mockUseApiKeys.mockReturnValue({
-      data: {
-        keys: [
-          aKey({ id: 1 }),
-          aKey({ id: 2, expires_at: '2999-01-01T00:00:00Z' }),
-          aKey({ id: 3, revoked_at: '2026-02-01T00:00:00Z' }),
-          aKey({ id: 4, expires_at: '2020-01-01T00:00:00Z' }),
-          aKey({ id: 5, owner_id: 1 }),
-        ],
-      },
+    expect(await screen.findByText('Added robin.hale.')).toBeInTheDocument();
+    expect(api.lastBody('POST /api/users')).toEqual({
+      username: 'robin.hale',
+      password: 'a long enough one',
+      display_name: null,
+      email: null,
+      role: 'admin',
     });
-    renderScreen();
-    const samRow = screen.getByText('Sam Patel').closest('tr') as HTMLElement;
-    await userEvent.click(within(samRow).getByRole('button', { name: /edit/i }));
-    expect(screen.getByTestId('user-drawer')).toHaveAttribute('data-active-keys', '2');
+    await waitFor(() => expect(api.count('GET /api/users')).toBe(2));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('passes no key count to the edit drawer until the keys have loaded', async () => {
-    mockUseUsers.mockReturnValue(usersResult({ isSuccess: true, data: { users: USERS } }));
-    mockUseApiKeys.mockReturnValue({ data: undefined });
-    renderScreen();
-    const samRow = screen.getByText('Sam Patel').closest('tr') as HTMLElement;
-    await userEvent.click(within(samRow).getByRole('button', { name: /edit/i }));
-    expect(screen.getByTestId('user-drawer')).not.toHaveAttribute('data-active-keys');
+  it('keeps the sheet open and shows the server reason when the username is taken', async () => {
+    setup({ 'POST /api/users': { status: 409, json: { detail: 'That username is already taken.' } } });
+    await openAdd();
+    await userEvent.type(screen.getByLabelText('Username'), 'sam.rivera');
+    await userEvent.type(screen.getByLabelText('Password'), 'a long enough one');
+    await userEvent.type(screen.getByLabelText('Confirm password'), 'a long enough one');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add user' }));
+    expect(await screen.findByText('That username is already taken.')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+});
+
+describe('Edit user', () => {
+  async function openSam(api: FakeApi): Promise<void> {
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam Rivera' }));
+    expect(api.calls.length).toBeGreaterThan(0);
+  }
+
+  it('can only save once something changed, and sends only what changed', async () => {
+    const api = setup({ 'PATCH /api/users/2': { json: { user: SAM } } });
+    await openSam(api);
+    const save = screen.getByRole('button', { name: 'Save' });
+    expect(save).toBeDisabled();
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Admin' }));
+    expect(save).toBeEnabled();
+    await userEvent.click(save);
+    await waitFor(() => expect(api.lastBody('PATCH /api/users/2')).toEqual({ role: 'admin' }));
+    expect(await screen.findByText('Saved Sam Rivera.')).toBeInTheDocument();
   });
 
-  it('opens the edit drawer when a row Edit is clicked', async () => {
-    mockUseUsers.mockReturnValue(usersResult({ isSuccess: true, data: { users: USERS } }));
-    renderScreen();
-    const samRow = screen.getByText('Sam Patel').closest('tr') as HTMLElement;
-    await userEvent.click(within(samRow).getByRole('button', { name: /edit/i }));
-    expect(screen.getByTestId('user-drawer')).toHaveAttribute('data-mode', 'edit');
+  it('removes an email by sending an empty one', async () => {
+    const api = setup({ 'PATCH /api/users/2': { json: { user: SAM } } });
+    await openSam(api);
+    await userEvent.clear(screen.getByLabelText('Email'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.lastBody('PATCH /api/users/2')).toEqual({ email: '' }));
   });
 
-  it('closes the drawer when the drawer asks to close', async () => {
-    mockUseUsers.mockReturnValue(usersResult({ isSuccess: true, data: { users: USERS } }));
-    renderScreen();
-    await userEvent.click(screen.getByRole('button', { name: /add user/i }));
-    await userEvent.click(screen.getByRole('button', { name: 'close-drawer' }));
+  it('rejects an email that is not one before asking the server', async () => {
+    const api = setup();
+    await openSam(api);
+    await userEvent.clear(screen.getByLabelText('Email'));
+    await userEvent.type(screen.getByLabelText('Email'), 'not an email');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Enter an email like name@example.com.')).toBeInTheDocument();
+    expect(api.count('PATCH /api/users/2')).toBe(0);
+  });
+
+  it('resets a password and revokes their keys unless told not to', async () => {
+    const api = setup({ 'PATCH /api/users/2': { json: { user: SAM } } });
+    await openSam(api);
+    await userEvent.click(screen.getByText('Reset password'));
+    await userEvent.type(screen.getByLabelText('New password'), 'a long enough one');
+    await userEvent.type(screen.getByLabelText('Confirm new password'), 'a long enough one');
+    // Only the key that is neither revoked nor expired counts.
+    const revoke = await screen.findByRole('checkbox', { name: /Also revoke their API keys \(1 active\)/ });
+    expect(revoke).toBeChecked();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
-      expect(screen.queryByTestId('user-drawer')).not.toBeInTheDocument(),
+      expect(api.lastBody('PATCH /api/users/2')).toEqual({ password: 'a long enough one', revoke_api_keys: true }),
     );
   });
 
-  it('renders an empty message when there are no users', () => {
-    mockUseUsers.mockReturnValue(usersResult({ isSuccess: true, data: { users: [] } }));
-    renderScreen();
-    expect(screen.getByText(/no users/i)).toBeInTheDocument();
+  it('keeps their keys when the box is cleared', async () => {
+    const api = setup({ 'PATCH /api/users/2': { json: { user: SAM } } });
+    await openSam(api);
+    await userEvent.click(screen.getByText('Reset password'));
+    await userEvent.type(screen.getByLabelText('New password'), 'a long enough one');
+    await userEvent.type(screen.getByLabelText('Confirm new password'), 'a long enough one');
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Also revoke/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.lastBody('PATCH /api/users/2')).toEqual({ password: 'a long enough one' }));
+  });
+
+  it('suspends at once, without waiting for Save', async () => {
+    const api = setup({ 'PATCH /api/users/2': { json: { user: SAM } } });
+    await openSam(api);
+    await userEvent.click(screen.getByRole('button', { name: 'Suspend' }));
+    await waitFor(() => expect(api.lastBody('PATCH /api/users/2')).toEqual({ status: 'suspended' }));
+    expect(await screen.findByText('Suspended Sam Rivera.')).toBeInTheDocument();
+  });
+
+  it('offers Reactivate for a suspended account', async () => {
+    const api = setup({ 'PATCH /api/users/3': { json: { user: PAT } } });
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit pat.kim' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Reactivate' }));
+    await waitFor(() => expect(api.lastBody('PATCH /api/users/3')).toEqual({ status: 'active' }));
+  });
+
+  describe('delete', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it('needs a second, deliberate press, and a double tap does not count', async () => {
+      const api = setup({ 'DELETE /api/users/2': { status: 204 } });
+      await openSam(api);
+      await userEvent.click(screen.getByRole('button', { name: 'Delete user' }));
+      const confirm = screen.getByRole('button', { name: 'Confirm delete sam.rivera' });
+      expect(api.count('DELETE /api/users/2')).toBe(0);
+
+      // Straight away: ignored.
+      await userEvent.click(confirm);
+      expect(api.count('DELETE /api/users/2')).toBe(0);
+
+      const later = Date.now() + 1000;
+      vi.spyOn(Date, 'now').mockReturnValue(later);
+      await userEvent.click(screen.getByRole('button', { name: 'Confirm delete sam.rivera' }));
+      await waitFor(() => expect(api.count('DELETE /api/users/2')).toBe(1));
+      expect(await screen.findByText('Deleted Sam Rivera.')).toBeInTheDocument();
+    });
+
+    it('shows why when the server refuses', async () => {
+      const api = setup({ 'DELETE /api/users/2': { status: 409, json: { detail: 'The last admin cannot be deleted.' } } });
+      await openSam(api);
+      await userEvent.click(screen.getByRole('button', { name: 'Delete user' }));
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
+      await userEvent.click(screen.getByRole('button', { name: 'Confirm delete sam.rivera' }));
+      expect(await screen.findByText('The last admin cannot be deleted.')).toBeInTheDocument();
+      // Back to the first step, so a retry is deliberate too.
+      expect(screen.getByRole('button', { name: 'Delete user' })).toBeInTheDocument();
+    });
   });
 });

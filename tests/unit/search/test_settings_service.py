@@ -106,7 +106,7 @@ def test_validate_rejects_selecting_ollama_without_a_base_url() -> None:
     backstop for the UI's disabled Ollama option."""
     with pytest.raises(
         ValueError,
-        match="OLLAMA_BASE_URL under Connections before using Ollama for: OCR\\.",
+        match="Ollama address in Settings › AI before using Ollama for: Reading scans\\.",
     ):
         validate_change_set(
             changes={"OCR_PROVIDER": "ollama"},
@@ -116,7 +116,7 @@ def test_validate_rejects_selecting_ollama_without_a_base_url() -> None:
 
 
 def test_validate_names_the_offending_step_in_the_ollama_message() -> None:
-    with pytest.raises(ValueError, match="using Ollama for: Relevance judge"):
+    with pytest.raises(ValueError, match="using Ollama for: Checking documents"):
         validate_change_set(
             changes={"SEARCH_JUDGE_PROVIDER": "ollama"},
             config_table={},
@@ -172,7 +172,7 @@ def test_validate_rejects_selecting_openai_without_an_api_key() -> None:
     key configured anywhere."""
     with pytest.raises(
         ValueError,
-        match="OPENAI_API_KEY under Connections before using OpenAI for: OCR\\.",
+        match="OpenAI API key in Settings › AI before using OpenAI for: Reading scans\\.",
     ):
         validate_change_set(
             changes={"OCR_PROVIDER": "openai"},
@@ -251,7 +251,7 @@ def test_reindex_required_is_true_when_embedding_provider_changes() -> None:
 def test_validate_rejects_ollama_provider_with_an_openai_embedding_model() -> None:
     """Switching the embedding provider to Ollama while the model is an OpenAI
     one is refused — saving it would wipe the index and then fail to re-embed."""
-    with pytest.raises(ValueError, match="OpenAI model and"):
+    with pytest.raises(ValueError, match="an OpenAI model, on Ollama"):
         validate_change_set(
             changes={"EMBEDDING_PROVIDER": "ollama"},
             config_table={},
@@ -261,7 +261,7 @@ def test_validate_rejects_ollama_provider_with_an_openai_embedding_model() -> No
 
 def test_validate_rejects_setting_an_openai_model_while_on_ollama() -> None:
     """The guard fires on the resulting config, not just on a provider flip."""
-    with pytest.raises(ValueError, match="OpenAI model and"):
+    with pytest.raises(ValueError, match="an OpenAI model, on Ollama"):
         validate_change_set(
             changes={"EMBEDDING_MODEL": "text-embedding-3-large"},
             config_table={
@@ -282,7 +282,7 @@ def test_validate_accepts_ollama_embeddings_with_a_local_model() -> None:
             "EMBEDDING_MODEL": "nomic-embed-text",
             "EMBEDDING_DIMENSIONS": "768",
         },
-        # Ollama must be configured under Connections before a step may use it.
+        # Ollama must have an address before a step may use it.
         config_table={"OLLAMA_BASE_URL": "http://gpu.lan:11434/v1/"},
         environ=_SECRETS,
     )
@@ -310,7 +310,7 @@ def test_view_keeps_a_blank_environment_value_where_blank_is_a_value() -> None:
 
 
 def test_validate_refuses_anthropic_without_a_key_and_names_the_steps() -> None:
-    with pytest.raises(ValueError, match="Anthropic API key under Connections") as exc:
+    with pytest.raises(ValueError, match="Anthropic API key in Settings › AI") as exc:
         validate_change_set(
             changes={
                 "OCR_PROVIDER": "anthropic",
@@ -319,7 +319,9 @@ def test_validate_refuses_anthropic_without_a_key_and_names_the_steps() -> None:
             config_table={},
             environ=_SECRETS,
         )
-    assert str(exc.value).endswith("before using Anthropic for: OCR, Search answer.")
+    assert str(exc.value).endswith(
+        "before using Anthropic for: Reading scans, Writing answers."
+    )
 
 
 def test_validate_accepts_anthropic_with_a_key_in_the_same_save() -> None:
@@ -341,7 +343,7 @@ def test_validate_accepts_anthropic_with_a_saved_key() -> None:
 
 
 def test_validate_refuses_dropping_the_key_while_a_step_uses_anthropic() -> None:
-    with pytest.raises(ValueError, match=r"Anthropic for: OCR\."):
+    with pytest.raises(ValueError, match=r"Anthropic for: Reading scans\."):
         validate_change_set(
             changes={"ANTHROPIC_API_KEY": ""},
             config_table={"OCR_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k"},
@@ -409,7 +411,7 @@ def test_view_reports_step_defaults_as_the_server_resolves_them() -> None:
 
 
 def test_validate_refuses_clearing_the_key_with_the_connections_message() -> None:
-    with pytest.raises(ValueError, match="Anthropic API key under Connections"):
+    with pytest.raises(ValueError, match="Anthropic API key in Settings › AI"):
         validate_change_set(
             changes={"ANTHROPIC_API_KEY": ""},
             config_table={"OCR_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k"},
@@ -418,7 +420,7 @@ def test_validate_refuses_clearing_the_key_with_the_connections_message() -> Non
 
 
 def test_validate_refuses_a_blank_key_even_with_one_in_the_environment() -> None:
-    with pytest.raises(ValueError, match="Anthropic API key under Connections"):
+    with pytest.raises(ValueError, match="Anthropic API key in Settings › AI"):
         validate_change_set(
             changes={"ANTHROPIC_API_KEY": "  "},
             config_table={"OCR_PROVIDER": "anthropic"},
@@ -438,3 +440,17 @@ def test_view_does_not_repeat_the_legacy_effort_warning_for_its_default_builds()
     ]
     by_key = {v.key: v for v in views}
     assert by_key["CLASSIFY_REASONING_EFFORT"].effective_value == "minimal"
+
+
+def test_validate_treats_blank_env_secrets_as_unset() -> None:
+    """Compose passes unset secrets as empty strings; they must not fail the build."""
+    changed = validate_change_set(
+        changes={"CHUNK_SIZE": "3000"},
+        config_table={},
+        environ={
+            "PAPERLESS_TOKEN": "",
+            "OPENAI_API_KEY": "  ",
+            "ANTHROPIC_API_KEY": "",
+        },
+    )
+    assert changed == {"CHUNK_SIZE"}

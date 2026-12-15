@@ -36,7 +36,9 @@ from common.paperless import (
 from indexer.reconciler import _failed_documents
 from indexer.reconciler._fanout import (
     _WORKER_THREAD_PREFIX,
+    Service,
     _index_documents,
+    confirmed_outage,
     first_outage_document,
     index_deferred,
     outage_seen,
@@ -98,6 +100,7 @@ class SyncReport:
         skipped: Documents the worker gated out (empty content or error tag).
         failed: Documents whose indexing raised; retried next cycle.
         given_up: Failures dead-lettered this cycle; also counted in ``failed``.
+        outage: The service whose confirmed outage stopped the cycle, if any.
     """
 
     indexed: int
@@ -105,6 +108,7 @@ class SyncReport:
     skipped: int
     failed: int
     given_up: int
+    outage: Service | None = None
 
 
 def run_incremental_sync(
@@ -242,7 +246,7 @@ def _run_cycle(
     else:
         log.info("reconcile.watermark_held", reason="empty_page")
 
-    report = _tally_outcomes(outcomes, given_up=given_up)
+    report = _tally_outcomes(outcomes, given_up=given_up, outage=confirmed_outage())
 
     # Written even when Paperless returned nothing: an empty reconciled index
     # is ready, and the search server's healthz gates on this key.
@@ -427,7 +431,10 @@ def _refresh_taxonomy(paperless: PaperlessClient, store_writer: StoreWriter) -> 
 
 
 def _tally_outcomes(
-    outcomes: dict[int, IndexOutcome | None], *, given_up: int
+    outcomes: dict[int, IndexOutcome | None],
+    *,
+    given_up: int,
+    outage: Service | None,
 ) -> SyncReport:
     """Aggregate per-id *outcomes* (``None`` = failed) into a :class:`SyncReport`."""
     counts = Counter(outcomes.values())
@@ -437,6 +444,7 @@ def _tally_outcomes(
         skipped=counts[IndexOutcome.SKIPPED],
         failed=counts[None],
         given_up=given_up,
+        outage=outage,
     )
 
 

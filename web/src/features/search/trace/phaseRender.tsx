@@ -1,14 +1,11 @@
 /**
- * Renders search-trace phases as `PipelineStages` rows. The live rail and the
- * folded trace panel both use this mapping, so the two never drift.
+ * Renders search-trace phases as the trace panel's stage rows. The live rail
+ * and the folded trace panel both use this mapping, so the two never drift.
  */
 
 import React from 'react';
 import type { PhaseRecord, SearchPhase } from '../../../api/types';
-import type {
-  PipelineStage,
-  PipelineStageState,
-} from '../../../components/primitives/PipelineStages/PipelineStages';
+import type { PipelineStage } from './stages';
 import { formatCostLabel, formatModelLabel, ordinal } from './costFormat';
 import {
   bool,
@@ -654,10 +651,7 @@ function resolveBodyNode(
   return <>{blocks}</>;
 }
 
-/**
- * One row per retrieved chunk. The snippet carries the full text in data
- * attributes for the shared ChunkPopover.
- */
+/** One row per retrieved chunk; hovering the clamped snippet shows the whole passage. */
 function retrieveBodyNode(d: Record<string, unknown>): React.ReactNode {
   const chunks = objList(d, 'chunks');
   if (chunks.length === 0) {
@@ -685,10 +679,7 @@ function retrieveBodyNode(d: Record<string, unknown>): React.ReactNode {
               {snippet !== '' && (
                 <span
                   className={styles['chunk-snip']}
-                  tabIndex={0}
-                  data-title={title}
-                  data-score={scoreText}
-                  data-full={fullText}
+                  title={fullText}
                 >
                   {snippet}
                 </span>
@@ -754,7 +745,7 @@ export function phaseBodyNode(
     case 'gate':
       return gateBodyNode(d);
     case 'judge':
-      // PipelineStages renders the verdict list from `verdicts`.
+      // The trace panel renders the verdict list from `verdicts`.
       return null;
     case 'replan':
       return replanBodyNode(d);
@@ -839,7 +830,6 @@ export function phaseToStages(
     planRecord !== undefined ? objList(planRecord.detail, 'specs') : [];
 
   const stages: PipelineStage[] = records.map((record) => {
-    const state: PipelineStageState = 'done';
     const detailNode = phaseDetailNode(record);
     const summary = phaseSummary(record);
     const model = str(record.detail, 'model');
@@ -849,7 +839,6 @@ export function phaseToStages(
     return {
       label: record.label,
       detail: '',
-      state,
       ...(summary !== null ? { summary } : {}),
       ...(body !== null ? { body } : {}),
       ...(detailNode !== null ? { detailNode } : {}),
@@ -864,7 +853,6 @@ export function phaseToStages(
     stages.push({
       label: PHASE_LABELS[activePhase],
       detail: '',
-      state: 'active',
     });
   }
 

@@ -1,69 +1,53 @@
-/** Pure logic for switching the LLM provider of one pipeline step or all of them. */
+/** The jobs the AI does, and the pure logic that moves one job, or all of them, to a provider. */
 
 import type { LlmProvider, ProviderCatalogue } from '../../api/types';
+import type { Job } from './fieldModel/types';
 
-export type Step = 'ocr' | 'classify' | 'planner' | 'judge' | 'answer';
+export type { Job };
+
+/** The five jobs that run on a chat model; the search index runs on an embedding model. */
+export type Step = Exclude<Job, 'index'>;
 
 export const STEPS: readonly Step[] = ['ocr', 'classify', 'planner', 'judge', 'answer'];
 
-interface StepKeys {
+export interface JobDef {
+  job: Job;
+  /** Its name, the same everywhere it is shown. */
+  label: string;
+  /** Its name inside a sentence, as in "Used for: reading scans, sorting". */
+  short: string;
   provider: string;
   model: string;
-  effort: string;
-  /** True when the model key holds a comma-separated list. */
+  /** The thinking level, or the search index's dimensions. */
+  third: string;
+  /** True when the model key holds an ordered list, tried in turn. */
   list: boolean;
 }
 
-const STEP_KEYS: Record<Step, StepKeys> = {
-  ocr: {
-    provider: 'OCR_PROVIDER',
-    model: 'OCR_MODELS',
-    effort: 'OCR_REASONING_EFFORT',
-    list: true,
-  },
-  classify: {
-    provider: 'CLASSIFY_PROVIDER',
-    model: 'CLASSIFY_MODELS',
-    effort: 'CLASSIFY_REASONING_EFFORT',
-    list: true,
-  },
-  planner: {
-    provider: 'SEARCH_PLANNER_PROVIDER',
-    model: 'SEARCH_PLANNER_MODEL',
-    effort: 'SEARCH_PLANNER_REASONING_EFFORT',
-    list: false,
-  },
-  judge: {
-    provider: 'SEARCH_JUDGE_PROVIDER',
-    model: 'SEARCH_JUDGE_MODEL',
-    effort: 'SEARCH_JUDGE_REASONING_EFFORT',
-    list: false,
-  },
-  answer: {
-    provider: 'SEARCH_ANSWER_PROVIDER',
-    model: 'SEARCH_ANSWER_MODEL',
-    effort: 'SEARCH_ANSWER_REASONING_EFFORT',
-    list: false,
-  },
+export const JOBS: readonly JobDef[] = [
+  { job: 'ocr', label: 'Reading scans', short: 'reading scans', provider: 'OCR_PROVIDER', model: 'OCR_MODELS', third: 'OCR_REASONING_EFFORT', list: true },
+  { job: 'classify', label: 'Sorting and tagging', short: 'sorting', provider: 'CLASSIFY_PROVIDER', model: 'CLASSIFY_MODELS', third: 'CLASSIFY_REASONING_EFFORT', list: true },
+  { job: 'planner', label: 'Understanding questions', short: 'answers', provider: 'SEARCH_PLANNER_PROVIDER', model: 'SEARCH_PLANNER_MODEL', third: 'SEARCH_PLANNER_REASONING_EFFORT', list: false },
+  { job: 'judge', label: 'Checking documents', short: 'answers', provider: 'SEARCH_JUDGE_PROVIDER', model: 'SEARCH_JUDGE_MODEL', third: 'SEARCH_JUDGE_REASONING_EFFORT', list: false },
+  { job: 'answer', label: 'Writing answers', short: 'answers', provider: 'SEARCH_ANSWER_PROVIDER', model: 'SEARCH_ANSWER_MODEL', third: 'SEARCH_ANSWER_REASONING_EFFORT', list: false },
+  { job: 'index', label: 'Search index', short: 'search index', provider: 'EMBEDDING_PROVIDER', model: 'EMBEDDING_MODEL', third: 'EMBEDDING_DIMENSIONS', list: false },
+];
+
+export function jobDef(job: Job): JobDef {
+  const def = JOBS.find((candidate) => candidate.job === job);
+  if (def === undefined) throw new Error(`Unknown job "${job}"`);
+  return def;
+}
+
+export const PROVIDER_NAMES: Record<LlmProvider, string> = {
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  ollama: 'Ollama',
 };
 
 type Values = Readonly<Record<string, string>>;
 
-/** The settings changes that put one step on `provider` with that provider's defaults. */
-export function applyStepProvider(
-  values: Values,
-  step: Step,
-  provider: LlmProvider,
-  catalogue: ProviderCatalogue,
-): Record<string, string> {
-  const keys = STEP_KEYS[step];
-  const defaults = catalogue.providers[provider].defaults[step];
-  const model = 'models' in defaults ? defaults.models.join(',') : defaults.model;
-  const wanted: Record<string, string> = {
-    [keys.provider]: provider,
-    [keys.model]: model,
-    [keys.effort]: defaults.effort,
-  };
+function onlyChanged(values: Values, wanted: Record<string, string>): Record<string, string> {
   const changes: Record<string, string> = {};
   for (const [key, value] of Object.entries(wanted)) {
     if (values[key] !== value) changes[key] = value;
@@ -71,17 +55,64 @@ export function applyStepProvider(
   return changes;
 }
 
-/** The merged changes that put all five steps on `provider`; embeddings are never touched. */
+/** The settings changes that put one job on `provider` with that provider's recommended values. */
+export function applyStepProvider(
+  values: Values,
+  step: Step,
+  provider: LlmProvider,
+  catalogue: ProviderCatalogue,
+): Record<string, string> {
+  const keys = jobDef(step);
+  const defaults = catalogue.providers[provider].defaults[step];
+  const model = 'models' in defaults ? defaults.models.join(',') : defaults.model;
+  return onlyChanged(values, { [keys.provider]: provider, [keys.model]: model, [keys.third]: defaults.effort });
+}
+
+/**
+ * The merged changes that put all five jobs on `provider`, and LLM_PROVIDER with them, so the
+ * setup wizard and Settings agree. The search index is never touched: it cannot run on Anthropic,
+ * and moving it rebuilds the index.
+ */
 export function applyGlobalProvider(
   values: Values,
   provider: LlmProvider,
   catalogue: ProviderCatalogue,
 ): Record<string, string> {
-  const changes: Record<string, string> = {};
+  const changes: Record<string, string> = onlyChanged(values, { LLM_PROVIDER: provider });
   for (const step of STEPS) {
     Object.assign(changes, applyStepProvider(values, step, provider, catalogue));
   }
   return changes;
+}
+
+/** The dimensions a known search index model produces, or undefined. */
+export function embeddingDimensions(catalogue: ProviderCatalogue | undefined, model: string): number | undefined {
+  if (catalogue === undefined) return undefined;
+  const id = model.trim();
+  for (const entry of Object.values(catalogue.providers)) {
+    const found = (entry.embedding_models ?? []).find((m) => m.id === id);
+    if (found?.dimensions != null) return found.dimensions;
+  }
+  return undefined;
+}
+
+/**
+ * The changes that move the search index to `provider`: its model and dimensions come along, as
+ * the old provider's model would not run there.
+ */
+export function applyIndexProvider(
+  values: Values,
+  provider: 'openai' | 'ollama',
+  catalogue: ProviderCatalogue,
+): Record<string, string> {
+  if ((values['EMBEDDING_PROVIDER'] || 'openai') === provider) return {};
+  const model = catalogue.providers[provider].embedding_default ?? values['EMBEDDING_MODEL'] ?? '';
+  const dimensions = embeddingDimensions(catalogue, model);
+  return onlyChanged(values, {
+    EMBEDDING_PROVIDER: provider,
+    EMBEDDING_MODEL: model,
+    ...(dimensions === undefined ? {} : { EMBEDDING_DIMENSIONS: String(dimensions) }),
+  });
 }
 
 export type SetupDescription =
@@ -93,15 +124,22 @@ function providerOf(values: Values, key: string, fallback?: string): LlmProvider
   return raw === 'anthropic' || raw === 'ollama' ? raw : 'openai';
 }
 
-/** Whether every step runs on one provider, and which provider each step uses. */
-export function describeSetup(values: Values): SetupDescription {
+/** The provider each job runs on, the search index included. */
+export function providersByJob(values: Values): Record<Job, LlmProvider> {
   const global = values['LLM_PROVIDER'];
-  const byStep = Object.fromEntries(
-    STEPS.map((step) => [step, providerOf(values, STEP_KEYS[step].provider, global)]),
-  ) as Record<Step, LlmProvider>;
-  // The server's judge follows the planner, and embeddings ignore LLM_PROVIDER.
-  byStep.judge = providerOf(values, STEP_KEYS.judge.provider, byStep.planner);
-  const embeddings = providerOf(values, 'EMBEDDING_PROVIDER');
+  const byJob = Object.fromEntries(
+    STEPS.map((step) => [step, providerOf(values, jobDef(step).provider, global)]),
+  ) as Record<Job, LlmProvider>;
+  // The server's judge follows the planner, and the search index ignores LLM_PROVIDER.
+  byJob.judge = providerOf(values, jobDef('judge').provider, byJob.planner);
+  byJob.index = providerOf(values, 'EMBEDDING_PROVIDER');
+  return byJob;
+}
+
+/** Whether every job but the search index runs on one provider, and which provider each uses. */
+export function describeSetup(values: Values): SetupDescription {
+  const byJob = providersByJob(values);
+  const { index: embeddings, ...byStep } = byJob;
   const first = byStep.ocr;
   if (STEPS.every((step) => byStep[step] === first)) {
     return { kind: 'single', provider: first, embeddings };
@@ -116,10 +154,11 @@ export interface ChangeCounts {
   other: number;
 }
 
-/** Counts changed keys by kind, for the save bar. */
+/** Counts changed keys by kind, for the save bar. LLM_PROVIDER follows the jobs and is not counted. */
 export function summariseChanges(changedKeys: readonly string[]): ChangeCounts {
   const counts: ChangeCounts = { providers: 0, models: 0, efforts: 0, other: 0 };
   for (const key of changedKeys) {
+    if (key === 'LLM_PROVIDER') continue;
     if (key.endsWith('_PROVIDER')) counts.providers += 1;
     else if (key.endsWith('_MODEL') || key.endsWith('_MODELS')) counts.models += 1;
     else if (key.endsWith('_REASONING_EFFORT')) counts.efforts += 1;
@@ -127,13 +166,3 @@ export function summariseChanges(changedKeys: readonly string[]): ChangeCounts {
   }
   return counts;
 }
-
-/** The step each provider settings key belongs to; embeddings are not a step. */
-export const STEP_BY_PROVIDER_KEY: Readonly<Record<string, Step>> = Object.fromEntries(
-  STEPS.map((step) => [STEP_KEYS[step].provider, step]),
-);
-
-/** The model settings key of each step's effort key. */
-export const MODEL_KEY_BY_EFFORT_KEY: Readonly<Record<string, string>> = Object.fromEntries(
-  STEPS.map((step) => [STEP_KEYS[step].effort, STEP_KEYS[step].model]),
-);

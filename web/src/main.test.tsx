@@ -11,7 +11,7 @@ describe('main', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     document.body.innerHTML = '<div id="root"></div>';
     await import('./main');
-    expect(await screen.findByRole('heading', { name: 'Something went wrong' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'This page could not be shown' })).toBeInTheDocument();
     expect(screen.queryByText('Unexpected Application Error!')).not.toBeInTheDocument();
   });
 });

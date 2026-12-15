@@ -31,7 +31,7 @@ export const OnIconButton: StoryObj = {
     children: (
       <button
         type="button"
-        style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 'var(--spacing-6)' }}
+        style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 'var(--space-8)' }}
       >
         <Icon name="search" size="medium" />
       </button>
@@ -48,7 +48,7 @@ export const LongContent: Story = {
 
 export const MultipleTooltips: StoryObj = {
   render: () => (
-    <div style={{ display: 'flex', gap: 'var(--spacing-14)' }}>
+    <div style={{ display: 'flex', gap: 'var(--space-24)' }}>
       <Tooltip content="Add filter">
         <Button>Filter</Button>
       </Tooltip>

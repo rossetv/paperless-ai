@@ -1,0 +1,79 @@
+.fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.fieldset legend {
+  margin-bottom: var(--space-4);
+  padding: 0;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+
+.hint {
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
+}
+
+.secret {
+  display: block;
+  padding: var(--space-14) var(--space-16);
+  border-radius: var(--radius-field);
+
+  /* Opaque under the field tint: the one-time key stays legible where the sheet cannot blur the page. */
+  background-color: var(--colour-bg);
+  background-image: linear-gradient(var(--colour-field-bg), var(--colour-field-bg));
+  box-shadow: var(--edge-field);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-callout);
+  line-height: var(--line-height-snug);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.reveal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+.copy {
+  align-self: flex-start;
+}
+
+.note {
+  margin: 0;
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
+}
+
+.sure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: var(--space-14) var(--space-16);
+  border-radius: var(--radius-field);
+  background-color: var(--colour-bg);
+  background-image: linear-gradient(var(--colour-field-bg), var(--colour-field-bg));
+  box-shadow: var(--edge-field);
+  font-size: var(--font-size-callout);
+}
+
+.sure p {
+  margin: 0;
+}
+
+.sure-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}

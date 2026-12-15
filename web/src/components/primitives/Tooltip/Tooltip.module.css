@@ -1,32 +1,30 @@
-/*
- * No shadow: the tooltip sits at the top of the stack and the dark background
- * supplies the contrast.
- */
-
 .wrapper {
   position: relative;
   display: inline-flex;
-  align-items: center;
 }
 
 .tooltip {
   position: absolute;
-  top: calc(100% + var(--spacing-2));  /* 4 px gap below the trigger */
+  bottom: calc(100% + var(--space-8));
   left: 50%;
-  transform: translateX(-50%);
   z-index: var(--z-tooltip);
-  white-space: nowrap;
-  background-color: var(--colour-overlay-dark);
-  color: var(--colour-text-on-dark);
-  border-radius: var(--radius-micro);
-  padding: var(--spacing-2) var(--spacing-6);   /* 4 px 8 px */
-  font-family: var(--font-text);
-  font-size: var(--font-size-micro);            /* 12 px */
-  font-weight: var(--font-weight-micro);
-  line-height: var(--line-height-micro);
-  letter-spacing: var(--letter-spacing-micro);
-
-  /* Pointer-events off so the tooltip itself does not interfere with
-     mouseleave on the trigger when the cursor moves into the tooltip area */
+  width: max-content;
+  max-width: var(--width-tooltip-max);
+  padding: var(--space-6) var(--space-10);
+  border-radius: var(--radius-item);
+  background-color: var(--glass-tint-fallback);
+  box-shadow: var(--glass-edge), var(--elevation-float);
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-snug);
+  color: var(--colour-text-primary);
   pointer-events: none;
+  translate: -50% 0;
+  animation: tooltip-in var(--duration-quick) var(--easing-out) both;
+}
+
+@keyframes tooltip-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--motion-rise) / 2));
+  }
 }

@@ -1,0 +1,215 @@
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, within, fireEvent, act } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import type { PhaseRecord } from '../../../api/types';
+import type { AskResponse, AskSource } from '../../../api/ask';
+import { Turn, type TurnProps, type TurnState } from './Turn';
+
+function source(id: number, title: string): AskSource {
+  return {
+    document_id: id,
+    title,
+    correspondent: null,
+    document_type: null,
+    created: null,
+    tags: [],
+    snippet: '',
+    score: 1,
+    paperless_url: '',
+    relevance_tier: 'strong',
+    passages: [{ text: `Passage of ${title}`, page_hint: null }],
+  };
+}
+
+const LEASE = source(7, 'Lease');
+const DEPOSIT = source(9, 'Deposit receipt');
+
+function done(overrides: Partial<AskResponse> = {}): TurnState {
+  return {
+    status: 'done',
+    result: {
+      answer: 'The **deposit** is 900 EUR [9] and the lease runs a year [7].',
+      sources: [LEASE, DEPOSIT],
+      plan: { specs: [] },
+      stats: { llm_calls: 1, latency_ms: 40, refined: false },
+      trace: { phases: [] },
+      cost: { tokens: { prompt: 0, completion: 0, reasoning: 0, total: 0 }, usd: 0, local: false, llm_calls: 1 },
+      outcome_kind: 'answered',
+      answer_status: 'direct',
+      ...overrides,
+    } as AskResponse,
+  };
+}
+
+function renderTurn(props: Partial<TurnProps> = {}) {
+  const handlers = {
+    onOpenSource: vi.fn(),
+    onOpenDocument: vi.fn(),
+    onRetry: vi.fn(),
+    onNewQuestion: vi.fn(),
+    onAskAbout: vi.fn(),
+    onAskEverything: vi.fn(),
+  };
+  render(
+    <MemoryRouter>
+    <Turn
+      question="What is the deposit?"
+      context={null}
+      state={done()}
+      last
+      live={false}
+      documentCount={2421}
+      narrowed={false}
+      {...handlers}
+      {...props}
+    />
+    </MemoryRouter>,
+  );
+  return handlers;
+}
+
+describe('Turn', () => {
+  it('shows what the search is doing while it runs', () => {
+    renderTurn({ state: { status: 'streaming', phaseRecords: [], activePhase: 'plan' } });
+    expect(screen.getByText('Searching 2,421 documents')).toBeInTheDocument();
+  });
+
+  it('offers to try again after a failure', async () => {
+    const { onRetry } = renderTurn({
+      state: { status: 'error', error: { message: 'The server stopped.', status: 500 }, phaseRecords: [] },
+    });
+    expect(screen.getByText('The search did not finish.')).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: /Try again/ }));
+    expect(onRetry).toHaveBeenCalled();
+  });
+
+  it('says how the answer was reached, leaving out a time too short to mean anything', () => {
+    renderTurn();
+    expect(screen.getByText('Answered from 2 documents')).toBeInTheDocument();
+  });
+
+  it('numbers the citations by source and opens the source cited', async () => {
+    const { onOpenSource } = renderTurn();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Source 2: Deposit receipt' }));
+    expect(onOpenSource).toHaveBeenCalledWith(DEPOSIT, 2);
+  });
+
+  it('lights the note of the citation in focus', () => {
+    renderTurn();
+    const note = within(screen.getByRole('region', { name: 'Sources' })).getByRole('button', { name: /Deposit receipt/ });
+    expect(note.className).not.toMatch(/pointed/);
+    fireEvent.focus(screen.getByRole('button', { name: 'Source 2: Deposit receipt' }));
+    expect(note.className).toMatch(/pointed/);
+  });
+
+  it('copies the answer as plain text with its citation numbers', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+    renderTurn();
+    await user.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(writeText).toHaveBeenCalledWith('The deposit is 900 EUR [2] and the lease runs a year [1].');
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  });
+
+  it('keeps the next question to the documents of this answer', async () => {
+    const { onAskAbout } = renderTurn();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Ask about these' }));
+    expect(onAskAbout).toHaveBeenCalledWith([7, 9]);
+  });
+
+  it('offers a new question only on the newest turn', () => {
+    renderTurn({ last: false });
+    expect(screen.queryByRole('button', { name: 'New question' })).toBeNull();
+  });
+
+  it('offers to ask every document when a limited question found nothing', async () => {
+    const { onAskEverything } = renderTurn({ state: done({ answer_status: 'not_found' }), narrowed: true });
+    expect(screen.getByText('Not found in your documents')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Source/ })).toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Ask every document' }));
+    expect(onAskEverything).toHaveBeenCalled();
+  });
+
+  it('explains a search that matched nothing in the terms of why', () => {
+    renderTurn({
+      state: done({ outcome_kind: 'no_match', no_match_reason: 'judge_rejected', candidate_count: 4, answer: '', sources: [] }),
+    });
+    expect(screen.getByText(/I read 4 documents that looked close/)).toBeInTheDocument();
+  });
+
+  it('says a search that ran while the index was filling is not a verdict on the documents', () => {
+    renderTurn({
+      state: done({ outcome_kind: 'no_match', no_match_reason: 'index_building', answer: '', sources: [] }),
+    });
+    expect(screen.getByText(/index is being rebuilt, so what you asked about may not be searchable yet/)).toBeInTheDocument();
+    expect(screen.queryByText('Not found in your documents')).toBeNull();
+    expect(screen.queryByText(/Nothing in your documents matched/)).toBeNull();
+  });
+
+  it('says the documents are still being read for the first time on a new install', () => {
+    renderTurn({
+      state: done({ outcome_kind: 'no_match', no_match_reason: 'index_building', answer: '', sources: [] }),
+      firstSync: true,
+    });
+    expect(screen.getByText(/still being read for the first time/)).toBeInTheDocument();
+    expect(screen.queryByText(/being rebuilt/)).toBeNull();
+  });
+
+  it('points an admin whose provider is out of credit to the AI settings, and nobody else', () => {
+    const state: TurnState = {
+      status: 'error',
+      error: { kind: 'provider', message: 'The AI provider refused the request: your account is out of credit.' },
+      phaseRecords: [],
+    };
+    renderTurn({ state, admin: true });
+    expect(screen.getByRole('link', { name: 'Open AI settings' })).toHaveAttribute('href', '/settings/ai');
+  });
+
+  it('shows a member no link to Connections when the provider is out of credit', () => {
+    renderTurn({
+      state: { status: 'error', error: { kind: 'provider', message: 'out of credit' }, phaseRecords: [] },
+      admin: false,
+    });
+    expect(screen.queryByRole('link', { name: 'Open AI settings' })).toBeNull();
+  });
+
+  it('says a scoped search found nothing within its limits', () => {
+    renderTurn({ state: done({ outcome_kind: 'no_match', answer: '', sources: [] }), narrowed: true });
+    expect(screen.getByText('Nothing matched within what this question was limited to.')).toBeInTheDocument();
+  });
+
+  it('asks for more detail when the question was too broad', () => {
+    renderTurn({ state: done({ outcome_kind: 'clarify', answer: 'Too broad [7].' }) });
+    expect(screen.getByText('Needs a little more detail')).toBeInTheDocument();
+    expect(screen.getByText(/a date, a sender or a kind of document/)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Sources' })).toBeNull();
+  });
+
+  it('does not repeat the hint when the answer already asks for a sender, a type or a date', () => {
+    const answer = 'Too broad. Add a detail or two, such as the sender, the document type or a date.';
+    renderTurn({ state: done({ outcome_kind: 'clarify', answer }) });
+    expect(screen.getByText('Needs a little more detail')).toBeInTheDocument();
+    expect(screen.queryByText(/a date, a sender or a kind of document/)).toBeNull();
+  });
+
+  it('opens a document the relevance check looked at from the trace', async () => {
+    const judge = {
+      phase: 'judge',
+      label: 'Judging relevance',
+      detail: { verdicts: [{ doc_id: 9, title: 'Deposit receipt', keep: true, reason: 'yes', score: 0.8 }] },
+      tokens: null,
+      cost: null,
+      ms: 3,
+    } as unknown as PhaseRecord;
+    const { onOpenDocument } = renderTurn({ state: done({ trace: { phases: [judge] } }) });
+    const user = userEvent.setup();
+    await user.click(screen.getByText('How this was found'));
+    await user.click(screen.getByText('Judging relevance'));
+    expect(screen.getByText('Kept')).toBeInTheDocument();
+    await act(async () => {
+      await user.click(screen.getByRole('button', { name: 'Deposit receipt' }));
+    });
+    expect(onOpenDocument).toHaveBeenCalledWith(9);
+  });
+});

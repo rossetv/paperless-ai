@@ -1,0 +1,162 @@
+/* Everything here floats over the screen, so the wrapper itself takes no room. */
+.chrome {
+  display: contents;
+}
+
+/* Out of sight until a keyboard user tabs onto it. */
+.skip {
+  position: fixed;
+  top: calc(var(--safe-top) + var(--space-16));
+  left: var(--space-20);
+  z-index: var(--z-toast);
+  display: flex;
+  align-items: center;
+  min-height: var(--size-touch);
+  padding: 0 var(--space-16);
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-accent);
+  color: var(--colour-on-accent);
+  font-weight: var(--font-weight-semibold);
+  text-decoration: none;
+  transform: translateY(calc(-100% - var(--space-24) - var(--safe-top)));
+}
+
+.skip:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+  transform: none;
+}
+
+/* Content fades out under the top and bottom edges instead of being cut off there. */
+.fade-top,
+.fade-bottom {
+  position: fixed;
+  right: 0;
+  left: 0;
+  z-index: var(--z-content);
+  pointer-events: none;
+}
+
+/* Nothing scrolls into view beside the top row and the nav: the page is hidden down to their foot. */
+.fade-top {
+  top: 0;
+  height: calc(var(--safe-top) + var(--space-96));
+  background: linear-gradient(var(--colour-bg) calc(var(--safe-top) + var(--space-64)), transparent);
+}
+
+/* The cream paper runs up to the window's edge; a dark fade would band across it. */
+.on-document .fade-top {
+  display: none;
+}
+
+.fade-bottom {
+  bottom: 0;
+  height: calc(var(--safe-bottom) + var(--space-28));
+  background: linear-gradient(transparent, var(--colour-bg));
+}
+
+.top {
+  position: fixed;
+  top: calc(var(--safe-top) + var(--space-16));
+  right: var(--space-24);
+  left: var(--space-28);
+  z-index: var(--z-nav);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--size-touch);
+  pointer-events: none;
+  transition:
+    opacity var(--duration-standard) var(--easing-out),
+    visibility var(--duration-quick) var(--easing-linear);
+}
+
+.brand,
+.end {
+  pointer-events: auto;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  min-height: var(--size-touch);
+  color: var(--colour-text-primary);
+  text-decoration: none;
+}
+
+.brand:hover {
+  text-decoration: none;
+}
+
+.brand:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+  border-radius: var(--radius-small);
+}
+
+.end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+/* Reading a document: the nav steps aside while scrolling down and comes back on the way up. */
+.away .nav {
+  opacity: 0;
+  transform: translateY(calc(var(--space-8) * -1));
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    opacity var(--duration-quick) var(--easing-out),
+    transform var(--duration-standard) var(--easing-spring),
+    visibility var(--duration-quick) var(--easing-linear);
+}
+
+@media (width < 700px) {
+  /* Nothing shows behind the wordmark row. */
+  .fade-top {
+    height: calc(var(--safe-top) + var(--space-64));
+    background: linear-gradient(var(--colour-bg) calc(var(--safe-top) + var(--space-56) - var(--space-6)), transparent);
+  }
+
+  .top {
+    top: calc(var(--safe-top) + var(--space-10));
+    right: var(--space-16);
+    left: var(--space-20);
+  }
+
+  .end .account {
+    width: var(--size-avatar);
+    height: var(--size-avatar);
+    font-size: var(--font-size-caption);
+  }
+
+  /* A document on a phone has its own bar, and a sheet rises over the nav's place (its glass
+     would let the nav show through): the nav makes way for both. */
+  .on-document .nav,
+  :root:has([aria-modal='true'], [data-sheet]) .nav {
+    opacity: 0;
+    transform: translateY(var(--space-10));
+    pointer-events: none;
+    visibility: hidden;
+    transition:
+      opacity var(--duration-quick) var(--easing-out),
+      transform var(--duration-standard) var(--easing-spring),
+      visibility var(--duration-quick) var(--easing-linear);
+  }
+
+  .on-document .top {
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity var(--duration-standard) var(--easing-out),
+      visibility var(--duration-standard) var(--easing-linear);
+  }
+}
+
+/* Under reduced motion the nav only fades as it makes way. */
+@media (prefers-reduced-motion: reduce) {
+  :root .chrome .nav {
+    transform: none;
+  }
+}

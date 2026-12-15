@@ -40,7 +40,7 @@ describe('ErrorBoundary', () => {
         <Bomb />
       </ErrorBoundary>,
     );
-    expect(screen.getByText(/something went wrong/i)).toBeInTheDocument();
+    expect(screen.getByText(/could not be shown/i)).toBeInTheDocument();
   });
 
   it('shows a heading and a Reload button on a screen of its own', () => {
@@ -49,7 +49,7 @@ describe('ErrorBoundary', () => {
         <Bomb />
       </ErrorBoundary>,
     );
-    expect(screen.getByRole('heading', { level: 1, name: 'Something went wrong' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'This page could not be shown' })).toBeInTheDocument();
     expect(screen.getByRole('main')).toContainElement(screen.getByRole('button', { name: /reload/i }));
   });
 
@@ -100,7 +100,7 @@ describe('ErrorBoundary', () => {
       </ErrorBoundary>,
     );
 
-    expect(screen.getByText(/something went wrong/i)).toBeInTheDocument();
+    expect(screen.getByText(/could not be shown/i)).toBeInTheDocument();
 
     // Changing the reset key clears the error — the safe child renders.
     rerender(
@@ -109,7 +109,7 @@ describe('ErrorBoundary', () => {
       </ErrorBoundary>,
     );
 
-    expect(screen.queryByText(/something went wrong/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/could not be shown/i)).not.toBeInTheDocument();
     expect(screen.getByText('safe')).toBeInTheDocument();
   });
 });

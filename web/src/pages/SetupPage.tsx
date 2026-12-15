@@ -1,11 +1,11 @@
 import React from 'react';
-import { FirstRunSetupScreen } from '../features/auth/FirstRunSetupScreen/FirstRunSetupScreen';
+import { SetupWizard } from '../features/auth/SetupWizard/SetupWizard';
 
-/** Full-page first-run setup view at `/setup`; the screen owns its own layout. */
+/** Full-page first-run setup at `/setup`; the wizard owns its own layout. */
 export function SetupPage(): React.ReactElement {
   return (
     <main>
-      <FirstRunSetupScreen />
+      <SetupWizard />
     </main>
   );
 }
