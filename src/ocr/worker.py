@@ -535,9 +535,22 @@ class OcrProcessor:
             while True:
                 try:
                     with self.ocr_provider.raise_if_provider_unavailable():
-                        return self.ocr_provider.transcribe_image(
+                        result = self.ocr_provider.transcribe_image(
                             image, doc_id=self.doc_id, page_num=index + 1
                         )
+                    # The refusal mark means every model failed on this page.
+                    if (
+                        result.text != self.settings.REFUSAL_MARK
+                        or tries >= PAGE_TRIES
+                        or is_shutdown_requested()
+                    ):
+                        return result
+                    log.warning(
+                        "No model transcribed the page; trying again",
+                        doc_id=self.doc_id,
+                        page_num=index + 1,
+                    )
+                    tries += 1
                 except ProviderUnavailable:
                     raise
                 except Exception:

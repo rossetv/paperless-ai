@@ -418,6 +418,22 @@ class TestFailingPages:
         assert ERROR_TAG not in state["tags"]
         assert "Page text" in proc.paperless_client.update_document.call_args[0][1]
 
+    def test_a_page_every_model_failed_once_is_retried_and_the_document_saved(
+        self, app_db_path
+    ):
+        proc, state = _processor(app_db_path)
+        proc.ocr_provider.transcribe_image.side_effect = [
+            PageResult(proc.settings.REFUSAL_MARK, ""),
+            PageResult("Page text", "m"),
+        ]
+
+        with patch("ocr.worker.open_page_source", return_value=_pages(1)):
+            outcome = proc.process()
+
+        assert outcome is WriteBackOutcome.SAVED
+        assert ERROR_TAG not in state["tags"]
+        assert "Page text" in proc.paperless_client.update_document.call_args[0][1]
+
     def test_a_page_that_keeps_failing_error_tags_and_keeps_the_old_content(
         self, app_db_path
     ):
