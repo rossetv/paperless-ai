@@ -222,6 +222,25 @@ def test_cycle_ticker_beats_the_progress_while_a_cycle_is_in_flight(
     assert row.detail == "indexing 300 of 2,100"
 
 
+def test_cycle_ticker_writes_new_progress_within_seconds(conn, tmp_path) -> None:
+    """The status text follows the progress, not up to a stall interval behind."""
+    in_flight = threading.Event()
+    in_flight.set()
+    stop = MagicMock()
+    stop.wait.side_effect = [False, False, True]
+    details = iter(["indexing 1 of 120", "indexing 2 of 120"])
+
+    run_cycle_ticker(
+        str(tmp_path / "app.db"),
+        detail_fn=lambda: next(details),
+        in_flight=in_flight,
+        stop=stop,
+    )
+
+    assert all(call.args[0] <= 5 for call in stop.wait.call_args_list)
+    assert daemon_status.read_statuses(conn)[0].detail == "indexing 2 of 120"
+
+
 def test_cycle_ticker_stays_silent_between_cycles(conn, tmp_path) -> None:
     stop = MagicMock()
     stop.wait.side_effect = [False, False, True]

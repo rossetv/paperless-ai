@@ -527,3 +527,21 @@ def test_a_fresh_sign_in_renews_the_exemption() -> None:
     _sign_in(throttle, owner)
     clock.advance(_SIGNED_IN_SECONDS - 1)
     assert throttle.has_signed_in(owner)
+
+
+def test_case_variants_of_a_username_share_one_guess_budget() -> None:
+    """Changing the case of the username must not buy a fresh set of guesses."""
+    throttle = LoginThrottle(clock=_FakeClock())
+    for index in range(_MAX_FAILURES_PER_USERNAME):
+        variant = "alice" if index % 2 else "ALICE"
+        throttle.record_failure(
+            build_attempt_key(
+                client_ip=f"203.0.113.{index}",
+                username=variant,
+                forwarded_allow_ips="*",
+            )
+        )
+    fresh = build_attempt_key(
+        client_ip="198.51.100.7", username="Alice", forwarded_allow_ips="*"
+    )
+    assert not _admits(throttle, fresh)

@@ -143,3 +143,47 @@ def test_create_initial_admin_returns_none_when_user_already_exists(conn) -> Non
     assert result is None
     (count,) = conn.execute("SELECT COUNT(*) FROM users").fetchone()
     assert count == 1
+
+
+def _insert_raw(conn, username: str) -> None:
+    """Insert a user directly, as an older release could, bypassing the case check."""
+    with conn:
+        conn.execute(
+            "INSERT INTO users (username, password_hash, role, status, "
+            "created_at, updated_at) VALUES (?, 'h', 'member', 'active', 'now', 'now')",
+            (username,),
+        )
+
+
+def test_create_refuses_a_username_taken_in_another_case(conn) -> None:
+    create(conn, username="Alice", password_hash="h", role="member")
+    with pytest.raises(UsernameTakenError):
+        create(conn, username="aLICE", password_hash="h2", role="admin")
+    (count,) = conn.execute("SELECT COUNT(*) FROM users").fetchone()
+    assert count == 1
+
+
+def test_get_by_username_matches_in_any_case_and_keeps_the_stored_spelling(
+    conn,
+) -> None:
+    create(conn, username="Alice", password_hash="h", role="member")
+    found = get_by_username(conn, "alice")
+    assert found is not None
+    assert found.username == "Alice"
+
+
+def test_get_by_username_prefers_an_exact_match_over_a_case_variant(conn) -> None:
+    _insert_raw(conn, "alice")
+    _insert_raw(conn, "Alice")
+    exact = get_by_username(conn, "Alice")
+    assert exact is not None
+    assert exact.username == "Alice"
+    lower = get_by_username(conn, "alice")
+    assert lower is not None
+    assert lower.username == "alice"
+
+
+def test_get_by_username_finds_nobody_when_only_case_variants_match(conn) -> None:
+    _insert_raw(conn, "alice")
+    _insert_raw(conn, "Alice")
+    assert get_by_username(conn, "ALICE") is None

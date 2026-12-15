@@ -58,6 +58,7 @@ class Reconciler:
             self._store_writer,
             self._indexer,
             self._settings.DOCUMENT_WORKERS,
+            self._embedding_client,
         )
 
     def deletion_sweep(self) -> SweepReport:

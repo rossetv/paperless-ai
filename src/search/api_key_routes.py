@@ -74,9 +74,10 @@ def build_api_key_router() -> APIRouter:
         body: CreateApiKeyRequest,
         app_db: sqlite3.Connection = Depends(get_app_db),
         caller: CurrentUser = Depends(require_key_management),
+        state: AppState = Depends(get_app_state),
     ) -> CreatedApiKeyResponse:
         """Create a key owned by the caller; return the one-time full key."""
-        return _create_api_key(body, app_db, caller)
+        return _create_api_key(body, app_db, caller, _daily_quota(state.app_db_path))
 
     @router.patch("/api/api-keys/{api_key_id}")
     def update_api_key(
@@ -84,9 +85,12 @@ def build_api_key_router() -> APIRouter:
         body: UpdateApiKeyRequest,
         app_db: sqlite3.Connection = Depends(get_app_db),
         caller: CurrentUser = Depends(require_key_management),
+        state: AppState = Depends(get_app_state),
     ) -> ApiKeyEnvelope:
         """Edit a key (owner-only). 404 when unknown or not yours."""
-        return _update_api_key(api_key_id, body, app_db, caller)
+        return _update_api_key(
+            api_key_id, body, app_db, caller, _daily_quota(state.app_db_path)
+        )
 
     @router.delete("/api/api-keys/{api_key_id}", status_code=204)
     def delete_api_key(
@@ -143,7 +147,10 @@ def _list_api_keys(
 
 
 def _create_api_key(
-    body: CreateApiKeyRequest, app_db: sqlite3.Connection, caller: CurrentUser
+    body: CreateApiKeyRequest,
+    app_db: sqlite3.Connection,
+    caller: CurrentUser,
+    quota: int,
 ) -> CreatedApiKeyResponse:
     """Mint, hash, and store a key owned by *caller*; return the one-time key."""
     try:
@@ -180,7 +187,10 @@ def _create_api_key(
     # The only time the raw key is ever returned.
     return CreatedApiKeyResponse(
         api_key=to_api_key_response(
-            created, _owner_name(app_db, created.owner_user_id)
+            created,
+            _owner_name(app_db, created.owner_user_id),
+            tokens_used_today=get_tokens_used(app_db, created.id, utc_today()),
+            daily_token_quota=quota,
         ),
         secret=raw_key,
     )
@@ -191,6 +201,7 @@ def _update_api_key(
     body: UpdateApiKeyRequest,
     app_db: sqlite3.Connection,
     caller: CurrentUser,
+    quota: int,
 ) -> ApiKeyEnvelope:
     """Apply a partial edit to a key the caller owns.
 
@@ -234,7 +245,12 @@ def _update_api_key(
         fields=sorted(changes),
     )
     return ApiKeyEnvelope(
-        api_key=to_api_key_response(updated, _owner_name(app_db, updated.owner_user_id))
+        api_key=to_api_key_response(
+            updated,
+            _owner_name(app_db, updated.owner_user_id),
+            tokens_used_today=get_tokens_used(app_db, updated.id, utc_today()),
+            daily_token_quota=quota,
+        )
     )
 
 

@@ -24,7 +24,7 @@ UserStatus = Literal["active", "suspended"]
 
 
 class UsernameTakenError(Exception):
-    """Raised by :func:`create` when the username is already in use.
+    """Raised by :func:`create` when the username is already in use in any case.
 
     Lets the HTTP layer return a clean 409 without string-matching the
     ``sqlite3.IntegrityError`` message.
@@ -89,10 +89,12 @@ def create(
     """Insert a new user and return it fully populated.
 
     The user starts ``active``. Validating *username* is the caller's job;
-    *password_hash* comes from :func:`appdb.passwords.hash_password`.
+    *password_hash* comes from :func:`appdb.passwords.hash_password`. The
+    check against other names ignoring case and the insert are one statement,
+    so two concurrent creates of "Alice" and "alice" cannot both succeed.
 
     Raises:
-        UsernameTakenError: *username* is already in use.
+        UsernameTakenError: *username* is already in use, in any case.
     """
     now = utc_now_iso()
     try:
@@ -101,12 +103,26 @@ def create(
                 "INSERT INTO users "
                 "(username, password_hash, display_name, email, role, status, "
                 " created_at, updated_at, last_login_at, password_changed_at) "
-                "VALUES (?, ?, ?, ?, ?, 'active', ?, ?, NULL, ?)",
-                (username, password_hash, display_name, email, role, now, now, now),
+                "SELECT ?, ?, ?, ?, ?, 'active', ?, ?, NULL, ? "
+                "WHERE NOT EXISTS "
+                "(SELECT 1 FROM users WHERE username = ? COLLATE NOCASE)",
+                (
+                    username,
+                    password_hash,
+                    display_name,
+                    email,
+                    role,
+                    now,
+                    now,
+                    now,
+                    username,
+                ),
             )
     except sqlite3.IntegrityError as exc:
         # The only UNIQUE constraint on users is username.
         raise UsernameTakenError(f"username {username!r} is already in use") from exc
+    if cursor.rowcount != 1:
+        raise UsernameTakenError(f"username {username!r} is already in use")
     # The sqlite3 stub declares int | None; a committed INSERT always has an id.
     new_user_id = cursor.lastrowid
     if new_user_id is None:
@@ -131,12 +147,24 @@ def create(
 
 
 def get_by_username(conn: sqlite3.Connection, username: str) -> User | None:
-    """Return the user with *username*, or ``None`` when no such user exists."""
-    row = conn.execute(
-        f"SELECT {_USER_COLUMNS} FROM users WHERE username = ?",  # nosec B608 - _USER_COLUMNS is a module constant; username bound via ?
-        (username,),
-    ).fetchone()
-    return _row_to_user(row) if row is not None else None
+    """Return the user named *username*, ignoring case, or ``None``.
+
+    An exact match wins, so accounts made before names were unique ignoring
+    case, differing only by case, each still sign in with their own spelling.
+    A case-insensitive match to more than one of them, and to none exactly,
+    is ambiguous and gives ``None``. ``NOCASE`` folds ASCII letters only,
+    which is all a username may hold (``search.validation``).
+    """
+    rows = conn.execute(
+        f"SELECT {_USER_COLUMNS} FROM users WHERE username = ? COLLATE NOCASE "  # nosec B608 - _USER_COLUMNS is a module constant; username bound via ?
+        "ORDER BY username = ? DESC LIMIT 2",
+        (username, username),
+    ).fetchall()
+    if not rows:
+        return None
+    if rows[0]["username"] == username or len(rows) == 1:
+        return _row_to_user(rows[0])
+    return None
 
 
 def get_by_id(conn: sqlite3.Connection, user_id: int) -> User | None:
