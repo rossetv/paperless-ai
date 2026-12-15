@@ -46,11 +46,18 @@ docker compose logs search | grep "SETUP TOKEN"
 **3. Set it up in the browser.** Each step is done once:
 
 1. Paste the setup token and create your admin account.
-2. Connect Paperless: its address and API token. Test the connection before you go on.
+2. Connect Paperless: its address and API token. Test the connection before you go on. The address is how the containers reach Paperless, not how your browser does:
+   - Paperless in the same compose file or network: `http://paperless:8000` (its service name and port).
+   - Paperless in another compose stack: put both on one shared external Docker network, then use its service name there.
+   - Paperless on the host or another machine: `http://host.docker.internal:8000` on Docker Desktop, or the host's IP address (on Linux, always the IP).
+
+   `localhost` inside a container is that container itself, so `http://localhost:8000` never reaches Paperless.
 3. Connect an AI provider: OpenAI, Anthropic or Ollama, with its key. Test it too.
 4. Pick the three tags the pipeline uses, *needs OCR*, *OCR done* and *failed*, or let it create them in Paperless.
 
 **4. Try it.** Tag a document *needs OCR*. Within a minute it has text, then a title and tags, then you can ask about it.
+
+The first start also builds a word-form copy of the keyword index, once, in a few seconds. It takes about as much disk again as the keyword index.
 
 The web port is bound to `127.0.0.1`, because the server speaks plain HTTP. To use it from another machine, put it [behind HTTPS](#reach-it-over-https) first.
 
