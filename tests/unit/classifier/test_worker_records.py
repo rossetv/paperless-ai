@@ -178,6 +178,24 @@ class TestAttemptCap:
         # The document starts afresh if someone queues it again.
         assert _attempts(app_db_path) == 0
 
+    def test_a_failed_error_tag_write_retries_only_the_tag_write_next_time(
+        self, app_db_path
+    ):
+        conn = connect(app_db_path)
+        for _ in range(MAX_CLASSIFY_ATTEMPTS):
+            record_attempt(conn, DOC_ID, stage="classifier")
+        conn.close()
+
+        for _ in range(2):
+            proc = _processor(app_db_path)
+            proc.paperless_client.update_document_metadata.side_effect = (
+                _http_status_error(503)
+            )
+            assert proc.process() is None
+            proc.classifier.classify_text.assert_not_called()
+
+        assert _attempts(app_db_path) > MAX_CLASSIFY_ATTEMPTS
+
     @pytest.mark.parametrize("status", [502, 503, 504])
     def test_a_proxy_error_on_the_write_does_not_count(self, app_db_path, status):
         proc = _processor(app_db_path)
@@ -188,9 +206,7 @@ class TestAttemptCap:
 
         assert _attempts(app_db_path) == 0
 
-    def test_a_server_error_creating_a_correspondent_does_not_count(
-        self, app_db_path
-    ):
+    def test_a_server_error_creating_a_correspondent_does_not_count(self, app_db_path):
         proc = _processor(app_db_path)
         proc.taxonomy_cache.get_or_create_correspondent_id.side_effect = (
             _http_status_error(500)

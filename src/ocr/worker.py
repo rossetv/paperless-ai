@@ -336,7 +336,9 @@ class OcrProcessor:
             tags = get_latest_tags(
                 self.paperless_client, self.doc_id, fallback_doc=self.doc
             )
-        finalise_document_with_error(
+        # A failed write keeps the attempt count, so the next poll retries
+        # only this write instead of transcribing the document again.
+        self._gave_up = finalise_document_with_error(
             self.paperless_client,
             self.doc_id,
             tags,
@@ -346,7 +348,6 @@ class OcrProcessor:
             stage="ocr",
             detail=detail,
         )
-        self._gave_up = True
 
     def _give_up_on_failed_pages(
         self, failed_pages: list[int], page_count: int
