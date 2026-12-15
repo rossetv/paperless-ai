@@ -8,8 +8,29 @@ from __future__ import annotations
 import unicodedata
 from collections.abc import Sequence
 from datetime import date, timedelta
+from typing import overload
 
 from store.models import DocumentBrowseQuery, SearchFilters
+
+
+# Bounds the IN list so a long id list stays well under SQLite's variable limit.
+MAX_DOCUMENT_IDS = 50
+
+
+@overload
+def fold_text(value: str) -> str: ...
+@overload
+def fold_text(value: object) -> object: ...
+def fold_text(value: object) -> object:
+    """Case- and accent-fold *value* for comparing and sorting.
+
+    Anything but text (SQL ``NULL``, a number or a blob in a text column) comes
+    back unchanged, since an error in this SQL function fails the whole query.
+    """
+    if not isinstance(value, str):
+        return value
+    decomposed = unicodedata.normalize("NFKD", value.casefold())
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
 
 
 def build_filters(filters: SearchFilters) -> tuple[str, list[str | int]]:
@@ -45,6 +66,11 @@ def build_filters(filters: SearchFilters) -> tuple[str, list[str | int]]:
     for tag_id in filters.tag_ids:
         clauses.append("EXISTS (SELECT 1 FROM json_each(d.tag_ids) WHERE value = ?)")
         params.append(tag_id)
+
+    document_ids = filters.document_ids[:MAX_DOCUMENT_IDS]
+    if document_ids:
+        clauses.append(f"d.id IN ({','.join('?' * len(document_ids))})")
+        params.extend(document_ids)
 
     if not clauses:
         return "", params
@@ -115,7 +141,8 @@ def build_browse_where(
 
     Adds to :func:`build_filters` a text match on the title, correspondent or
     document type, so the caller's SQL must ``LEFT JOIN taxonomy`` as ``corr``
-    and ``dtype``. SQLite ``LIKE`` is case-insensitive for ASCII only.
+    and ``dtype``. The match folds case and accents through the
+    connection's ``fold`` function, since SQLite ``LIKE`` folds ASCII only.
     """
     shared = SearchFilters(
         date_from=query.date_from,
@@ -131,12 +158,12 @@ def build_browse_where(
         clauses.append(base_clause.removeprefix("WHERE "))
 
     if query.text:
-        like_term = f"%{_escape_like_term(query.text)}%"
+        like_term = f"%{_escape_like_term(fold_text(query.text))}%"
         clauses.append(
             "("
-            "d.title LIKE ? ESCAPE '\\' "
-            "OR corr.name LIKE ? ESCAPE '\\' "
-            "OR dtype.name LIKE ? ESCAPE '\\'"
+            "fold(d.title) LIKE ? ESCAPE '\\' "
+            "OR fold(corr.name) LIKE ? ESCAPE '\\' "
+            "OR fold(dtype.name) LIKE ? ESCAPE '\\'"
             ")"
         )
         params.extend([like_term, like_term, like_term])
@@ -172,8 +199,8 @@ def _token_key(term: str) -> tuple[str, ...]:
     return tuple(tokens)
 
 
-def build_match_expr(terms: Sequence[str]) -> str:
-    """AND-combine *terms* into a quoted FTS5 MATCH expression.
+def build_match_expr(terms: Sequence[str], *, match_any: bool = False) -> str:
+    """Combine *terms* into a quoted FTS5 MATCH expression: AND, or OR with *match_any*.
 
     Terms the tokenizer treats identically (case and punctuation variants) are
     dropped, first spelling wins, and at most :data:`MAX_FTS_TERMS` distinct
@@ -188,4 +215,5 @@ def build_match_expr(terms: Sequence[str]) -> str:
     kept = list(distinct.values())[:MAX_FTS_TERMS]
     if not kept:
         return '""'
-    return " AND ".join(f'"{escape_fts_term(term)}"' for term in kept)
+    joiner = " OR " if match_any else " AND "
+    return joiner.join(f'"{escape_fts_term(term)}"' for term in kept)

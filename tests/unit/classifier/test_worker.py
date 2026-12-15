@@ -187,7 +187,7 @@ class TestProcessEarlyExits:
 
     @patch("classifier.worker.claim_processing_tag", return_value=True)
     @patch("classifier.worker.release_processing_tag")
-    @patch("classifier.worker.needs_error_tag", return_value=True)
+    @patch("classifier.worker.content_error_reason", return_value="refusal")
     def test_refusal_content_finalises_with_error(
         self, mock_needs, mock_release, mock_claim
     ):

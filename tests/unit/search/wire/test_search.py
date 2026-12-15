@@ -78,3 +78,50 @@ def test_a_timestamp_date_from_keeps_only_its_day() -> None:
 
     assert result is not None
     assert result.date_from == "2025-04-01"
+
+
+def test_search_request_history_defaults_to_empty() -> None:
+    assert SearchRequest(query="q").history == []
+
+
+def test_search_request_accepts_three_history_turns() -> None:
+    turns = [{"question": f"q{i}", "answer": f"a{i}"} for i in range(3)]
+    assert len(SearchRequest(query="and the second one?", history=turns).history) == 3
+
+
+def test_search_request_rejects_a_fourth_history_turn() -> None:
+    turns = [{"question": f"q{i}", "answer": f"a{i}"} for i in range(4)]
+    with pytest.raises(ValidationError):
+        SearchRequest(query="q", history=turns)
+
+
+def test_search_request_rejects_an_empty_history_answer() -> None:
+    with pytest.raises(ValidationError):
+        SearchRequest(query="q", history=[{"question": "q", "answer": ""}])
+
+
+def test_filter_request_caps_document_ids_at_fifty() -> None:
+    FilterRequest(document_ids=list(range(50)))
+    with pytest.raises(ValidationError):
+        FilterRequest(document_ids=list(range(51)))
+
+
+def test_document_ids_reach_the_store_filters() -> None:
+    filters = to_search_filters(FilterRequest(document_ids=[4, 9]))
+    assert filters is not None
+    assert filters.document_ids == (4, 9)
+
+
+def test_search_request_rejects_a_reversed_date_range() -> None:
+    with pytest.raises(ValidationError, match="must not be after"):
+        SearchRequest(
+            query="q",
+            filters=FilterRequest(date_from="2024-06-02", date_to="2024-06-01"),
+        )
+
+
+def test_search_request_accepts_equal_and_open_date_bounds() -> None:
+    SearchRequest(
+        query="q", filters=FilterRequest(date_from="2024-06-01", date_to="2024-06-01")
+    )
+    SearchRequest(query="q", filters=FilterRequest(date_from="2024-06-01"))

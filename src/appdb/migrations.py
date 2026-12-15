@@ -159,6 +159,13 @@ def _migrate_v10(conn: sqlite3.Connection) -> None:
     _apply_schema_string(conn, SCHEMA_V10)
 
 
+def _migrate_v11(conn: sqlite3.Connection) -> None:
+    """Apply the v11 schema: document_errors, llm_usage and classifier_attempts."""
+    from appdb.schema import SCHEMA_V11  # noqa: PLC0415
+
+    _apply_schema_string(conn, SCHEMA_V11)
+
+
 # (schema_version, migration) pairs in strictly ascending order; the runner
 # relies on it.
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
@@ -172,6 +179,7 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (8, _migrate_v8),
     (9, _migrate_v9),
     (10, _migrate_v10),
+    (11, _migrate_v11),
 ]
 
 

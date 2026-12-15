@@ -154,3 +154,26 @@ def test_concurrent_attempts_are_not_lost(db_path) -> None:
         assert get_attempts(check, 5) == 40
     finally:
         check.close()
+
+
+def test_classifier_attempts_are_counted_apart_from_ocr(conn) -> None:
+    record_attempt(conn, 5)
+    record_attempt(conn, 5)
+    assert record_attempt(conn, 5, "classifier") == 1
+    assert (get_attempts(conn, 5), get_attempts(conn, 5, "classifier")) == (2, 1)
+
+    forget_attempt(conn, 5, "classifier")
+    assert (get_attempts(conn, 5), get_attempts(conn, 5, "classifier")) == (2, 0)
+
+    record_attempt(conn, 5, "classifier")
+    clear_attempts(conn, 5)
+    assert (get_attempts(conn, 5), get_attempts(conn, 5, "classifier")) == (0, 1)
+    clear_attempts(conn, 5, "classifier")
+    assert get_attempts(conn, 5, "classifier") == 0
+
+
+def test_an_unknown_stage_is_refused(conn) -> None:
+    with pytest.raises(ValueError):
+        record_attempt(conn, 5, "indexer")
+    with pytest.raises(ValueError):
+        get_attempts(conn, 5, "x; DROP TABLE meta")

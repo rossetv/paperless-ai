@@ -7,7 +7,7 @@ import re
 from classifier.content_prep import (
     _extract_page_numbers,
     _format_page_ranges,
-    _split_footer,
+    split_footer,
     truncate_content_by_chars,
     truncate_content_by_pages,
 )
@@ -39,13 +39,13 @@ class TestExtractPageNumbersHugeMarker:
 class TestSplitFooter:
     def test_content_with_footer(self):
         content = "Body text here\n\nTranscribed by model: gpt-5.4-mini"
-        body, footer = _split_footer(content)
+        body, footer = split_footer(content)
         assert body == "Body text here"
         assert footer == "\n\nTranscribed by model: gpt-5.4-mini"
 
     def test_content_without_footer(self):
         content = "Just body text, no footer."
-        body, footer = _split_footer(content)
+        body, footer = split_footer(content)
         assert body == "Just body text, no footer."
         assert footer == ""
 
@@ -54,19 +54,19 @@ class TestSplitFooter:
             "Body\n\nTranscribed by model: gpt-5.4-mini"
             "\nMore text\n\nTranscribed by model: o4-mini"
         )
-        body, footer = _split_footer(content)
+        body, footer = split_footer(content)
         assert footer == "\n\nTranscribed by model: o4-mini"
         assert "Body" in body
         assert "gpt-5.4-mini" in body
 
     def test_empty_content(self):
-        body, footer = _split_footer("")
+        body, footer = split_footer("")
         assert body == ""
         assert footer == ""
 
     def test_footer_must_have_double_newline(self):
         content = "Body\nTranscribed by model: gpt-5.4-mini"
-        body, footer = _split_footer(content)
+        body, footer = split_footer(content)
         assert body == content
         assert footer == ""
 
