@@ -1,4 +1,5 @@
 import React from 'react';
+import { cn } from '../../../lib/cn';
 import { Card } from '../../../components/primitives/Card/Card';
 import {
   StatusBadge,
@@ -6,6 +7,7 @@ import {
 } from '../../../components/primitives/StatusBadge/StatusBadge';
 import type { DaemonStatus, DaemonWaiting, StatsResponse } from '../../../api/types';
 import type { IndexStatusResponse } from '../../../api/types';
+import { hasReported, indexHealth } from '../../../api/indexStatus';
 import { formatWhen, heartbeatAge } from '../format';
 import { useNow } from '../useNow';
 import styles from './IndexOverview.module.css';
@@ -17,29 +19,33 @@ const WORKER_NAMES: Record<string, string> = {
   search: 'Search',
 };
 
-const WORKER_TONES: Record<DaemonStatus['state'], StatusTone> = {
-  running: 'ok',
-  idle: 'ok',
-  stopped: 'danger',
-};
-
 const WAITING_TEXT: Record<DaemonWaiting, string> = {
   retrying: 'Retrying',
   paused: 'Paused',
 };
 
-/** A running daemon that is held up says so; older servers send no `waiting`. */
+/** The worker's state in one word; older servers send no `waiting`. */
 function workerBadge(daemon: DaemonStatus): { tone: StatusTone; text: string } {
+  if (!hasReported(daemon)) return { tone: 'neutral', text: 'Not started' };
   if (daemon.state === 'stopped') return { tone: 'danger', text: 'Stopped' };
   if (daemon.waiting != null) return { tone: 'warn', text: WAITING_TEXT[daemon.waiting] };
-  return { tone: WORKER_TONES[daemon.state], text: daemon.detail || 'Working' };
+  return { tone: 'ok', text: daemon.state === 'idle' ? 'Idle' : 'Working' };
+}
+
+/** What the worker last said, then its heartbeat; a detail that only repeats the state is left out. */
+function workerDetail(daemon: DaemonStatus, badge: string, now: Date): string {
+  if (!hasReported(daemon)) return 'No heartbeat yet';
+  const detail = daemon.detail.trim();
+  const said = detail === '' || ['idle', badge.toLowerCase()].includes(detail.toLowerCase()) ? '' : `${detail} · `;
+  return `${said}Heartbeat ${heartbeatAge(daemon.last_heartbeat, now)}`;
 }
 
 /** The one-word verdict of the index and the tone it is shown in. */
 function verdict(status: IndexStatusResponse): { tone: StatusTone; text: string } {
   if (status.rebuilding != null) return { tone: 'warn', text: 'Rebuilding' };
-  if (status.health === 'down') return { tone: 'danger', text: 'Offline' };
-  if (status.health === 'degraded') return { tone: 'warn', text: 'Some workers have stopped' };
+  const health = indexHealth(status);
+  if (health === 'down') return { tone: 'danger', text: 'Offline' };
+  if (health === 'degraded') return { tone: 'warn', text: 'Some workers have stopped' };
   return { tone: 'ok', text: 'Working' };
 }
 
@@ -110,16 +116,12 @@ export function IndexOverview({ status, stats }: IndexOverviewProps): React.Reac
           <ul className={styles['rows']}>
             {status.daemons.map((daemon) => {
               const badge = workerBadge(daemon);
-              const held = daemon.state !== 'stopped' && daemon.waiting != null;
               return (
                 <li key={daemon.name} className={styles['row']}>
                   <span className={styles['label']}>{WORKER_NAMES[daemon.name] ?? daemon.name}</span>
-                  <span className={styles['value']}>
+                  <span className={cn(styles['value'], styles['worker'])}>
                     <StatusBadge tone={badge.tone}>{badge.text}</StatusBadge>
-                    <span className={styles['quiet']}>
-                      {held && daemon.detail ? `${daemon.detail} · ` : ''}
-                      Heartbeat {heartbeatAge(daemon.last_heartbeat, now)}
-                    </span>
+                    <span className={styles['quiet']}>{workerDetail(daemon, badge.text, now)}</span>
                   </span>
                 </li>
               );

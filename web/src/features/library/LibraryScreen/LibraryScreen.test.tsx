@@ -11,13 +11,15 @@ vi.mock('../../../api/hooks', () => ({
   useDocuments: vi.fn(),
   useFacets: vi.fn(),
   useStats: vi.fn(),
+  useIndexStatus: vi.fn(),
 }));
 
-import { useDocuments, useFacets, useStats } from '../../../api/hooks';
+import { useDocuments, useFacets, useIndexStatus, useStats } from '../../../api/hooks';
 
 const mockUseDocuments = useDocuments as ReturnType<typeof vi.fn>;
 const mockUseFacets = useFacets as ReturnType<typeof vi.fn>;
 const mockUseStats = useStats as ReturnType<typeof vi.fn>;
+const mockUseIndexStatus = useIndexStatus as ReturnType<typeof vi.fn>;
 
 function makeDoc(id: number, title: string, over: Partial<LibraryDocument> = {}): LibraryDocument {
   return {
@@ -88,6 +90,7 @@ beforeEach(() => {
   mockUseStats.mockReset();
   mockUseFacets.mockReturnValue(facetsResult());
   mockUseStats.mockReturnValue({ data: { document_count: 22 } });
+  mockUseIndexStatus.mockReturnValue({ data: { health: 'ok', daemons: [], rebuilding: null } });
 });
 
 describe('LibraryScreen', () => {
@@ -191,6 +194,14 @@ describe('LibraryScreen', () => {
       mockUseDocuments.mockReturnValue(documentsResult(page([])));
       renderScreen();
       expect(screen.getByText('The library is empty.')).toBeInTheDocument();
+    });
+
+    it('says the index is being rebuilt, not that the library is empty, while a rebuild runs', () => {
+      mockUseDocuments.mockReturnValue(documentsResult(page([])));
+      mockUseIndexStatus.mockReturnValue({ data: { health: 'ok', daemons: [], rebuilding: '2026-12-15T09:00:00Z' } });
+      renderScreen();
+      expect(screen.getByText('The index is being rebuilt.')).toBeInTheDocument();
+      expect(screen.queryByText('The library is empty.')).not.toBeInTheDocument();
     });
 
     it('says nothing matches when filtered, and Clear filters takes them all off', async () => {
