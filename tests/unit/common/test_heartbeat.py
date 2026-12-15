@@ -248,4 +248,4 @@ def test_any_other_fetch_failure_names_the_error():
     assert detail.startswith(
         f"{daemon_status.RETRYING_PREFIX}: could not list documents"
     )
-    assert "bad page" in detail
+    assert detail.endswith("(ValueError)")
