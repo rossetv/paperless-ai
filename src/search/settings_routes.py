@@ -429,10 +429,12 @@ def _test_connection(
     if body.allow_insecure_http is not None:
         merged["ALLOW_INSECURE_HTTP"] = "true" if body.allow_insecure_http else "false"
     # build_settings requires every SECRET_KEY; fill the missing ones so
-    # validation passes whichever service is probed.
+    # validation passes whichever service is probed. Compose passes an unset
+    # secret as an empty string, which counts as missing.
     _SENTINEL = "__test_connection_placeholder__"
     for req in SECRET_KEYS:
-        merged.setdefault(req, _SENTINEL)
+        if not merged.get(req):
+            merged[req] = _SENTINEL
 
     # Check the merged dict, not the built Settings: build_settings discards
     # values by LLM_PROVIDER (OLLAMA_BASE_URL is None when it is openai).
