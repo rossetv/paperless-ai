@@ -1325,7 +1325,7 @@ describe('SettingsScreen', () => {
           }
           const side = sideResponse(url);
           if (side !== undefined) return Promise.resolve(side);
-          return Promise.resolve(mockResponse({ status: 200, body: toSettingsBody(SETTINGS) }));
+          return Promise.resolve(mockResponse({ status: 200, body: toSettingsBody({ ...SETTINGS, CLASSIFY_PROVIDER: 'ollama' }) }));
         }),
       );
       renderScreen('/settings/ai');

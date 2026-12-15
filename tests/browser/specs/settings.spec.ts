@@ -252,3 +252,18 @@ test('leaving settings with edits asks first, and Stay keeps them', async ({ pag
   await page.getByRole('dialog', { name: 'Leave without saving?' }).getByRole('button', { name: 'Leave' }).click();
   await expect(page).toHaveURL(/\/library/);
 });
+
+test('a tap on the pill above or below the digits lands in the number box', async ({ page }, testInfo) => {
+  await openSettings(page, 'populated', '/settings/reading');
+  const dpi = page.getByRole('spinbutton', { name: 'Scan resolution' });
+  const pill = await dpi.locator('xpath=../..').boundingBox();
+  const box = await dpi.boundingBox();
+  if (pill === null || box === null) throw new Error('the number box is not on screen');
+  for (const y of [pill.y + 2, pill.y + pill.height - 2]) {
+    await page.getByRole('heading', { level: 1 }).click();
+    await expect(dpi).not.toBeFocused();
+    await page.mouse.click(box.x + box.width / 2, y);
+    await expect(dpi).toBeFocused();
+  }
+  await capture(page, testInfo, 'focused');
+});

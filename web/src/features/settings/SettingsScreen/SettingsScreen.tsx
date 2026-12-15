@@ -266,7 +266,7 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
     setSaveError(null);
     setNotice(null);
     // The connections this save changed, tested with what was saved.
-    const retest = servicesOf(Object.keys(changes)).filter((service) => isConfigured(service, draft));
+    const retest = servicesOf(Object.keys(changes), providersInUse(draft)).filter((service) => isConfigured(service, draft));
     save.mutate(
       { changes },
       {
