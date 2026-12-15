@@ -10,6 +10,7 @@ crashed daemon cannot write ``stopped``:
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -33,6 +34,20 @@ IDLE_DETAIL: str = "idle"
 # state stays "running", so :attr:`DaemonStatus.waiting` reads them back.
 RETRYING_PREFIX: str = "retrying after error"
 PAUSED_PREFIX: str = "paused:"
+
+# Details a daemon writes that carry no URL, path or upstream error text. A
+# non-admin sees a detail only if it fully matches one of these.
+_SAFE_DETAILS = re.compile(
+    r"idle|alive|no heartbeat recorded|reconciling with Paperless"
+    r"|(processing|working) — waiting on a slow upstream call"
+    r"|processing \d+ document\(s\)"
+    r"|indexed \d+( document\(s\)|, \d+ failed)"
+    r"|pruned \d+ deleted document\(s\)"
+    r"|sweep aborted: Paperless enumeration failed"
+    r"|index rebuilt — re-indexing the whole archive"
+    r"|(indexing |rebuilding index: )[\d,]+( of [\d,]+| documents)"
+    r"|paused: OCR provider unavailable, retrying next poll"
+)
 
 DaemonState = Literal["running", "idle", "stopped"]
 WaitingReason = Literal["retrying", "paused"]
@@ -62,6 +77,23 @@ class DaemonStatus:
         if lead.startswith(PAUSED_PREFIX):
             return "paused"
         return None
+
+    def public_detail(self) -> str:
+        """The detail with nothing that could hold a URL or an upstream error.
+
+        Only a known-safe fixed line passes; a retry or pause lead and any
+        other text become a plain line, so a stopped row cannot leak the error
+        it was last retrying on.
+        """
+        text = self.detail.strip()
+        if _SAFE_DETAILS.fullmatch(text):
+            return text
+        lead = text.lower()
+        if lead.startswith(RETRYING_PREFIX):
+            return "Retrying after an error"
+        if lead.startswith(PAUSED_PREFIX):
+            return "Paused: the AI provider is unavailable"
+        return "Not running" if self.state == "stopped" else "Working"
 
 
 def record_heartbeat(

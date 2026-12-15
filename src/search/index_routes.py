@@ -111,18 +111,12 @@ def _sees_errors(caller: Caller) -> bool:
     )
 
 
-_WAITING_LINES = {
-    "retrying": "Retrying after an error",
-    "paused": "Paused: the AI provider is unavailable",
-}
-
-
 def _index_status(
     app_db: sqlite3.Connection, store_reader: StoreReader, *, show_detail: bool = True
 ) -> IndexStatusResponse:
     """Build the GET /api/index/status payload.
 
-    Without *show_detail* a waiting daemon's detail is replaced by a plain line.
+    Without *show_detail* a daemon's detail is limited to known-safe lines.
     """
     rows = daemon_status.read_statuses(app_db)
     resolved = resolve_daemon_statuses(rows)
@@ -139,11 +133,7 @@ def _index_status(
             DaemonStatusResponse(
                 name=s.name,
                 state=s.state,
-                detail=(
-                    _WAITING_LINES[s.waiting]
-                    if s.waiting is not None and not show_detail
-                    else s.detail
-                ),
+                detail=s.detail if show_detail else s.public_detail(),
                 processed_count=s.processed_count,
                 last_heartbeat=s.last_heartbeat,
                 waiting=s.waiting,
