@@ -140,6 +140,18 @@ def test_get_current_user_resolves_an_api_key(conn) -> None:
     assert response.json() == {"username": "svc", "role": "admin"}
 
 
+def test_an_api_key_is_still_served_when_its_use_cannot_be_recorded(
+    conn, monkeypatch
+) -> None:
+    def locked(*_args, **_kwargs) -> None:
+        raise sqlite3.OperationalError("attempt to write a readonly database")
+
+    monkeypatch.setattr("search.deps.touch_api_key", locked)
+    raw = _mint_key(conn, role="admin", scopes="api", username="svc")
+    response = _client(conn).get("/me", headers=_bearer(raw))
+    assert response.status_code == 200
+
+
 def test_get_current_user_401_when_no_credentials(conn) -> None:
     assert _client(conn).get("/me").status_code == 401
 

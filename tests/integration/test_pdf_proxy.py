@@ -6,12 +6,12 @@ itself is patched to a stub.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from pathlib import Path
 
 import httpx
 import pytest
 
+from common.paperless import DocumentStream
 from store.reader import StoreReader
 from tests.integration.accounts_helpers import (
     build_account_client,
@@ -34,13 +34,15 @@ class _StubPaperlessClient:
     def __init__(self, _settings: object) -> None:
         """Ignore the settings the factory passes."""
 
-    def download_stream(self, _doc_id: int) -> tuple[str, Iterator[bytes]]:
+    def download_stream(
+        self, _doc_id: int, _range: str | None = None
+    ) -> DocumentStream:
         """Return the scripted stream, or raise the scripted exception."""
         outcome = type(self).next_outcome
         if isinstance(outcome, BaseException):
             raise outcome
         content_type, body = outcome  # type: ignore[misc]
-        return content_type, iter([body])
+        return DocumentStream(content_type, iter([body]), 200, {})
 
     def close(self) -> None:
         """No-op — the stub holds no resources."""

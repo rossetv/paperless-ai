@@ -228,3 +228,93 @@ def test_unauthenticated_caller_is_rejected(index_env) -> None:
     assert client.get("/api/index/activity").status_code == 401
     assert client.get("/api/index/failed").status_code == 401
     assert client.post("/api/index/rebuild").status_code == 401
+
+
+# --- failed documents, retry, rebuild state --------------------------------
+
+
+def _write_meta(settings, key: str, value: str) -> None:
+    from store.writer import StoreWriter
+
+    writer = StoreWriter(settings)
+    try:
+        writer.write_meta(key, value)
+    finally:
+        writer.close()
+
+
+def test_failed_lists_the_reason_time_and_dead_letter_flag(index_env) -> None:
+    settings, _app_db, _reader = index_env
+    _write_meta(
+        settings,
+        "failed_documents",
+        '{"100": {"attempts": 6, "last_error": "ValueError: bad pdf",'
+        ' "last_attempt_at": "2026-05-22T12:00:00+00:00", "dead_lettered": true},'
+        ' "7": 2}',
+    )
+    docs = _admin_client(index_env).get("/api/index/failed").json()["documents"]
+    by_id = {d["document_id"]: d for d in docs}
+    assert by_id[100]["title"] == "BritishGas Invoice"
+    assert by_id[100]["last_error"] == "ValueError: bad pdf"
+    assert by_id[100]["last_attempt_at"] == "2026-05-22T12:00:00+00:00"
+    assert by_id[100]["dead_lettered"] is True
+    assert by_id[7]["failure_count"] == 2
+    assert by_id[7]["last_error"] is None
+    assert by_id[7]["dead_lettered"] is False
+
+
+def test_failed_hides_the_error_text_from_a_non_admin(index_env) -> None:
+    settings, _app_db, _reader = index_env
+    _write_meta(
+        settings,
+        "failed_documents",
+        '{"100": {"attempts": 1, "last_error": "HTTPError: http://10.0.0.5 refused"}}',
+    )
+    docs = _viewer_client(index_env).get("/api/index/failed").json()["documents"]
+    assert docs[0]["document_id"] == 100
+    assert docs[0]["failure_count"] == 1
+    assert docs[0]["last_error"] is None
+
+
+def test_retry_writes_the_retry_and_reconcile_sentinels(index_env) -> None:
+    settings, _app_db, _reader = index_env
+    response = _admin_client(index_env).post("/api/index/retry")
+    assert response.status_code == 200
+    db_dir = Path(settings.INDEX_DB_PATH).parent
+    assert (db_dir / "retry.request").exists()
+    assert (db_dir / "reconcile.request").exists()
+
+
+def test_only_an_admin_can_retry(index_env) -> None:
+    assert _viewer_client(index_env).post("/api/index/retry").status_code == 403
+
+
+def test_status_passes_through_the_rebuild_and_sync_progress(index_env) -> None:
+    settings, _app_db, _reader = index_env
+    _write_meta(settings, "rebuilding", "2026-05-22T12:00:00+00:00")
+    _write_meta(settings, "sync_progress", '{"done": 300, "total": null}')
+    body = _admin_client(index_env).get("/api/index/status").json()
+    assert body["rebuilding"] == "2026-05-22T12:00:00+00:00"
+    assert body["sync_progress"] == {"done": 300, "total": None}
+
+
+def test_status_has_no_rebuild_or_progress_when_idle(index_env) -> None:
+    body = _admin_client(index_env).get("/api/index/status").json()
+    assert body["rebuilding"] is None
+    assert body["sync_progress"] is None
+
+
+def test_a_cycle_with_a_rebuilt_summary_is_reported_as_a_rebuild(index_env) -> None:
+    _settings, app_db, _reader = index_env
+    reconcile_activity.record_cycle(
+        app_db,
+        kind="sync",
+        started_at="2026-05-22T12:00:00+00:00",
+        finished_at="2026-05-22T12:00:05+00:00",
+        ok=False,
+        summary={"rebuilt": 0},
+        detail="rebuild failed",
+    )
+    cycle = _admin_client(index_env).get("/api/index/activity").json()["cycles"][0]
+    assert cycle["kind"] == "rebuild"
+    assert cycle["ok"] is False

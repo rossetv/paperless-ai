@@ -85,7 +85,17 @@ def resolve_caller(
     bearer = extract_bearer(request.headers.get("authorization"))
     resolved = resolve_api_key(app_db, bearer)
     if resolved is not None:
-        touch_api_key(app_db, resolved.api_key_id, resolved.last_used_at)
+        try:
+            touch_api_key(app_db, resolved.api_key_id, resolved.last_used_at)
+        except Exception as exc:
+            # The use stamp is bookkeeping: a locked or read-only database
+            # must not refuse a caller the key lets in.
+            log.warning(
+                "search.key_use_not_recorded",
+                api_key_id=resolved.api_key_id,
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
         return Caller(
             user=CurrentUser(
                 id=resolved.owner_user_id,
@@ -237,13 +247,11 @@ def refresh_last_seen(app_db: sqlite3.Connection, cookie_token: str | None) -> N
 def touch_api_key(
     app_db: sqlite3.Connection, api_key_id: int, last_used_at: str | None
 ) -> None:
-    """Record a use of the API key when its usage stats are stale.
+    """Count a use of the API key, restamping ``last_used_at`` only when stale.
 
     Public so the MCP ASGI middleware can use it too.
     """
-    if should_touch(last_used_at):
-        key_store.touch(
-            app_db,
-            api_key_id,
-            used_at=datetime.now(timezone.utc).isoformat(),
-        )
+    used_at = (
+        datetime.now(timezone.utc).isoformat() if should_touch(last_used_at) else None
+    )
+    key_store.touch(app_db, api_key_id, used_at=used_at)

@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
+import threading
+from unittest.mock import MagicMock
+
 import pytest
 
 from appdb import daemon_status, reconcile_activity
 from appdb.connection import connect
 from appdb.schema import ensure_schema
-from indexer.activity import IndexerActivityRecorder
+from indexer.activity import (
+    CYCLE_IN_FLIGHT_DETAIL,
+    IndexerActivityRecorder,
+    cycle_detail,
+    run_cycle_ticker,
+)
 from indexer.reconciler import SyncReport
 from indexer.reconciler._sweep import SweepReport
+from store import StoreError
 
 
 @pytest.fixture()
@@ -131,3 +140,108 @@ def test_record_rebuild_against_a_closed_connection_is_swallowed(conn) -> None:
         started_at="2026-05-22T12:00:00+00:00",
         finished_at="2026-05-22T12:00:02+00:00",
     )
+
+
+def test_record_sync_where_every_document_failed_is_not_ok(conn) -> None:
+    recorder = IndexerActivityRecorder(conn)
+    recorder.record_sync(
+        SyncReport(indexed=0, metadata_only=0, skipped=0, failed=4, given_up=0),
+        started_at="2026-05-22T12:00:00+00:00",
+        finished_at="2026-05-22T12:00:05+00:00",
+    )
+    assert reconcile_activity.read_recent(conn, limit=10)[0].ok is False
+
+
+def test_record_rebuild_failed_writes_a_not_ok_rebuild_row(conn) -> None:
+    """A failed rebuild leaves a row the dashboard can tell apart from a sync."""
+    recorder = IndexerActivityRecorder(conn)
+    recorder.record_rebuild_failed(
+        started_at="2026-05-22T12:00:00+00:00",
+        finished_at="2026-05-22T12:00:01+00:00",
+        error="database is locked",
+    )
+    row = reconcile_activity.read_recent(conn, limit=10)[0]
+    assert row.ok is False
+    assert "rebuilt" in row.summary
+    assert "database is locked" in row.detail
+
+
+def _meta_store(meta: dict[str, str]) -> MagicMock:
+    store_writer = MagicMock()
+    store_writer.read_meta.side_effect = meta.get
+    return store_writer
+
+
+@pytest.mark.parametrize(
+    ("meta", "expected"),
+    [
+        ({"sync_progress": '{"done": 300, "total": 2100}'}, "indexing 300 of 2,100"),
+        ({"sync_progress": '{"done": 40, "total": null}'}, "indexing 40 documents"),
+        (
+            {
+                "sync_progress": '{"done": 300, "total": 2100}',
+                "rebuilding": "2026-05-22T12:00:00+00:00",
+            },
+            "rebuilding index: 300 of 2,100",
+        ),
+        ({}, CYCLE_IN_FLIGHT_DETAIL),
+        ({"sync_progress": "not json"}, CYCLE_IN_FLIGHT_DETAIL),
+    ],
+)
+def test_cycle_detail_describes_the_sync_progress(
+    meta: dict[str, str], expected: str
+) -> None:
+    assert cycle_detail(_meta_store(meta)) == expected
+
+
+def test_cycle_detail_falls_back_when_the_store_cannot_be_read() -> None:
+    store_writer = MagicMock()
+    store_writer.read_meta.side_effect = StoreError("disk I/O error")
+    assert cycle_detail(store_writer) == CYCLE_IN_FLIGHT_DETAIL
+
+
+def test_cycle_ticker_beats_the_progress_while_a_cycle_is_in_flight(
+    conn, tmp_path
+) -> None:
+    """A long cycle keeps the indexer fresh instead of reading as stopped."""
+    in_flight = threading.Event()
+    in_flight.set()
+    stop = MagicMock()
+    stop.wait.side_effect = [False, True]
+
+    run_cycle_ticker(
+        str(tmp_path / "app.db"),
+        detail_fn=lambda: "indexing 300 of 2,100",
+        in_flight=in_flight,
+        stop=stop,
+    )
+
+    row = daemon_status.read_statuses(conn)[0]
+    assert row.name == "indexer"
+    assert row.state == "running"
+    assert row.detail == "indexing 300 of 2,100"
+
+
+def test_cycle_ticker_stays_silent_between_cycles(conn, tmp_path) -> None:
+    stop = MagicMock()
+    stop.wait.side_effect = [False, False, True]
+
+    run_cycle_ticker(
+        str(tmp_path / "app.db"),
+        detail_fn=lambda: "indexing 1 of 2",
+        in_flight=threading.Event(),
+        stop=stop,
+    )
+
+    assert daemon_status.read_statuses(conn) == []
+
+
+def test_cycle_ticker_without_an_app_db_returns_quietly(tmp_path) -> None:
+    stop = MagicMock()
+    run_cycle_ticker(
+        str(tmp_path / "missing" / "app.db"),
+        detail_fn=lambda: "indexing",
+        in_flight=threading.Event(),
+        stop=stop,
+    )
+    stop.wait.assert_not_called()

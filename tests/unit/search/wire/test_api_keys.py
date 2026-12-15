@@ -121,6 +121,21 @@ def test_to_api_key_response_maps_the_public_fields() -> None:
     assert response.request_count == 42
 
 
+def test_to_api_key_response_carries_the_quota_and_todays_usage() -> None:
+    response = to_api_key_response(
+        _make_api_key(),
+        owner_name=OWNER_NAME,
+        tokens_used_today=70,
+        daily_token_quota=100,
+    )
+    assert (response.tokens_used_today, response.daily_token_quota) == (70, 100)
+
+
+def test_to_api_key_response_defaults_to_no_usage_and_no_quota() -> None:
+    response = to_api_key_response(_make_api_key(), owner_name=OWNER_NAME)
+    assert (response.tokens_used_today, response.daily_token_quota) == (0, 0)
+
+
 def test_to_api_key_response_never_leaks_the_key_hash() -> None:
     """The SHA-256 hash must never appear in the serialised key."""
     response = to_api_key_response(_make_api_key(), owner_name=OWNER_NAME)

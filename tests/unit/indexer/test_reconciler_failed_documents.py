@@ -28,6 +28,12 @@ from tests.unit.indexer.conftest import (
 )
 
 
+def _attempts(store_writer) -> dict[str, int]:
+    """The persisted ``id -> attempts`` view of the failed-documents meta."""
+    raw = json.loads(store_writer._meta["failure_records"])
+    return {key: value["attempts"] for key, value in raw.items()}
+
+
 class TestIncrementalSyncFailedDocumentRetry:
     """A permanently-failing document is retried, bounded, and dead-lettered."""
 
@@ -66,7 +72,7 @@ class TestIncrementalSyncFailedDocumentRetry:
         assert report.given_up == 0
         expected = (datetime.fromisoformat(latest) - OVERLAP_MARGIN).isoformat()
         assert store_writer._meta["modified_watermark"] == expected
-        assert json.loads(store_writer._meta["failed_documents"]) == {"2": 1}
+        assert _attempts(store_writer) == {"2": 1}
 
     def test_permanently_failing_document_is_retried_then_dead_lettered(
         self, monkeypatch: pytest.MonkeyPatch
@@ -135,18 +141,19 @@ class TestIncrementalSyncFailedDocumentRetry:
             if cycle < MAX_CONSECUTIVE_DOCUMENT_FAILURES - 1:
                 assert report.failed == 1
                 assert report.given_up == 0
-                assert json.loads(store_writer._meta["failed_documents"]) == {
-                    str(poison_id): cycle + 1
-                }
+                assert _attempts(store_writer) == {str(poison_id): cycle + 1}
                 assert not [
                     e for e in captured if e["event"] == "reconcile.document_given_up"
                 ]
             else:
                 assert report.failed == 1
                 assert report.given_up == 1
-                assert str(poison_id) not in json.loads(
-                    store_writer._meta["failed_documents"]
+                kept = json.loads(store_writer._meta["failure_records"])
+                assert kept[str(poison_id)]["dead_lettered"] is True
+                assert kept[str(poison_id)]["attempts"] == (
+                    MAX_CONSECUTIVE_DOCUMENT_FAILURES
                 )
+                assert "poison" in kept[str(poison_id)]["last_error"]
                 give_up_logs = [
                     e for e in captured if e["event"] == "reconcile.document_given_up"
                 ]
@@ -198,7 +205,7 @@ class TestIncrementalSyncFailedDocumentRetry:
         ).incremental_sync()
 
         assert report_one.failed == 1
-        assert json.loads(store_writer._meta["failed_documents"]) == {str(flaky_id): 1}
+        assert _attempts(store_writer) == {str(flaky_id): 1}
 
         # The watermark has moved past the flaky document, so it is re-fetched
         # out-of-band.
@@ -217,7 +224,7 @@ class TestIncrementalSyncFailedDocumentRetry:
         paperless_two.get_document.assert_called_once_with(flaky_id)
         assert report_two.indexed == 1
         assert report_two.failed == 0
-        assert json.loads(store_writer._meta["failed_documents"]) == {}
+        assert _attempts(store_writer) == {}
 
     def test_failed_document_deleted_from_paperless_is_dropped_from_the_map(
         self, monkeypatch: pytest.MonkeyPatch
@@ -248,7 +255,7 @@ class TestIncrementalSyncFailedDocumentRetry:
             store_writer,
             make_mock_embedding_client(),
         ).incremental_sync()
-        assert json.loads(store_writer._meta["failed_documents"]) == {str(gone_id): 1}
+        assert _attempts(store_writer) == {str(gone_id): 1}
 
         paperless_two = make_reconciler_paperless(documents=[])
         paperless_two.document_exists.return_value = False
@@ -261,7 +268,7 @@ class TestIncrementalSyncFailedDocumentRetry:
 
         paperless_two.get_document.assert_not_called()
         assert report.failed == 0
-        assert json.loads(store_writer._meta["failed_documents"]) == {}
+        assert _attempts(store_writer) == {}
 
     def test_corrupt_failed_documents_meta_does_not_crash_the_cycle(
         self, monkeypatch: pytest.MonkeyPatch
@@ -285,4 +292,4 @@ class TestIncrementalSyncFailedDocumentRetry:
         ).incremental_sync()
 
         assert report.indexed == 1
-        assert json.loads(store_writer._meta["failed_documents"]) == {}
+        assert _attempts(store_writer) == {}

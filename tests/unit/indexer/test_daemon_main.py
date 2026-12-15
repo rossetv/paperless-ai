@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 import common.shutdown as shutdown_mod
+from appdb.connection import connect
+from appdb.schema import ensure_schema
+from common.config import _SETTINGS_CACHE, _UNCONFIGURED_CACHE
+from indexer.daemon import _boot
 from indexer.daemon import (
     _IDLE_BEAT_INTERVAL,
     _WAKE_CHECK_INTERVAL,
@@ -16,6 +22,17 @@ from indexer.daemon import (
 )
 from tests.helpers.factories import make_settings_obj
 from tests.unit.indexer.conftest import make_daemon_reconciler
+
+
+def _configured(monkeypatch: pytest.MonkeyPatch, settings: object) -> None:
+    """Make main() see *settings* as fully configured."""
+    monkeypatch.setattr(
+        "indexer.daemon._boot.current_settings_or_placeholder",
+        lambda *a, **kw: (settings, []),
+    )
+    monkeypatch.setattr(
+        "indexer.daemon._boot.wait_for_settings", lambda *a, **kw: settings
+    )
 
 
 def test_main_exits_nonzero_when_lock_contended(
@@ -28,9 +45,7 @@ def test_main_exits_nonzero_when_lock_contended(
         lambda path: (_ for _ in ()).throw(IndexerLockError("lock held")),
     )
     settings = make_settings_obj(INDEX_DB_PATH=str(tmp_path / "index.db"))
-    monkeypatch.setattr(
-        "indexer.daemon._boot.current_settings", lambda *a, **kw: settings
-    )
+    _configured(monkeypatch, settings)
     monkeypatch.setattr("indexer.daemon._boot.configure_logging", lambda s: None)
     monkeypatch.setattr("indexer.daemon._boot.setup_libraries", lambda s: None)
 
@@ -52,9 +67,7 @@ def test_main_logs_the_openssl_version_at_start(
         lambda path: (_ for _ in ()).throw(IndexerLockError("lock held")),
     )
     settings = make_settings_obj(INDEX_DB_PATH=str(tmp_path / "index.db"))
-    monkeypatch.setattr(
-        "indexer.daemon._boot.current_settings", lambda *a, **kw: settings
-    )
+    _configured(monkeypatch, settings)
     monkeypatch.setattr("indexer.daemon._boot.configure_logging", lambda s: None)
     monkeypatch.setattr("indexer.daemon._boot.setup_libraries", lambda s: None)
     mock_log_openssl_version = MagicMock()
@@ -83,9 +96,7 @@ def test_main_proceeds_when_lock_acquired(
             DELETION_SWEEP_INTERVAL=3600,
             DOCUMENT_WORKERS=1,
         )
-        monkeypatch.setattr(
-            "indexer.daemon._boot.current_settings", lambda *a, **kw: settings
-        )
+        _configured(monkeypatch, settings)
         monkeypatch.setattr("indexer.daemon._boot.configure_logging", lambda s: None)
         monkeypatch.setattr("indexer.daemon._boot.setup_libraries", lambda s: None)
         monkeypatch.setattr(
@@ -129,9 +140,7 @@ def test_main_opens_the_default_app_db_when_the_env_path_is_blank(
     try:
         settings = make_settings_obj(INDEX_DB_PATH=str(tmp_path / "index.db"))
         monkeypatch.setenv("APP_DB_PATH", "  ")
-        monkeypatch.setattr(
-            "indexer.daemon._boot.current_settings", lambda *a, **kw: settings
-        )
+        _configured(monkeypatch, settings)
         monkeypatch.setattr("indexer.daemon._boot.configure_logging", lambda s: None)
         monkeypatch.setattr("indexer.daemon._boot.setup_libraries", lambda s: None)
         monkeypatch.setattr(
@@ -272,3 +281,105 @@ def test_manual_trigger_consumed_by_the_wait_forces_the_next_cycle_sweep(
 
     assert syncs == 2
     reconciler.deletion_sweep.assert_called_once()
+
+
+def _status_detail(app_db_path: str) -> str | None:
+    conn = connect(app_db_path)
+    try:
+        row = conn.execute(
+            "SELECT detail FROM daemon_status WHERE name = 'indexer'"
+        ).fetchone()
+    finally:
+        conn.close()
+    return None if row is None else row["detail"]
+
+
+def test_main_waits_for_configuration_and_stops_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_db_path = str(tmp_path / "app.db")
+    env = {"APP_DB_PATH": app_db_path, "INDEX_DB_PATH": str(tmp_path / "index.db")}
+    calls: list[str] = []
+    real_wait = _boot.wait_for_settings
+
+    def wait(*args: object, **kwargs: object) -> object:
+        calls.append("wait")
+        # A SIGTERM arriving while the indexer waits for its secrets.
+        shutdown_mod.request_shutdown()
+        return real_wait(*args, **kwargs)
+
+    monkeypatch.setattr(
+        _boot, "register_signal_handlers", lambda: calls.append("signals")
+    )
+    monkeypatch.setattr(_boot, "wait_for_settings", wait)
+    monkeypatch.setattr(_boot, "configure_logging", lambda s: None)
+    paperless = MagicMock()
+    monkeypatch.setattr(_boot, "PaperlessClient", paperless)
+    try:
+        with patch.dict(os.environ, env, clear=True):
+            _boot.main()
+        assert calls == ["signals", "wait"]
+        assert _status_detail(app_db_path) == (
+            "waiting for configuration: PAPERLESS_TOKEN, OPENAI_API_KEY"
+        )
+        paperless.assert_not_called()
+    finally:
+        _SETTINGS_CACHE.pop(app_db_path, None)
+        _UNCONFIGURED_CACHE.pop(app_db_path, None)
+
+
+@pytest.fixture()
+def preflight_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[MagicMock, str, list[str]]:
+    """A migrated app.db, instant backoff, and a loop that records it ran."""
+    app_db_path = str(tmp_path / "app.db")
+    conn = connect(app_db_path)
+    ensure_schema(conn)
+    conn.close()
+    settings = make_settings_obj(INDEX_DB_PATH=str(tmp_path / "index.db"))
+    monkeypatch.setattr("common.bootstrap.wait_for_shutdown", lambda seconds: None)
+    monkeypatch.setattr(_boot, "wait_for_settings", lambda *a, **kw: settings)
+    embedding_client = MagicMock()
+    monkeypatch.setattr(_boot, "EmbeddingClient", lambda s: embedding_client)
+    store_writer = MagicMock()
+    store_writer.check_embedding_model.return_value = False
+    monkeypatch.setattr(_boot, "StoreWriter", lambda s: store_writer)
+    monkeypatch.setattr(_boot, "Reconciler", lambda **kwargs: MagicMock())
+    loop_runs: list[str] = []
+    monkeypatch.setattr(_boot, "_run_loop", lambda **kwargs: loop_runs.append("ran"))
+    return settings, app_db_path, loop_runs
+
+
+def test_a_failed_preflight_is_retried_instead_of_exiting(
+    preflight_env: tuple[MagicMock, str, list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings, app_db_path, loop_runs = preflight_env
+    request = httpx.Request("GET", "http://paperless:8000/api/")
+    ping = MagicMock(side_effect=[httpx.ConnectError("refused", request=request), None])
+    monkeypatch.setattr(_boot, "PaperlessClient", lambda s: MagicMock(ping=ping))
+
+    _boot._start_daemon(settings, app_db_path)
+
+    assert loop_runs == ["ran"]
+    assert _status_detail(app_db_path) == (
+        "retrying after error: Paperless-ngx did not answer (ConnectError)"
+    )
+
+
+def test_shutdown_while_retrying_preflight_stops_without_indexing(
+    preflight_env: tuple[MagicMock, str, list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings, app_db_path, loop_runs = preflight_env
+
+    def unreachable() -> None:
+        shutdown_mod.request_shutdown()
+        raise OSError("no route to host")
+
+    monkeypatch.setattr(_boot, "PaperlessClient", lambda s: MagicMock(ping=unreachable))
+
+    _boot._start_daemon(settings, app_db_path)
+
+    assert loop_runs == []

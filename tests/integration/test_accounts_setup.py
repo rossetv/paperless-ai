@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from store.reader import StoreReader
 
 from tests.integration.accounts_helpers import (
@@ -215,6 +217,117 @@ def test_concurrent_setup_requests_produce_exactly_one_admin(
         # Exactly one user row was created.
         (count,) = app_db.execute("SELECT COUNT(*) FROM users").fetchone()
         assert count == 1
+    finally:
+        store_reader.close()
+        app_db.close()
+
+
+def _cookie_attributes(response) -> list[str]:
+    """The ``Set-Cookie`` attributes of *response*, without the token value."""
+    headers = [value for key, value in response.headers.raw if key == b"set-cookie"]
+    assert len(headers) == 1, headers
+    _token, *attributes = headers[0].decode("latin-1").split("; ")
+    return sorted(attributes)
+
+
+def test_setup_signs_the_new_admin_in_with_the_login_cookie(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path)
+    seed_store(settings)
+    app_db = open_app_db(tmp_path)
+    store_reader = StoreReader(settings)
+    try:
+        client = build_account_client(settings, app_db, store_reader)
+        created = client.post(
+            "/api/setup",
+            json={
+                "token": _setup_token(client),
+                "username": "founder",
+                "password": "founder-password",
+            },
+        )
+        assert created.status_code == 201, created.text
+
+        me = client.get("/api/auth/me")
+        assert me.status_code == 200, me.text
+        assert me.json()["user"]["username"] == "founder"
+
+        other = build_account_client(settings, app_db, store_reader)
+        signed_in = login(other, username="founder", password="founder-password")
+        assert signed_in.status_code == 200
+        assert _cookie_attributes(created) == _cookie_attributes(signed_in)
+    finally:
+        store_reader.close()
+        app_db.close()
+
+
+def test_setup_stores_the_display_name_and_email(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path)
+    seed_store(settings)
+    app_db = open_app_db(tmp_path)
+    store_reader = StoreReader(settings)
+    try:
+        client = build_account_client(settings, app_db, store_reader)
+        created = client.post(
+            "/api/setup",
+            json={
+                "token": _setup_token(client),
+                "username": "founder",
+                "password": "founder-password",
+                "display_name": "Ada Founder",
+                "email": "ada@example.com",
+            },
+        )
+        assert created.status_code == 201, created.text
+        user = created.json()["user"]
+        assert user["display_name"] == "Ada Founder"
+        assert user["email"] == "ada@example.com"
+    finally:
+        store_reader.close()
+        app_db.close()
+
+
+def test_a_rejected_setup_signs_nobody_in(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path)
+    seed_store(settings)
+    app_db = open_app_db(tmp_path)
+    store_reader = StoreReader(settings)
+    try:
+        client = build_account_client(settings, app_db, store_reader)
+        rejected = client.post(
+            "/api/setup",
+            json={
+                "token": "not-the-token",
+                "username": "founder",
+                "password": "founder-password",
+            },
+        )
+        assert rejected.status_code == 403
+        assert "set-cookie" not in rejected.headers
+        assert client.get("/api/auth/me").status_code == 401
+    finally:
+        store_reader.close()
+        app_db.close()
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_setup_treats_a_blank_email_as_absent(tmp_path: Path, blank: str) -> None:
+    settings = make_settings(tmp_path)
+    seed_store(settings)
+    app_db = open_app_db(tmp_path)
+    store_reader = StoreReader(settings)
+    try:
+        client = build_account_client(settings, app_db, store_reader)
+        created = client.post(
+            "/api/setup",
+            json={
+                "token": _setup_token(client),
+                "username": "founder",
+                "password": "founder-password",
+                "email": blank,
+            },
+        )
+        assert created.status_code == 201, created.text
+        assert created.json()["user"]["email"] is None
     finally:
         store_reader.close()
         app_db.close()

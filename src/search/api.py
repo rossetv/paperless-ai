@@ -30,6 +30,7 @@ from appdb.connection import connect as connect_app_db
 from appdb.model_pricing import load_cached_prices, save_cached_prices
 from appdb.schema import ensure_schema as ensure_app_db_schema
 from common.concurrency import llm_limiter
+from common.config import current_settings_or_placeholder
 from common.heartbeat import Heartbeat, run_heartbeat_ticker
 from common.redaction import describe_error
 from common.library_setup import setup_libraries
@@ -52,11 +53,17 @@ from search.fetch_site import FetchSiteMiddleware
 from search.index_routes import build_index_router
 from search.mcp_server import build_mcp_app
 from search.offload import LazySemaphore
+from search.readiness_routes import build_readiness_router
 from search.routes import build_api_router
 from search.security_headers import SecurityHeadersMiddleware
 from search.settings_routes import build_settings_router
 from search.setup import SetupState, generate_setup_token, is_setup_needed
 from search.spa import register_spa
+from search.unconfigured import (
+    UnconfiguredMiddleware,
+    placeholder_secrets,
+    register_not_configured_handler,
+)
 
 if TYPE_CHECKING:
     from common.config import Settings
@@ -77,6 +84,17 @@ else:
 # Well inside appdb.daemon_status.DEFAULT_STALE_AFTER_SECONDS so the dashboard
 # never flickers the server to "stopped" between beats.
 _SEARCH_HEARTBEAT_INTERVAL_SECONDS = 30
+
+
+def _search_heartbeat_detail(app_db_path: str) -> str:
+    """Say whether search is serving or waiting for the secrets to be saved."""
+    try:
+        _, missing = current_settings_or_placeholder(app_db_path)
+    except Exception:  # noqa: BLE001 - a settings fault also means not serving
+        missing = ["settings"]
+    if missing:
+        return "waiting for configuration; search answers 503 until it is saved"
+    return "serving search requests"
 
 
 def _start_search_heartbeat(settings: Settings) -> Callable[[], None]:
@@ -103,7 +121,7 @@ def _start_search_heartbeat(settings: Settings) -> Callable[[], None]:
         try:
             run_heartbeat_ticker(
                 heartbeat,
-                detail_fn=lambda: "serving search requests",
+                detail_fn=lambda: _search_heartbeat_detail(settings.APP_DB_PATH),
                 interval_seconds=_SEARCH_HEARTBEAT_INTERVAL_SECONDS,
                 should_stop=lambda: stop_event.is_set() or is_shutdown_requested(),
                 sleep=_stop_aware_sleep,
@@ -295,8 +313,21 @@ def create_app(
     own, because a ``sqlite3.Connection`` cannot be shared across the threads
     FastAPI serves requests on. *core* and *store_reader* are built from
     *settings* when not supplied.
+
+    Settings holding placeholders for unset secrets build no core: search and
+    ``/mcp`` answer 503 until the secrets are saved, while setup, sign-in and
+    Settings are served.
     """
-    core, store_reader = _resolve_components(settings, core, store_reader)
+    unconfigured = bool(placeholder_secrets(settings))
+    resolved_core: SearchCore | None
+    if unconfigured:
+        resolved_core = core
+        if store_reader is None:
+            from store.reader import StoreReader as _StoreReader  # noqa: PLC0415
+
+            store_reader = _StoreReader(settings)
+    else:
+        resolved_core, store_reader = _resolve_components(settings, core, store_reader)
     app_db_path = settings.APP_DB_PATH if app_db_path is None else app_db_path
 
     # Shared by HTTP search and the MCP tools so SEARCH_MAX_CONCURRENT is one cap,
@@ -335,11 +366,14 @@ def create_app(
 
     # The last one added is outermost: security headers wrap everything,
     # including /mcp, the SPA and the body limit's own 413.
+    if unconfigured:
+        app.add_middleware(UnconfiguredMiddleware, app_db_path=app_db_path)
     app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(FetchSiteMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
 
     register_paperless_exception_handlers(app)
+    register_not_configured_handler(app)
 
     setup_state = SetupState()
     startup_conn = open_app_db(app_db_path)
@@ -363,13 +397,14 @@ def create_app(
         AppState(app_db_path=app_db_path, setup_state=setup_state),
     )
 
-    _seed_core_cache(app_db_path, core)
+    if resolved_core is not None:
+        _seed_core_cache(app_db_path, resolved_core)
 
     def current_settings() -> Settings:
         live_core = _resolve_search_core(app_db_path)
         # Until a settings save replaces the startup core, the live settings are
         # the ones this app was built with; a caller may pass them apart from it.
-        return settings if live_core is core else live_core.settings
+        return settings if live_core is resolved_core else live_core.settings
 
     # An exact-path Route, not app.mount: a Mount only serves "/mcp/..." and the
     # SPA catch-all would 405 the bare "/mcp" instead of Starlette redirecting.
@@ -385,6 +420,7 @@ def create_app(
         )
     )
     app.include_router(build_index_router(settings, store_reader))
+    app.include_router(build_readiness_router(store_reader))
     app.include_router(
         build_api_router(
             settings,
@@ -450,7 +486,9 @@ def _resolve_search_core(app_db_path: str) -> SearchCore:
     Called per request; a steady-state call costs one ``config_version`` read.
     A rebuild also re-initialises the process-wide OpenAI client holder and LLM
     limiter, so a saved provider, key or concurrency change reaches every LLM
-    call on the next request.
+    call on the next request. Raises
+    :class:`~common.config.NotConfiguredError` while required secrets are
+    unset, which the app answers with a 503.
     """
     from appdb import config as config_store  # noqa: PLC0415
     from appdb.connection import connect  # noqa: PLC0415
@@ -604,7 +642,7 @@ def main() -> None:
     """
     from common.bootstrap import bootstrap_process
 
-    settings = bootstrap_process()
+    settings = bootstrap_process(allow_unconfigured=True)
 
     try:
         _check_tls_files(settings)

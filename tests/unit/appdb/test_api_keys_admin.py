@@ -129,6 +129,17 @@ def test_touch_increments_request_count_each_call(conn) -> None:
     assert fetched.last_used_at == "2026-05-22T12:00:00+00:00"
 
 
+def test_touch_without_a_timestamp_counts_the_call_and_keeps_last_used_at(conn) -> None:
+    created = _make(conn, key_hash="h1")
+    touch(conn, created.id, used_at="2026-05-22T10:00:00+00:00")
+    touch(conn, created.id, used_at=None)
+    touch(conn, created.id, used_at=None)
+    fetched = get_by_id(conn, created.id)
+    assert fetched is not None
+    assert fetched.request_count == 3
+    assert fetched.last_used_at == "2026-05-22T10:00:00+00:00"
+
+
 def test_touch_of_an_unknown_id_is_a_no_op(conn) -> None:
     touch(conn, 999999, used_at="2026-05-22T10:00:00+00:00")  # no raise
 

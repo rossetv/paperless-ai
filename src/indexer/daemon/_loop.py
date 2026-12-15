@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -11,12 +12,14 @@ import structlog
 
 from common.clock import utc_now_iso
 from common.concurrency import llm_limiter
-from common.config import Settings, current_settings
+from common.bootstrap import wait_for_settings
+from common.config import NotConfiguredError, Settings, current_settings
 from common.embeddings import EmbeddingClient
 from common.library_setup import setup_libraries
 from common.logging_config import configure_logging
 from common.paperless import PaperlessClient
 from common.shutdown import is_shutdown_requested
+from indexer.activity import cycle_detail, run_cycle_ticker
 from indexer.daemon._wait import _consume_sentinel, _interruptible_wait
 from indexer.reconciler import Reconciler
 from store import StoreError
@@ -79,31 +82,66 @@ def _run_loop(
     the wait forces the next cycle's deletion sweep.
 
     *clock* (monotonic seconds) schedules the deletion sweep; tests inject a
-    fake one. *cycle_recorder* is ``None`` when app.db is unavailable.
+    fake one. *cycle_recorder* is ``None`` when app.db is unavailable; with one,
+    a ticker thread also beats the heartbeat, with the sync's progress, while a
+    cycle runs.
     """
     # last_sweep_at starts at 0 so the first cycle always runs a deletion sweep.
     state = _LoopState(reconciler=reconciler, settings=settings, last_sweep_at=0.0)
 
-    while not is_shutdown_requested():
-        state = _run_one_cycle(
-            state,
-            store_writer=store_writer,
-            app_db_path=app_db_path,
-            sentinel_path=sentinel_path,
-            clock=clock,
-            cycle_recorder=cycle_recorder,
+    in_flight = threading.Event()
+    stop_ticker = threading.Event()
+    ticker: threading.Thread | None = None
+    if cycle_recorder is not None:
+        ticker = threading.Thread(
+            target=run_cycle_ticker,
+            args=(app_db_path,),
+            kwargs={
+                "detail_fn": lambda: cycle_detail(store_writer),
+                "in_flight": in_flight,
+                "stop": stop_ticker,
+            },
+            name="indexer-cycle-heartbeat",
+            daemon=True,
         )
+        ticker.start()
 
-        # The recorder lets the wait beat idle, so the dashboard does not show
-        # a sleeping indexer as stopped. A True result means the wait consumed
-        # a sentinel, so the next cycle's own check would find nothing.
-        if _interruptible_wait(
-            seconds=float(state.settings.RECONCILE_INTERVAL),
-            sentinel_path=sentinel_path,
-            cycle_recorder=cycle_recorder,
-        ):
-            log.info("indexer.manual_trigger_consumed")
-            state = replace(state, sweep_pending=True)
+    try:
+        while not is_shutdown_requested():
+            # Waiting here, outside a cycle, keeps the ticker from overwriting
+            # the "waiting for configuration" status.
+            try:
+                current_settings(app_db_path)
+            except NotConfiguredError:
+                if wait_for_settings("indexer", app_db_path) is None:
+                    break
+            in_flight.set()
+            try:
+                state = _run_one_cycle(
+                    state,
+                    store_writer=store_writer,
+                    app_db_path=app_db_path,
+                    sentinel_path=sentinel_path,
+                    clock=clock,
+                    cycle_recorder=cycle_recorder,
+                )
+            finally:
+                in_flight.clear()
+
+            # The recorder lets the wait beat idle, so the dashboard does not
+            # show a sleeping indexer as stopped. A True result means the wait
+            # consumed a sentinel, so the next cycle's own check finds nothing.
+            if _interruptible_wait(
+                seconds=float(state.settings.RECONCILE_INTERVAL),
+                sentinel_path=sentinel_path,
+                cycle_recorder=cycle_recorder,
+            ):
+                log.info("indexer.manual_trigger_consumed")
+                state = replace(state, sweep_pending=True)
+    finally:
+        stop_ticker.set()
+        if ticker is not None:
+            ticker.join(timeout=5)
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,7 +188,12 @@ def _run_one_cycle(
 
     # current_settings() returns the same cached object when nothing changed,
     # so the `is` check is the whole cost.
-    latest = current_settings(app_db_path)
+    try:
+        latest = current_settings(app_db_path)
+    except NotConfiguredError:
+        # A secret was cleared since the loop last checked; the loop waits for
+        # it before the next cycle.
+        return state
     if latest is not settings:
         log.info("indexer.config_reloaded")
         reconciler = _rebuild_reconciler(latest, reconciler)
@@ -243,9 +286,10 @@ def _run_rebuild(
 ) -> None:
     """Wipe the index in response to a consumed rebuild sentinel.
 
-    A :class:`~store.StoreError` is logged and swallowed; the operator can
-    re-trigger. *settings* is the cycle's live config, not the writer's boot
-    settings, so a rebuild after a model switch stamps the new model into meta.
+    A :class:`~store.StoreError` is logged, recorded as a failed rebuild and
+    swallowed; the operator can re-trigger. *settings* is the cycle's live
+    config, not the writer's boot settings, so a rebuild after a model switch
+    stamps the new model into meta.
     """
     log.warning("indexer.rebuild_triggered")
     rebuild_started = utc_now_iso()
@@ -254,8 +298,14 @@ def _run_rebuild(
             embedding_model=settings.EMBEDDING_MODEL,
             embedding_dimensions=settings.EMBEDDING_DIMENSIONS,
         )
-    except StoreError:
+    except StoreError as exc:
         log.exception("indexer.rebuild_failed")
+        if cycle_recorder is not None:
+            cycle_recorder.record_rebuild_failed(
+                started_at=rebuild_started,
+                finished_at=utc_now_iso(),
+                error=str(exc),
+            )
         return
     if cycle_recorder is not None:
         cycle_recorder.record_rebuild(

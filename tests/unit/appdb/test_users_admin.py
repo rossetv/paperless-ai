@@ -74,6 +74,24 @@ def test_update_changes_the_email(conn) -> None:
     assert updated.email == "new@example.com"
 
 
+def test_update_clears_the_email_back_to_null(conn) -> None:
+    user = create(
+        conn, username="a", password_hash="h", role="member", email="a@example.com"
+    )
+    updated = update(conn, user.id, clear_email=True)
+    assert updated is not None
+    assert updated.email is None
+
+
+def test_update_without_an_email_leaves_it_unchanged(conn) -> None:
+    user = create(
+        conn, username="a", password_hash="h", role="member", email="a@example.com"
+    )
+    updated = update(conn, user.id, display_name="A")
+    assert updated is not None
+    assert updated.email == "a@example.com"
+
+
 def test_update_changes_the_password_hash(conn) -> None:
     user = create(conn, username="a", password_hash="old", role="member")
     updated = update(conn, user.id, password_hash="new-hash")

@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from appdb.connection import connect
 from appdb.schema import ensure_schema
 from appdb.users import create as create_user
+from common.paperless import DocumentStream
 from search.api import register_paperless_exception_handlers
 from search.appstate import AppState, attach_app_state
 from search.auth import SESSION_COOKIE_NAME
@@ -106,6 +107,62 @@ def _login(conn, *, role: str = "readonly", username: str = "u") -> str:
     return begin_session(conn, user_id=user.id, ttl_seconds=3600).token
 
 
+def _stream(content_type, body, status=200, headers=None) -> DocumentStream:
+    return DocumentStream(content_type, body, status, headers or {})
+
+
+def test_pdf_proxy_keeps_an_allowlisted_type_and_passes_length_and_cache(
+    app_db_path, conn
+) -> None:
+    """An image original stays an image; length is passed; the cache is private."""
+    paperless = MagicMock()
+    paperless.download_stream.return_value = _stream(
+        "image/png; x=1", iter([b"png"]), headers={"Content-Length": "3"}
+    )
+    client = _client(app_db_path, paperless)
+    client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+    response = client.get("/api/documents/100/pdf")
+    assert response.headers["content-type"].startswith("image/png")
+    assert response.headers["content-disposition"] == "inline"
+    assert response.headers["content-length"] == "3"
+    assert response.headers["cache-control"].startswith("private")
+
+
+def test_pdf_proxy_passes_a_range_through_and_answers_206(app_db_path, conn) -> None:
+    """The Range header reaches Paperless and its 206 and Content-Range come back."""
+    paperless = MagicMock()
+    paperless.download_stream.return_value = _stream(
+        "application/pdf",
+        iter([b"%PDF"]),
+        status=206,
+        headers={"Content-Range": "bytes 0-3/40", "Content-Length": "4"},
+    )
+    client = _client(app_db_path, paperless)
+    client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+    response = client.get("/api/documents/100/pdf", headers={"Range": "bytes=0-3"})
+    assert response.status_code == 206
+    assert response.headers["content-range"] == "bytes 0-3/40"
+    assert response.content == b"%PDF"
+    paperless.download_stream.assert_called_once_with(100, "bytes=0-3")
+
+
+def test_pdf_proxy_answers_416_with_the_real_size(app_db_path, conn) -> None:
+    """An unsatisfiable range is a 416 carrying Content-Range, not a 502."""
+    request = httpx.Request("GET", "https://paperless.example/x")
+    upstream = httpx.Response(
+        416, headers={"Content-Range": "bytes */40"}, request=request
+    )
+    paperless = MagicMock()
+    paperless.download_stream.side_effect = httpx.HTTPStatusError(
+        "range", request=request, response=upstream
+    )
+    client = _client(app_db_path, paperless)
+    client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+    response = client.get("/api/documents/100/pdf", headers={"Range": "bytes=99-"})
+    assert response.status_code == 416
+    assert response.headers["content-range"] == "bytes */40"
+
+
 def test_pdf_proxy_streams_the_document(app_db_path, conn) -> None:
     """A signed-in user gets the document body streamed back, 200."""
 
@@ -114,7 +171,7 @@ def test_pdf_proxy_streams_the_document(app_db_path, conn) -> None:
         yield _PDF_BYTES[10:]
 
     paperless = MagicMock()
-    paperless.download_stream.return_value = ("application/pdf", _chunks())
+    paperless.download_stream.return_value = _stream("application/pdf", _chunks())
     client = _client(app_db_path, paperless)
     client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
     response = client.get("/api/documents/100/pdf")
@@ -122,8 +179,10 @@ def test_pdf_proxy_streams_the_document(app_db_path, conn) -> None:
     assert response.content == _PDF_BYTES
 
 
-def test_pdf_proxy_pins_content_type_to_pdf(app_db_path, conn) -> None:
-    """The response is always application/pdf, never Paperless's type.
+def test_pdf_proxy_serves_an_unsafe_content_type_as_an_attachment(
+    app_db_path, conn
+) -> None:
+    """A script-capable type is never forwarded; it becomes an opaque download.
 
     A malicious .html/.svg in the library reports text/html / image/svg+xml;
     forwarding that into the same-origin viewer iframe would execute script
@@ -132,17 +191,16 @@ def test_pdf_proxy_pins_content_type_to_pdf(app_db_path, conn) -> None:
     """
     paperless = MagicMock()
     # Paperless reports a script-executing content type for a hostile file.
-    paperless.download_stream.return_value = (
-        "text/html",
-        iter([b"<script>steal()</script>"]),
+    paperless.download_stream.return_value = _stream(
+        "text/html", iter([b"<script>steal()</script>"])
     )
     client = _client(app_db_path, paperless)
     client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
     response = client.get("/api/documents/100/pdf")
     assert response.status_code == 200
-    assert response.headers["content-type"].startswith("application/pdf")
+    assert response.headers["content-type"].startswith("application/octet-stream")
     assert response.headers["x-content-type-options"] == "nosniff"
-    assert response.headers["content-disposition"] == "inline"
+    assert response.headers["content-disposition"] == "attachment"
 
 
 def test_pdf_proxy_allows_same_origin_framing(app_db_path, conn) -> None:
@@ -155,7 +213,9 @@ def test_pdf_proxy_allows_same_origin_framing(app_db_path, conn) -> None:
     without exposing the stream to cross-origin framing.
     """
     paperless = MagicMock()
-    paperless.download_stream.return_value = ("application/pdf", iter([_PDF_BYTES]))
+    paperless.download_stream.return_value = _stream(
+        "application/pdf", iter([_PDF_BYTES])
+    )
     client = _client(app_db_path, paperless)
     client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
     response = client.get("/api/documents/100/pdf")
@@ -171,7 +231,9 @@ def test_pdf_proxy_closes_the_client_on_success(app_db_path, conn) -> None:
     every PDF request leaks a socket until the server hits EMFILE.
     """
     paperless = MagicMock()
-    paperless.download_stream.return_value = ("application/pdf", iter([_PDF_BYTES]))
+    paperless.download_stream.return_value = _stream(
+        "application/pdf", iter([_PDF_BYTES])
+    )
     client = _client(app_db_path, paperless)
     client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
     response = client.get("/api/documents/100/pdf")
@@ -726,6 +788,112 @@ def test_patch_document_forwards_metadata_to_paperless(app_db_path, conn) -> Non
     )
 
 
+def test_patch_document_not_yet_indexed_returns_paperless_copy(
+    app_db_path, conn
+) -> None:
+    """An edit to a document the index has not seen is answered, not a 404."""
+    paperless = PaperlessStub()
+    paperless.set_get_document_return(
+        {
+            "id": 42,
+            "title": "Fresh",
+            "correspondent": 7,
+            "document_type": None,
+            "tags": [1],
+            "created_date": "2025-03-01",
+            "page_count": 2,
+        }
+    )
+    paperless.list_correspondents = lambda: [{"id": 7, "name": "Acme"}]
+    paperless.list_tags = lambda: [{"id": 1, "name": "inbox"}]
+    store_reader = MagicMock()
+    store_reader.get_document_summary.return_value = None
+    app = _build_app_with_paperless_url(
+        app_db_path, paperless, "https://paperless.example", store_reader=store_reader
+    )
+    client = TestClient(
+        app, raise_server_exceptions=False, base_url="https://testserver"
+    )
+    client.cookies.set(SESSION_COOKIE_NAME, _login(conn, role="member"))
+
+    response = client.patch("/api/documents/42", json={"title": "Fresh"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["title"], body["correspondent"], body["tags"]) == (
+        "Fresh",
+        "Acme",
+        ["inbox"],
+    )
+    assert body["page_count"] == 2
+
+
+def test_patch_document_answers_a_minimal_summary_when_the_reread_fails(
+    app_db_path, conn
+) -> None:
+    """The edit was saved, so a failed read-back is not a 5xx."""
+    paperless = PaperlessStub()
+
+    def _down(_doc_id):
+        raise httpx.ConnectError("paperless went away")
+
+    paperless.get_document = _down
+    store_reader = MagicMock()
+    store_reader.get_document_summary.return_value = None
+    app = _build_app_with_paperless_url(
+        app_db_path, paperless, "https://paperless.example", store_reader=store_reader
+    )
+    client = TestClient(
+        app, raise_server_exceptions=False, base_url="https://testserver"
+    )
+    client.cookies.set(SESSION_COOKIE_NAME, _login(conn, role="member"))
+
+    response = client.patch("/api/documents/42", json={"title": "Fresh"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["id"], body["title"], body["tags"]) == (42, "Fresh", [])
+    assert body["correspondent"] is None
+
+
+def test_the_minimal_patch_summary_carries_the_fields_the_request_set(
+    app_db_path, conn
+) -> None:
+    """Title and date come back as sent; ids never stand in for names."""
+    paperless = PaperlessStub()
+
+    def _down(_doc_id):
+        raise httpx.ConnectError("paperless went away")
+
+    paperless.get_document = _down
+    store_reader = MagicMock()
+    store_reader.get_document_summary.return_value = None
+    app = _build_app_with_paperless_url(
+        app_db_path, paperless, "https://paperless.example", store_reader=store_reader
+    )
+    client = TestClient(
+        app, raise_server_exceptions=False, base_url="https://testserver"
+    )
+    client.cookies.set(SESSION_COOKIE_NAME, _login(conn, role="member"))
+
+    response = client.patch(
+        "/api/documents/42",
+        json={
+            "title": "Fresh",
+            "document_date": "2024-03-01",
+            "tags": [3, 5],
+            "correspondent_id": 7,
+            "document_type_id": 9,
+        },
+    )
+
+    body = response.json()
+    assert (body["title"], body["created"]) == ("Fresh", "2024-03-01")
+    assert body["tags"] == []
+    assert body["correspondent"] is None
+    assert body["document_type"] is None
+
+
 def test_patch_document_with_notes_field(app_db_path, conn) -> None:
     """PATCH with only ``notes`` passes the note text through to Paperless."""
     paperless = PaperlessStub()
@@ -788,8 +956,9 @@ def test_patch_document_unauthenticated(app_db_path) -> None:
 
 
 def test_patch_document_returns_404_when_document_missing(app_db_path, conn) -> None:
-    """When the store has no record for the id, a 404 is returned."""
+    """Neither the index nor Paperless knows the id: a 404 is returned."""
     paperless = PaperlessStub()
+    paperless.raise_on_get_document = _make_404_status_error()
     store_reader = MagicMock()
     store_reader.get_document_summary.return_value = None
     app = _build_app_with_paperless_url(
@@ -1140,3 +1309,41 @@ def test_a_document_id_beyond_the_index_id_range_is_rejected(
         method, f"/api/documents/{2**63}{suffix}", json={"title": "t"}
     )
     assert response.status_code == 422
+
+
+def test_pdf_proxy_is_never_cached_without_revalidation(app_db_path, conn) -> None:
+    """A browser must ask again, so an edited or deleted document is not shown stale."""
+    paperless = MagicMock()
+    paperless.download_stream.return_value = _stream("application/pdf", iter([b"%PDF"]))
+    client = _client(app_db_path, paperless)
+    client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+    response = client.get("/api/documents/100/pdf")
+    assert response.headers["cache-control"] == "private, no-cache"
+
+
+def test_pdf_proxy_drops_a_multi_range_request(app_db_path, conn) -> None:
+    """A multipart reply cannot be shown in the viewer, so the whole file is asked for."""
+    paperless = MagicMock()
+    paperless.download_stream.return_value = _stream("application/pdf", iter([b"%PDF"]))
+    client = _client(app_db_path, paperless)
+    client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+    client.get("/api/documents/100/pdf", headers={"Range": "bytes=0-1,5-9"})
+    paperless.download_stream.assert_called_once_with(100, None)
+
+
+def test_pdf_proxy_416_carries_the_security_headers(app_db_path, conn) -> None:
+    """The 416 is framed and sniffed like any other PDF reply."""
+    request = httpx.Request("GET", "https://paperless.example/x")
+    upstream = httpx.Response(
+        416, headers={"Content-Range": "bytes */40"}, request=request
+    )
+    paperless = MagicMock()
+    paperless.download_stream.side_effect = httpx.HTTPStatusError(
+        "range", request=request, response=upstream
+    )
+    client = _client(app_db_path, paperless)
+    client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+    response = client.get("/api/documents/100/pdf", headers={"Range": "bytes=99-"})
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "SAMEORIGIN"
+    assert response.headers["content-security-policy"] == "frame-ancestors 'self'"

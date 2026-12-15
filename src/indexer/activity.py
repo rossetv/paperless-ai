@@ -1,24 +1,36 @@
 """Reconcile-activity log and heartbeat for the indexer daemon, both in ``app.db``.
 
 Both writes are best-effort: a failure must never crash the indexer. A recorded
-cycle's ``ok`` means the cycle completed, not that every document succeeded; only
-an aborted sweep is ``ok=False``.
+cycle's ``ok`` means the cycle completed with some work done: a sync where every
+document failed, an aborted sweep and a failed rebuild are ``ok=False``.
+
+A rebuild is stored as ``kind="sync"`` (the table's kinds are fixed); its
+summary always holds a ``rebuilt`` key, which is how it is told apart.
 """
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import TYPE_CHECKING
 
 import structlog
 
 from appdb import reconcile_activity
-from common.heartbeat import Heartbeat
+from appdb.connection import connect as connect_app_db
+from common.heartbeat import DEFAULT_STALL_BEAT_INTERVAL_SECONDS, Heartbeat
+from indexer.reconciler._incremental import SYNC_PROGRESS_META_KEY
+from store import StoreError
+from store.writer import REBUILDING_META_KEY
 
 if TYPE_CHECKING:
+    import threading
+    from collections.abc import Callable
+
     from appdb.reconcile_activity import CycleKind
     from indexer.reconciler import SyncReport
     from indexer.reconciler._sweep import SweepReport
+    from store.writer import StoreWriter
 
 log = structlog.get_logger(__name__)
 
@@ -51,8 +63,8 @@ class IndexerActivityRecorder:
     ) -> None:
         """Record one incremental-sync cycle and beat the heartbeat.
 
-        Always ``ok=True``: per-document failures are counted in the summary,
-        not treated as a cycle failure.
+        Per-document failures are counted in the summary; the row is
+        ``ok=False`` only when documents failed and none succeeded.
         """
         summary = {
             "indexed": report.indexed,
@@ -66,11 +78,12 @@ class IndexerActivityRecorder:
             if report.failed
             else f"indexed {report.indexed} document(s)"
         )
+        succeeded = report.indexed + report.metadata_only + report.skipped
         self._record(
             kind="sync",
             started_at=started_at,
             finished_at=finished_at,
-            ok=True,
+            ok=not (report.failed and not succeeded),
             summary=summary,
             detail=detail,
         )
@@ -125,6 +138,21 @@ class IndexerActivityRecorder:
         )
         self._heartbeat.beat(detail=detail)
 
+    def record_rebuild_failed(
+        self, *, started_at: str, finished_at: str, error: str
+    ) -> None:
+        """Record a rebuild whose wipe failed (``ok=False``) and beat the heartbeat."""
+        detail = f"index rebuild failed: {error}"
+        self._record(
+            kind="sync",
+            started_at=started_at,
+            finished_at=finished_at,
+            ok=False,
+            summary={"rebuilt": 0},
+            detail=detail,
+        )
+        self._heartbeat.beat(detail=detail)
+
     def beat_idle(self) -> None:
         """Beat an idle heartbeat while the loop is between cycles."""
         self._heartbeat.beat_idle()
@@ -159,3 +187,59 @@ class IndexerActivityRecorder:
                 error=str(exc),
                 error_type=type(exc).__name__,
             )
+
+
+# The heartbeat detail while a cycle runs but reports no document progress.
+CYCLE_IN_FLIGHT_DETAIL = "reconciling with Paperless"
+
+
+def cycle_detail(store_writer: StoreWriter) -> str:
+    """Describe the cycle in flight from the progress the sync keeps in meta.
+
+    Never raises: an unreadable store or a malformed value gives the generic
+    :data:`CYCLE_IN_FLIGHT_DETAIL`.
+    """
+    try:
+        raw = store_writer.read_meta(SYNC_PROGRESS_META_KEY)
+        rebuilding = store_writer.read_meta(REBUILDING_META_KEY) is not None
+    except StoreError:
+        return CYCLE_IN_FLIGHT_DETAIL
+    if raw is None:
+        return CYCLE_IN_FLIGHT_DETAIL
+    try:
+        progress = json.loads(raw)
+        done = int(progress["done"])
+        total = None if progress["total"] is None else int(progress["total"])
+    except (ValueError, TypeError, KeyError):
+        return CYCLE_IN_FLIGHT_DETAIL
+    counted = f"{done:,} documents" if total is None else f"{done:,} of {total:,}"
+    return f"rebuilding index: {counted}" if rebuilding else f"indexing {counted}"
+
+
+def run_cycle_ticker(
+    app_db_path: str,
+    *,
+    detail_fn: Callable[[], str],
+    in_flight: threading.Event,
+    stop: threading.Event,
+    interval_seconds: int = DEFAULT_STALL_BEAT_INTERVAL_SECONDS,
+) -> None:
+    """Beat the indexer's heartbeat while a cycle is in flight, until *stop*.
+
+    The loop beats only between cycles, so a backfill or rebuild of hours would
+    read as stopped. The ticker runs on its own thread with its own app.db
+    connection (sqlite connections are not shared across threads) and uses
+    ``touch`` so the loop's processed count is kept.
+    """
+    try:
+        conn = connect_app_db(app_db_path)
+    except (sqlite3.Error, OSError) as exc:
+        log.warning("indexer.cycle_ticker_disabled", error=str(exc))
+        return
+    heartbeat = Heartbeat(name=_DAEMON_NAME, conn=conn)
+    try:
+        while not stop.wait(interval_seconds):
+            if in_flight.is_set():
+                heartbeat.touch(detail=detail_fn())
+    finally:
+        conn.close()

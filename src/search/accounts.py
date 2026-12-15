@@ -1,7 +1,8 @@
 """Guards that stop an admin locking the deployment out of administration.
 
 Two rules: a user cannot delete, suspend, or demote themselves, and the last
-active admin cannot be deleted, suspended, or demoted.
+active admin cannot be deleted, suspended, or demoted. Also the atomic write
+behind users changing their own password.
 
 The ``apply_guarded_*`` functions run the guard read and the write in one
 ``BEGIN IMMEDIATE`` transaction. Otherwise two concurrent requests demoting the
@@ -116,10 +117,12 @@ def apply_guarded_update(
     password_hash: str | None = None,
     actor_session_token: str | None = None,
     revoke_api_keys: bool = False,
+    clear_email: bool = False,
 ) -> User:
     """Apply a partial update to *target_id* with the guard in the same transaction.
 
-    ``None`` fields are left unchanged. Suspending a user deletes their
+    ``None`` fields are left unchanged; *clear_email* empties the email.
+    Suspending a user deletes their
     sessions. A new password also deletes the target's sessions, except the one
     with *actor_session_token* (the acting request's cookie) when actors change
     their own password, so they stay signed in where they made the change. The
@@ -147,6 +150,7 @@ def apply_guarded_update(
             role=role,
             status=status,
             password_hash=password_hash,
+            clear_email=clear_email,
         )
         # A raise rather than an assert, which `python -O` strips.
         if updated is None:
@@ -162,4 +166,35 @@ def apply_guarded_update(
             )
         if revoke_api_keys and password_hash is not None:
             api_key_store.revoke_all_for_user(conn, target_id, revoked_at=utc_now_iso())
+    return updated
+
+
+def change_own_password(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int,
+    checked_password_changed_at: str | None,
+    password_hash: str,
+    session_token: str | None,
+) -> User | None:
+    """Store a user's new password and end their other sessions, atomically.
+
+    *checked_password_changed_at* is the user's ``password_changed_at`` when
+    their current password was checked. If the password has changed since (a
+    reset, or another change), nothing is written and ``None`` comes back, so a
+    password the caller no longer knows is never replaced on its say-so. Every
+    session of the user but *session_token*'s (the caller's) is deleted.
+    """
+    with transaction(conn):
+        current = user_store.get_by_id(conn, user_id)
+        if (
+            current is None
+            or current.password_changed_at != checked_password_changed_at
+        ):
+            return None
+        updated = user_store.update(conn, user_id, password_hash=password_hash)
+        if updated is None:
+            raise RowVanishedError(f"user {user_id} vanished during a password change")
+        keep = hash_token(session_token) if session_token is not None else None
+        session_store.delete_for_user(conn, user_id, keep_token_hash=keep)
     return updated
