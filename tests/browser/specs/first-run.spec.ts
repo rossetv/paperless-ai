@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { capture } from '../support/capture';
-import { expect, expectNoSidewaysScroll, freshFor, test } from '../support/app';
-import { stage, type StageState } from '../support/stage';
+import { expect, expectNoSidewaysScroll, freshFor, signIn, test } from '../support/app';
+import { stage, user, type StageState } from '../support/stage';
 
 const OWNER = { username: 'owner', password: 'Owner-Pass-Stage-2026' };
 
@@ -33,6 +33,19 @@ async function connect(page: Page, fresh: StageState): Promise<void> {
   await page.getByRole('button', { name: 'Save and continue' }).click();
 }
 
+/** A finger 21px above or below the middle of "Watch progress" still lands on it: a 44px target. */
+async function expectWatchTargetTall(page: Page): Promise<void> {
+  const hits = await page.evaluate(() => {
+    const link = [...document.querySelectorAll('a')].find((a) => a.textContent === 'Watch progress');
+    if (link === undefined) return [];
+    const box = link.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    return [y - 21, y + 21].map((at) => link.contains(document.elementFromPoint(x, at)));
+  });
+  expect(hits).toEqual([true, true]);
+}
+
 test('a blank install goes from the setup token to its first question', async ({ page, problems }, testInfo) => {
   // The first question meets an index that is still empty, which the server answers with a 503.
   problems.allow(/status of 503/);
@@ -54,7 +67,9 @@ test('a blank install goes from the setup token to its first question', async ({
   await page.getByRole('button', { name: 'Use these tags' }).click();
   await expect(page.getByRole('heading', { name: 'Setup is done' })).toBeVisible();
   await expect(page.getByRole('list', { name: 'Done', exact: true })).toContainText('An admin account exists');
-  await expect(page.getByRole('region', { name: 'Reading your documents' }).getByRole('link', { name: 'Watch progress' })).toBeVisible();
+  const watch = page.getByRole('region', { name: 'Reading your documents' }).getByRole('link', { name: 'Watch progress' });
+  await expect(watch).toBeVisible();
+  await expectWatchTargetTall(page);
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'done');
 
@@ -119,4 +134,12 @@ test('a setup left unfinished says so on Ask and the index, and picks up at the 
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Connect your services' })).toBeVisible();
   await expect(page).toHaveURL(/\/setup/);
+});
+
+test('an admin who signs in while Paperless is down goes to Ask, not back into setup', async ({ page, problems }) => {
+  problems.allow(/status of 5\d\d/);
+  const down = stage('paperless-down');
+  await signIn(page, down, user(down, 'admin'));
+  await expect(page.getByRole('heading', { name: 'Ask your documents' })).toBeVisible();
+  await expect(page).not.toHaveURL(/\/setup/);
 });

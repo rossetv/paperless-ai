@@ -476,6 +476,42 @@ describe('SetupWizard: done', () => {
   });
 });
 
+describe('SetupWizard: the first read ending on the last step', () => {
+  const STATS = { chunk_count: 900, last_reconcile_at: '2026-12-16T09:00:00Z', embedding_model: 'm' };
+  const IDLE = { health: 'ok', daemons: [], sync_progress: null };
+
+  /** The server as the first read ends: the checklist says so once `read` is set. */
+  function serve(documents: number, firstStatus: unknown): { finish: () => void } {
+    let read = false;
+    fakeServer({
+      'GET /api/setup/readiness': () => ({ json: read ? readiness() : readiness(['index_built', 'embeddings_ready']) }),
+      'GET /api/index/status': () => ({ json: read ? IDLE : firstStatus }),
+      'GET /api/stats': { json: { ...STATS, document_count: documents } },
+    });
+    return { finish: () => { read = true; } };
+  }
+
+  it('says every document is read when a small archive is read before any count shows', async () => {
+    const server = serve(321, IDLE);
+    const client = renderWizard({ needed: false, me: ADMIN });
+    await screen.findByRole('heading', { name: 'Reading your documents' });
+    server.finish();
+    await client.refetchQueries({ queryKey: queryKeys.indexStatus() });
+    expect(await screen.findByText('All 321 documents read')).toBeInTheDocument();
+    expect(screen.queryByText(/Starting in a moment/)).not.toBeInTheDocument();
+  });
+
+  it('says every document is read once a counted read ends, not that it is starting', async () => {
+    const server = serve(2412, { health: 'ok', daemons: [], sync_progress: { done: 340, total: 2412 } });
+    const client = renderWizard({ needed: false, me: ADMIN });
+    expect(await screen.findByText('340 of 2,412 documents read')).toBeInTheDocument();
+    server.finish();
+    await client.refetchQueries({ queryKey: queryKeys.indexStatus() });
+    expect(await screen.findByText('All 2,412 documents read')).toBeInTheDocument();
+    expect(screen.queryByText(/Starting in a moment/)).not.toBeInTheDocument();
+  });
+});
+
 describe('SetupWizard: done after skipping the tags', () => {
   it('does not say the tags exist, and says they are still to choose', async () => {
     fakeServer({
