@@ -413,10 +413,19 @@ class PaperlessClient:
             response.close()
             raise
         content_type = response.headers.get("Content-Type", default_content_type)
+        names: list[str] = ["Content-Length", "Content-Range", "Accept-Ranges"]
+        encoding = response.headers.get("Content-Encoding", "identity").lower()
+        if encoding != "identity":
+            # iter_bytes decodes, so the upstream length and range describe other bytes.
+            names = []
+            if response.status_code == 206 and headers and "Range" in headers:
+                response.close()
+                unranged = {k: v for k, v in headers.items() if k != "Range"}
+                return self._stream_endpoint(
+                    url, default_content_type=default_content_type, headers=unranged
+                )
         passthrough = {
-            name: response.headers[name]
-            for name in ("Content-Length", "Content-Range", "Accept-Ranges")
-            if name in response.headers
+            name: response.headers[name] for name in names if name in response.headers
         }
 
         def _iter_body() -> Iterator[bytes]:
