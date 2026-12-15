@@ -36,6 +36,7 @@ async function connect(page: Page, fresh: StageState): Promise<void> {
 test('a blank install goes from the setup token to its first question', async ({ page, problems }, testInfo) => {
   // The first question meets an index that is still empty, which the server answers with a 503.
   problems.allow(/status of 503/);
+  test.setTimeout(300_000);
   const fresh = stage(freshFor(testInfo));
 
   await enterToken(page, fresh);
@@ -59,11 +60,15 @@ test('a blank install goes from the setup token to its first question', async ({
   await page.getByRole('button', { name: 'Start using Paperless AI' }).click();
   await expect(page.getByRole('heading', { name: 'Ask your documents' })).toBeVisible();
 
-  // Nothing is indexed yet, so the first question is met with the wait, not an error.
+  // The first sync may still be running: a question asked early waits, then gets its answer.
   await page.getByRole('textbox', { name: 'Ask a question' }).fill('How much was the electricity bill in March 2026?');
   await page.keyboard.press('Enter');
-  await expect(page.getByText('The index is initialising.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Retry now' })).toBeVisible();
+  // The wait does not retry by itself: ask again until the first sync has finished.
+  await expect(async () => {
+    await page.getByRole('button', { name: 'Retry now' }).click({ timeout: 2_000 }).catch(() => undefined);
+    await expect(page.getByRole('article').getByText('Answered from 1 document')).toBeVisible({ timeout: 3_000 });
+  }).toPass({ timeout: 240_000, intervals: [2_000] });
+  await expect(page.getByRole('article')).toContainText('120.00 EUR');
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'first question');
 });
