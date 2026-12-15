@@ -174,7 +174,7 @@ export function Turn({
     }
     if (state.status === 'error') {
       return state.error.status === 503 ? (
-        <IndexNotReadyScreen onRetry={onRetry} />
+        <IndexNotReadyScreen onRetry={onRetry} className={styles['error']} />
       ) : (
         <ErrorState message="The search did not finish." detail={state.error.message} onRetry={onRetry} className={styles['error']} />
       );
