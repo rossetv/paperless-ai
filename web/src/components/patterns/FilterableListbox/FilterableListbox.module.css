@@ -76,6 +76,8 @@
   border-radius: var(--radius-menu);
   background-color: var(--glass-tint-solid);
   box-shadow: var(--glass-edge), var(--elevation-float);
+  /* stylelint-disable-next-line property-no-vendor-prefix -- WebKit before 18 knows only the prefixed form */
+  -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
   list-style: none;
   overscroll-behavior: contain;
@@ -85,7 +87,7 @@
     listbox-pop var(--duration-standard) var(--easing-spring) both;
 }
 
-@supports not (backdrop-filter: blur(1px)) {
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .listbox {
     background-color: var(--glass-tint-fallback);
   }
