@@ -75,7 +75,7 @@ The search server speaks plain HTTP on port 8080, which `docker-compose.yml` pub
 
 ## Use Claude
 
-Paste your key (from the Claude Console, under *API keys*) into the Anthropic card under **Settings → Connections**, or set `ANTHROPIC_API_KEY` in `.env`, which fills it in on first start. Then pick **Anthropic** in **Settings → Connections → AI provider**. The switch moves OCR, classification and the three search steps together and resets their models and efforts to Claude's defaults; nothing changes until you save. Any step can still be set to another provider in its own section.
+Paste your key (from the Claude Console, under *API keys*) into **Settings → AI**, under *Keys and addresses*, or set `ANTHROPIC_API_KEY` in `.env`, which fills it in on first start. Then pick **Anthropic** in the **Provider** switch at the top of the same page. The switch moves reading scans, sorting and the three question jobs together, at Claude's recommended models and thinking; nothing changes until you save. Any job can still be set to another provider under *What each job uses*.
 
 Embeddings stay on OpenAI or Ollama, so keep an `OPENAI_API_KEY` (or point embeddings at Ollama). The container needs outbound HTTPS to `api.anthropic.com:443`. There is no automatic fallback between providers. Settings are in [docs/configuration.md](docs/configuration.md#ai-provider-and-models).
 
@@ -95,7 +95,7 @@ Pull `gemma3:27b` and `gemma3:12b` into Ollama first; they are the default model
 
 ## Connect an AI assistant
 
-The search server is an [MCP](https://modelcontextprotocol.io) server at `https://search.example.com/mcp`, once it is [behind HTTPS](docs/tls.md). Create a key under **Settings → API Keys** with the `mcp` scope and send it as `Authorization: Bearer sk-pls-…`. Your assistant can then search, read and filter your documents for free, or call `deep_search` to have the server write the answer. Never send the key to a plain `http://` address on another machine: anyone on the network could read it.
+The search server is an [MCP](https://modelcontextprotocol.io) server at `https://search.example.com/mcp`, once it is [behind HTTPS](docs/tls.md). Create a key under **Settings → API keys** with the `mcp` scope and send it as `Authorization: Bearer sk-pls-…`. Your assistant can then search, read and filter your documents for free, or call `deep_search` to have the server write the answer. Never send the key to a plain `http://` address on another machine: anyone on the network could read it.
 
 ## Verifying the image
 

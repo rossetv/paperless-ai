@@ -564,7 +564,7 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
         id: 'server',
         title: 'Server',
         subtitle: 'Where this app answers, and how many questions it takes at once.',
-        note: 'The address and port apply only after the server restarts. A wrong value can make this app unreachable until it is fixed in the environment or the app database.',
+        note: 'The address and port apply only after the server restarts. A wrong value can make this app unreachable, and then only a change in its database puts it right.',
         fields: [
           {
             key: 'SEARCH_SERVER_HOST',
