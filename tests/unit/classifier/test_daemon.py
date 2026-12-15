@@ -12,10 +12,17 @@ from classifier.daemon import (
     _iter_docs_to_classify,
     _process_and_record,
     _process_document,
+    _record_cycle,
     _reload_if_changed,
     main,
 )
+from appdb.connection import connect as connect_app_db
+from appdb.daemon_status import read_statuses
+from appdb.schema import ensure_schema
 from common.circuit_breaker import WriteBackCircuitBreaker
+from common.daemon_loop import CycleOutcome
+from common.heartbeat import Heartbeat
+from common.llm import OutagePause
 from common.per_document import WriteBackOutcome
 from tests.helpers.factories import make_document, make_settings_obj
 from tests.helpers.mocks import make_mock_paperless
@@ -425,3 +432,25 @@ def test_reload_if_changed_swaps_state_on_a_config_change(tmp_path) -> None:
     assert state.list_client is rebuilt_clients[0]
     assert state.taxonomy_client is rebuilt_clients[1]
     assert state.taxonomy_cache is rebuilt_taxonomy_cache
+
+
+@pytest.mark.parametrize(
+    ("paused", "expected"),
+    [(True, "paused"), (False, "classifying 3")],
+    ids=["provider-down", "provider-up"],
+)
+def test_a_cycle_held_back_by_a_provider_outage_says_it_is_paused(
+    tmp_path, monkeypatch, paused, expected
+) -> None:
+    pause = OutagePause()
+    if paused:
+        pause.start(60)
+    monkeypatch.setattr("classifier.worker._outage_pause", pause)
+    conn = connect_app_db(str(tmp_path / "app.db"))
+    ensure_schema(conn)
+
+    _record_cycle(Heartbeat(name="classifier", conn=conn), CycleOutcome(3, idle=False))
+
+    (status,) = read_statuses(conn)
+    conn.close()
+    assert status.detail.startswith(expected)

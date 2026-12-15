@@ -28,9 +28,12 @@ from common.paperless import PaperlessClient
 from common.per_document import WriteBackOutcome, run_per_document
 from .provider import ClassificationProvider
 from .taxonomy import TaxonomyCache
-from .worker import ClassificationProcessor
+from .worker import ClassificationProcessor, provider_outage_active
 
 log = structlog.get_logger(__name__)
+
+# The heartbeat detail while a provider outage holds the queue back.
+PAUSED_DETAIL = "paused: classification provider unavailable, retrying next poll"
 
 
 @dataclass(slots=True)
@@ -112,6 +115,22 @@ def _process_and_record(
         circuit_breaker.record_failure()
 
 
+def _record_cycle(heartbeat: Heartbeat, outcome: CycleOutcome) -> None:
+    """Write the heartbeat for one finished poll cycle."""
+    if outcome.halted:
+        heartbeat.beat(detail=HALTED_DETAIL)
+    elif outcome.idle:
+        heartbeat.beat_idle()
+    elif provider_outage_active():
+        # Documents held back by the pause were not processed, so none count.
+        heartbeat.beat(detail=PAUSED_DETAIL)
+    else:
+        heartbeat.beat(
+            detail=f"classifying {outcome.processed} document(s)",
+            processed_delta=outcome.processed,
+        )
+
+
 def _iter_docs_to_classify(
     list_client: PaperlessClient, settings: Settings
 ) -> Iterable[dict[str, object]]:
@@ -172,15 +191,7 @@ def main() -> None:
     def _on_cycle(outcome: CycleOutcome) -> None:
         """Write the classifier daemon's heartbeat after every poll cycle."""
         poll_in_flight.clear()
-        if outcome.halted:
-            heartbeat.beat(detail=HALTED_DETAIL)
-        elif outcome.idle:
-            heartbeat.beat_idle()
-        else:
-            heartbeat.beat(
-                detail=f"classifying {outcome.processed} document(s)",
-                processed_delta=outcome.processed,
-            )
+        _record_cycle(heartbeat, outcome)
 
     def _before_poll() -> None:
         _reload_if_changed(state, circuit_breaker)

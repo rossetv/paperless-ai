@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from classifier.quality_gates import is_generic_document_type, needs_error_tag
+from classifier.quality_gates import content_error_reason, is_generic_document_type
 from classifier.tag_filters import (
     dedupe_tags,
     enrich_tags,
@@ -133,21 +133,24 @@ class TestIsGenericDocumentType:
         assert is_generic_document_type("Bank Statement") is False
 
 
-class TestNeedsErrorTag:
+class TestContentErrorReason:
     def test_refusal_text(self):
-        assert needs_error_tag("I'm sorry, I can't assist with that.") is True
+        assert content_error_reason("I'm sorry, I can't assist with that.") == "refusal"
 
     def test_clean_text(self):
-        assert needs_error_tag("This is a normal invoice from Acme Corp.") is False
+        assert content_error_reason("This is a normal invoice from Acme Corp.") is None
 
     def test_redacted_text(self):
-        assert needs_error_tag("Customer name: [REDACTED]") is True
+        assert content_error_reason("[REDACTED]") == "redacted_marker"
 
     def test_empty_text(self):
-        assert needs_error_tag("") is False
+        assert content_error_reason("") is None
 
     def test_chatgpt_refused(self):
-        assert needs_error_tag("ChatGPT refused to transcribe this document.") is True
+        assert (
+            content_error_reason("ChatGPT refused to transcribe this document.")
+            == "refusal"
+        )
 
 
 class TestExtractModelTags:
