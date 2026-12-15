@@ -250,8 +250,10 @@ describe('SettingsScreen', () => {
       ]);
       expect(within(screen.getByRole('region', { name: 'Connections' })).getByRole('link', { name: /^AI/ })).toHaveTextContent('OpenAI for everything');
       expect(within(screen.getByRole('region', { name: 'System' })).getByRole('link', { name: /^System/ })).toHaveTextContent('Logs: Info');
-      // The people are not fetched for the list alone.
-      expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some(([url]) => String(url).endsWith('/api/users'))).toBe(false);
+      const people = screen.getByRole('region', { name: 'People' });
+      await waitFor(() =>
+        expect(within(people).getAllByRole('link').map((link) => link.textContent)).toEqual(['Users0 people', 'API keys0 keys']),
+      );
     } finally {
       // @ts-expect-error jsdom has no matchMedia of its own
       delete window.matchMedia;
@@ -611,6 +613,25 @@ describe('SettingsScreen', () => {
     expect(fire()).toBe(false);
     await userEvent.click(screen.getByRole('button', { name: /discard/i }));
     expect(fire()).toBe(true);
+  });
+
+  it('saves nothing while a number is out of its range, and takes the person to it', async () => {
+    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+    renderScreen();
+    await userEvent.click(await screen.findByRole('button', { name: 'Increase Documents per answer' }));
+    const closest = screen.getByRole('spinbutton', { name: 'Closest match needed' });
+    await userEvent.clear(closest);
+    await userEvent.type(closest, '5');
+    (document.activeElement as HTMLElement | null)?.blur();
+    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
+    expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
+    expect(closest).toHaveFocus();
+    await userEvent.clear(closest);
+    await userEvent.type(closest, '0.5');
+    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
+    await waitFor(() =>
+      expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === 'PUT')).toBe(true),
+    );
   });
 
   describe('leaving with unsaved changes', () => {
@@ -1186,7 +1207,7 @@ describe('SettingsScreen', () => {
       expect(within(openai).getByRole('button', { name: 'Test OpenAI' })).toBeInTheDocument();
       const anthropic = screen.getByRole('region', { name: 'Anthropic' });
       expect(within(anthropic).getByText('Not used')).toBeInTheDocument();
-      await userEvent.click(within(anthropic).getByRole('button', { name: 'Add Anthropic key' }));
+      await userEvent.click(within(anthropic).getByRole('button', { name: 'Add key for Anthropic' }));
       expect(within(anthropic).getByLabelText('API key')).toHaveFocus();
       expect(within(anthropic).getByRole('button', { name: 'Test Anthropic' })).toBeInTheDocument();
     });
@@ -1209,7 +1230,7 @@ describe('SettingsScreen', () => {
       );
       renderScreen('/settings/ai');
       const anthropic = await screen.findByRole('region', { name: 'Anthropic' });
-      await userEvent.click(within(anthropic).getByRole('button', { name: 'Add Anthropic key' }));
+      await userEvent.click(within(anthropic).getByRole('button', { name: 'Add key for Anthropic' }));
       await userEvent.type(within(anthropic).getByLabelText('API key'), 'sk-ant-new');
       await userEvent.click(within(anthropic).getByRole('button', { name: 'Test Anthropic' }));
       await waitFor(() => expect(within(anthropic).getByRole('status')).toHaveTextContent('Connected'));
@@ -1225,6 +1246,32 @@ describe('SettingsScreen', () => {
       await userEvent.type(within(openai).getByLabelText('API key'), 'sk-new');
       await userEvent.click(screen.getByRole('button', { name: /^save/i }));
       await waitFor(() => expect(savedChanges()).toEqual({ OPENAI_API_KEY: 'sk-new' }));
+    });
+
+    it('keeps a closing job editor in place until its fold has played', async () => {
+      let finish = (): void => undefined;
+      const animate = vi.fn(() => ({
+        finished: new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+        cancel: vi.fn(),
+      }));
+      Element.prototype.animate = animate as unknown as typeof Element.prototype.animate;
+      try {
+        await renderApi();
+        const row = await openJob('Reading scans');
+        expect(animate).toHaveBeenCalled();
+        const head = within(row).getByRole('button', { name: /^Reading scans/ });
+        await userEvent.click(head);
+        expect(head).toHaveAttribute('aria-expanded', 'false');
+        const editor = row.querySelector('#job-ocr-editor');
+        expect(editor).not.toBeNull();
+        expect(editor?.closest('[inert]')).not.toBeNull();
+        await act(async () => finish());
+        await waitFor(() => expect(row.querySelector('#job-ocr-editor')).toBeNull());
+      } finally {
+        delete (Element.prototype as { animate?: unknown }).animate;
+      }
     });
 
     it('opens the job named in the address and brings it into view', async () => {
@@ -1260,7 +1307,7 @@ describe('SettingsScreen', () => {
   });
 
   describe('the address for links', () => {
-    it('shows empty with the Paperless address as its placeholder when not set, and saves nothing for it', async () => {
+    it('shows empty with words, not an address, as its placeholder when not set, and saves nothing for it', async () => {
       const body = toSettingsBody(SETTINGS, {
         defaultKeys: new Set(['PAPERLESS_PUBLIC_URL']),
         defaultValues: { PAPERLESS_PUBLIC_URL: 'http://paperless:8000' },
@@ -1269,7 +1316,7 @@ describe('SettingsScreen', () => {
       renderScreen('/settings/paperless');
       const field = await screen.findByRole('textbox', { name: 'Address for links' });
       expect(field).toHaveValue('');
-      expect(field).toHaveAttribute('placeholder', 'http://paperless.lan:8000');
+      expect(field).toHaveAttribute('placeholder', 'Same as the Paperless address');
       expect(screen.queryByText('Default', { selector: 'span' })).toBeNull();
       await userEvent.click(screen.getByRole('switch', { name: 'Allow unencrypted connections' }));
       await userEvent.click(await screen.findByRole('button', { name: /^save/i }));

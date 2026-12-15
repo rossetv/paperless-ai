@@ -188,34 +188,21 @@
   rotate: 180deg;
 }
 
+/* What grows and folds: it holds the editor's margin, so the height it animates is the whole. */
+.fold {
+  display: flow-root;
+}
+
 /* The open editor sits in a well under its summary, so the job it belongs to stays plain. */
 .editor {
   margin: 0 var(--space-6) var(--space-6);
   border-radius: var(--radius-item);
   background-color: var(--colour-fill-card);
-  animation: editor-in var(--duration-standard) var(--easing-out) both;
-}
-
-@keyframes editor-in {
-  from {
-    opacity: 0;
-    translate: 0 calc(var(--space-6) * -1);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .editor {
-    animation-name: fade-in;
-  }
-
   .job-chevron {
     transition: none;
-  }
-}
-
-@keyframes fade-in {
-  from {
-    opacity: 0;
   }
 }
 

@@ -34,6 +34,7 @@ function ProviderKeys({ provider, opened, onOpen, values, onChange, connections 
   const isAddress = provider === 'ollama';
   const hasValue = String(values[credential] ?? '').trim() !== '';
   const name = PROVIDER_NAMES[provider];
+  const action = `${hasValue ? 'Change' : 'Add'} ${isAddress ? 'address' : 'key'}`;
   return (
     <section
       className={cn(styles['provider'], open && styles['provider-open'])}
@@ -50,8 +51,9 @@ function ProviderKeys({ provider, opened, onOpen, values, onChange, connections 
           <p className={styles['provider-use']}>{used.length > 0 ? `Used for: ${used.join(', ')}` : 'Not used'}</p>
         </div>
         {!open && (
-          <Button variant="secondary" size="small" onClick={() => onOpen(provider)} aria-label={`${hasValue ? 'Change' : 'Add'} ${name} ${isAddress ? 'address' : 'key'}`}>
-            {hasValue ? (isAddress ? 'Change address' : 'Change key') : isAddress ? 'Add address' : 'Add key'}
+          // The name starts with the words on the button, so voice control finds it by them.
+          <Button variant="secondary" size="small" onClick={() => onOpen(provider)} aria-label={`${action} for ${name}`}>
+            {action}
           </Button>
         )}
       </div>

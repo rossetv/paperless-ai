@@ -87,12 +87,12 @@ describe('FieldPage', () => {
     expect(await screen.findByRole('spinbutton', { name: 'To be read' })).toHaveValue(443);
   });
 
-  it('shows whether Paperless answers beside its token, and the address as the links placeholder', () => {
+  it('shows whether Paperless answers beside its token, and words, not an address, in the empty links field', () => {
     serveTags(200);
     renderPage('paperless');
     const connection = screen.getByRole('group', { name: 'Connection' });
     expect(within(connection).getByRole('status')).toHaveTextContent('Connected · 12 documents');
-    expect(within(connection).getByRole('textbox', { name: 'Address for links' })).toHaveAttribute('placeholder', 'http://paperless.lan:8000');
+    expect(within(connection).getByRole('textbox', { name: 'Address for links' })).toHaveAttribute('placeholder', 'Same as the Paperless address');
   });
 
   it('folds the rarer fields under More, with their count, and marks a key that re-indexes', () => {
