@@ -14,6 +14,7 @@ from typing import Iterable
 import structlog
 
 from appdb.connection import connect as connect_app_db
+from appdb.daemon_status import PAPERLESS_DOWN_DETAIL, RETRYING_PREFIX
 from appdb.schema import ensure_schema
 from common.bootstrap import bootstrap_daemon
 from common.circuit_breaker import HALTED_DETAIL, WriteBackCircuitBreaker
@@ -26,10 +27,18 @@ from common.library_setup import setup_libraries
 from common.logging_config import configure_logging
 from common.paperless import PaperlessClient
 from common.per_document import WriteBackOutcome, run_per_document
+from common.redaction import describe_error
 from .provider import OcrProvider
-from .worker import OcrProcessor, outage_active
+from .worker import _is_outage, OcrProcessor, outage_active
 
 log = structlog.get_logger(__name__)
+
+
+def _fetch_failure_detail(exc: Exception) -> str:
+    """The retrying detail for a poll whose document list failed."""
+    if _is_outage(exc):
+        return PAPERLESS_DOWN_DETAIL
+    return f"{RETRYING_PREFIX}: could not list documents ({describe_error(exc)})"
 
 
 @dataclass
@@ -192,6 +201,16 @@ def main() -> None:
         finally:
             conn.close()
 
+    def _fetch_work() -> list:
+        # The poll ends here without reaching on_cycle, so say why and stop
+        # the stall ticker from calling it a slow upstream call.
+        try:
+            return list(_iter_docs_to_ocr(state.list_client, state.settings))
+        except Exception as exc:
+            poll_in_flight.clear()
+            heartbeat.beat(detail=_fetch_failure_detail(exc))
+            raise
+
     ticker_thread = threading.Thread(
         target=_run_stall_ticker, name="ocr-stall-ticker", daemon=True
     )
@@ -200,9 +219,7 @@ def main() -> None:
     try:
         run_polling_threadpool(
             daemon_name="ocr",
-            fetch_work=lambda: list(
-                _iter_docs_to_ocr(state.list_client, state.settings)
-            ),
+            fetch_work=_fetch_work,
             process_item=lambda doc: _process_and_record(
                 doc, state.settings, circuit_breaker
             ),
