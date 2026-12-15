@@ -180,9 +180,12 @@ describe('LoginScreen', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/sign-in failed/i);
   });
 
-  it('renders the headline second line in the dim variant', () => {
+  it('keeps a phone keyboard from capitalising or correcting the username', () => {
     renderScreen();
-    expect(screen.getByText(/you've ever filed\./i)).toBeInTheDocument();
+    const username = screen.getByLabelText('Username');
+    expect(username).toHaveAttribute('autocapitalize', 'none');
+    expect(username).toHaveAttribute('autocorrect', 'off');
+    expect(username).toHaveAttribute('spellcheck', 'false');
   });
 
   it('toggles password visibility with the Show control', async () => {
