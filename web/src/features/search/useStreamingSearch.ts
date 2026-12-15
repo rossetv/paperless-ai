@@ -168,13 +168,15 @@ export interface RunOptions {
   earlier?: AskTurn[];
   /** Shows the signed-in user's kept search instead, when it is this same search. */
   reuseKept?: boolean;
+  /** Runs even when this same search is the current one, as a question asked again. */
+  again?: boolean;
 }
 
 export interface UseStreamingSearch {
   state: StreamingSearchState;
   /**
    * Starts a search, cancelling any in-flight one. The same search already
-   * running or finished is left alone; only a failed one runs again.
+   * running or finished is left alone, unless `again` is set; a failed one runs again.
    */
   run: (query: string, filters: FilterRequest, options?: RunOptions) => void;
   /** Cancels any search and forgets the thread, for a new question. The kept search stays. */
@@ -234,7 +236,7 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
     const earlier = options.earlier ?? [];
     const key = searchKey(query, filters, documentIds);
     const status = stateRef.current.status;
-    if (keyRef.current === key && (status === 'done' || status === 'streaming')) {
+    if (options.again !== true && keyRef.current === key && (status === 'done' || status === 'streaming')) {
       return;
     }
     if (options.reuseKept === true) {

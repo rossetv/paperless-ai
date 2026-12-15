@@ -24,6 +24,8 @@ export interface AskBarProps {
    */
   anchor: HTMLElement | null;
   inputRef?: React.Ref<HTMLInputElement>;
+  /** Why a question cannot be sent yet; the field still takes text. Null when it can. */
+  waiting?: string | null;
 }
 
 /** The distance from where the bar rests at the foot of the screen up to `anchor`. */
@@ -47,7 +49,9 @@ export function AskBar({
   onClearScope,
   anchor,
   inputRef,
+  waiting = null,
 }: AskBarProps): React.ReactElement {
+  const waitingId = React.useId();
   const barRef = React.useRef<HTMLFormElement>(null);
   const [lift, setLift] = React.useState(0);
   const [moving, setMoving] = React.useState(false);
@@ -84,7 +88,7 @@ export function AskBar({
 
   function submit(event: React.FormEvent): void {
     event.preventDefault();
-    if (trimmed !== '') onSubmit(trimmed);
+    if (trimmed !== '' && waiting === null) onSubmit(trimmed);
   }
 
   return (
@@ -113,14 +117,26 @@ export function AskBar({
         className={styles['input']}
         type="text"
         aria-label={placeholder}
-        placeholder={placeholder}
+        placeholder={waiting ?? placeholder}
+        aria-describedby={waiting !== null ? waitingId : undefined}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         enterKeyHint="send"
         spellCheck={false}
         autoComplete="off"
       />
-      <button type="submit" className={styles['send']} disabled={trimmed === ''} aria-label="Ask">
+      {waiting !== null && (
+        <span id={waitingId} className="visually-hidden">
+          {waiting}
+        </span>
+      )}
+      <button
+        type="submit"
+        className={styles['send']}
+        disabled={trimmed === '' || waiting !== null}
+        title={waiting ?? undefined}
+        aria-label="Ask"
+      >
         <Icon name="arrow-up" size="medium" />
       </button>
     </form>
