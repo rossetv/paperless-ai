@@ -10,9 +10,8 @@ export type PipelineStageState = 'done' | 'active' | 'pending';
  * a sublist under the judge stage. `title` falls back to the doc id when null;
  * `reason` is model-generated text shown as escaped text (never HTML).
  *
- * `score` is the judge's 0–1 relevance score (null when the wire omitted it);
- * `paperlessUrl` is the document's deep link, present so the row can offer a
- * preview control. Both come from the judge phase's per-document detail.
+ * `score` is the judge's 0–1 relevance score (null when the wire omitted it),
+ * from the judge phase's per-document detail.
  */
 export interface StageVerdict {
   docId: number;
@@ -20,7 +19,6 @@ export interface StageVerdict {
   keep: boolean;
   reason: string;
   score: number | null;
-  paperlessUrl: string | null;
 }
 
 /** One stage of the agentic-search pipeline. */

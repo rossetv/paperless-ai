@@ -1,14 +1,11 @@
 /**
- * Renders search-trace phases as `PipelineStages` rows. The live rail and the
- * folded trace panel both use this mapping, so the two never drift.
+ * Renders search-trace phases as the trace panel's stage rows. The live rail
+ * and the folded trace panel both use this mapping, so the two never drift.
  */
 
 import React from 'react';
 import type { PhaseRecord, SearchPhase } from '../../../api/types';
-import type {
-  PipelineStage,
-  PipelineStageState,
-} from '../../../components/primitives/PipelineStages/PipelineStages';
+import type { PipelineStage, PipelineStageState } from './stages';
 import { formatCostLabel, formatModelLabel, ordinal } from './costFormat';
 import {
   bool,
@@ -748,7 +745,7 @@ export function phaseBodyNode(
     case 'gate':
       return gateBodyNode(d);
     case 'judge':
-      // PipelineStages renders the verdict list from `verdicts`.
+      // The trace panel renders the verdict list from `verdicts`.
       return null;
     case 'replan':
       return replanBodyNode(d);
