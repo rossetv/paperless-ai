@@ -174,6 +174,9 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
         </Paper>
       ) : (
         <Paper>
+          {doc.source === 'index' && (
+            <p className={styles['source']}>Paperless can’t be reached, so this is the text saved in the search index.</p>
+          )}
           {doc.text.trim() === '' ? (
             <p className={styles['note']}>This document has no text yet. Its page may still show it.</p>
           ) : (

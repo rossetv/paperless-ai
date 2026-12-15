@@ -67,9 +67,16 @@
 }
 
 .note,
+.source,
 .truncated {
   font-size: var(--font-size-callout);
   color: var(--colour-ink-secondary);
+}
+
+.source {
+  margin-bottom: var(--space-24);
+  padding-bottom: var(--space-12);
+  border-bottom: var(--space-1) solid var(--colour-ink-line);
 }
 
 .truncated {
