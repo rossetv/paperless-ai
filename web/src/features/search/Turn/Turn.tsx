@@ -43,7 +43,7 @@ export interface TurnProps {
   narrowed: boolean;
   /** Whether the index is still on its first read of the archive, as opposed to a rebuild. */
   firstSync?: boolean;
-  /** An admin can open Connections when the AI account is out of credit. */
+  /** An admin can open the AI settings when the AI account is out of credit. */
   admin?: boolean;
   onOpenSource: (source: AskSource, n: number) => void;
   onOpenDocument: (documentId: number) => void;
@@ -205,7 +205,7 @@ export function Turn({
           <ErrorState message="The search did not finish." detail={state.error.message} onRetry={onRetry} className={styles['error']} />
           {admin && state.error.kind === 'provider' && (
             <p className={styles['note']}>
-              <Link to="/settings">Open Connections</Link>
+              <Link to="/settings/ai">Open AI settings</Link>
             </p>
           )}
         </>

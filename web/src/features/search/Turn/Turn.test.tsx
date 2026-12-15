@@ -156,14 +156,14 @@ describe('Turn', () => {
     expect(screen.queryByText(/being rebuilt/)).toBeNull();
   });
 
-  it('points an admin whose provider is out of credit to Connections, and nobody else', () => {
+  it('points an admin whose provider is out of credit to the AI settings, and nobody else', () => {
     const state: TurnState = {
       status: 'error',
       error: { kind: 'provider', message: 'The AI provider refused the request: your account is out of credit.' },
       phaseRecords: [],
     };
     renderTurn({ state, admin: true });
-    expect(screen.getByRole('link', { name: 'Open Connections' })).toHaveAttribute('href', '/settings');
+    expect(screen.getByRole('link', { name: 'Open AI settings' })).toHaveAttribute('href', '/settings/ai');
   });
 
   it('shows a member no link to Connections when the provider is out of credit', () => {
@@ -171,7 +171,7 @@ describe('Turn', () => {
       state: { status: 'error', error: { kind: 'provider', message: 'out of credit' }, phaseRecords: [] },
       admin: false,
     });
-    expect(screen.queryByRole('link', { name: 'Open Connections' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Open AI settings' })).toBeNull();
   });
 
   it('says a scoped search found nothing within its limits', () => {
