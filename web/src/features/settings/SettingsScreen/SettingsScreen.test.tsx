@@ -1307,6 +1307,49 @@ describe('SettingsScreen', () => {
       expect(within(group).getByRole('radio', { name: 'OpenAI' })).toBeChecked();
       expect(screen.getByText(saveBarMessage(/unsaved changes · 1 provider, 1 model, 1 effort/))).toBeInTheDocument();
     });
+
+    it('names the provider now chosen in the save bar, not the one whose key was just replaced', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string) => {
+          if (url.endsWith('/api/settings/providers')) {
+            return Promise.resolve(mockResponse({ status: 200, body: CATALOGUE }));
+          }
+          const side = sideResponse(url);
+          if (side !== undefined) return Promise.resolve(side);
+          const body = toSettingsBody({ ...SETTINGS, ANTHROPIC_API_KEY: '' });
+          return Promise.resolve(mockResponse({ status: 200, body }));
+        }),
+      );
+      renderScreen('/settings');
+      const ai = await screen.findByRole('group', { name: 'AI provider' });
+      await userEvent.click(within(ai).getByRole('button', { name: 'Replace' }));
+      await waitFor(() => expect(within(ai).getByRole('radio', { name: 'Anthropic' })).toBeEnabled());
+      await userEvent.click(within(ai).getByRole('radio', { name: 'Anthropic' }));
+      expect(await screen.findByRole('button', { name: 'Anthropic needs an API key' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'OpenAI needs an API key' })).toBeNull();
+    });
+  });
+
+  describe('the address for links', () => {
+    it('shows empty with the Paperless address as its placeholder when not set, and saves nothing for it', async () => {
+      const body = toSettingsBody(SETTINGS, {
+        defaultKeys: new Set(['PAPERLESS_PUBLIC_URL']),
+        defaultValues: { PAPERLESS_PUBLIC_URL: 'http://paperless:8000' },
+      });
+      mockFetchSequence([{ status: 200, body }]);
+      renderScreen('/settings/advanced');
+      const field = await screen.findByRole('textbox', { name: 'Address for links' });
+      expect(field).toHaveValue('');
+      expect(field).toHaveAttribute('placeholder', 'http://paperless.lan:8000');
+      expect(screen.queryByText('Default', { selector: 'span' })).toBeNull();
+      await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+      await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
+      const put = (fetch as ReturnType<typeof vi.fn>).mock.calls.find(
+        (c) => (c[1] as RequestInit | undefined)?.method === 'PUT',
+      );
+      expect(JSON.parse(String((put?.[1] as RequestInit).body))).not.toHaveProperty('PAPERLESS_PUBLIC_URL');
+    });
   });
 
   describe('signing out with unsaved changes', () => {

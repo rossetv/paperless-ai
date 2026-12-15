@@ -159,6 +159,10 @@ export function FieldRow({
       })),
     };
   }
+  // Empty, the address for links is the Paperless address: shown as the hint of what is used.
+  if (field.key === 'PAPERLESS_PUBLIC_URL' && control.kind === 'text' && typeof values['PAPERLESS_URL'] === 'string') {
+    control = { ...control, placeholder: values['PAPERLESS_URL'] };
+  }
   const resolvedField =
     control === field.control ? field : { ...field, control };
 
