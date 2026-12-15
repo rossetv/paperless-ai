@@ -9,7 +9,7 @@ from common.content_checks import (
     is_redaction_dominant,
 )
 from .constants import GENERIC_DOCUMENT_TYPES, PAGE_HEADER_RE
-from .content_prep import _split_footer
+from .content_prep import split_footer
 from .normalisers import normalise_simple
 
 
@@ -28,7 +28,7 @@ def content_error_reason(text: str) -> str | None:
     text, as at the OCR page level, so a long real document that quotes one is
     kept.
     """
-    body, _footer = _split_footer(text)
+    body, _footer = split_footer(text)
     if any(is_redaction_dominant(page) for page in PAGE_HEADER_RE.split(body)):
         return "redacted_marker"
     if is_model_refusal(text, REFUSAL_PHRASES, REFUSAL_MARK):
