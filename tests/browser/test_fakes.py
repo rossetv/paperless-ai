@@ -292,6 +292,24 @@ def test_a_month_question_is_answered_with_every_document_dated_in_it(
     assert "20 April" in answer
 
 
+def test_a_month_answer_lists_the_documents_earliest_first(ai: FakeAI) -> None:
+    user = build_synthesiser_user_message(
+        "What came in April 2026?",
+        [(15, "Fund value."), (2, "Total due."), (9, "Meter.")],
+        documents_by_id={
+            15: ("Pension statement", "2026-04-25"),
+            2: ("Electricity bill", "2026-04-01"),
+            9: ("Gas bill", "2026-04-16"),
+        },
+    )
+
+    reply = _chat(_openai(ai), SYNTHESISER_SYSTEM_PROMPT, user)
+
+    assert reply["citations"] == [2, 9, 15]
+    answer = reply["answer"]
+    assert answer.index("1 April") < answer.index("16 April") < answer.index("25 April")
+
+
 def test_the_judge_keeps_only_documents_dated_in_the_month_asked(ai: FakeAI) -> None:
     user = build_judge_user_message(
         "What came in April 2026?",

@@ -671,7 +671,7 @@ def _answer(
         text = known.text.format(*cited)
     elif ids and month:
         # A question about a month is a listing: name each document and its day.
-        cited = ids
+        cited = sorted(ids, key=lambda i: dates.get(i, "9999-12-31"))
         items = [
             f"**{titles.get(i, 'a document')}** [{i}]"
             + (f" on {_long_date(dates[i])}" if i in dates else "")
