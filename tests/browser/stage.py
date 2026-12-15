@@ -393,7 +393,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with ThreadPoolExecutor(len(stages)) as pool:
             for future in [pool.submit(stage.boot) for stage in stages]:
-                future.result()
+                try:
+                    future.result()
+                except BaseException:
+                    # The pool's exit waits for the other boots: tell them to give up now.
+                    stop.set()
+                    raise
         if args.json:
             temp = args.json.with_suffix(".tmp")
             temp.write_text(
