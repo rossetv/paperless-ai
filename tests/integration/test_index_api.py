@@ -263,6 +263,19 @@ def test_failed_lists_the_reason_time_and_dead_letter_flag(index_env) -> None:
     assert by_id[7]["dead_lettered"] is False
 
 
+def test_failed_hides_the_error_text_from_a_non_admin(index_env) -> None:
+    settings, _app_db, _reader = index_env
+    _write_meta(
+        settings,
+        "failed_documents",
+        '{"100": {"attempts": 1, "last_error": "HTTPError: http://10.0.0.5 refused"}}',
+    )
+    docs = _viewer_client(index_env).get("/api/index/failed").json()["documents"]
+    assert docs[0]["document_id"] == 100
+    assert docs[0]["failure_count"] == 1
+    assert docs[0]["last_error"] is None
+
+
 def test_retry_writes_the_retry_and_reconcile_sentinels(index_env) -> None:
     settings, _app_db, _reader = index_env
     response = _admin_client(index_env).post("/api/index/retry")
