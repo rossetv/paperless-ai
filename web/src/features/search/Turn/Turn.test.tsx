@@ -143,7 +143,7 @@ describe('Turn', () => {
   it('asks for more detail when the question was too broad', () => {
     renderTurn({ state: done({ outcome_kind: 'clarify', answer: 'Too broad [7].' }) });
     expect(screen.getByText('Needs a little more detail')).toBeInTheDocument();
-    expect(screen.getByText(/Add a date, a sender/)).toBeInTheDocument();
+    expect(screen.getByText(/a date, a sender or a kind of document/)).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Sources' })).toBeNull();
   });
 

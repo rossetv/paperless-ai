@@ -18,11 +18,12 @@ export interface AskBarProps {
   scopeLabel: string | null;
   onClearScope: () => void;
   /**
-   * Where the field rests while there is no thread: it sits over this element
-   * and moves down to the foot of the screen when a question is asked. Null,
-   * or an element that is not laid out (a phone hides it), keeps it at the foot.
+   * Where the field rests while there is no thread: it sits over this element.
+   * Null, or an element that is not laid out (a phone hides it), keeps it at the foot.
    */
   anchor: HTMLElement | null;
+  /** True once there is a thread: the field travels only when this changes. */
+  docked: boolean;
   inputRef?: React.Ref<HTMLInputElement>;
   /** Why a question cannot be sent yet; the field still takes text. Null when it can. */
   waiting?: string | null;
@@ -50,6 +51,7 @@ export function AskBar({
   scopeLabel,
   onClearScope,
   anchor,
+  docked,
   inputRef,
   waiting = null,
   onStop,
@@ -58,13 +60,12 @@ export function AskBar({
   const barRef = React.useRef<HTMLFormElement>(null);
   const [lift, setLift] = React.useState(0);
   const [moving, setMoving] = React.useState(false);
-  const docked = anchor === null;
   const wasDocked = React.useRef(docked);
 
   React.useLayoutEffect(() => {
     const bar = barRef.current;
     if (bar === null) return undefined;
-    // Only a change between resting and docked travels; a resize or scroll follows at once.
+    // Only asking or clearing a question travels; the resting place appearing, a resize or a scroll follows at once.
     let settle: number | undefined;
     if (wasDocked.current !== docked) {
       wasDocked.current = docked;

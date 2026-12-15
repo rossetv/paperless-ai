@@ -173,6 +173,18 @@ export function Turn({
       );
     }
     if (state.status === 'error') {
+      if (state.error.status === 422) {
+        // The server's own words name its fields; the person only needs a way on.
+        return (
+          <ErrorState
+            message="This question's filters can't be used together."
+            detail="Ask it again without them."
+            retryLabel="Ask without filters"
+            onRetry={onAskEverything}
+            className={styles['error']}
+          />
+        );
+      }
       return state.error.status === 503 ? (
         <IndexNotReadyScreen onRetry={onRetry} className={styles['error']} />
       ) : (
@@ -203,7 +215,7 @@ export function Turn({
             onPointCite={setPointed}
           />
         )}
-        {kind === 'clarify' && <p className={styles['hint']}>Add a date, a sender or a kind of document to narrow it down.</p>}
+        {kind === 'clarify' && <p className={styles['hint']}>Ask again with a date, a sender or a kind of document in the question.</p>}
         <div className={cn(styles['actions'], live && styles['settle'])}>
           {(kind === 'direct' || kind === 'partial') && <CopyButton text={plainAnswer(done.answer, sources)} />}
           {kind === 'not_found' && narrowed && (

@@ -15,13 +15,33 @@ vi.mock('../../../api/client', async (importOriginal) => ({
 }));
 
 let recentSearches: Array<{ query: string; created_at: string }> = [];
+let indexStatus: { rebuilding?: string | null } | undefined;
+let role = 'member';
+let setupReady = true;
 
 vi.mock('../../../api/hooks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../api/hooks')>()),
   useStats: () => ({ data: { document_count: 2421, last_reconcile_at: null } }),
-  useFacets: () => ({ data: { tags: [{ id: 3, name: 'Receipt' }], correspondents: [], document_types: [] } }),
+  useFacets: () => ({
+    data: {
+      tags: [{ id: 3, name: 'Receipt' }],
+      correspondents: [{ id: 1, name: 'Acme Energy', count: 12 }],
+      document_types: [],
+    },
+  }),
   useRecentSearches: () => ({ data: { searches: recentSearches } }),
   useDocument: (id: number | null) => ({ data: id === 7 ? { title: 'Electricity bill March 2026' } : undefined }),
+  useDocuments: () => ({
+    data: { documents: [{ id: 9, title: 'Pension statement 2019', correspondent: 'Northgate Pensions' }] },
+  }),
+  useIndexStatus: () => ({ data: indexStatus }),
+  useMe: () => ({ data: { user: { id: 1, role } } }),
+}));
+
+vi.mock('../../../api/readiness', () => ({
+  useReadiness: ({ enabled = true }: { enabled?: boolean } = {}) => ({
+    data: enabled ? { ready: setupReady, missing: [], items: [] } : undefined,
+  }),
 }));
 
 import { ApiError, Unauthenticated, parseNdjson, request, streamSearch } from '../../../api/client';
@@ -70,7 +90,7 @@ function answers(...results: AskResponse[]): void {
   }
 }
 
-function sentBodies(): Array<{ query: string; history?: unknown; filters: { document_ids?: number[] } }> {
+function sentBodies(): Array<{ query: string; history?: unknown; filters: { document_ids?: number[]; tag_ids?: number[] } }> {
   return mockStream.mock.calls.map((call) => call[0]);
 }
 
@@ -127,6 +147,9 @@ beforeEach(() => {
   client.setQueryData(['auth', 'me'], { user: { id: 1 } });
   opened = null;
   recentSearches = [];
+  indexStatus = undefined;
+  role = 'member';
+  setupReady = true;
 });
 
 describe('AskScreen', () => {
@@ -135,9 +158,68 @@ describe('AskScreen', () => {
     renderAsk();
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: 'What did Acme Energy send me?' }));
-    expect(screen.getByTestId('url')).toHaveTextContent('?q=What+did+Acme+Energy+send+me%3F');
-    expect(sentBodies()[0]?.query).toBe('What did Acme Energy send me?');
+    await user.click(await screen.findByRole('button', { name: /Acme Energy/ }));
+    expect(screen.getByTestId('url')).toHaveTextContent(/\?q=.*Acme\+Energy/);
+    expect(sentBodies()[0]?.query).toMatch(/Acme Energy/);
+  });
+
+  it('leaves the field where it rests on arrival, and moves it only once a question is asked', async () => {
+    answers(answer());
+    renderAsk();
+    const bar = screen.getByRole('search', { name: 'Ask' });
+    await screen.findByRole('button', { name: /Acme Energy/ });
+    expect(bar.className).not.toMatch(/moving/);
+    await ask('How much was the bill?');
+    expect(screen.getByRole('search', { name: 'Ask' }).className).toMatch(/moving/);
+  });
+
+  it('names the sender of an idea drawn from a recent document', async () => {
+    mockRequest.mockImplementation((url: string) =>
+      url.endsWith('/api/suggestions')
+        ? Promise.resolve({ suggestions: [{ question: 'What is Pension statement 2019 about?', kind: 'recent' }] })
+        : Promise.reject(new Error(`unexpected ${url}`)),
+    );
+    renderAsk();
+    const idea = await screen.findByRole('button', { name: /Pension statement 2019/ });
+    expect(idea).toHaveTextContent('Northgate Pensions');
+  });
+
+  it('offers questions about the document, not the archive, when arriving to ask about one', async () => {
+    answers(answer());
+    renderAsk('/?doc=7');
+    expect(screen.getByRole('textbox', { name: 'Ask about this document' })).toHaveFocus();
+    const idea = await screen.findByRole('button', { name: 'What is this document about?' });
+    expect(screen.queryByRole('button', { name: /Acme Energy/ })).not.toBeInTheDocument();
+    await userEvent.setup().click(idea);
+    await waitFor(() => expect(sentBodies()[0]?.filters.document_ids).toEqual([7]));
+  });
+
+  it('says the index is being rebuilt instead of counting its documents', () => {
+    indexStatus = { rebuilding: '2026-12-15T10:00:00Z' };
+    renderAsk();
+    expect(screen.getAllByText(/Rebuilding the index/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/2,421 documents/)).not.toBeInTheDocument();
+  });
+
+  it('points an admin with setup left to finish it, and nobody else', () => {
+    role = 'admin';
+    setupReady = false;
+    const { unmount } = renderAsk();
+    expect(screen.getByRole('link', { name: 'Finish setup' })).toHaveAttribute('href', '/setup');
+    unmount();
+    role = 'member';
+    renderAsk();
+    expect(screen.queryByRole('link', { name: 'Finish setup' })).not.toBeInTheDocument();
+  });
+
+  it('asks again without filters the server would not take, never showing its words', async () => {
+    mockStream.mockRejectedValue(new ApiError(422, undefined, 'date_from must not be after date_to'));
+    renderAsk('/?q=total&tag=3');
+    expect(await screen.findByText(/can't be used together/)).toBeInTheDocument();
+    expect(screen.queryByText(/date_from/)).not.toBeInTheDocument();
+    answers(answer());
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Ask without filters' }));
+    await waitFor(() => expect(sentBodies()[1]?.filters.tag_ids).toEqual([]));
   });
 
   it('asks the typed question and shows the answer with its sources beside it', async () => {
