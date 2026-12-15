@@ -402,12 +402,21 @@ describe('DocumentScreen', () => {
   });
 
   it('shows the document\'s own tag names while the tag list is loading or down', () => {
-    mockUseTags.mockReturnValue({ data: undefined, isError: true, isFetching: false, error: new Error('down'), refetch: vi.fn() });
+    mockUseTags.mockReturnValue({ data: undefined, isError: false, isPending: true, isFetching: true, refetch: vi.fn() });
     renderScreen({ role: 'member' });
     expect(screen.getByText('ireland')).toBeInTheDocument();
     expect(screen.getByText('payroll')).toBeInTheDocument();
-    expect(screen.queryByText("Couldn't load tags")).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /remove ireland/i })).not.toBeInTheDocument();
+  });
+
+  it('explains a failed tag list and offers a retry beside the document\'s own tag names', () => {
+    const refetch = vi.fn();
+    mockUseTags.mockReturnValue({ data: undefined, isError: true, isFetching: false, error: new Error('down'), refetch });
+    renderScreen({ role: 'member' });
+    expect(screen.getByText('ireland')).toBeInTheDocument();
+    expect(screen.getByText("Couldn't load tags")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Load tags again' }));
+    expect(refetch).toHaveBeenCalled();
   });
 
   it('says the tags could not be loaded instead of showing none, and loads them again when asked', () => {

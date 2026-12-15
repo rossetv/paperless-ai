@@ -35,22 +35,23 @@ const LibraryDocumentPage = React.lazy(() =>
 );
 const DocumentPage = React.lazy(() => loadDocumentPage().then((m) => ({ default: m.DocumentPage })));
 const AccountPage = React.lazy(() => loadAccountPage().then((m) => ({ default: m.AccountPage })));
+// Plain imports: a background preload that fails is dropped, and only a page being opened is recovered.
 const LAZY_PAGES = [
-  loadLibraryPage,
-  loadDocumentPage,
-  loadLibraryDocumentPage,
-  loadIndexPage,
-  loadSettingsPage,
-  loadUsersPage,
-  loadKeysPage,
-  loadAccountPage,
+  () => import('./pages/LibraryPage'),
+  () => import('./pages/DocumentPage'),
+  () => import('./pages/LibraryDocumentPage'),
+  () => import('./pages/IndexPage'),
+  () => import('./pages/SettingsPage'),
+  () => import('./pages/UsersPage'),
+  () => import('./pages/KeysPage'),
+  () => import('./pages/AccountPage'),
 ];
 // Once the first screen has settled, so a later switch finds its page ready instead of a loader.
 const PRELOAD_AFTER_MS = 1500;
 
 import { FullPageLoading } from './components/layout/FullPageLoading/FullPageLoading';
 import { useSetupStatus, useMe } from './api/hooks';
-import { useReadiness } from './api/readiness';
+import { openItems, useReadiness } from './api/readiness';
 import { ApiError, Unauthenticated } from './api/client';
 import { useRouteAnnounce } from './hooks/useRouteAnnounce';
 import { AppShell } from './features/shell/AppShell/AppShell';
@@ -202,7 +203,7 @@ function BootstrapGate({
   if (intent === 'setup') {
     if (!signedIn) return meQuery.isLoading ? <FullPageLoading /> : <Navigate to="/login" replace />;
     if (resumable && readiness.isPending) return <FullPageLoading />;
-    if (resumable && readiness.data?.ready === false) {
+    if (resumable && openItems(readiness.data?.items ?? []).length > 0) {
       wizardShown.current = true;
       return children;
     }

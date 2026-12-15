@@ -274,7 +274,7 @@ describe('AskScreen', () => {
     const sources = await screen.findByRole('region', { name: 'Sources' });
     await user.click(within(sources).getByRole('button', { name: /Electricity bill March 2026/ }));
     expect(opened?.search).toBe('/document/7?q=How+much+was+the+bill%3F&cite=1');
-    expect(opened?.state).toEqual({ passages: [{ text: 'Total due 120.00 EUR.', page_hint: 1 }] });
+    expect(opened?.state).toEqual({ passages: [{ text: 'Total due 120.00 EUR.', page_hint: 1 }], openedFromAnswer: true });
     expect(mockStream).toHaveBeenCalledTimes(1);
   });
 

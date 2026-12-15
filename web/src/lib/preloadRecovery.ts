@@ -18,11 +18,27 @@ export function recoverPageLoad<T>(load: () => Promise<T>): Promise<T> {
       return module;
     })
     .catch((error: unknown) => {
-      const last = Number(window.sessionStorage.getItem(RELOADED_KEY) ?? 0);
-      if (Date.now() - last < RELOAD_COOLDOWN_MS) throw error;
-      window.setTimeout(() => {
+      const failedAt = window.location.pathname;
+      // Without a readable and writable mark a reload could loop for ever, so the error shows.
+      try {
+        const last = Number(window.sessionStorage.getItem(RELOADED_KEY) ?? 0);
+        if (Date.now() - last < RELOAD_COOLDOWN_MS) throw error;
         window.sessionStorage.setItem(RELOADED_KEY, String(Date.now()));
-        window.location.reload();
+      } catch {
+        throw error;
+      }
+      window.setTimeout(() => {
+        // The person moved on (an abandoned load is the usual cause): reloading would cost them
+        // what they typed, and the next visit to that page loads it afresh.
+        if (window.location.pathname === failedAt) {
+          window.location.reload();
+          return;
+        }
+        try {
+          window.sessionStorage.removeItem(RELOADED_KEY);
+        } catch {
+          // The mark only limits reloads; leaving it is harmless.
+        }
       }, RELOAD_AFTER_MS);
       return new Promise<T>(() => undefined);
     });

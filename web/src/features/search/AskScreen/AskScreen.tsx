@@ -216,7 +216,9 @@ export function AskScreen(): React.ReactElement {
       const params = new URLSearchParams(searchString);
       if (cite !== undefined) params.set('cite', String(cite.n));
       const search = params.toString();
-      navigate(`/document/${documentId}${search === '' ? '' : `?${search}`}`, cite !== undefined ? { state: cite.state } : undefined);
+      navigate(`/document/${documentId}${search === '' ? '' : `?${search}`}`, {
+        state: { ...cite?.state, openedFromAnswer: true },
+      });
     },
     [navigate, searchString],
   );

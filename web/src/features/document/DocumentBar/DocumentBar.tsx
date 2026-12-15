@@ -6,6 +6,7 @@ import { Menu, type MenuItem } from '../../../components/patterns/Menu/Menu';
 import { cn } from '../../../lib/cn';
 import { RETURN_TO_RESULTS } from '../../search/useStreamingSearch';
 import { askPath, EMPTY_FILTERS } from '../../search/useSearchUrlState';
+import type { DocumentLinkState } from '../citation';
 import glass from '../../../styles/glass.module.css';
 import styles from './DocumentBar.module.css';
 
@@ -50,10 +51,11 @@ export interface DocumentBarProps {
 export function DocumentBar({ parent, document, actions = [], onAction }: DocumentBarProps): React.ReactElement {
   const label = parent.screen === 'library' ? 'Library' : 'Answer';
   const navigate = useNavigate();
-  // Any entry before this one in the app is the answer it was opened from; stepping back
-  // lands where the person left it. Opened cold, the link goes to the answer instead.
-  const { key } = useLocation();
-  const cameFromAnswer = parent.screen === 'search' && key !== 'default';
+  // Only an entry the answer opened is stepped back from, which lands where the person left it.
+  // Opened cold or by a redirect, the link goes to the answer instead.
+  const { state } = useLocation();
+  const cameFromAnswer =
+    parent.screen === 'search' && (state as DocumentLinkState | null)?.openedFromAnswer === true;
   const items: MenuItem[] = actions.map((a) => ({ id: a.id, label: a.label, disabled: a.disabled === true }));
 
   return (
