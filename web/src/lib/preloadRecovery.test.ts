@@ -63,11 +63,12 @@ describe('recoverPageLoad', () => {
 
   it('does not reload when the person has moved to another page before the reload is due', async () => {
     where.pathname = '/library';
-    void recoverPageLoad(() => Promise.reject(new Error('aborted')));
+    const caught = recoverPageLoad(() => Promise.reject(new Error('aborted'))).catch((e: Error) => e.message);
     await vi.advanceTimersByTimeAsync(500);
     where.pathname = '/';
     await vi.advanceTimersByTimeAsync(1000);
     expect(reload).not.toHaveBeenCalled();
+    await expect(caught).resolves.toBe('aborted');
   });
 
   it('settles with the module when the person left before the reload was due and the file loads on a second try', async () => {
