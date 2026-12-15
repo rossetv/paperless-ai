@@ -625,7 +625,9 @@ class OpenAIChatMixin:
                 )
                 continue
             if usage_sink is not None:
-                usage_sink.extend(self._usage_records(completion, model))
+                # One append each: a sink may override append to report live.
+                for record in self._usage_records(completion, model):
+                    usage_sink.append(record)
             if not completion.choices:
                 log.warning("llm.empty_choices", stage=log_event_prefix, model=model)
                 continue
