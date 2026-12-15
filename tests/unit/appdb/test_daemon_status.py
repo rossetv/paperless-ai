@@ -130,3 +130,26 @@ def test_touch_heartbeat_seeds_a_new_row_at_zero(conn) -> None:
     rows = daemon_status.read_statuses(conn)
     assert rows[0].name == "classifier"
     assert rows[0].processed_count == 0
+
+
+@pytest.mark.parametrize(
+    ("detail", "state", "expected"),
+    [
+        (
+            "retrying after error: down at http://x:1",
+            "stopped",
+            "Retrying after an error",
+        ),
+        (
+            "paused: key sk-123 rejected",
+            "running",
+            "Paused: the AI provider is unavailable",
+        ),
+        ("indexing 3 of 10", "running", "indexing 3 of 10"),
+        ("who knows http://x", "stopped", "Not running"),
+        ("who knows http://x", "running", "Working"),
+    ],
+)
+def test_public_detail_passes_only_known_safe_lines(detail, state, expected) -> None:
+    status = daemon_status.DaemonStatus("ocr", state, detail, 0, "t")
+    assert status.public_detail() == expected
