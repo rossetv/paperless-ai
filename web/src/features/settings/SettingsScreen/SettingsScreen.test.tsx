@@ -608,7 +608,8 @@ describe('SettingsScreen', () => {
       await act(() => router.navigate('/library'));
       const dialog = await screen.findByRole('dialog', { name: 'Leave without saving?' });
       expect(within(dialog).getByText('Your changes to settings will be lost.')).toBeInTheDocument();
-      expect(within(dialog).getByRole('button', { name: 'Stay' })).toHaveFocus();
+      // The dialog moves focus on the next frame.
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Stay' })).toHaveFocus());
       expect(router.state.location.pathname).toBe('/settings');
     });
 
