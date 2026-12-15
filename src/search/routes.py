@@ -48,7 +48,15 @@ from search.wire import (
     to_search_response,
     to_stats_response,
 )
-from search.wire.search import FILTER_ID_MAX, FILTER_ID_MIN, FilterId, LibraryDate
+from search.suggestions import register_suggestions_route
+from search.wire.search import (
+    DATE_RANGE_MESSAGE,
+    FILTER_ID_MAX,
+    FILTER_ID_MIN,
+    FilterId,
+    LibraryDate,
+    date_range_is_reversed,
+)
 from search.wire.stream import error_line, event_line, result_line
 from store import SchemaNotReadyError, StoreError
 
@@ -277,13 +285,15 @@ def build_api_router(
         """Return taxonomy facets for the filter panel; 503 while the index is
         not ready."""
         try:
-            facet_set = await run_blocking(store_reader.list_facets)
+            facet_set = await run_blocking(store_reader.list_filters_with_counts)
         except SchemaNotReadyError as exc:
             log.info("api.facets_index_not_ready")
             raise HTTPException(
                 status_code=503, detail="The search index is not ready"
             ) from exc
         return to_facets_response(facet_set)
+
+    register_suggestions_route(router, store_reader, reader_auth)
 
     @router.get("/api/stats", dependencies=[reader_auth])
     async def stats() -> StatsResponse:
@@ -384,6 +394,7 @@ async def _search(
     like the other index-not-ready endpoints, not a 500.
     """
     ui_filters = to_search_filters(body.filters)
+    history = _history_pairs(body)
     cache_hits: list[None] = []
     spent = TokenTally()
 
@@ -397,6 +408,7 @@ async def _search(
                     query=body.query,
                     ui_filters=ui_filters,
                     asker=asker,
+                    history=history,
                     on_cache_hit=lambda: cache_hits.append(None),
                     on_usage=spent,
                 )
@@ -423,6 +435,11 @@ async def _search(
             app_db_path=app_db_path,
         )
     return to_search_response(result)
+
+
+def _history_pairs(body: SearchRequest) -> tuple[tuple[str, str], ...]:
+    """The request's earlier turns as (question, answer) pairs."""
+    return tuple((t.question, t.answer) for t in body.history)
 
 
 def _release_slot(slot: AbstractAsyncContextManager[None]) -> None:
@@ -465,6 +482,7 @@ async def _search_stream(
     frame.
     """
     ui_filters = to_search_filters(body.filters)
+    history = _history_pairs(body)
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
     sentinel = object()
@@ -483,6 +501,7 @@ async def _search_stream(
                 query=body.query,
                 ui_filters=ui_filters,
                 asker=asker,
+                history=history,
                 on_event=on_event,
                 on_cache_hit=lambda: cache_hits.append(None),
                 on_usage=spent,
@@ -629,6 +648,8 @@ async def _documents(
 ) -> DocumentListResponse:
     """Run the Library browse query off the loop; 503 while the index is not
     ready."""
+    if date_range_is_reversed(date_from, date_to):
+        raise HTTPException(status_code=422, detail=DATE_RANGE_MESSAGE)
     browse_query = to_document_browse_query(
         page=page,
         page_size=page_size,
