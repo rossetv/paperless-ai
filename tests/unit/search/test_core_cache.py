@@ -6,6 +6,7 @@ version recomputes and a degraded result is never cached.
 
 from __future__ import annotations
 
+from datetime import date
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -346,3 +347,40 @@ class TestVersionUnreadableFailsOpen:
         core.answer("a query")
         core.answer("a query")
         assert llm_client.total_calls == 4
+
+
+class TestFollowUpKey:
+    def test_the_same_words_after_a_different_history_are_not_served_from_cache(
+        self,
+    ) -> None:
+        reset_search_result_cache()
+        llm_client = _answered_client()
+        core = _core(_store_reader(), llm_client)
+
+        core.answer("and in 2023?", history=(("Band in 2024?", "D [1]."),))
+        core.answer("and in 2023?", history=(("Gas bill in 2024?", "£80 [1]."),))
+        core.answer("and in 2023?", history=(("Gas bill in 2024?", "£80 [1]."),))
+
+        assert llm_client.synthesiser_calls == 2
+
+
+class TestDayKey:
+    def test_an_answer_cached_yesterday_is_not_served_today(self, monkeypatch) -> None:
+        reset_search_result_cache()
+
+        class _Clock(date):
+            day = date(2026, 3, 9)
+
+            @classmethod
+            def today(cls) -> date:
+                return cls.day
+
+        monkeypatch.setattr("search.core.date", _Clock)
+        llm_client = _answered_client()
+        core = _core(_store_reader(), llm_client)
+
+        core.answer("what did I spend last month?")
+        _Clock.day = date(2026, 3, 10)
+        core.answer("what did I spend last month?")
+
+        assert llm_client.synthesiser_calls == 2

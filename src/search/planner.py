@@ -65,6 +65,7 @@ class QueryPlanner(OpenAIChatMixin):
         usage_sink: list[LlmCallUsage] | None = None,
         *,
         taxonomy_block: str = "",
+        history: tuple[tuple[str, str], ...] = (),
     ) -> RetrievalPlan | ClarifyNeeded:
         """Analyse *query* and return a RetrievalPlan or ClarifyNeeded. Never raises.
 
@@ -76,6 +77,8 @@ class QueryPlanner(OpenAIChatMixin):
             asker: The sanitised asker identity, or None; when set, first-person
                 references in the query resolve to it.
             usage_sink: Optional list that receives this call's token usage.
+            history: Earlier ``(question, answer)`` turns of a follow-up; the
+                plan's ``standalone_query`` is the query rewritten to stand alone.
         """
         today = date.today().isoformat()
         messages: list[dict[str, Any]] = [
@@ -85,7 +88,11 @@ class QueryPlanner(OpenAIChatMixin):
                 "content": self._user_content(
                     taxonomy_block,
                     lambda block: build_planner_user_message(
-                        query=query, today=today, asker=asker, taxonomy_block=block
+                        query=query,
+                        today=today,
+                        asker=asker,
+                        taxonomy_block=block,
+                        history=history,
                     ),
                 ),
             },
@@ -327,7 +334,11 @@ def _build_retrieval_plan(
     # on a billable endpoint.
     capped = tuple(planned_specs[:max_specs])
 
-    return RetrievalPlan(specs=capped, clarify=None)
+    return RetrievalPlan(
+        specs=capped,
+        clarify=None,
+        standalone_query=_str_or_none(data.get("standalone_query")),
+    )
 
 
 def _str_list(value: object) -> list[str]:

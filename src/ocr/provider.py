@@ -12,7 +12,13 @@ from PIL import Image
 from common.anthropic_chat import _base_id
 from common.config import Settings
 from common.content_checks import is_model_refusal
-from common.llm import OpenAIChatMixin, service_tier_params, unique_models
+from common.llm import (
+    record_usage_to_app_db,
+    LlmCallUsage,
+    OpenAIChatMixin,
+    service_tier_params,
+    unique_models,
+)
 from .prompts import TRANSCRIPTION_PROMPT
 from .text_assembly import PageResult
 
@@ -40,6 +46,11 @@ class OcrProvider(OpenAIChatMixin):
     def __init__(self, settings: Settings):
         self.settings = settings
         self._init_stats()
+        self.usage_recorder = self._record_usage
+
+    def _record_usage(self, usage: LlmCallUsage) -> None:
+        """Add one call's tokens to the day's OCR usage in ``app.db``."""
+        record_usage_to_app_db(self.settings.APP_DB_PATH, "ocr", usage)
 
     @property
     def _provider(self) -> str:

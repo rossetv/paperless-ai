@@ -302,7 +302,33 @@ class TestClassifierRefusalContent:
         assert 552 in state["tags"]
 
     def test_redacted_marker_content_gets_error_tag(self):
-        """Content with [REDACTED] markers triggers error."""
+        """A page that is wholly a redaction marker triggers error."""
+        settings = _make_settings()
+
+        redacted_content = (
+            "--- Page 1 ---\n[REDACTED]\n\nTranscribed by model: gpt-5.4-mini"
+        )
+
+        doc = make_document(id=42, tags=[444], content=redacted_content)
+        client, state = make_stateful_paperless(doc, with_taxonomy=True)
+
+        classifier = _make_mock_classifier()
+        taxonomy_cache = _make_taxonomy_cache(client)
+
+        processor = ClassificationProcessor(
+            doc=doc,
+            paperless_client=client,
+            classifier=classifier,
+            taxonomy_cache=taxonomy_cache,
+            settings=settings,
+        )
+        processor.process()
+
+        # 552 is the error tag.
+        assert 552 in state["tags"]
+
+    def test_quoted_redacted_marker_is_not_error_tagged(self):
+        """A marker quoted inside normal text is saved normally."""
         settings = _make_settings()
 
         redacted_content = (
@@ -328,7 +354,7 @@ class TestClassifierRefusalContent:
         processor.process()
 
         # 552 is the error tag.
-        assert 552 in state["tags"]
+        assert 552 not in state["tags"]
 
     def test_generic_document_type_gets_error_tag(self):
         """Classification returning a generic document type triggers error."""

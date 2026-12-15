@@ -16,26 +16,20 @@ LEGACY_REFUSAL_MARKS: tuple[str, ...] = ("CHATGPT REFUSED TO TRANSCRIBE",)
 _REFUSAL_DOMINANCE_THRESHOLD_CHARS = 200
 
 
-def contains_redacted_marker(text: str) -> bool:
-    """Return ``True`` if *text* includes bracketed ``[REDACTED …]`` markers."""
-    # Split instead of a regex: ``[[^]]*redacted`` rescans to the end of the
-    # text from every "[", which is quadratic on a long run of them.
-    *closed, _unclosed_tail = text.lower().split("]")
-    for segment in closed:
-        start = segment.find("[")
-        if start != -1 and "redacted" in segment[start + 1 :]:
-            return True
-    return False
+def is_redaction_dominant(text: str) -> bool:
+    """Return ``True`` when the whole trimmed *text* is one ``[... redacted ...]`` marker.
 
-
-def is_error_content(text: str, error_phrases: Iterable[str]) -> bool:
-    """Return ``True`` if *text* contains a refusal phrase or redaction marker.
-
-    Comparison is case-insensitive for both *text* and the phrases.
+    A page that merely quotes a marker inside real text is not a redaction
+    refusal, so only a page that is nothing but the marker counts.
     """
-    text_lower = text.lower()
-    return contains_redacted_marker(text) or any(
-        phrase.lower() in text_lower for phrase in error_phrases
+    trimmed = text.strip()
+    inner = trimmed[1:-1]
+    return (
+        trimmed.startswith("[")
+        and trimmed.endswith("]")
+        and "[" not in inner
+        and "]" not in inner
+        and "redacted" in inner.lower()
     )
 
 

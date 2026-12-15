@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:
     from common.paperless_types import PaperlessItem
-    from store.models import FacetSet, IndexStats
+    from store.models import FilterCatalog, FilterFacet, IndexStats
 
 
 class TaxonomyEntryResponse(BaseModel):
@@ -17,6 +17,8 @@ class TaxonomyEntryResponse(BaseModel):
     kind: str
     id: int
     name: str
+    count: int = 0
+    """Indexed documents carrying this entry."""
 
 
 class FacetsResponse(BaseModel):
@@ -76,23 +78,21 @@ class TaxonomyCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=255)
 
 
-def to_facets_response(facets: FacetSet) -> FacetsResponse:
-    """Convert a :class:`~store.models.FacetSet` to the wire model."""
+def _entries(kind: str, facets: tuple[FilterFacet, ...]) -> list[TaxonomyEntryResponse]:
+    return [
+        TaxonomyEntryResponse(kind=kind, id=f.id, name=f.name, count=f.count)
+        for f in facets
+    ]
+
+
+def to_facets_response(catalog: FilterCatalog) -> FacetsResponse:
+    """Convert a :class:`~store.models.FilterCatalog` to the wire model."""
     return FacetsResponse(
-        correspondents=[
-            TaxonomyEntryResponse(kind=e.kind, id=e.id, name=e.name)
-            for e in facets.correspondents
-        ],
-        document_types=[
-            TaxonomyEntryResponse(kind=e.kind, id=e.id, name=e.name)
-            for e in facets.document_types
-        ],
-        tags=[
-            TaxonomyEntryResponse(kind=e.kind, id=e.id, name=e.name)
-            for e in facets.tags
-        ],
-        earliest=facets.earliest,
-        latest=facets.latest,
+        correspondents=_entries("correspondent", catalog.correspondents),
+        document_types=_entries("document_type", catalog.document_types),
+        tags=_entries("tag", catalog.tags),
+        earliest=catalog.earliest,
+        latest=catalog.latest,
     )
 
 

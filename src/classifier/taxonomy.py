@@ -62,11 +62,17 @@ def _match_item(
 ) -> PaperlessItem | None:
     """Find a Paperless item by normalised name, optionally allowing substrings.
 
-    Substring matching lets a *"Neon"* correspondent find *"Neon Energy"*; it
-    compares whole words only, so *"Eon"* does not. Words are compared both
-    with punctuation removed (*"E.ON"* is *"eon"*) and with punctuation as a
-    word break (*"Amazon.co.uk"* holds *"amazon"*). *words* holds each key's
-    stored word form; without it the forms are computed per call.
+    With substrings allowed and no exact match, a stored name inside the new
+    name is reused, the longest one when it holds every other such name
+    (*"Neon Energy Holdings"* finds *"Neon Energy"* before *"Neon"*, but
+    *"Deutsche Telekom"* does not pick *"Deutsche"* over *"Telekom"*). A lone
+    stored word is reused only when no other stored name shares it. Failing that, a new name of two or
+    more words inside exactly one stored name reuses it; a one-word name such
+    as *"Smith"* is too vague and is created. Words are whole words only, so
+    *"Eon"* is not in *"Neon"*, and are compared both with punctuation removed
+    (*"E.ON"* is *"eon"*) and with punctuation as a word break (*"Amazon.co.uk"*
+    holds *"amazon"*). *words* holds each key's stored word form; without it
+    the forms are computed per call.
     """
     normalised = normaliser(name)
     if not normalised:
@@ -77,26 +83,54 @@ def _match_item(
             return None
         return mapping.get(lower)
     matched = mapping.get(normalised)
-    if matched:
+    if matched or not allow_substring:
         return matched
-    if allow_substring:
-        wanted = {normalised, name_words(name)}
-        for key, item in mapping.items():
-            folded = (
-                words[key]
-                if words is not None and key in words
-                else name_words(str(item.get("name", "")))
+    wanted = {w for w in (normalised, name_words(name)) if w}
+    inside_new: list[tuple[int, PaperlessItem, set[str]]] = []
+    holding_new: list[PaperlessItem] = []
+    forms: list[set[str]] = []
+    for key, item in mapping.items():
+        folded = (
+            words[key]
+            if words is not None and key in words
+            else name_words(str(item.get("name", "")))
+        )
+        have = {f for f in (key, folded) if f}
+        forms.append(have)
+        lengths = [len(f) for f in have for w in wanted if _holds_words(w, f)]
+        if lengths:
+            inside_new.append((max(lengths), item, have))
+        elif any(_holds_words(f, w) for f in have for w in wanted):
+            holding_new.append(item)
+    if inside_new:
+        longest = max(length for length, _, _ in inside_new)
+        best = [(item, have) for length, item, have in inside_new if length == longest]
+        # Two different stored names of the same length are a guess.
+        if len(best) != 1:
+            return None
+        item, have = best[0]
+        # Unrelated names inside the new one ("Deutsche" and "Telekom") are a guess too.
+        for _, other, other_have in inside_new:
+            if other is not item and not any(
+                _holds_words(f, o) for f in have for o in other_have
+            ):
+                return None
+        if len(normalised.split()) >= 2 and all(" " not in f for f in have):
+            # A lone word shared with another stored name is too vague.
+            shared = sum(
+                1 for f in forms if any(_holds_words(x, h) for x in f for h in have)
             )
-            have = {key, folded}
-            if any(_contains_words(a, b) for a in wanted for b in have if a and b):
-                return item
+            if shared > 1:
+                return None
+        return item
+    if len(holding_new) == 1 and len(normalised.split()) >= 2:
+        return holding_new[0]
     return None
 
 
-def _contains_words(a: str, b: str) -> bool:
-    """Whether either string holds the other as a run of whole words."""
-    padded_a, padded_b = f" {a} ", f" {b} "
-    return padded_a in padded_b or padded_b in padded_a
+def _holds_words(outer: str, inner: str) -> bool:
+    """Whether *outer* holds *inner* as a run of whole words."""
+    return f" {inner} " in f" {outer} "
 
 
 def _get_usage_count(item: PaperlessItem) -> int:

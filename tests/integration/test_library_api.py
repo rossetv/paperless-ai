@@ -562,3 +562,58 @@ class TestLibraryInputBounds:
         finally:
             store_reader.close()
             app_db.close()
+
+
+class TestLibrarySenderAndTypeSort:
+    """sort=sender and sort=type order by correspondent and document type."""
+
+    def _ids(self, tmp_path: Path, **params: str) -> list[int]:
+        settings = make_settings(tmp_path)
+        seed_library_store(settings)
+        app_db = open_app_db(tmp_path)
+        store_reader = StoreReader(settings)
+        try:
+            seed_admin(app_db, username="boss", password="boss-pw-12345")
+            client = build_account_client(settings, app_db, store_reader)
+            response = client.get(
+                "/api/documents",
+                params=params,
+                headers=_bearer(mint_bearer(app_db)),
+            )
+            assert response.status_code == 200
+            return [d["id"] for d in response.json()["documents"]]
+        finally:
+            store_reader.close()
+            app_db.close()
+
+    def test_sort_by_sender(self, tmp_path: Path) -> None:
+        ids = self._ids(tmp_path, sort="sender", descending="false")
+        # British Gas (1, 2, 5) before Water Board (3, 4)
+        assert set(ids[:3]) == {1, 2, 5}
+        assert set(ids[3:]) == {3, 4}
+
+    def test_sort_by_type_descending(self, tmp_path: Path) -> None:
+        ids = self._ids(tmp_path, sort="type", descending="true")
+        # Letter (1, 3) before Invoice (2, 4, 5)
+        assert set(ids[:2]) == {1, 3}
+
+
+class TestLibraryDateRange:
+    def test_reversed_range_is_422_with_a_plain_message(self, tmp_path: Path) -> None:
+        settings = make_settings(tmp_path)
+        seed_library_store(settings)
+        app_db = open_app_db(tmp_path)
+        store_reader = StoreReader(settings)
+        try:
+            seed_admin(app_db, username="boss", password="boss-pw-12345")
+            client = build_account_client(settings, app_db, store_reader)
+            response = client.get(
+                "/api/documents",
+                params={"date_from": "2024-06-01", "date_to": "2024-05-01"},
+                headers=_bearer(mint_bearer(app_db)),
+            )
+            assert response.status_code == 422
+            assert response.json()["detail"] == "date_from must not be after date_to"
+        finally:
+            store_reader.close()
+            app_db.close()
