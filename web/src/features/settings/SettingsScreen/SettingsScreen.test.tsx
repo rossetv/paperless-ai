@@ -163,6 +163,13 @@ function saveBarMessage(pattern: RegExp) {
     !Array.from(el.children).some((child) => pattern.test(child.textContent ?? ''));
 }
 
+/** A connection's status line, which sits beside its Test in the Status card. */
+function connectionStatus(name: string): HTMLElement {
+  const line = screen.getByRole('button', { name: `Test ${name}` }).parentElement;
+  if (line === null) throw new Error(`no status line for ${name}`);
+  return within(line).getByRole('status');
+}
+
 function renderScreen(path = '/settings', client = newClient()) {
   // useBlocker needs a data router; /library stands in for any other in-app page.
   const router = createMemoryRouter(
@@ -725,15 +732,15 @@ describe('SettingsScreen', () => {
       }),
     );
     renderScreen();
-    const card = await screen.findByRole('group', { name: 'Anthropic' });
+    await screen.findByRole('group', { name: 'Anthropic' });
     await userEvent.type(screen.getByLabelText('Anthropic API key'), 'sk-ant-new');
     await userEvent.click(screen.getByRole('button', { name: 'Test Anthropic' }));
-    await waitFor(() => expect(within(card).getByRole('status')).toHaveTextContent('Connected'));
+    await waitFor(() => expect(connectionStatus('Anthropic')).toHaveTextContent('Connected'));
 
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
 
     await waitFor(() => expect(screen.getByLabelText('Anthropic API key')).toHaveValue('********'));
-    expect(within(card).getByRole('status')).toHaveTextContent('Connected');
+    expect(connectionStatus('Anthropic')).toHaveTextContent('Connected');
   });
 
   it('co-locates a Provider radiogroup on each pipeline step (no separate AI providers section)', async () => {
@@ -1323,7 +1330,7 @@ describe('SettingsScreen', () => {
       expect(key).toHaveValue('');
       expect(key).toHaveAttribute('placeholder', 'Not set');
       expect(within(card).queryByRole('button', { name: 'Replace' })).toBeNull();
-      expect(within(card).getByRole('status')).toHaveTextContent('Not configured');
+      expect(connectionStatus('OpenAI')).toHaveTextContent('Not configured');
     });
 
     it('stops a save while steps still run on that provider, and leads to the key', async () => {

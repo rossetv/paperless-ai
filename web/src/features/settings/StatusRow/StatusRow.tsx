@@ -13,10 +13,10 @@ export interface StatusRowProps {
   onTest: () => void;
 }
 
-/** A connection's last line: whether it answers, in words, and a Test that checks it now. */
+/** One connection's line: whether it answers, in words, and a Test that checks it now. */
 export function StatusRow({ name, status, onTest }: StatusRowProps): React.ReactElement {
   return (
-    <SettingRow label="Status">
+    <SettingRow label={name}>
       <div className={styles['status-line']}>
         <p role="status" className={cn(styles['status'], styles[status.tone])}>
           <span className={styles['dot']} aria-hidden="true" />

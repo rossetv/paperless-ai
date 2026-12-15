@@ -132,7 +132,7 @@ describe('ConnectionsPanel', () => {
 
   it('always shows Paperless-ngx card header', () => {
     renderPanel();
-    expect(screen.getByText('Paperless-ngx')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Paperless-ngx' })).toBeInTheDocument();
   });
 
   it('always shows OpenAI card header', () => {
@@ -160,7 +160,7 @@ describe('ConnectionsPanel', () => {
     renderPanel(DRAFT_EMPTY_CREDS);
 
     await waitFor(() => {
-      expect(screen.getByText('Paperless-ngx')).toBeInTheDocument();
+      expect(screen.getByRole('group', { name: 'Paperless-ngx' })).toBeInTheDocument();
     });
 
     expect(mockMutateAsync).not.toHaveBeenCalled();
@@ -170,7 +170,16 @@ describe('ConnectionsPanel', () => {
     renderPanel(DRAFT_OPENAI);
     const paperless = screen.getByRole('group', { name: 'Paperless-ngx' });
     expect(within(paperless).getByText('Server URL')).toBeVisible();
-    expect(within(paperless).getByRole('button', { name: 'Test Paperless-ngx' })).toBeInTheDocument();
+  });
+
+  it('puts every connection\'s status and Test together, ahead of any card\'s fields', () => {
+    renderPanel(DRAFT_OPENAI);
+    const status = screen.getByRole('group', { name: 'Status' });
+    for (const name of ['Paperless-ngx', 'OpenAI', 'Anthropic', 'Ollama']) {
+      expect(within(status).getByRole('button', { name: `Test ${name}` })).toBeInTheDocument();
+    }
+    const firstField = screen.getByText('Server URL');
+    expect(status.compareDocumentPosition(firstField) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('holds one provider switch, the AI provider card, and no LLM_PROVIDER selector', () => {
