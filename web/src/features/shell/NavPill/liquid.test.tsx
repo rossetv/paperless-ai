@@ -102,7 +102,10 @@ describe('useLiquidHighlight', () => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
     vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    // Frame stamps and performance.now() share one clock, as in a browser; a real now() runs
+    // seconds ahead of the stamps on a slow machine and turns the first step backwards.
     let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
     const settle = (): void => {
       for (let i = 0; i < 120 && frames.length > 0; i++) frames.shift()?.((now += 16));
     };
@@ -118,6 +121,7 @@ describe('useLiquidHighlight', () => {
       settle();
       expect(scale(blob)).toBeCloseTo(1, 2);
     } finally {
+      clock.mockRestore();
       vi.unstubAllGlobals();
     }
   });
