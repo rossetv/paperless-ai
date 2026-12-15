@@ -126,15 +126,15 @@ def register_document_routes(
             ):
                 raise
             try:
-                chunks = await run_blocking(
-                    lambda: store_reader.get_document_chunk_texts(document_id)
+                indexed = await run_blocking(
+                    lambda: _indexed_text(store_reader, document_id)
                 )
             except StoreError:
                 raise exc from None
-            if not chunks:
+            if indexed is None:
                 raise
+            content = indexed
             log.info("api.document_text_from_index", document_id=document_id)
-            content = _join_chunks(chunks)
             source = "index"
         finally:
             paperless.close()
@@ -231,6 +231,16 @@ def register_document_routes(
         finally:
             paperless.close()
         return Response(status_code=204)
+
+
+def _indexed_text(store_reader: StoreReader, document_id: int) -> str | None:
+    """The document's indexed chunks joined, or ``None`` when none are indexed.
+
+    Joining a very large document takes long enough to stall the event loop, so
+    callers run this on a worker thread.
+    """
+    chunks = store_reader.get_document_chunk_texts(document_id)
+    return _join_chunks(chunks) if chunks else None
 
 
 def _join_chunks(chunks: list[str]) -> str:
