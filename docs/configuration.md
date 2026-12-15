@@ -2,7 +2,7 @@
 
 Every setting below can be changed in the web UI under **Settings**. A change takes effect within one poll cycle on every daemon, with no restart.
 
-Environment variables seed the settings on first start, so a new install can be configured entirely from `docker-compose.yml`. After that, the value saved in the UI wins. These stay environment-only: `APP_DB_PATH` and `INDEX_DB_PATH`, which say where the settings database lives; `SEARCH_TLS_CERT_FILE` and `SEARCH_TLS_KEY_FILE`, which are read once when the search server starts; and the key that [encrypts secrets at rest](#encrypting-secrets-at-rest).
+The web app's first-run setup asks for the connections and tags, so no environment variable is needed. Environment variables are the other way in: set in `.env` (see [`.env.example`](../.env.example)), or under `environment:` in `docker-compose.yml`, they seed the settings on the first start. Either way, once the settings are saved, the value saved in the UI wins and later changes to the environment have no effect. These stay environment-only: `APP_DB_PATH` and `INDEX_DB_PATH`, which say where the settings database lives; `SEARCH_TLS_CERT_FILE` and `SEARCH_TLS_KEY_FILE`, which are read once when the search server starts; and the key that [encrypts secrets at rest](#encrypting-secrets-at-rest).
 
 ## Paperless
 
@@ -10,7 +10,7 @@ Environment variables seed the settings on first start, so a new install can be 
 |:---|:---|:---|
 | `PAPERLESS_URL` | `http://paperless:8000` | How the daemons reach the Paperless API. |
 | `PAPERLESS_PUBLIC_URL` | `PAPERLESS_URL` | The address your browser uses, for document links in the web UI. |
-| `PAPERLESS_TOKEN` | required | Paperless API token. |
+| `PAPERLESS_TOKEN` | required | Paperless API token. Until it is set, here or in the first-run setup, the daemons wait and the search server serves only the setup. |
 | `ALLOW_INSECURE_HTTP` | `false` | Accept plaintext `http://` to a public host for `PAPERLESS_URL` and `OLLAMA_BASE_URL`. See below. |
 
 ### Plaintext HTTP
@@ -38,7 +38,7 @@ Each step can use its own provider: `openai`, `anthropic` or `ollama`. A step's 
 | `OCR_PROVIDER`, `CLASSIFY_PROVIDER` | `LLM_PROVIDER` | Override the provider for one daemon. |
 | `SEARCH_PLANNER_PROVIDER`, `SEARCH_ANSWER_PROVIDER` | `LLM_PROVIDER` | Override the provider for one search stage. |
 | `SEARCH_JUDGE_PROVIDER` | `SEARCH_PLANNER_PROVIDER` | |
-| `OPENAI_API_KEY` | | Required while any step, or embeddings, uses OpenAI. |
+| `OPENAI_API_KEY` | | Required while any step, or embeddings, uses OpenAI. Until the provider's key is set, here or in the first-run setup, the daemons wait. |
 | `ANTHROPIC_API_KEY` | | Required while any step uses Anthropic. Create one in the Claude Console, under *API keys*. Seeds the setting on first start only; after that, paste or change it in **Settings → Connections** (Anthropic card). Stored like `OPENAI_API_KEY`. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1/` | Must end in `/v1/`. |
 | `OPENAI_FLEX_TIER` | `true` | Run OCR and classification on OpenAI's Flex tier: about half price, slower. Search always uses the standard tier. Steps on Anthropic ignore it. |
