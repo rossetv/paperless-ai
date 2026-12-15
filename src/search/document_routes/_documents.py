@@ -229,7 +229,9 @@ async def _patch_document(
                     isinstance(exc, httpx.HTTPStatusError)
                     and exc.response.status_code == 404
                 ):
-                    raise
+                    raise HTTPException(
+                        status_code=404, detail="document not found"
+                    ) from exc
                 # The edit is saved: a failed re-read must not answer 5xx for it.
                 log.warning(
                     "api.document_patch_summary_unavailable",
