@@ -44,8 +44,6 @@ test('a document shows its text in one tap, copies it, and opens the next on the
   await textChoice.click();
   const sheet = page.locator('article');
   await expect(sheet).toContainText('Clearview Opticians. Eye test on');
-  // The sheet is the text's own height, not an A4 page.
-  expect((await sheet.boundingBox())?.height).toBeLessThan(450);
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'text');
 
@@ -112,8 +110,8 @@ for (const [title, scrolled] of [
     const view = page.viewportSize();
     expect(bar && box && view).toBeTruthy();
     if (!bar || !box || !view) return;
-    // Centred on the screen like every other notice, not on the bar it came from.
-    expect(Math.abs(box.x + box.width / 2 - view.width / 2)).toBeLessThan(2);
+    // On a phone it is centred on the screen like every other notice, not on the bar it came from.
+    if (view.width < 700) expect(Math.abs(box.x + box.width / 2 - view.width / 2)).toBeLessThan(2);
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(view.width);
@@ -122,3 +120,27 @@ for (const [title, scrolled] of [
     expect(apart).toBe(true);
   });
 }
+
+test('switching between Page and Text leaves the switch and the sheet where they were', async ({ page }) => {
+  await openFromLibrary(page, 'Eye test results');
+  const pill = page.getByRole('radiogroup');
+  // The sheet is the last thing after the bar the switch sits in.
+  const sheet = pill.locator('xpath=..').locator('xpath=following-sibling::*').last();
+  const measure = async () => {
+    const pillBox = await pill.boundingBox();
+    const sheetBox = await sheet.boundingBox();
+    expect(pillBox && sheetBox).toBeTruthy();
+    return { pillX: pillBox?.x ?? 0, pillY: pillBox?.y ?? 0, top: sheetBox?.y ?? 0, height: sheetBox?.height ?? 0 };
+  };
+  await expect(page.getByRole('radio', { name: 'Page' })).toHaveAttribute('aria-checked', 'true');
+  await page.waitForTimeout(600);
+  const onPage = await measure();
+  await page.getByRole('radio', { name: 'Text' }).click();
+  await expect(page.getByRole('button', { name: 'Copy' })).toBeVisible();
+  await page.waitForTimeout(600);
+  const onText = await measure();
+  expect(Math.abs(onText.pillX - onPage.pillX)).toBeLessThan(1);
+  expect(Math.abs(onText.pillY - onPage.pillY)).toBeLessThan(1);
+  expect(Math.abs(onText.top - onPage.top)).toBeLessThan(1);
+  expect(Math.abs(onText.height - onPage.height)).toBeLessThan(2);
+});
