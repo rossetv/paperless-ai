@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import structlog
@@ -19,13 +21,12 @@ import structlog
 from appdb import reconcile_activity
 from appdb.connection import connect as connect_app_db
 from common.heartbeat import DEFAULT_STALL_BEAT_INTERVAL_SECONDS, Heartbeat
-from indexer.reconciler._incremental import SYNC_PROGRESS_META_KEY
+from indexer.reconciler._progress import SYNC_PROGRESS_META_KEY
 from store import StoreError
 from store.writer import REBUILDING_META_KEY
 
 if TYPE_CHECKING:
     import threading
-    from collections.abc import Callable
 
     from appdb.reconcile_activity import CycleKind
     from indexer.reconciler import SyncReport
@@ -189,6 +190,9 @@ class IndexerActivityRecorder:
             )
 
 
+# How often the in-flight ticker checks the progress for a new count to show.
+_PROGRESS_POLL_SECONDS = 2.0
+
 # The heartbeat detail while a cycle runs but reports no document progress.
 CYCLE_IN_FLIGHT_DETAIL = "reconciling with Paperless"
 
@@ -223,11 +227,16 @@ def run_cycle_ticker(
     in_flight: threading.Event,
     stop: threading.Event,
     interval_seconds: int = DEFAULT_STALL_BEAT_INTERVAL_SECONDS,
+    poll_seconds: float = _PROGRESS_POLL_SECONDS,
+    clock: Callable[[], float] = time.monotonic,
 ) -> None:
     """Beat the indexer's heartbeat while a cycle is in flight, until *stop*.
 
     The loop beats only between cycles, so a backfill or rebuild of hours would
-    read as stopped. The ticker runs on its own thread with its own app.db
+    read as stopped. The detail is checked every *poll_seconds* and written as
+    soon as it changes, so the status text keeps up with the progress the
+    dashboard reads; an unchanged one is rewritten every *interval_seconds*
+    to stay fresh. The ticker runs on its own thread with its own app.db
     connection (sqlite connections are not shared across threads) and uses
     ``touch`` so the loop's processed count is kept.
     """
@@ -237,9 +246,17 @@ def run_cycle_ticker(
         log.warning("indexer.cycle_ticker_disabled", error=str(exc))
         return
     heartbeat = Heartbeat(name=_DAEMON_NAME, conn=conn)
+    written: str | None = None
+    written_at = 0.0
     try:
-        while not stop.wait(interval_seconds):
-            if in_flight.is_set():
-                heartbeat.touch(detail=detail_fn())
+        while not stop.wait(poll_seconds):
+            if not in_flight.is_set():
+                written = None
+                continue
+            detail = detail_fn()
+            now = clock()
+            if detail != written or now - written_at >= interval_seconds:
+                heartbeat.touch(detail=detail)
+                written, written_at = detail, now
     finally:
         conn.close()

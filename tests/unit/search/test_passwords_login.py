@@ -125,3 +125,35 @@ def test_a_failed_upgrade_still_logs_in_and_warns_without_secrets(
     assert "correct-password" not in logged
     assert weak_alice not in logged
     assert "$argon2" not in logged
+
+
+def test_authenticate_accepts_the_username_in_another_case(conn) -> None:
+    user = authenticate(conn, "Alice", "correct-password")
+    assert user is not None
+    assert user.username == "alice"
+
+
+def _insert_case_twin(conn, username: str, password: str) -> None:
+    """Add an account differing from 'alice' only by case, as an older release could."""
+    with conn:
+        conn.execute(
+            "INSERT INTO users (username, password_hash, role, status, "
+            "created_at, updated_at) VALUES (?, ?, 'member', 'active', 'now', 'now')",
+            (username, hash_password(password)),
+        )
+
+
+def test_case_twins_each_sign_in_with_their_exact_spelling(conn) -> None:
+    _insert_case_twin(conn, "Alice", "other-password")
+    lower = authenticate(conn, "alice", "correct-password")
+    upper = authenticate(conn, "Alice", "other-password")
+    assert lower is not None
+    assert lower.username == "alice"
+    assert upper is not None
+    assert upper.username == "Alice"
+
+
+def test_an_ambiguous_case_folded_name_is_refused_with_either_password(conn) -> None:
+    _insert_case_twin(conn, "Alice", "other-password")
+    assert authenticate(conn, "ALICE", "correct-password") is None
+    assert authenticate(conn, "ALICE", "other-password") is None
