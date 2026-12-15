@@ -8,6 +8,7 @@ from __future__ import annotations
 import unicodedata
 from collections.abc import Sequence
 from datetime import date, timedelta
+from typing import overload
 
 from store.models import DocumentBrowseQuery, SearchFilters
 
@@ -16,10 +17,18 @@ from store.models import DocumentBrowseQuery, SearchFilters
 MAX_DOCUMENT_IDS = 50
 
 
-def fold_text(value: str | None) -> str | None:
-    """Case- and accent-fold *value* for comparing and sorting; SQL ``NULL`` stays NULL."""
-    if value is None:
-        return None
+@overload
+def fold_text(value: str) -> str: ...
+@overload
+def fold_text(value: object) -> object: ...
+def fold_text(value: object) -> object:
+    """Case- and accent-fold *value* for comparing and sorting.
+
+    Anything but text (SQL ``NULL``, a number or a blob in a text column) comes
+    back unchanged, since an error in this SQL function fails the whole query.
+    """
+    if not isinstance(value, str):
+        return value
     decomposed = unicodedata.normalize("NFKD", value.casefold())
     return "".join(c for c in decomposed if not unicodedata.combining(c))
 
@@ -149,7 +158,7 @@ def build_browse_where(
         clauses.append(base_clause.removeprefix("WHERE "))
 
     if query.text:
-        like_term = f"%{_escape_like_term(fold_text(query.text) or '')}%"
+        like_term = f"%{_escape_like_term(fold_text(query.text))}%"
         clauses.append(
             "("
             "fold(d.title) LIKE ? ESCAPE '\\' "

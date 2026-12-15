@@ -439,3 +439,24 @@ def test_text_search_folds_non_ascii_case(db_path: str) -> None:
     reader.close()
     assert [d.id for d in school.documents] == [1]
     assert [d.id for d in sender.documents] == [2]
+
+
+def test_a_title_stored_as_bytes_does_not_break_sorting_or_text_search(
+    populated_db: str,
+) -> None:
+    conn = sqlite3.connect(populated_db)
+    try:
+        conn.execute("UPDATE documents SET title = X'00FF' WHERE id = 1")
+        conn.commit()
+    finally:
+        conn.close()
+
+    reader = open_reader(populated_db)
+    try:
+        by_title = reader.list_documents(_query(sort="title", descending=False))
+        searched = reader.list_documents(_query(text="corp"))
+    finally:
+        reader.close()
+
+    assert by_title.total == 2
+    assert 1 in {d.id for d in searched.documents}
