@@ -180,7 +180,7 @@ class TestV2IndexedAtMigration:
 
         run_migrations(conn)
 
-        assert _get_schema_version(conn) == 2
+        assert _get_schema_version(conn) == SCHEMA_VERSION
         assert "idx_documents_indexed_at" in _index_names(conn)
 
 

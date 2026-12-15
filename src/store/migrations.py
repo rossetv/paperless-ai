@@ -69,11 +69,28 @@ def _migrate_v2(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_v3(conn: sqlite3.Connection) -> None:
+    """Rebuild ``chunks_fts`` with the porter stemmer over the stored chunk text.
+
+    Porter wraps the same ``unicode61`` tokenizer (diacritics still folded), so
+    "bands" finds "band". The new index is filled from ``chunks`` alone: nothing
+    is re-fetched or re-embedded. The whole rebuild is this migration's one
+    transaction, so an interrupted run leaves the old index and is redone at the
+    next start, and WAL readers keep searching the old index until it commits.
+    """
+    conn.execute("DROP TABLE chunks_fts")
+    conn.execute(
+        "CREATE VIRTUAL TABLE chunks_fts USING fts5 (text, tokenize = 'porter unicode61')"
+    )
+    conn.execute("INSERT INTO chunks_fts (rowid, text) SELECT id, text FROM chunks")
+
+
 # (version, migration) pairs in strictly ascending order; the version is the
 # schema_version written once the migration commits.
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (1, _migrate_v1),
     (2, _migrate_v2),
+    (3, _migrate_v3),
 ]
 
 
