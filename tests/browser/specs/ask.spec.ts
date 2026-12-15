@@ -116,7 +116,21 @@ test('stopping an answer that never comes ends it and offers to ask again', asyn
   await expect(answers(page).getByText('Answered from 1 document')).toBeVisible();
 });
 
-test('a question with no answer in the archive says so', async ({ page }, testInfo) => {
+test('stopping an answer keeps a typed follow-up in the field, unsent', async ({ page }) => {
+  await page.route(STREAM, () => new Promise<void>(() => undefined));
+  await page.goto(askUrl(ASK.electricity));
+  await expect(answers(page).getByRole('list')).toBeVisible();
+
+  await field(page).fill(ASK.boiler);
+  await page.getByRole('button', { name: 'Stop answering' }).click();
+  await expect(answers(page).getByText('Stopped')).toBeVisible();
+  await expect(answers(page)).toHaveCount(1);
+  await expect(field(page)).toHaveValue(ASK.boiler);
+  expect(new URL(page.url()).searchParams.get('q')).toBe(ASK.electricity);
+  if (!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches))) await expect(field(page)).toBeFocused();
+});
+
+test('a question with no answer in the archive says so',async ({ page }, testInfo) => {
   await page.goto(askUrl(ASK.notFound));
   const turn = answers(page);
   await expect(turn.getByText('Not found in your documents')).toBeVisible();

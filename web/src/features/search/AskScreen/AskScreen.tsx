@@ -23,7 +23,7 @@ import { AskBar } from '../AskBar/AskBar';
 import { IdleView } from '../IdleView/IdleView';
 import { Turn, type TurnState } from '../Turn/Turn';
 import { hasActiveFilters } from '../filters';
-import type { AskSource } from '../../../api/ask';
+import type { AskResponse, AskSource } from '../../../api/ask';
 import type { DocumentLinkState } from '../../document/citation';
 import { plural, scopeIds, shownSources, turnOutcome, type AskTurn } from '../ask';
 import { RETURN_TO_RESULTS, useStreamingSearch, type StreamingSearchState } from '../useStreamingSearch';
@@ -35,6 +35,20 @@ interface ThreadTurn {
   documentIds: number[];
   filters: FilterRequest;
   state: TurnState;
+}
+
+/**
+ * Whether each answer stopped by the index came during the first read of the
+ * archive, as it was when the answer arrived: the read finishing later does not
+ * turn it into a rebuild.
+ */
+const cameDuringFirstSync = new WeakMap<AskResponse, boolean>();
+
+function firstSyncWhenAnswered(result: AskResponse, firstSync: boolean | null): boolean {
+  const held = cameDuringFirstSync.get(result);
+  if (held !== undefined) return held;
+  if (firstSync !== null) cameDuringFirstSync.set(result, firstSync);
+  return firstSync ?? false;
 }
 
 /** The turns to show: the finished ones, then the current one when it belongs to this question. */
@@ -56,7 +70,7 @@ function threadOf(state: StreamingSearchState, query: string, filters: FilterReq
     ...state.earlier.map((turn) => ({
       question: turn.question,
       documentIds: turn.documentIds,
-      filters,
+      filters: turn.filters,
       state: { status: 'done', result: turn.result } as TurnState,
     })),
     { question: query, documentIds: state.documentIds, filters: state.filters ?? filters, state: current },
@@ -102,8 +116,9 @@ export function AskScreen(): React.ReactElement {
   const phone = usePhoneViewport();
   const stats = useStats().data;
   const documentCount = stats?.document_count ?? null;
-  // The index is on its first read when no sync has finished and it is not being rebuilt.
-  const firstSync = useIndexStatus().data?.rebuilding == null && stats?.last_reconcile_at == null;
+  // The index is on its first read when no sync has finished and it is not being rebuilt; null until the stats are in.
+  const rebuilding = useIndexStatus().data?.rebuilding != null;
+  const firstSync = stats === undefined ? null : !rebuilding && stats.last_reconcile_at == null;
   const admin = useMe().data?.user?.role === 'admin';
   const facets = useFacets().data;
 
@@ -137,7 +152,11 @@ export function AskScreen(): React.ReactElement {
   const turns = idle ? [] : threadOf(state, query, filters, documentIds);
   const current = turns[turns.length - 1];
   const answering = current?.state.status === 'streaming';
-  useRetryWhenIndexReady(current?.state.status === 'error' && current.state.error.status === 503, retry, query);
+  const waitingForIndex =
+    current?.state.status === 'error'
+      ? current.state.error.status === 503
+      : current?.state.status === 'done' && current.state.result.no_match_reason === 'index_building';
+  useRetryWhenIndexReady(waitingForIndex, retry, query);
 
   // An answer that arrives while the screen is open is revealed; a kept one is simply there.
   const [liveQuery, setLiveQuery] = React.useState<string | null>(null);
@@ -158,12 +177,16 @@ export function AskScreen(): React.ReactElement {
 
   function finishedTurns(): AskTurn[] {
     if (state.query !== query || state.status !== 'done' || state.result === null) return state.earlier;
-    return [...state.earlier, { question: query, documentIds: state.documentIds, result: state.result }];
+    return [
+      ...state.earlier,
+      { question: query, documentIds: state.documentIds, filters: state.filters ?? filters, result: state.result },
+    ];
   }
 
-  // A pointer user keeps typing in the field; a phone keeps its keyboard down for the answer.
+  // A pointer user keeps typing in the field; a phone puts its keyboard away for the answer.
   function keepFieldFocus(): void {
-    if (!matchesMedia('(pointer: coarse)')) fieldRef.current?.focus({ preventScroll: true });
+    if (matchesMedia('(pointer: coarse)')) fieldRef.current?.blur();
+    else fieldRef.current?.focus({ preventScroll: true });
   }
 
   // Arriving to ask about a document, the field is ready for the question.
@@ -195,8 +218,15 @@ export function AskScreen(): React.ReactElement {
     setQuery(query, { filters: EMPTY_FILTERS, documentIds: [], replace: true });
   }
 
+  // Asked again in place of the current turn, even when it finished.
   function retry(): void {
-    run(query, filters, { documentIds, earlier: state.earlier });
+    run(query, filters, { documentIds, earlier: state.earlier, again: true });
+  }
+
+  function stopAnswering(): void {
+    stop();
+    // The Stop button goes, so focus returns to the field rather than the page.
+    keepFieldFocus();
   }
 
   function newQuestion(): void {
@@ -302,7 +332,7 @@ export function AskScreen(): React.ReactElement {
                   live={isLast && liveQuery === turn.question}
                   documentCount={documentCount}
                   narrowed={scoped || hasActiveFilters(turn.filters)}
-                  firstSync={firstSync}
+                  firstSync={turn.state.status === 'done' ? firstSyncWhenAnswered(turn.state.result, firstSync) : (firstSync ?? false)}
                   admin={admin}
                   onOpenSource={openSource}
                   onOpenDocument={(id) => openDocument(id)}
@@ -327,7 +357,7 @@ export function AskScreen(): React.ReactElement {
         scopeLabel={scopeLabel}
         onClearScope={() => setScope([])}
         waiting={answering ? 'You can ask once this answer is in.' : null}
-        onStop={answering ? stop : undefined}
+        onStop={answering ? stopAnswering : undefined}
         anchor={idle ? slot : null}
         docked={!idle}
         inputRef={fieldRef}

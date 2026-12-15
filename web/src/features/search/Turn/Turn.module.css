@@ -163,6 +163,10 @@
   margin-top: var(--space-28);
 }
 
+.error-actions {
+  margin-top: var(--space-16);
+}
+
 .actions:empty {
   display: none;
 }

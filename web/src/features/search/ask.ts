@@ -20,6 +20,8 @@ export interface AskTurn {
   question: string;
   /** The documents the question was kept to; empty for the whole archive. */
   documentIds: number[];
+  /** The filters the question was asked under. */
+  filters: FilterRequest;
   result: AskResponse;
 }
 
