@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import os
+import sqlite3
 from typing import TYPE_CHECKING
 
 import structlog
+
+from appdb.connection import connect as connect_app_db
+from appdb.document_errors import record_error
 
 from .paperless import PAPERLESS_CALL_EXCEPTIONS, PaperlessClient
 
@@ -115,6 +120,24 @@ def release_processing_tag(
         )
 
 
+def _record_reason(
+    settings: Settings, doc_id: int, stage: str, reason: str, detail: str
+) -> None:
+    path = settings.APP_DB_PATH
+    # connect() would create a missing file; the daemon creates it at start.
+    if not os.path.exists(path):
+        log.warning("Error reason not recorded: app.db missing", doc_id=doc_id)
+        return
+    try:
+        conn = connect_app_db(path)
+        try:
+            record_error(conn, doc_id, stage, reason, detail)
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        log.warning("Error reason not recorded", doc_id=doc_id, exc_info=True)
+
+
 def finalise_document_with_error(
     client: PaperlessClient,
     doc_id: int,
@@ -122,8 +145,17 @@ def finalise_document_with_error(
     settings: Settings,
     *,
     content: str | None = None,
+    reason: str | None = None,
+    stage: str = "ocr",
+    detail: str = "",
 ) -> None:
-    """Error-tag a document, remove its pipeline tags and optionally set content."""
+    """Error-tag a document, remove its pipeline tags and optionally set content.
+
+    A *reason* code and plain *detail* (never document text) are recorded in
+    ``app.db`` for the UI; recording is best-effort and never raises.
+    """
+    if reason is not None:
+        _record_reason(settings, doc_id, stage, reason, detail)
     stripped = clean_pipeline_tags(tags, settings)
     updated = set(stripped)
     if settings.ERROR_TAG_ID is not None:

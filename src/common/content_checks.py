@@ -28,6 +28,23 @@ def contains_redacted_marker(text: str) -> bool:
     return False
 
 
+def is_redaction_dominant(text: str) -> bool:
+    """Return ``True`` when the whole trimmed *text* is one ``[... redacted ...]`` marker.
+
+    A page that merely quotes a marker inside real text is not a redaction
+    refusal, so only a page that is nothing but the marker counts.
+    """
+    trimmed = text.strip()
+    inner = trimmed[1:-1]
+    return (
+        trimmed.startswith("[")
+        and trimmed.endswith("]")
+        and "[" not in inner
+        and "]" not in inner
+        and "redacted" in inner.lower()
+    )
+
+
 def is_error_content(text: str, error_phrases: Iterable[str]) -> bool:
     """Return ``True`` if *text* contains a refusal phrase or redaction marker.
 
