@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { queryKeys } from '../../../api/hooks';
-import { ADMIN, FRESH_SETTINGS, bodiesOf, fakeServer, readiness, renderWizard } from './testServer';
+import { ADMIN, FRESH_SETTINGS, bodiesOf, fakeServer, readiness, renderWizard, setting } from './testServer';
 import { CATALOGUE } from '../../settings/AiPage/__fixtures__/catalogue';
 import { applyGlobalProvider } from '../../settings/providerSwitch';
 
@@ -233,8 +233,11 @@ describe('SetupWizard: connections', () => {
     expect(bodiesOf(calls, 'PUT /api/settings')).toHaveLength(0);
   });
 
-  it('saves only what changed, with the chosen provider and its key', async () => {
-    const calls = connectionsServer();
+  it('waits for the list of models before saving a changed provider, so every job moves with it', async () => {
+    let asked = 0;
+    const calls = connectionsServer({
+      'GET /api/settings/providers': () => (++asked === 1 ? { status: 503, json: { detail: 'Busy' } } : { json: CATALOGUE }),
+    });
     renderWizard({ needed: false, me: ADMIN });
     await userEvent.type(await screen.findByLabelText('Access token'), 'pl-token');
     await userEvent.click(screen.getByRole('radio', { name: 'Anthropic' }));
@@ -245,11 +248,58 @@ describe('SetupWizard: connections', () => {
     expect(bodiesOf(calls, 'PUT /api/settings')[0]).toEqual({
       changes: {
         PAPERLESS_TOKEN: 'pl-token',
-        LLM_PROVIDER: 'anthropic',
         ANTHROPIC_API_KEY: 'sk-ant-sample',
         OPENAI_API_KEY: 'sk-sample',
+        ...applyGlobalProvider({}, 'anthropic', CATALOGUE),
       },
     });
+  });
+
+  it('saves nothing and says why when a changed provider cannot load its models', async () => {
+    const calls = connectionsServer();
+    renderWizard({ needed: false, me: ADMIN });
+    await userEvent.type(await screen.findByLabelText('Access token'), 'pl-token');
+    await userEvent.click(screen.getByRole('radio', { name: 'Anthropic' }));
+    await userEvent.type(screen.getByLabelText('Anthropic API key'), 'sk-ant-sample');
+    await userEvent.type(screen.getByLabelText('OpenAI API key, for the search index'), 'sk-sample');
+    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/models/);
+    expect(screen.getByRole('heading', { name: 'Connect your services' })).toBeInTheDocument();
+    expect(bodiesOf(calls, 'PUT /api/settings')).toHaveLength(0);
+  });
+
+  it('leaves every job as it is when the provider is not changed', async () => {
+    // A mixed setup: reading scans on Anthropic, the rest on OpenAI.
+    const saved = [
+      ...FRESH_SETTINGS.map((item) =>
+        item.key === 'PAPERLESS_TOKEN' || item.key === 'OPENAI_API_KEY' ? { ...item, value: '********' } : item,
+      ),
+      setting('OCR_PROVIDER', 'anthropic'),
+      setting('OCR_MODELS', 'claude-sonnet-5-5'),
+      setting('CLASSIFY_MODELS', 'gpt-5.4-mini'),
+    ];
+    const calls = connectionsServer({
+      'GET /api/settings': { json: { settings: saved, reindex_triggered: false } },
+      'GET /api/settings/providers': { json: CATALOGUE },
+    });
+    renderWizard({ needed: false, me: ADMIN });
+    await userEvent.clear(await screen.findByLabelText('Address'));
+    await userEvent.type(screen.getByLabelText('Address'), 'http://paperless.lan:8000');
+    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    expect(await screen.findByRole('heading', { name: 'Choose your tags' })).toBeInTheDocument();
+    expect(bodiesOf(calls, 'PUT /api/settings')).toEqual([{ changes: { PAPERLESS_URL: 'http://paperless.lan:8000' } }]);
+  });
+
+  it('shows the provider every job already runs on', async () => {
+    const saved = [
+      ...FRESH_SETTINGS,
+      ...['OCR_PROVIDER', 'CLASSIFY_PROVIDER', 'SEARCH_PLANNER_PROVIDER', 'SEARCH_JUDGE_PROVIDER', 'SEARCH_ANSWER_PROVIDER'].map((key) =>
+        setting(key, 'anthropic'),
+      ),
+    ];
+    connectionsServer({ 'GET /api/settings': { json: { settings: saved, reindex_triggered: false } } });
+    renderWizard({ needed: false, me: ADMIN });
+    expect(await screen.findByRole('radio', { name: 'Anthropic' })).toHaveAttribute('aria-checked', 'true');
   });
 
   it('puts every job on the chosen provider, as the AI settings switch does', async () => {

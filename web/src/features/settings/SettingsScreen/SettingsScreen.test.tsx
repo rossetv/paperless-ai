@@ -1082,6 +1082,31 @@ describe('SettingsScreen', () => {
       });
     });
 
+    it('leaves nothing unsaved after switching every job away and back', async () => {
+      // Every job saved on Anthropic at its recommended models, with LLM_PROVIDER left behind on OpenAI.
+      await renderApi({
+        ...SETTINGS,
+        LLM_PROVIDER: 'openai',
+        OCR_PROVIDER: 'anthropic',
+        OCR_MODELS: ['claude-sonnet-5-5'],
+        CLASSIFY_PROVIDER: 'anthropic',
+        CLASSIFY_MODELS: ['claude-sonnet-5-5'],
+        SEARCH_PLANNER_PROVIDER: 'anthropic',
+        SEARCH_PLANNER_MODEL: 'claude-sonnet-5-5',
+        SEARCH_PLANNER_REASONING_EFFORT: 'medium',
+        SEARCH_JUDGE_PROVIDER: 'anthropic',
+        SEARCH_JUDGE_MODEL: 'claude-sonnet-5-5',
+        SEARCH_ANSWER_PROVIDER: 'anthropic',
+        SEARCH_ANSWER_MODEL: 'claude-opus-5-5',
+        ANTHROPIC_API_KEY: '********',
+      });
+      const all = screen.getByRole('radiogroup', { name: 'Provider for every job' });
+      await userEvent.click(within(all).getByRole('radio', { name: 'OpenAI' }));
+      await screen.findByText(/unsaved change/);
+      await userEvent.click(within(all).getByRole('radio', { name: 'Anthropic' }));
+      await waitFor(() => expect(screen.getByText(/unsaved change/).closest('[inert]')).not.toBeNull());
+    });
+
     it('says the jobs are mixed and selects no provider when they differ', async () => {
       await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' });
       const all = screen.getByRole('radiogroup', { name: /^Provider for every job, mixed/ });
@@ -1191,6 +1216,15 @@ describe('SettingsScreen', () => {
       await userEvent.click(screen.getByRole('button', { name: /^save/i }));
       await waitFor(() => expect(within(anthropic).getByRole('button', { name: 'Replace' })).toBeInTheDocument());
       expect(within(anthropic).getByRole('status')).toHaveTextContent('Connected');
+    });
+
+    it('saves a replaced key', async () => {
+      await renderApi();
+      const openai = screen.getByRole('region', { name: 'OpenAI' });
+      await userEvent.click(within(openai).getByRole('button', { name: 'Replace' }));
+      await userEvent.type(within(openai).getByLabelText('API key'), 'sk-new');
+      await userEvent.click(screen.getByRole('button', { name: /^save/i }));
+      await waitFor(() => expect(savedChanges()).toEqual({ OPENAI_API_KEY: 'sk-new' }));
     });
 
     it('opens the job named in the address and brings it into view', async () => {
