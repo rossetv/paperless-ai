@@ -33,6 +33,7 @@ export const SETTINGS_PLACES: readonly SettingsPlaceGroup[] = [
   {
     title: 'People',
     places: [
+      { to: '/settings/account', label: 'Your account' },
       { to: '/settings/users', label: 'Users' },
       { to: '/settings/keys', label: 'API keys' },
     ],

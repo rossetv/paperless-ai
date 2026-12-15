@@ -101,11 +101,25 @@ test('the account menu sits as far from the right edge as the wordmark from the 
   }
 });
 
-test('a toast never covers the page title', async ({ page }, testInfo) => {
+type Rect = { x: number; y: number; width: number; height: number };
+
+function overlap(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+test('a toast never covers the page title, the nav or the account button', async ({ page }, testInfo) => {
   await page.goto(`${stage('populated').url}/settings/reading`);
-  const widths = isPhone(testInfo) ? [page.viewportSize()?.width ?? 0] : [820, 1440];
+  const phone = isPhone(testInfo);
+  const widths = phone ? [page.viewportSize()?.width ?? 0] : [820, 1440];
   const save = page.getByRole('button', { name: 'Save', exact: true });
   const toast = page.getByRole('status').filter({ hasText: 'Settings saved.' });
+  const account = page.getByRole('button', { name: /account menu/ });
+  // A long, wrapping message: the wider the toast, the more it has to keep clear of.
+  await page.route('**/api/settings', async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    const response = await route.fetch();
+    return route.fulfill({ response, json: { ...(await response.json()), reindex_triggered: true } });
+  });
   for (const width of widths) {
     await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 900 });
     // Up then back down, so the stage keeps its setting for other specs.
@@ -113,15 +127,31 @@ test('a toast never covers the page title', async ({ page }, testInfo) => {
       await page.getByRole('button', { name: `${step} Pages at once` }).click();
       await save.click();
       await expect(toast).toBeVisible();
-      const title = await page.getByRole('heading', { level: 1 }).boundingBox();
+      await expect(toast).toContainText('Re-indexing every document');
+      // Let the entrance finish, so the toast is where it stays.
+      await expect.poll(() => toast.evaluate((el) => el.getAnimations().filter((a) => a.playState === 'running').length)).toBe(0);
       const shown = await toast.boundingBox();
-      expect(title).not.toBeNull();
       expect(shown).not.toBeNull();
-      const overlaps =
-        shown !== null && title !== null &&
-        shown.x < title.x + title.width && title.x < shown.x + shown.width &&
-        shown.y < title.y + title.height && title.y < shown.y + shown.height;
-      expect(overlaps, `toast at ${JSON.stringify(shown)}, title at ${JSON.stringify(title)}, ${width}px`).toBe(false);
+      const where = `toast at ${JSON.stringify(shown)}, ${width}px`;
+      const clear = async (name: string, rect: Rect | null) => {
+        expect(rect, name).not.toBeNull();
+        if (shown !== null && rect !== null) expect(overlap(shown, rect), `${name} at ${JSON.stringify(rect)}; ${where}`).toBe(false);
+      };
+      await clear('the account button', await account.boundingBox());
+      if (!phone) {
+        await clear('the page title', await page.getByRole('heading', { level: 1 }).boundingBox());
+        // The nav is on the top bar here: each link stays where a click lands.
+        const links = page.getByRole('navigation', { name: 'Main' }).getByRole('link');
+        expect(await links.count()).toBeGreaterThan(1);
+        for (const link of await links.all()) {
+          await clear('a nav link', await link.boundingBox());
+          const reached = await link.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          });
+          expect(reached, `a nav link cannot be clicked; ${where}`).toBe(true);
+        }
+      }
       await page.getByRole('button', { name: /^Dismiss/ }).click();
       await expect(toast).toBeHidden();
     }

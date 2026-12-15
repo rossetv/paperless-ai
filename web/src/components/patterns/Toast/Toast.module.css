@@ -1,14 +1,18 @@
-/* In the top bar's row, over the nav, so it never covers the page title or the save bar. */
+/* Wide, the nav and the account button fill the top bar's row, so the toast sits just under it, at
+   the account button's right edge. */
 .toast {
+  /* Narrow enough that a long message wraps short of the page title at the left of it. */
+  --toast-width: 320px;
+
   position: fixed;
-  top: calc(var(--safe-top) + var(--space-12));
-  left: 50%;
+  top: calc(var(--safe-top) + var(--space-16) + var(--size-touch) + var(--space-12));
+  right: var(--space-28);
   z-index: var(--z-toast);
   display: flex;
   align-items: center;
   gap: var(--space-10);
   width: max-content;
-  max-width: min(var(--width-toast-max), calc(100vw - var(--space-24)));
+  max-width: min(var(--toast-width), calc(100vw - var(--space-24)));
   min-height: var(--size-bar-phone);
   padding: var(--space-8) var(--space-8) var(--space-8) var(--space-20);
   border-radius: var(--radius-toast);
@@ -16,10 +20,21 @@
   font-weight: var(--font-weight-medium);
   line-height: var(--line-height-snug);
   color: var(--colour-text-primary);
-  translate: -50% 0;
   animation:
     toast-fade var(--duration-standard) var(--easing-out) both,
     toast-drop var(--duration-standard) var(--easing-spring) both;
+}
+
+/* On a phone the nav is at the bottom and the top row holds only the wordmark and the account
+   button: the toast takes that row, in the room between them, and wraps rather than cover either. */
+@media (width < 700px) {
+  .toast {
+    top: calc(var(--safe-top) + var(--space-12));
+    right: auto;
+    left: 50%;
+    max-width: calc(100vw - 2 * (var(--space-20) + var(--size-avatar) + var(--space-8)));
+    translate: -50% 0;
+  }
 }
 
 /* No dismiss button: the text keeps the same room on both sides. */
