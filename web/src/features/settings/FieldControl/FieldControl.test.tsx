@@ -180,7 +180,7 @@ describe('FieldControl', () => {
     expect(onChange).toHaveBeenLastCalledWith('MY_NUMBER', 20);
   });
 
-  it('judges a box left empty as out of range, and lets Discard bring the number back', async () => {
+  it('shows the number again when a box is left empty, even one typed out of range first', async () => {
     function Host(): React.ReactElement {
       const [rejected, setRejected] = React.useState<Record<string, string>>({});
       return (
@@ -192,23 +192,21 @@ describe('FieldControl', () => {
             rejected={rejected}
             onReject={(key, text) => setRejected(text === null ? {} : { [key]: text })}
           />
-          <button type="button" onClick={() => setRejected({})}>
-            Discard
-          </button>
           <span data-testid="rejected">{JSON.stringify(rejected)}</span>
         </>
       );
     }
     render(<Host />);
     const box = screen.getByRole('spinbutton', { name: 'Number field' });
-    await userEvent.clear(box);
-    expect(box).not.toHaveAttribute('aria-invalid');
-    await userEvent.tab();
-    expect(box).toHaveAttribute('aria-invalid', 'true');
-    expect(box).toHaveAccessibleDescription(/0 to 100/);
-    expect(screen.getByTestId('rejected')).toHaveTextContent('{"MY_NUMBER":""}');
-    await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
-    expect(box).toHaveValue(42);
+    for (const typed of ['', '500']) {
+      await userEvent.clear(box);
+      if (typed !== '') await userEvent.type(box, typed);
+      await userEvent.clear(box);
+      await userEvent.tab();
+      expect(box).toHaveValue(42);
+      expect(box).not.toHaveAttribute('aria-invalid');
+      expect(screen.getByTestId('rejected')).toHaveTextContent('{}');
+    }
   });
 
   it('says the range and keeps an out-of-range number out of the settings, without changing what was typed', async () => {

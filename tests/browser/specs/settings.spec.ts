@@ -268,7 +268,7 @@ test('a tap on the pill above or below the digits lands in the number box', asyn
   await capture(page, testInfo, 'focused');
 });
 
-test('a save that finds a connection down says so in the page, and leaves the way back clear', async ({ page }, testInfo) => {
+test('a save that finds a connection down says so in the page, with no toast over it, and leaves the way back clear', async ({ page }, testInfo) => {
   await openSettings(page, 'paperless-down', '/settings/paperless');
   await page.getByRole('button', { name: 'Replace' }).first().click();
   await page.getByLabel('API token').fill('stage-paperless-token');
@@ -276,8 +276,9 @@ test('a save that finds a connection down says so in the page, and leaves the wa
 
   const alert = page.getByRole('alert').filter({ hasText: 'Could not reach Paperless' });
   await expect(alert).toBeInViewport();
-  await expect(page.getByText('Settings saved.')).toBeVisible();
-  await expect(page.getByText(/Settings saved\..+Could not reach/)).toHaveCount(0);
+  // The toast would sit over the alert's end and its Dismiss button: it is gone, not fading, as the alert comes.
+  expect(await page.getByRole('status').filter({ hasText: 'Settings saved.' }).count()).toBe(0);
+  await expect(alert).toContainText('Settings saved.');
   if (isPhone(testInfo)) {
     const back = page.getByRole('link', { name: 'Settings', exact: true }).first();
     await expect(back).toBeInViewport();
@@ -287,4 +288,82 @@ test('a save that finds a connection down says so in the page, and leaves the wa
 
   await alert.getByRole('button', { name: 'Dismiss' }).click();
   await expect(alert).toBeHidden();
+});
+
+/** Where the save bar's top edge is, in the window. */
+async function barTop(page: Page): Promise<number> {
+  const bar = await page.locator('[data-save-bar="shown"]').boundingBox();
+  if (bar === null) throw new Error('the save bar is not up');
+  return bar.y;
+}
+
+test('a number box refuses a value far past its range, saying the range, and Fix number brings it out from behind the bar', async ({ page }, testInfo) => {
+  await openSettings(page, 'populated', '/settings/search');
+  const box = page.getByRole('spinbutton', { name: 'Check for changes every' });
+  const before = await box.inputValue();
+  await box.selectText();
+  await box.pressSequentially('99999999');
+  await expect(box).toHaveAttribute('aria-invalid', 'true');
+  const range = page.getByText('Enter a number from 1 to 604,800.');
+  await expect(range).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Save/ })).toHaveCount(0);
+
+  // The bottom of the page: the field sits as low as it can go.
+  await page.getByRole('heading', { level: 1 }).click();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(() => page.evaluate(() => Math.ceil(window.scrollY + window.innerHeight) >= document.documentElement.scrollHeight - 1)).toBe(true);
+  const top = await barTop(page);
+  const message = await range.boundingBox();
+  expect(message !== null && message.y + message.height <= top, 'the range line is clear of the save bar at the foot of the page').toBe(true);
+
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.getByRole('button', { name: 'Fix number' }).click();
+  await expect(box).toBeFocused();
+  await expect(box).toBeInViewport();
+  // Once the smooth scroll ends, the box and its range line sit above the bar.
+  await expect.poll(async () => {
+    const shown = await range.boundingBox();
+    return shown !== null && shown.y + shown.height <= (await barTop(page));
+  }).toBe(true);
+  await capture(page, testInfo, 'fix number');
+
+  await page.getByRole('button', { name: 'Discard' }).click();
+  await expect(box).toHaveValue(before);
+});
+
+test('a number box emptied and left shows its number again', async ({ page }, testInfo) => {
+  await openSettings(page, 'populated', '/settings/search');
+  const box = page.getByRole('spinbutton', { name: 'Documents per answer' });
+  const before = await box.inputValue();
+  await box.click();
+  await box.selectText();
+  await page.keyboard.press('Backspace');
+  await expect(box).toHaveValue('');
+  const heading = page.getByRole('heading', { level: 1 });
+  if (isPhone(testInfo)) await heading.tap();
+  else await heading.click();
+  await expect(box).not.toBeFocused();
+  await expect(box).toHaveValue(before);
+  await expect(box).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByText(/out of range|unsaved change/)).toBeHidden();
+});
+
+test('the save bar rising never hides the number box being typed in, nor its range line', async ({ page }) => {
+  await openSettings(page, 'populated', '/settings/search');
+  const box = page.getByRole('spinbutton', { name: 'Documents per answer' });
+  // Put the box near the foot of the window, where the bar comes up.
+  await box.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    window.scrollBy(0, r.bottom - window.innerHeight + 40);
+  });
+  await box.focus();
+  await box.selectText();
+  await box.pressSequentially('9999');
+  const range = page.getByText('Enter a number from 1 to 100.');
+  await expect(range).toBeVisible();
+  await expect.poll(async () => {
+    const shown = await range.boundingBox();
+    return shown !== null && shown.y + shown.height <= (await barTop(page));
+  }).toBe(true);
+  await page.getByRole('button', { name: 'Discard' }).click();
 });
