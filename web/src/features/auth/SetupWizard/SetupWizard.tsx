@@ -10,7 +10,7 @@ import { getReadiness, type Readiness } from '../../../api/readiness';
 import { STEPS, firstOpenStep, stepIndex, type StepId } from './steps';
 import { TokenStep } from './TokenStep';
 import { AccountStep } from './AccountStep';
-import { ConnectionsStep } from './ConnectionsStep';
+import { ConnectionsStep, type FailedConnection } from './ConnectionsStep';
 import { TagsStep } from './TagsStep';
 import { DoneStep } from './DoneStep';
 import entry from '../entry.module.css';
@@ -57,6 +57,7 @@ export function SetupWizard(): React.ReactElement {
   const [moved, setMoved] = React.useState(false);
   const [token, setToken] = React.useState('');
   const [tokenRejected, setTokenRejected] = React.useState(false);
+  const [failedConnections, setFailedConnections] = React.useState<FailedConnection[]>([]);
   const [user, setUser] = React.useState<User | undefined>(
     () => queryClient.getQueryData<MeResponse>(queryKeys.me())?.user,
   );
@@ -127,11 +128,18 @@ export function SetupWizard(): React.ReactElement {
           />
         );
       case 'connections':
-        return <ConnectionsStep onSaved={() => go('tags')} />;
+        return (
+          <ConnectionsStep
+            onSaved={(failed) => {
+              setFailedConnections(failed);
+              go('tags');
+            }}
+          />
+        );
       case 'tags':
         return <TagsStep onDone={() => go('done')} onSkip={() => go('done')} onBack={() => go('connections')} />;
       case 'done':
-        return <DoneStep onFinish={finish} onBack={() => go('tags')} />;
+        return <DoneStep failed={failedConnections} onFinish={finish} onBack={() => go('tags')} />;
     }
   }
 

@@ -13,7 +13,7 @@ import entry from '../entry.module.css';
 import styles from './SetupWizard.module.css';
 
 type Provider = 'openai' | 'anthropic' | 'ollama';
-type Service = 'paperless' | Provider;
+export type Service = 'paperless' | Provider;
 type Field = 'url' | 'token' | 'openai' | 'anthropic' | 'ollama';
 
 const PROVIDERS: { value: Provider; label: string }[] = [
@@ -28,6 +28,12 @@ const SERVICE_NAMES: Record<Service, string> = {
   anthropic: 'Anthropic',
   ollama: 'Ollama',
 };
+
+/** A connection whose test failed when the admin chose to go on anyway. */
+export interface FailedConnection {
+  service: Service;
+  name: string;
+}
 
 interface TestState {
   tone: 'idle' | 'testing' | 'ok' | 'bad';
@@ -88,7 +94,13 @@ function TestRow({
   );
 }
 
-function ConnectionsForm({ items, onSaved }: { items: SettingItem[]; onSaved: () => void }): React.ReactElement {
+function ConnectionsForm({
+  items,
+  onSaved,
+}: {
+  items: SettingItem[];
+  onSaved: (failed: FailedConnection[]) => void;
+}): React.ReactElement {
   const initial = React.useMemo(() => {
     const provider = valueOf(items, 'LLM_PROVIDER');
     return {
@@ -118,6 +130,9 @@ function ConnectionsForm({ items, onSaved }: { items: SettingItem[]; onSaved: ()
   });
   const [errors, setErrors] = React.useState<Partial<Record<Field, string | undefined>>>({});
   const [alert, setAlert] = React.useState<string | null>(null);
+  // The connections whose test failed on the last Save and continue, until the admin goes on anyway or edits.
+  const [failed, setFailed] = React.useState<FailedConnection[]>([]);
+  const [checking, setChecking] = React.useState(false);
   const [focusTarget, setFocusTarget] = React.useState<{ field: Field } | null>(null);
   const save = useUpdateSettings();
 
@@ -133,10 +148,11 @@ function ConnectionsForm({ items, onSaved }: { items: SettingItem[]; onSaved: ()
     return (event) => {
       setter(event.target.value);
       setTests((current) => ({ ...current, [service]: UNTESTED }));
+      setFailed([]);
     };
   }
 
-  async function runTest(service: Service): Promise<void> {
+  async function runTest(service: Service): Promise<TestState> {
     const body: TestConnectionRequest = { service, paperless_url: '', paperless_token: '' };
     if (service === 'paperless') {
       body.paperless_url = url.trim();
@@ -164,6 +180,7 @@ function ConnectionsForm({ items, onSaved }: { items: SettingItem[]; onSaved: ()
       result = { tone: 'bad', text: errorDetail(e, 'The test could not run. Try again.') };
     }
     setTests((current) => ({ ...current, [service]: result }));
+    return result;
   }
 
   function validate(): Partial<Record<Field, string | undefined>> {
@@ -190,6 +207,22 @@ function ConnectionsForm({ items, onSaved }: { items: SettingItem[]; onSaved: ()
       return;
     }
 
+    // Every connection setup relies on is tested before moving on; one already passed is not asked again.
+    const used: Service[] = ['paperless', provider, ...(provider !== 'openai' && needsOpenai ? ['openai' as const] : [])];
+    setChecking(true);
+    const results = await Promise.all(
+      used.map(async (service) => ({ service, state: tests[service].tone === 'ok' ? tests[service] : await runTest(service) })),
+    );
+    setChecking(false);
+    const failures = results
+      .filter((result) => result.state.tone === 'bad')
+      .map((result) => ({ service: result.service, name: SERVICE_NAMES[result.service] }));
+    setFailed(failures);
+    if (failures.length === 0) await saveAndGoOn([]);
+  }
+
+  async function saveAndGoOn(failures: FailedConnection[]): Promise<void> {
+    setAlert(null);
     const changes: Record<string, string> = {};
     if (url.trim() !== initial.url) changes['PAPERLESS_URL'] = url.trim();
     if (token.trim() !== '') changes['PAPERLESS_TOKEN'] = token.trim();
@@ -200,12 +233,12 @@ function ConnectionsForm({ items, onSaved }: { items: SettingItem[]; onSaved: ()
     if (provider === 'ollama' && ollamaUrl.trim() !== initial.ollamaUrl) changes['OLLAMA_BASE_URL'] = ollamaUrl.trim();
 
     if (Object.keys(changes).length === 0) {
-      onSaved();
+      onSaved(failures);
       return;
     }
     try {
       await save.mutateAsync({ changes });
-      onSaved();
+      onSaved(failures);
     } catch (e) {
       setAlert(errorDetail(e, 'The settings could not be saved. Try again.'));
     }
@@ -328,6 +361,24 @@ function ConnectionsForm({ items, onSaved }: { items: SettingItem[]; onSaved: ()
         </Checkbox>
       )}
 
+      {failed.length > 0 && (
+        <div className={entry['alert']} role="alert">
+          <p className={styles['failed']}>
+            {failed.length === 1
+              ? `${failed[0]?.name} did not connect. Check what its test says above, or go on and finish it later in Settings.`
+              : `${failed.map((f) => f.name).join(' and ')} did not connect. Check what their tests say above, or go on and finish them later in Settings.`}
+          </p>
+          <Button
+            variant="secondary"
+            size="small"
+            disabled={save.isPending}
+            onClick={() => void saveAndGoOn(failed)}
+          >
+            Continue anyway
+          </Button>
+        </div>
+      )}
+
       {alert !== null && (
         <p className={entry['alert']} role="alert">
           {alert}
@@ -335,8 +386,8 @@ function ConnectionsForm({ items, onSaved }: { items: SettingItem[]; onSaved: ()
       )}
 
       <div className={entry['actions']}>
-        <Button type="submit" size="large" disabled={save.isPending} className={entry['actions-end']}>
-          {save.isPending ? 'Saving…' : 'Save and continue'}
+        <Button type="submit" size="large" disabled={save.isPending || checking} className={entry['actions-end']}>
+          {checking ? 'Testing…' : save.isPending ? 'Saving…' : 'Save and continue'}
         </Button>
       </div>
     </form>
@@ -344,7 +395,11 @@ function ConnectionsForm({ items, onSaved }: { items: SettingItem[]; onSaved: ()
 }
 
 /** The third step: Paperless and the AI provider, each with a Test that says plainly what happened. */
-export function ConnectionsStep({ onSaved }: { onSaved: () => void }): React.ReactElement {
+export function ConnectionsStep({
+  onSaved,
+}: {
+  onSaved: (failed: FailedConnection[]) => void;
+}): React.ReactElement {
   const settings = useSettings();
   return (
     <>
