@@ -75,14 +75,18 @@ def provider_outage_active() -> bool:
     return _outage_pause.active()
 
 
-def _is_outage(exc: BaseException) -> bool:
-    """True when *exc* says Paperless or the model API is unreachable or busy.
+def _is_internal_server_error(exc: BaseException) -> bool:
+    # 502-504 come from a proxy in front of a restarting Paperless; only a 500
+    # says something about this document.
+    return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 500
 
-    A Paperless 5xx is not one: it answered, and failing the same document again
-    and again must count toward its attempt cap.
-    """
+
+def _is_outage(exc: BaseException) -> bool:
+    """True when *exc* says Paperless or the model API is unreachable or failing,
+    not that the document is at fault."""
     if isinstance(exc, httpx.HTTPStatusError):
-        return exc.response.status_code in (408, 429)
+        status = exc.response.status_code
+        return status >= 500 or status in (408, 429)
     return isinstance(
         exc,
         (httpx.TransportError, ConnectionError, TimeoutError)
@@ -140,6 +144,9 @@ class ClassificationProcessor:
         # of the document; either way its attempt count is settled at the end.
         self._gave_up = False
         self._not_the_documents_fault = False
+        # A 500 on the classification write, after Paperless served the
+        # document's reads, is most likely about this document, so it counts.
+        self._write_failed_on_server = False
 
     def process(self) -> WriteBackOutcome | None:
         """Screen, truncate, classify and write back one document.
@@ -158,6 +165,7 @@ class ClassificationProcessor:
         self.classifier.reset_stats()
         self._gave_up = False
         self._not_the_documents_fault = False
+        self._write_failed_on_server = False
         saved = False
         # A "not claimed" default so the finally block is safe if
         # _prepare_or_divert raises.
@@ -240,7 +248,9 @@ class ClassificationProcessor:
                 return WriteBackOutcome.QUARANTINED
         except BaseException as exc:
             # A signal or SystemExit is not an Exception.
-            if _is_outage(exc) or not isinstance(exc, Exception):
+            if not isinstance(exc, Exception) or (
+                _is_outage(exc) and not self._write_failed_on_server
+            ):
                 self._not_the_documents_fault = True
             raise
         finally:
@@ -652,16 +662,20 @@ class ClassificationProcessor:
         title = cut_to_paperless_limit(result.title or "")
 
         # Paperless treats "" like no update; None keeps it out of the PATCH.
-        self.paperless_client.update_document_metadata(
-            self.document_id,
-            title=title or None,
-            correspondent_id=resolved.correspondent_id,
-            document_type_id=resolved.document_type_id,
-            document_date=parsed_date,
-            tags=tags,
-            language=language,
-            custom_fields=custom_fields,
-        )
+        try:
+            self.paperless_client.update_document_metadata(
+                self.document_id,
+                title=title or None,
+                correspondent_id=resolved.correspondent_id,
+                document_type_id=resolved.document_type_id,
+                document_date=parsed_date,
+                tags=tags,
+                language=language,
+                custom_fields=custom_fields,
+            )
+        except PAPERLESS_CALL_EXCEPTIONS as exc:
+            self._write_failed_on_server = _is_internal_server_error(exc)
+            raise
 
         log.info(
             "Document classification applied",

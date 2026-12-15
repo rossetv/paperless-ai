@@ -178,6 +178,29 @@ class TestAttemptCap:
         # The document starts afresh if someone queues it again.
         assert _attempts(app_db_path) == 0
 
+    @pytest.mark.parametrize("status", [502, 503, 504])
+    def test_a_proxy_error_on_the_write_does_not_count(self, app_db_path, status):
+        proc = _processor(app_db_path)
+        _fail_classification_write(proc, status)
+
+        with pytest.raises(httpx.HTTPStatusError):
+            proc.process()
+
+        assert _attempts(app_db_path) == 0
+
+    def test_a_server_error_creating_a_correspondent_does_not_count(
+        self, app_db_path
+    ):
+        proc = _processor(app_db_path)
+        proc.taxonomy_cache.get_or_create_correspondent_id.side_effect = (
+            _http_status_error(500)
+        )
+
+        with pytest.raises(httpx.HTTPStatusError):
+            proc.process()
+
+        assert _attempts(app_db_path) == 0
+
     def test_a_provider_outage_does_not_count(self, app_db_path, monkeypatch):
         # A pause that never holds documents back, so every run reaches the model.
         monkeypatch.setattr(
