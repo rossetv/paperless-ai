@@ -1,0 +1,15 @@
+{
+  "//": "Playwright runs from web/; these files live outside it, so its packages are mapped here.",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "paths": {
+      "@playwright/test": ["../../web/node_modules/@playwright/test"]
+    }
+  },
+  "include": ["**/*.ts"]
+}
