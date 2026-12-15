@@ -526,6 +526,24 @@ describe('SetupWizard: the first read ending on the last step', () => {
     expect(checklistCalls()).toBe(before);
   });
 
+  it('says the read is over when it ends between two status polls that never show it or count it', async () => {
+    let read = false;
+    const calls = fakeServer({
+      'GET /api/setup/readiness': () => ({ json: read ? readiness() : readiness(['index_built', 'embeddings_ready']) }),
+      'GET /api/index/status': { json: { health: 'ok', daemons: [{ name: 'reconcile', state: 'up', processed_count: 0 }], sync_progress: null } },
+      'GET /api/stats': () => ({ json: { ...STATS, document_count: read ? 5 : 0, last_reconcile_at: read ? STATS.last_reconcile_at : null } }),
+    });
+    const client = renderWizard({ needed: false, me: ADMIN });
+    // The checklist asked once on opening and once more when the indexer was first seen idle.
+    await waitFor(() => expect(calls.filter((call) => call.route === 'GET /api/setup/readiness').length).toBe(2));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByText('Starting in a moment.')).toBeInTheDocument();
+    read = true;
+    await client.refetchQueries({ queryKey: queryKeys.stats() });
+    await client.refetchQueries({ queryKey: queryKeys.indexStatus() });
+    expect(await screen.findByText('All 5 documents read')).toBeInTheDocument();
+  });
+
   it('says how many could not be read instead of that all were', async () => {
     const server = serve(9, { health: 'ok', daemons: [], sync_progress: null }, {
       'GET /api/index/failed': { json: { documents: [{ document_id: 7, title: 'Scan', failure_count: 3 }] } },
