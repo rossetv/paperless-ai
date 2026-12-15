@@ -148,6 +148,105 @@ test('the grid and the list are two views of the same page, and the choice survi
   await expect(page).not.toHaveURL(/view=grid/);
 });
 
+test('the grid flows cards on across months, so a month of a few documents leaves no row half empty', async ({ page }, testInfo) => {
+  // Bills come a few a month, so the months on this page end part-way along a row.
+  await page.goto(`${stage('populated').url}/library?view=grid&q=bill`);
+  await expect(page.getByText('483 matching documents')).toBeVisible();
+  await expect(rows(page)).toHaveCount(24);
+  expect(await page.getByRole('heading', { level: 2 }).count()).toBeGreaterThan(3);
+
+  const tops = await rows(page).evaluateAll((links) => links.map((a) => Math.round(a.getBoundingClientRect().top)));
+  const perRow = tops.filter((top) => top === tops[0]).length;
+  expect(perRow).toBeGreaterThanOrEqual(2);
+  expect(new Set(tops).size).toBe(Math.ceil(tops.length / perRow));
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'grid across months');
+});
+
+test('a grid heading too long for its card wraps, keeps the whole name in its title and leaves rows level', async ({ page }, testInfo) => {
+  await page.goto(`${stage('populated').url}/library?view=grid&sort=sender`);
+  await expect(page.getByText('2,421 documents')).toBeVisible();
+  const headings = page.getByRole('heading', { level: 2 });
+  await expect(headings.first()).toBeVisible();
+  const marks = await headings.evaluateAll((hs) =>
+    hs.map((h) => ({ title: h.getAttribute('title'), text: h.textContent, wrapped: getComputedStyle(h).whiteSpace !== 'nowrap' })),
+  );
+  for (const mark of marks) {
+    expect(mark.title).toBe(mark.text);
+    expect(mark.wrapped).toBe(true);
+  }
+  const tops = await rows(page).evaluateAll((links) => links.map((a) => Math.round(a.getBoundingClientRect().top)));
+  const perRow = tops.filter((top) => top === tops[0]).length;
+  expect(new Set(tops).size).toBe(Math.ceil(tops.length / perRow));
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'grid by sender');
+});
+
+test('under a date sort each card names its full date, year included', async ({ page }) => {
+  await page.goto(`${stage('populated').url}/library?view=grid`);
+  await expect(rows(page).first()).toBeVisible();
+  const label = await rows(page).first().locator('time').getAttribute('aria-label');
+  expect(label).toMatch(/\d{4}$/);
+});
+
+// How far from its centre a tap still lands on the control, across and down.
+async function touchArea(control: import('@playwright/test').Locator): Promise<{ width: number; height: number }> {
+  return control.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    const lands = (dx: number, dy: number): boolean => {
+      const hit = document.elementFromPoint(x + dx, y + dy);
+      return hit !== null && el.contains(hit);
+    };
+    const reach = (dx: number, dy: number): number => {
+      let steps = 0;
+      while (steps < 60 && lands(dx * (steps + 1), dy * (steps + 1))) steps++;
+      return steps;
+    };
+    return { width: reach(-1, 0) + reach(1, 0) + 1, height: reach(0, -1) + reach(0, 1) + 1 };
+  });
+}
+
+test('on a touch screen every Library control and filter chip takes a 44px tap', async ({ page }, testInfo) => {
+  test.skip(!isPhone(testInfo), 'touch screens only');
+  await page.goto(`${stage('populated').url}/library?q=bill`);
+  await expect(page.getByText('483 matching documents')).toBeVisible();
+  const controls = [
+    page.getByRole('radio', { name: 'List' }),
+    page.getByRole('radio', { name: 'Grid' }),
+    page.getByRole('button', { name: /^Filters/ }),
+    page.getByRole('group', { name: 'Show' }).getByRole('button').first(),
+    page.getByRole('button', { name: 'Remove “bill”' }),
+    page.getByRole('button', { name: 'Clear all' }),
+    page.getByRole('button', { name: /^Sort:/ }),
+  ];
+  for (const control of controls) {
+    const name = (await control.getAttribute('aria-label')) ?? (await control.textContent()) ?? '';
+    const area = await touchArea(control);
+    expect(area.width, name).toBeGreaterThanOrEqual(44);
+    expect(area.height, name).toBeGreaterThanOrEqual(44);
+  }
+
+  await page.getByRole('button', { name: /^Filters/ }).click();
+  const tags = page.getByRole('dialog', { name: 'Filters' }).getByRole('button', { pressed: false });
+  // The sheet rises into place, so only a position that has stopped moving counts.
+  let last = -1;
+  await expect
+    .poll(async () => {
+      const y = (await tags.first().boundingBox())?.y ?? -1;
+      const settled = y === last;
+      last = y;
+      return settled;
+    })
+    .toBe(true);
+  // The first rows of tags: the top one sits against the list's edge, the next ones against each other.
+  for (let i = 0; i < 6; i++) {
+    const area = await touchArea(tags.nth(i));
+    expect(area.height, (await tags.nth(i).textContent()) ?? '').toBeGreaterThanOrEqual(44);
+  }
+});
+
 test('the pager moves between pages and keeps the end buttons honest', async ({ page }) => {
   const pager = page.getByRole('navigation', { name: 'Pages' });
   await expect(pager).toContainText('Page 1 of 101');

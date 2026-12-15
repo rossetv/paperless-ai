@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError, getDocumentText } from '../../../api/client';
 import type { DocumentText } from '../../../api/types';
@@ -51,6 +51,7 @@ beforeEach(() => {
   pdfAnswers(206, 'application/pdf');
   vi.stubGlobal('fetch', pdfFetch);
   mockGetText.mockReset().mockResolvedValue(textOf(TEXT));
+  localStorage.clear();
   scrolled = [];
   Element.prototype.scrollIntoView = function (this: Element, options?: boolean | ScrollIntoViewOptions) {
     scrolled.push({ text: this.textContent ?? '', options: typeof options === 'object' ? options : undefined });
@@ -121,11 +122,55 @@ describe('DocumentView', () => {
     expect(marks()).toHaveLength(1);
   });
 
-  it('without a citation shows the PDF and never asks for the text', () => {
-    renderView({ cited: false });
+  it('without a citation shows the PDF first, and asks for the text only when Text is chosen', async () => {
+    renderView({ cited: false, passages: [] });
     expect(screen.getByTitle(/pdf$/i)).toBeInTheDocument();
-    expect(screen.queryByRole('radio', { name: 'Text' })).not.toBeInTheDocument();
     expect(mockGetText).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Text' }));
+    expect(await screen.findByText(/Dear Alex/)).toBeInTheDocument();
+    expect(screen.queryByTitle(/pdf$/i)).not.toBeInTheDocument();
+  });
+
+  it('opens the next document on the view chosen last', async () => {
+    renderView({ cited: false, passages: [] });
+    fireEvent.click(screen.getByRole('radio', { name: 'Text' }));
+    await screen.findByText(/Dear Alex/);
+    cleanup();
+
+    renderView({ cited: false, passages: [] });
+    expect(await screen.findByText(/Dear Alex/)).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Text' })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('copies the text as it reads, without the page markers', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    renderView({ cited: false, passages: [] });
+    fireEvent.click(screen.getByRole('radio', { name: 'Text' }));
+    fireEvent.click(await screen.findByRole('button', { name: /copy/i }));
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const copied = writeText.mock.calls[0]?.[0] as string;
+    expect(copied).toContain('Dear Alex,');
+    expect(copied).toContain('Annual premium £612.40');
+    expect(copied).not.toMatch(/--- Page/);
+    expect(await screen.findByRole('button', { name: /copied/i })).toBeInTheDocument();
+  });
+
+  it('names its copy button where it can be seen, not only to a screen reader', async () => {
+    renderView({ cited: false, passages: [] });
+    fireEvent.click(screen.getByRole('radio', { name: 'Text' }));
+    const copy = await screen.findByRole('button', { name: /copy/i });
+    expect(copy).toHaveTextContent('Copy');
+  });
+
+  it('says plainly when the text could not be copied, and never that it was', async () => {
+    vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
+    renderView({ cited: false, passages: [] });
+    fireEvent.click(screen.getByRole('radio', { name: 'Text' }));
+    fireEvent.click(await screen.findByRole('button', { name: /copy/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t copy/i);
+    expect(screen.queryByRole('button', { name: /copied/i })).toBeNull();
   });
 
   it('offers the text when the page cannot be shown', async () => {

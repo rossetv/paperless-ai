@@ -3,8 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import { Button } from '../../../components/primitives/Button/Button';
 import { Icon, type IconName } from '../../../components/primitives/Icon/Icon';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
+import { Toast } from '../../../components/patterns/Toast/Toast';
 import type { PhaseRecord, SearchPhase } from '../../../api/types';
 import { cn } from '../../../lib/cn';
+import { COPY_FAILED, copyText } from '../../../lib/copyText';
 import { readDurationToken } from '../../../lib/motion';
 import { AnswerText, revealStep } from '../AnswerText/AnswerText';
 import { IndexNotReadyScreen } from '../IndexNotReadyScreen/IndexNotReadyScreen';
@@ -29,6 +31,9 @@ export type TurnState =
   | { status: 'error'; error: StreamFailure; phaseRecords: PhaseRecord[] }
   | { status: 'stopped'; phaseRecords: PhaseRecord[] };
 
+/** What the index was doing when a search found it not ready: its first read of the archive, a rebuild, or a sync catching up. */
+export type IndexWork = 'first-read' | 'rebuild' | 'update';
+
 export interface TurnProps {
   question: string;
   /** What the question was limited to ("About the lease", "Filtered by Invoice"), or null. */
@@ -42,8 +47,10 @@ export interface TurnProps {
   documentCount: number | null;
   /** Whether the question was limited to some documents, so asking every one could find more. */
   narrowed: boolean;
-  /** Whether the index is still on its first read of the archive, as opposed to a rebuild. */
-  firstSync?: boolean;
+  /** What kept the index from answering, for a search it was not ready for. */
+  indexWork?: IndexWork;
+  /** Whether a search the index was not ready for will be asked again by itself once it is. */
+  asksAgain?: boolean;
   /** An admin can open the AI settings when the AI account is out of credit. */
   admin?: boolean;
   onOpenSource: (source: AskSource, n: number) => void;
@@ -81,16 +88,27 @@ function statusLine(outcome: TurnOutcome, result: AskResponse, sourceCount: numb
 /** By when a new answer's actions are fully in, however long the answer takes to reveal. */
 const ACTIONS_IN_MS = 400;
 
+const INDEX_WORK: Record<IndexWork, string> = {
+  'first-read': 'Your documents are still being read for the first time',
+  rebuild: 'The index is being rebuilt',
+  update: 'The index was still catching up',
+};
+const WILL_ASK_AGAIN: Record<IndexWork, string> = {
+  'first-read': 'It will be asked again when that finishes.',
+  rebuild: 'It will be asked again when that finishes.',
+  update: 'It will be asked again in a moment.',
+};
+const TRY_AGAIN: Record<IndexWork, string> = {
+  'first-read': 'Try again when it finishes.',
+  rebuild: 'Try again when it finishes.',
+  update: 'Try again in a moment.',
+};
+
 /** Why nothing came back, in the person's terms, for a search that found no match. */
-function noMatchLine(result: AskResponse, narrowed: boolean, firstSync: boolean, last: boolean): string {
+function noMatchLine(result: AskResponse, narrowed: boolean, indexWork: IndexWork, asksAgain: boolean): string {
   switch (result.no_match_reason) {
-    case 'index_building': {
-      // Only the newest turn is asked again by itself once the index is ready.
-      const then = last ? 'It will be asked again when that finishes.' : 'Try again when it finishes.';
-      return firstSync
-        ? `Your documents are still being read for the first time, so what you asked about may not be searchable yet. ${then}`
-        : `The index is being rebuilt, so what you asked about may not be searchable yet. ${then}`;
-    }
+    case 'index_building':
+      return `${INDEX_WORK[indexWork]}, so what you asked about may not be searchable yet. ${asksAgain ? WILL_ASK_AGAIN[indexWork] : TRY_AGAIN[indexWork]}`;
     case 'judge_rejected': {
       const n = result.candidate_count;
       return n != null
@@ -108,21 +126,27 @@ function noMatchLine(result: AskResponse, narrowed: boolean, firstSync: boolean,
 
 function CopyButton({ text }: { text: string }): React.ReactElement {
   const [copied, setCopied] = React.useState(false);
+  const [failed, setFailed] = React.useState(0);
   React.useEffect(() => {
     if (!copied) return undefined;
     const timer = window.setTimeout(() => setCopied(false), 2000);
     return () => window.clearTimeout(timer);
   }, [copied]);
   return (
-    <Button
-      variant="secondary"
-      icon={copied ? 'check' : 'copy'}
-      onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => undefined);
-      }}
-    >
-      <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
-    </Button>
+    <>
+      <Button
+        variant="secondary"
+        icon={copied ? 'check' : 'copy'}
+        onClick={() => {
+          void copyText(text).then((done) => (done ? setCopied(true) : setFailed((n) => n + 1)));
+        }}
+      >
+        <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+      </Button>
+      {failed > 0 && (
+        <Toast key={failed} variant="error" message={COPY_FAILED} onDismiss={() => setFailed(0)} dismissAfterMs={6000} />
+      )}
+    </>
   );
 }
 
@@ -138,7 +162,8 @@ export function Turn({
   live,
   documentCount,
   narrowed,
-  firstSync = false,
+  indexWork = 'rebuild',
+  asksAgain = false,
   admin = false,
   onOpenSource,
   onOpenDocument,
@@ -237,7 +262,7 @@ export function Turn({
           {statusLine(kind, done, sources.length)}
         </p>
         {done.outcome_kind === 'no_match' ? (
-          <p className={styles['note']}>{noMatchLine(done, narrowed, firstSync, last)}</p>
+          <p className={styles['note']}>{noMatchLine(done, narrowed, indexWork, asksAgain)}</p>
         ) : (
           <AnswerText
             answer={done.answer}
@@ -254,7 +279,7 @@ export function Turn({
         {kind === 'clarify' && !ASKS_FOR_DETAIL.test(done.answer) && <p className={styles['hint']}>Ask again with a date, a sender or a kind of document in the question.</p>}
         <div className={cn(styles['actions'], live && styles['settle'])}>
           {(kind === 'direct' || kind === 'partial') && <CopyButton text={plainAnswer(done.answer, sources)} />}
-          {last && done.no_match_reason === 'index_building' && (
+          {done.no_match_reason === 'index_building' && (
             <Button variant="secondary" icon="arrows-rotate" onClick={onRetry}>
               Ask again
             </Button>

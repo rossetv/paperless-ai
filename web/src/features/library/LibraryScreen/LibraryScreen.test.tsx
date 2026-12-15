@@ -123,6 +123,12 @@ describe('LibraryScreen', () => {
       expect(screen.getByRole('heading', { level: 2, name: 'November 2026' })).toBeInTheDocument();
     });
 
+    it('names the full date, year included, on each card under a date sort', () => {
+      mockUseDocuments.mockReturnValue(documentsResult(page([makeDoc(1, 'One', { created: '2026-12-04' })])));
+      renderScreen();
+      expect(screen.getByRole('link', { name: /4 Dec 2026/ })).toBeInTheDocument();
+    });
+
     it('groups by sender when sorted by sender, and names what a document lacks', () => {
       mockUseDocuments.mockReturnValue(
         documentsResult(page([makeDoc(1, 'One'), makeDoc(2, 'Two', { correspondent: null, title: null })])),

@@ -30,7 +30,8 @@ function LibraryEntryInner({ document, to, view, sort }: LibraryEntryProps): Rea
   const type = document.document_type;
   const inGutter = view === 'list' && sort === 'sender';
   // The month heading already carries the year, so a row under it only needs the day.
-  const date = sort === 'created' ? formatShortDate(document.created).replace(/ \d{4}$/, '') : formatShortDate(document.created);
+  const fullDate = formatShortDate(document.created);
+  const date = sort === 'created' ? fullDate.replace(/ \d{4}$/, '') : fullDate;
   const sub = inGutter ? pagesLabel(document.page_count) : sender;
 
   return (
@@ -58,7 +59,7 @@ function LibraryEntryInner({ document, to, view, sort }: LibraryEntryProps): Rea
         )}
       </span>
       {view === 'list' && type !== null && sort !== 'type' && <span className={styles['kind']}>{type}</span>}
-      <time className={styles['date']} dateTime={isoDateOnly(document.created)}>
+      <time className={styles['date']} dateTime={isoDateOnly(document.created)} aria-label={fullDate}>
         {date}
       </time>
     </Link>

@@ -4,7 +4,7 @@ import { Card } from '../../../components/primitives/Card/Card';
 import { StatusBadge } from '../../../components/primitives/StatusBadge/StatusBadge';
 import { relativeTime } from '../../../lib/relativeTime';
 import type { ReconcileCycle, SyncProgress } from '../../../api/types';
-import { cycleDetail, cycleOk, cycleSeconds, cycleTitle, formatWhen, progressText, rebuildRead, summaryText } from '../format';
+import { cycleDetail, cycleOk, cycleSeconds, cycleTitle, durationText, formatWhen, progressText, rebuildRead, summaryText } from '../format';
 import styles from './SyncHistory.module.css';
 
 const FIRST_ROWS = 5;
@@ -116,7 +116,7 @@ export function SyncHistory({ cycles: recorded, rebuilding = null, progress = nu
                   <p className={styles['detail']}>
                     {[
                       detail,
-                      seconds !== null && seconds > 0 ? `took ${seconds} s` : '',
+                      seconds !== null && seconds > 0 ? `took ${durationText(seconds)}` : '',
                     ]
                       .filter((part) => part !== '')
                       .join(' · ')}

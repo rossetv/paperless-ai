@@ -24,13 +24,16 @@ class FailureRecord:
     ``attempts`` counts consecutive failed attempts. ``last_error`` and
     ``last_attempt_at`` (ISO-8601 UTC) are ``None`` for a failure recorded
     before they were kept. A ``dead_lettered`` document is retried only on a
-    growing delay, when its content changes, or on a manual retry.
+    growing delay, when its content changes, or on a manual retry. ``title`` is
+    the document's Paperless title when the indexer had it, so a document that
+    never reached the index can still be named.
     """
 
     attempts: int
     last_error: str | None = None
     last_attempt_at: str | None = None
     dead_lettered: bool = False
+    title: str | None = None
 
 
 def load_failures(read_meta: Callable[[str], str | None]) -> dict[int, FailureRecord]:
@@ -90,10 +93,12 @@ def _parse_record(value: object) -> FailureRecord:
     if isinstance(value, dict):
         error = value.get("last_error")
         attempt_at = value.get("last_attempt_at")
+        title = value.get("title")
         return FailureRecord(
             attempts=int(value["attempts"]),
             last_error=error if isinstance(error, str) else None,
             last_attempt_at=attempt_at if isinstance(attempt_at, str) else None,
             dead_lettered=value.get("dead_lettered") is True,
+            title=title if isinstance(title, str) else None,
         )
     return FailureRecord(attempts=int(value))  # type: ignore[call-overload]
