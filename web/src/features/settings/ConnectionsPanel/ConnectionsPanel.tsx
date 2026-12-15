@@ -1,6 +1,6 @@
 /**
- * The Connections settings section: Paperless, the AI provider switch, then a card per AI
- * service, each ending in a status line with its own Test.
+ * The Connections settings section: first whether each service answers, each with its own Test,
+ * then Paperless, the AI provider switch and a card per AI service.
  *
  * A secret equal to the server mask ('********') has not been replaced by the user: it
  * counts as configured, but the probe omits it so the backend tests its stored value.
@@ -315,14 +315,22 @@ export function ConnectionsPanel({
             onChange={onChange}
           />
         ))}
-        <StatusRow
-          name={group.title}
-          status={shownStatus(def.service, verdicts[def.service], cardFields(def.service), values)}
-          onTest={() => {
-            void probeService(def.service);
-          }}
-        />
       </SettingsGroup>
+    );
+  };
+
+  const statusRow = (def: CardDef): React.ReactNode => {
+    const group = groupById[def.groupId];
+    if (group === undefined) return null;
+    return (
+      <StatusRow
+        key={def.service}
+        name={group.title}
+        status={shownStatus(def.service, verdicts[def.service], cardFields(def.service), values)}
+        onTest={() => {
+          void probeService(def.service);
+        }}
+      />
     );
   };
 
@@ -330,6 +338,9 @@ export function ConnectionsPanel({
 
   return (
     <SectionFrame id={section.id} title={section.title} subtitle={section.subtitle}>
+      <SettingsGroup title="Status" subtitle="Whether each service answers. Test checks it again with what is on screen.">
+        {CARD_DEFS.map(statusRow)}
+      </SettingsGroup>
       {paperless !== undefined && card(paperless)}
       <AiProviderCard
         values={toStrings(values)}
