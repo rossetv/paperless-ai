@@ -63,7 +63,7 @@ test('a member sees the index but none of its controls or error details', async 
   await admin.dispose();
 
   await signIn(page, populated, member);
-  await expect(page.getByRole('link', { name: 'Admin' })).toBeHidden();
+  await expect(page.getByRole('link', { name: 'Settings' })).toBeHidden();
   await page.goto(`${populated.url}/index`);
 
   await expect(page.getByRole('region', { name: 'Index', exact: true })).toContainText('indexed');
