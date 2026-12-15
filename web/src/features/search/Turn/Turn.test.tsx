@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, within, fireEvent, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { PhaseRecord } from '../../../api/types';
-import type { AskResponse, AskSource } from '../ask';
+import type { AskResponse, AskSource } from '../../../api/ask';
 import { Turn, type TurnProps, type TurnState } from './Turn';
 
 function source(id: number, title: string): AskSource {

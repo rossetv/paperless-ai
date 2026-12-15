@@ -1,17 +1,11 @@
 /**
- * The Ask thread's wire additions and the pure rules behind it: which turns go
+ * The pure rules behind the Ask thread: which turns go
  * back as history, how a document scope is bounded, what a turn's outcome is,
  * and how its answer text becomes words and citations.
  */
 
-import type {
-  FilterRequest,
-  PhaseRecord,
-  SearchPhase,
-  SearchRequest,
-  SearchResponse,
-  SourceDocument,
-} from '../../api/types';
+import type { FilterRequest, PhaseRecord, SearchPhase, SourceDocument } from '../../api/types';
+import type { AnswerStatus, AskRequest, AskResponse, AskSource, HistoryTurn } from '../../api/ask';
 
 /** How many earlier turns a follow-up carries; the server refuses more. */
 export const MAX_HISTORY_TURNS = 3;
@@ -20,45 +14,6 @@ export const MAX_SCOPE_DOCUMENTS = 50;
 // The server's own bounds on one history turn.
 const MAX_HISTORY_QUESTION_CHARS = 4000;
 const MAX_HISTORY_ANSWER_CHARS = 8000;
-
-export type AnswerStatus = 'direct' | 'partial' | 'not_found';
-
-/** A quote of the part of a source the answer used. */
-export interface CitedPassage {
-  text: string;
-  page_hint: number | null;
-}
-
-export interface AskSource extends SourceDocument {
-  /** Absent from servers that predate cited passages. */
-  passages?: CitedPassage[];
-}
-
-export interface AskResponse extends SearchResponse {
-  sources: AskSource[];
-  /** Absent from servers that predate it, which only ever answered directly. */
-  answer_status?: AnswerStatus;
-  standalone_query?: string | null;
-}
-
-/**
- * Router state of a document opened from an answer, beside `?cite=<n>` in its
- * URL: the passages of source n that the answer used, for the page to mark.
- */
-export interface CitationState {
-  passages: CitedPassage[];
-}
-
-export interface HistoryTurn {
-  question: string;
-  answer: string;
-}
-
-/** The search request with a follow-up's history and a document scope. */
-export interface AskRequest extends SearchRequest {
-  filters: FilterRequest & { document_ids?: number[] };
-  history?: HistoryTurn[];
-}
 
 /** A finished turn of the thread. */
 export interface AskTurn {

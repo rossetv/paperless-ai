@@ -4,7 +4,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError, getDocumentText } from '../../../api/client';
 import type { DocumentText } from '../../../api/types';
-import type { CitedPassage } from '../citation';
+import type { CitedPassage } from '../../../api/ask';
 import { DocumentView } from './DocumentView';
 
 vi.mock('../../../api/client', async (importOriginal) => ({

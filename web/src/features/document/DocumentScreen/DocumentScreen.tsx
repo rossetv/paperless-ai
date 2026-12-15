@@ -18,7 +18,7 @@ import { DeleteConfirmModal } from '../DeleteConfirmModal/DeleteConfirmModal';
 import { DocumentBar, backHref, type DocumentAction, type DocumentParent } from '../DocumentBar/DocumentBar';
 import { DocumentFrame } from '../DocumentFrame/DocumentFrame';
 import { useDocumentEdits } from '../useDocumentEdits';
-import type { CitedPassage } from '../citation';
+import type { CitedPassage } from '../../../api/ask';
 import styles from './DocumentScreen.module.css';
 
 /** Access level of the current user: admins edit and delete, members edit, read-only users view. */
