@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { queryKeys } from '../../../api/hooks';
 import type { SettingItem, User } from '../../../api/types';
-import type { Readiness } from './setupApi';
+import type { Readiness } from '../../../api/readiness';
 import { SetupWizard } from './SetupWizard';
 
 export interface Reply {

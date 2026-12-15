@@ -1,21 +1,9 @@
-/** The first-run endpoints the setup wizard calls beyond the shared client. */
+/** The first-run endpoints beyond the shared client: the first admin and the pipeline tags. */
 
-import { BASE_URL, request } from '../../../api/client';
-import type { User } from '../../../api/types';
-
-/** One line of the setup checklist; `key` is stable, `message` is a plain next step. */
-export interface ReadinessItem {
-  key: string;
-  ok: boolean;
-  message: string;
-}
-
-/** GET /api/setup/readiness. */
-export interface Readiness {
-  ready: boolean;
-  missing: string[];
-  items: ReadinessItem[];
-}
+import { useMutation } from '@tanstack/react-query';
+import type { UseMutationResult } from '@tanstack/react-query';
+import { BASE_URL, request } from './client';
+import type { User } from './types';
 
 /** A configured pipeline tag and whether Paperless has it; `tag_id` is null when turned off. */
 export interface PipelineTagStatus {
@@ -39,18 +27,6 @@ export interface CreateAdminRequest {
   password: string;
   display_name?: string;
   email?: string;
-}
-
-/** Before the first admin exists these endpoints take the setup token; after, the admin's session. */
-function tokenHeaders(token: string | undefined): Record<string, string> {
-  return token === undefined ? {} : { 'X-Setup-Token': token };
-}
-
-export function getReadiness(token?: string): Promise<Readiness> {
-  return request<Readiness>(`${BASE_URL}/api/setup/readiness`, {
-    method: 'GET',
-    headers: tokenHeaders(token),
-  });
 }
 
 export async function getPipelineTags(): Promise<PipelineTagStatus[]> {
@@ -77,4 +53,13 @@ export async function createAdmin(body: CreateAdminRequest): Promise<User> {
     body: JSON.stringify(body),
   });
   return response.user;
+}
+
+/**
+ * Create the first admin without touching the cached setup status or `me`: the wizard goes on
+ * to its later steps as a signed-in admin, and a gate that read "setup done" now would drop it
+ * out of the wizard. The wizard updates both caches when it finishes.
+ */
+export function useCreateAdmin(): UseMutationResult<User, Error, CreateAdminRequest> {
+  return useMutation({ mutationFn: createAdmin, meta: { skipSessionCheck: true } });
 }

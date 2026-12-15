@@ -46,3 +46,30 @@
 .copy {
   align-self: flex-start;
 }
+
+.note {
+  margin: 0;
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
+}
+
+.sure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: var(--space-14) var(--space-16);
+  border-radius: var(--radius-field);
+  background-color: var(--colour-field-bg);
+  box-shadow: var(--edge-field);
+  font-size: var(--font-size-callout);
+}
+
+.sure p {
+  margin: 0;
+}
+
+.sure-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}

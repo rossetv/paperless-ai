@@ -9,7 +9,7 @@ import { useAuth } from '../../../hooks/useAuth';
 import { cn } from '../../../lib/cn';
 import { validatePassword } from '../../../lib/credentials';
 import type { User } from '../../../api/types';
-import { useChangeOwnPassword, useUpdateOwnAccount } from '../accountApi';
+import { useChangeOwnPassword, useUpdateOwnAccount } from '../../../api/account';
 import { EMAIL_MESSAGE, EMAIL_SHAPE } from '../email';
 import { ROLE_LABELS } from '../userLabels';
 import access from '../access.module.css';

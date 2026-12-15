@@ -177,7 +177,7 @@ describe('SetupWizard: connections', () => {
     await userEvent.type(await screen.findByLabelText('Access token'), 'pl-token');
     await userEvent.click(screen.getByRole('radio', { name: 'Anthropic' }));
     await userEvent.type(screen.getByLabelText('Anthropic API key'), 'sk-ant-sample');
-    await userEvent.type(screen.getByLabelText('OpenAI API key, for search'), 'sk-sample');
+    await userEvent.type(screen.getByLabelText('OpenAI API key, for embeddings'), 'sk-sample');
     await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
     expect(await screen.findByRole('heading', { name: 'Choose your tags' })).toBeInTheDocument();
     expect(bodiesOf(calls, 'PUT /api/settings')[0]).toEqual({

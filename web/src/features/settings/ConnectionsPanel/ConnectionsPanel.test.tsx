@@ -498,7 +498,12 @@ describe('ConnectionsPanel', () => {
 
   it('says the OpenAI key still serves embeddings when embeddings run on OpenAI', async () => {
     renderPanel({ ...DRAFT_OPENAI, EMBEDDING_PROVIDER: 'openai' });
-    expect(screen.getByText(/Used for embeddings even when another provider runs the AI steps/)).toBeVisible();
+    expect(screen.getByText(/Embeddings use OpenAI, so it needs a key even when answers use another provider/)).toBeVisible();
+  });
+
+  it('says embeddings need the OpenAI key when only the AI steps run on Ollama', async () => {
+    renderPanel(DRAFT_OLLAMA);
+    expect(screen.getByText(/Embeddings use OpenAI, so it needs a key/)).toBeVisible();
   });
 
   it('does not claim embeddings for the OpenAI key when they run on Ollama', async () => {

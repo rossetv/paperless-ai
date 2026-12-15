@@ -14,7 +14,7 @@ import { cn } from '../../../lib/cn';
 import { formatShortDate } from '../../../lib/formatDate';
 import { relativeTime } from '../../../lib/relativeTime';
 import { keyStateOf, scopeLabel } from '../apiKeyFormData';
-import type { KeyWithUsage } from '../apiKeyFormData';
+import type { KeyWithUsage } from '../../../api/account';
 import { useArmedConfirm } from '../useArmedConfirm';
 import { CreateKeySheet } from '../APIKeySheets/CreateKeySheet';
 import { EditKeySheet } from '../APIKeySheets/EditKeySheet';

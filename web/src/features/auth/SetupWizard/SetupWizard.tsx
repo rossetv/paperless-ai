@@ -6,7 +6,7 @@ import { LoadingState } from '../../../components/patterns/LoadingState/LoadingS
 import { queryKeys } from '../../../api/hooks';
 import type { MeResponse, SetupStatus, User } from '../../../api/types';
 import { cn } from '../../../lib/cn';
-import { getReadiness, type Readiness } from './setupApi';
+import { getReadiness, type Readiness } from '../../../api/readiness';
 import { STEPS, firstOpenStep, stepIndex, type StepId } from './steps';
 import { TokenStep } from './TokenStep';
 import { AccountStep } from './AccountStep';

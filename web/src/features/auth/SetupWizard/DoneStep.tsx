@@ -1,19 +1,13 @@
 import React from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { Button } from '../../../components/primitives/Button/Button';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
-import { getReadiness } from './setupApi';
+import { useReadiness } from '../../../api/readiness';
 import entry from '../entry.module.css';
 import styles from './SetupWizard.module.css';
 
 /** The last step: what the checklist says now, and the way into the app. */
 export function DoneStep({ onFinish, onBack }: { onFinish: () => void; onBack: () => void }): React.ReactElement {
-  const readiness = useQuery({
-    queryKey: ['setup', 'readiness'],
-    queryFn: () => getReadiness(),
-    staleTime: 0,
-    retry: false,
-  });
+  const readiness = useReadiness();
   const ready = readiness.data?.ready === true;
 
   return (
