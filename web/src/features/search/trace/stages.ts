@@ -2,9 +2,6 @@ import type React from 'react';
 
 /* The shapes of the search pipeline's stages, as the trace panel draws them. */
 
-/** Lifecycle state of one pipeline stage. */
-export type PipelineStageState = 'done' | 'active' | 'pending';
-
 /**
  * A single document's keep/drop verdict from the relevance judge, rendered as
  * a sublist under the judge stage. `title` falls back to the doc id when null;
@@ -27,8 +24,6 @@ export interface PipelineStage {
   label: string;
   /** One-line description, used when no richer `detailNode` is supplied. */
   detail: string;
-  /** Lifecycle state — drives the dot styling and the "in progress" pill. */
-  state: PipelineStageState;
   /**
    * A rich detail node rendered in place of `detail` when present (e.g. the
    * planner's rewritten query as an emphasised run). Falls back to `detail`.
@@ -36,13 +31,13 @@ export interface PipelineStage {
   detailNode?: React.ReactNode;
   /**
    * A one-line phase summary shown on the stage row (e.g. "3 searches planned").
-   * In collapsible mode this is the always-visible `<summary>` line; in the
-   * lean live rail it is the only thing shown. Falls back to `detailNode`/`detail`.
+   * Always visible on the row, whether or not the body is open. Falls back to
+   * `detailNode`/`detail`.
    */
   summary?: React.ReactNode;
   /**
-   * The expandable rich detail for the phase, shown only in collapsible mode
-   * inside the disclosure body (e.g. the per-spec search list, the resolved
+   * The expandable rich detail for the phase, shown inside the row's
+   * disclosure (e.g. the per-spec search list, the resolved
    * filters, the retrieved chunks). Absent for phases with nothing to expand.
    */
   body?: React.ReactNode;

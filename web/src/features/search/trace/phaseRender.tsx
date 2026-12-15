@@ -5,7 +5,7 @@
 
 import React from 'react';
 import type { PhaseRecord, SearchPhase } from '../../../api/types';
-import type { PipelineStage, PipelineStageState } from './stages';
+import type { PipelineStage } from './stages';
 import { formatCostLabel, formatModelLabel, ordinal } from './costFormat';
 import {
   bool,
@@ -830,7 +830,6 @@ export function phaseToStages(
     planRecord !== undefined ? objList(planRecord.detail, 'specs') : [];
 
   const stages: PipelineStage[] = records.map((record) => {
-    const state: PipelineStageState = 'done';
     const detailNode = phaseDetailNode(record);
     const summary = phaseSummary(record);
     const model = str(record.detail, 'model');
@@ -840,7 +839,6 @@ export function phaseToStages(
     return {
       label: record.label,
       detail: '',
-      state,
       ...(summary !== null ? { summary } : {}),
       ...(body !== null ? { body } : {}),
       ...(detailNode !== null ? { detailNode } : {}),
@@ -855,7 +853,6 @@ export function phaseToStages(
     stages.push({
       label: PHASE_LABELS[activePhase],
       detail: '',
-      state: 'active',
     });
   }
 
