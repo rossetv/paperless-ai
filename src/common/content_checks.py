@@ -16,18 +16,6 @@ LEGACY_REFUSAL_MARKS: tuple[str, ...] = ("CHATGPT REFUSED TO TRANSCRIBE",)
 _REFUSAL_DOMINANCE_THRESHOLD_CHARS = 200
 
 
-def contains_redacted_marker(text: str) -> bool:
-    """Return ``True`` if *text* includes bracketed ``[REDACTED …]`` markers."""
-    # Split instead of a regex: ``[[^]]*redacted`` rescans to the end of the
-    # text from every "[", which is quadratic on a long run of them.
-    *closed, _unclosed_tail = text.lower().split("]")
-    for segment in closed:
-        start = segment.find("[")
-        if start != -1 and "redacted" in segment[start + 1 :]:
-            return True
-    return False
-
-
 def is_redaction_dominant(text: str) -> bool:
     """Return ``True`` when the whole trimmed *text* is one ``[... redacted ...]`` marker.
 
