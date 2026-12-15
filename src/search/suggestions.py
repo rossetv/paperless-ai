@@ -6,6 +6,8 @@ so it costs no LLM call and never invents a name the archive does not hold.
 
 from __future__ import annotations
 
+import re
+import time
 from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
@@ -27,6 +29,11 @@ SuggestionKind = Literal["correspondent", "document_type", "tag", "recent"]
 # One of each kind first, then the runners-up; keeps the idle screen short.
 MAX_SUGGESTIONS = 6
 _RECENT_DOCUMENTS = 3
+# A name or title longer than this reads badly inside a question.
+_MAX_NAME_CHARS = 60
+# The facets and newest documents change only when the indexer runs.
+_CACHE_TTL_SECONDS = 60.0
+_FILENAME_LIKE = re.compile(r"\.[A-Za-z0-9]{2,4}$")
 
 
 class SuggestionResponse(BaseModel):
@@ -59,7 +66,7 @@ def build_suggestions(
         ],
         [
             SuggestionResponse(
-                question=f"Show me my {f.name.lower()} documents", kind="document_type"
+                question=f"Show me my {f.name} documents", kind="document_type"
             )
             for f in _busiest(catalog.document_types)
         ],
@@ -72,7 +79,7 @@ def build_suggestions(
         [
             SuggestionResponse(question=f"What is {d.title} about?", kind="recent")
             for d in recent
-            if d.title and d.title.strip()
+            if d.title and _is_askable(d.title)
         ],
     ]
     out: list[SuggestionResponse] = []
@@ -86,9 +93,20 @@ def build_suggestions(
     return out[:MAX_SUGGESTIONS]
 
 
+def _fits(text: str) -> bool:
+    """Return True when *text* is short enough to read inside a question."""
+    return len(text.strip()) <= _MAX_NAME_CHARS
+
+
+def _is_askable(title: str) -> bool:
+    """Return True for a real title: not blank, not too long, not a file name."""
+    stripped = title.strip()
+    return bool(stripped) and _fits(stripped) and not _FILENAME_LIKE.search(stripped)
+
+
 def _busiest(facets: tuple[FilterFacet, ...]) -> list[FilterFacet]:
     """Return the non-empty facets, most documents first (ties by name)."""
-    used = [f for f in facets if f.count > 0 and f.name.strip()]
+    used = [f for f in facets if f.count > 0 and f.name.strip() and _fits(f.name)]
     return sorted(used, key=lambda f: (-f.count, f.name))
 
 
@@ -115,10 +133,15 @@ def register_suggestions_route(
         )
         return build_suggestions(catalog, page.documents)
 
+    cached: tuple[float, list[SuggestionResponse]] | None = None
+
     @router.get("/api/suggestions", dependencies=[reader_auth])
     async def suggestions() -> SuggestionsResponse:
         """Return starter questions built from the archive's facets and newest
-        documents."""
+        documents; the list is reused for a minute."""
+        nonlocal cached
+        if cached is not None and time.monotonic() - cached[0] < _CACHE_TTL_SECONDS:
+            return SuggestionsResponse(suggestions=cached[1])
         try:
             items = await run_blocking(load)
         except SchemaNotReadyError as exc:
@@ -126,4 +149,5 @@ def register_suggestions_route(
             raise HTTPException(
                 status_code=503, detail="The search index is not ready"
             ) from exc
+        cached = (time.monotonic(), items)
         return SuggestionsResponse(suggestions=items)

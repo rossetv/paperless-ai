@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import pytest
+
 from search.suggestions import MAX_SUGGESTIONS, build_suggestions
 from store import SchemaNotReadyError
 from store.models import DocumentPage, DocumentSummary, FilterCatalog, FilterFacet
@@ -43,7 +45,7 @@ def test_busiest_facet_of_each_kind_leads_with_a_template() -> None:
     out = build_suggestions(catalog, (_summary(7, "Boiler Service"),))
     assert [(s.kind, s.question) for s in out[:4]] == [
         ("correspondent", "What did Acme send me?"),
-        ("document_type", "Show me my invoice documents"),
+        ("document_type", "Show me my Invoice documents"),
         ("tag", "Which documents are tagged tax?"),
         ("recent", "What is Boiler Service about?"),
     ]
@@ -52,6 +54,30 @@ def test_busiest_facet_of_each_kind_leads_with_a_template() -> None:
 def test_unused_facets_and_untitled_documents_are_skipped() -> None:
     catalog = _catalog(correspondents=(FilterFacet(1, "Ghost Ltd", 0),))
     assert build_suggestions(catalog, (_summary(1, None), _summary(2, "  "))) == []
+
+
+def test_a_name_keeps_its_case() -> None:
+    catalog = _catalog(document_types=(FilterFacet(1, "NHS letter", 2),))
+    assert (
+        build_suggestions(catalog, ())[0].question == "Show me my NHS letter documents"
+    )
+
+
+def test_two_facets_with_one_name_give_one_question() -> None:
+    catalog = _catalog(
+        correspondents=(FilterFacet(1, "Acme", 5), FilterFacet(2, "Acme", 3))
+    )
+    assert [s.question for s in build_suggestions(catalog, ())] == [
+        "What did Acme send me?"
+    ]
+
+
+def test_long_names_and_filename_titles_are_left_out() -> None:
+    catalog = _catalog(correspondents=(FilterFacet(1, "A" * 61, 9),))
+    recent = (_summary(1, "scan_0001.pdf"), _summary(2, "T" * 61), _summary(3, "Lease"))
+    assert [s.question for s in build_suggestions(catalog, recent)] == [
+        "What is Lease about?"
+    ]
 
 
 def test_the_list_is_capped() -> None:
@@ -99,3 +125,29 @@ def test_suggestions_endpoint_is_503_while_the_index_is_not_ready() -> None:
     assert (
         client.get("/api/suggestions", headers=_bearer_headers(key)).status_code == 503
     )
+
+
+def test_suggestions_are_reused_for_a_minute_then_rebuilt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [1000.0]
+    monkeypatch.setattr("search.suggestions.time.monotonic", lambda: now[0])
+    store_reader = MagicMock()
+    store_reader.list_filters_with_counts.return_value = _catalog(
+        correspondents=(FilterFacet(1, "Acme", 3),)
+    )
+    store_reader.list_documents.return_value = DocumentPage(
+        documents=(), total=0, offset=0, limit=3
+    )
+    settings = _settings()
+    client = build_test_client(settings, store_reader=store_reader)
+    headers = _bearer_headers(_seed_api_key(settings))
+
+    client.get("/api/suggestions", headers=headers)
+    now[0] += 59
+    client.get("/api/suggestions", headers=headers)
+    assert store_reader.list_filters_with_counts.call_count == 1
+
+    now[0] += 2
+    client.get("/api/suggestions", headers=headers)
+    assert store_reader.list_filters_with_counts.call_count == 2
