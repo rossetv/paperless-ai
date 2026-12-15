@@ -1334,6 +1334,7 @@ class TestDocumentTextRoute:
             "text": content,
             "truncated": False,
             "total_chars": len(content),
+            "source": "paperless",
         }
         paperless.get_document.assert_called_once_with(7)
         paperless.close.assert_called_once()
@@ -1380,6 +1381,67 @@ class TestDocumentTextRoute:
         response = _client(app_db_path, paperless).get("/api/documents/7/text")
         assert response.status_code == 401
         paperless.get_document.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            httpx.ConnectError("refused"),
+            httpx.HTTPStatusError(
+                "bad gateway",
+                request=httpx.Request("GET", "https://paperless.example/x"),
+                response=httpx.Response(
+                    502, request=httpx.Request("GET", "https://paperless.example/x")
+                ),
+            ),
+        ],
+    )
+    def test_paperless_down_falls_back_to_the_indexed_text_once_over(
+        self, app_db_path, conn, error
+    ) -> None:
+        paperless = MagicMock()
+        paperless.get_document.side_effect = error
+        store_reader = MagicMock()
+        store_reader.get_document_chunk_texts.return_value = [
+            "The lease runs for twelve months from March.",
+            "twelve months from March.\n\nRent is due on the first.",
+            "A fresh paragraph.",
+        ]
+        client = _client(app_db_path, paperless, store_reader=store_reader)
+        client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+        response = client.get("/api/documents/7/text")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["source"] == "index"
+        assert body["text"] == (
+            "The lease runs for twelve months from March."
+            "\n\nRent is due on the first.\n\nA fresh paragraph."
+        )
+        assert body["total_chars"] == len(body["text"])
+        store_reader.get_document_chunk_texts.assert_called_once_with(7)
+
+    def test_paperless_down_and_nothing_indexed_still_says_so(
+        self, app_db_path, conn
+    ) -> None:
+        paperless = MagicMock()
+        paperless.get_document.side_effect = httpx.ConnectError("refused")
+        store_reader = MagicMock()
+        store_reader.get_document_chunk_texts.return_value = []
+        client = _client(app_db_path, paperless, store_reader=store_reader)
+        client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+        response = client.get("/api/documents/7/text")
+        assert response.status_code == 502
+        assert response.json()["detail"] == "Could not reach Paperless-ngx"
+
+    def test_an_unknown_document_is_not_answered_from_the_index(
+        self, app_db_path, conn
+    ) -> None:
+        paperless = MagicMock()
+        paperless.get_document.side_effect = _make_404_status_error()
+        store_reader = MagicMock()
+        store_reader.get_document_chunk_texts.return_value = ["stale text"]
+        client = _client(app_db_path, paperless, store_reader=store_reader)
+        client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+        assert client.get("/api/documents/7/text").status_code == 404
 
 
 def test_pdf_proxy_is_never_cached_without_revalidation(app_db_path, conn) -> None:

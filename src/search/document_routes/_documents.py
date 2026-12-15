@@ -1,7 +1,8 @@
 """The single-document ``/api`` routes and the recent-searches read.
 
 - ``GET    /api/documents/{id}``              — the wire summary for one document.
-- ``GET    /api/documents/{id}/text``         — the document's text, capped.
+- ``GET    /api/documents/{id}/text``         — the document's text, capped;
+  the indexed text when Paperless cannot be reached.
 - ``PATCH  /api/documents/{id}``              — update editable metadata.
 - ``DELETE /api/documents/{id}``              — delete the document (admin only).
 - ``POST   /api/documents/{id}/reclassify``   — re-queue for classification.
@@ -17,7 +18,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Literal
 
 import httpx
 import structlog
@@ -45,7 +46,7 @@ from search.wire import (
     to_document_summary_response,
 )
 
-from store import SchemaNotReadyError
+from store import SchemaNotReadyError, StoreError
 from store.models import DocumentSummary
 
 if TYPE_CHECKING:
@@ -58,6 +59,10 @@ log = structlog.get_logger(__name__)
 
 # The index stores ids as SQLite INTEGER; one outside this range can name no document.
 DocumentId = Annotated[int, Path(ge=-(2**63), le=2**63 - 1)]
+
+# Adjacent chunks share their seam; a shorter match is more likely chance than overlap.
+_MIN_SEAM_CHARS = 8
+_MAX_SEAM_CHARS = 4096
 
 
 def register_document_routes(
@@ -105,20 +110,40 @@ def register_document_routes(
     async def document_text(document_id: DocumentId) -> DocumentTextResponse:
         """Return the document's text, capped at :data:`FETCH_MAX_CHARS`.
 
-        Read from Paperless, not the index: the indexed chunks overlap, so
-        joining them would repeat text. 404 for an unknown document.
+        Read from Paperless, which holds it whole. When Paperless cannot be
+        reached the indexed chunks are joined instead, marked ``source:
+        "index"``; 404 for an unknown document.
         """
         paperless = paperless_factory(await run_blocking(current_settings))
+        source: Literal["paperless", "index"] = "paperless"
         try:
             doc = await run_blocking(lambda: paperless.get_document(document_id))
+            content = doc.get("content") or ""
+        except (httpx.RequestError, httpx.HTTPStatusError) as exc:
+            if (
+                isinstance(exc, httpx.HTTPStatusError)
+                and exc.response.status_code < 500
+            ):
+                raise
+            try:
+                chunks = await run_blocking(
+                    lambda: store_reader.get_document_chunk_texts(document_id)
+                )
+            except StoreError:
+                raise exc from None
+            if not chunks:
+                raise
+            log.info("api.document_text_from_index", document_id=document_id)
+            content = _join_chunks(chunks)
+            source = "index"
         finally:
             paperless.close()
-        content = doc.get("content") or ""
         return DocumentTextResponse(
             id=document_id,
             text=content[:FETCH_MAX_CHARS],
             truncated=len(content) > FETCH_MAX_CHARS,
             total_chars=len(content),
+            source=source,
         )
 
     @router.get("/api/recent-searches")
@@ -206,6 +231,27 @@ def register_document_routes(
         finally:
             paperless.close()
         return Response(status_code=204)
+
+
+def _join_chunks(chunks: list[str]) -> str:
+    """Join chunk texts in order, dropping the text each repeats from the last."""
+    text = chunks[0]
+    for chunk in chunks[1:]:
+        seam = next(
+            (
+                size
+                for size in range(
+                    min(len(text), len(chunk), _MAX_SEAM_CHARS),
+                    _MIN_SEAM_CHARS - 1,
+                    -1,
+                )
+                if text.endswith(chunk[:size])
+            ),
+            0,
+        )
+        rest = chunk[seam:]
+        text += rest if seam else "\n\n" + rest
+    return text
 
 
 async def _patch_document(

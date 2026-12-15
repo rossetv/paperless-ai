@@ -131,6 +131,23 @@ def get_chunks(
     ]
 
 
+def get_document_chunk_texts(
+    conn: sqlite3.Connection,
+    query_lock: threading.Lock,
+    document_id: int,
+) -> list[str]:
+    """Return the text of every chunk of *document_id*, in chunk order."""
+    try:
+        with query_lock:
+            rows = conn.execute(
+                "SELECT text FROM chunks WHERE document_id = ? ORDER BY chunk_index",
+                (document_id,),
+            ).fetchall()
+    except sqlite3.Error as exc:
+        raise StoreError("get_document_chunk_texts query failed") from exc
+    return [row["text"] for row in rows]
+
+
 def get_taxonomy(
     conn: sqlite3.Connection,
     query_lock: threading.Lock,
