@@ -5,7 +5,7 @@ import { Button } from '../../../components/primitives/Button/Button';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
 import { ApiError, errorDetail } from '../../../api/client';
-import { useAuth } from '../../../hooks/useAuth';
+import { useMe } from '../../../api/hooks';
 import { cn } from '../../../lib/cn';
 import { validatePassword } from '../../../lib/credentials';
 import type { User } from '../../../api/types';
@@ -229,7 +229,8 @@ function PasswordSection(): React.ReactElement {
 
 /** The signed-in person's own details and password, open to every role. */
 export function AccountScreen(): React.ReactElement {
-  const { user, isLoading } = useAuth();
+  const me = useMe();
+  const user = me.data?.user ?? null;
 
   return (
     <div className={access['column']}>
@@ -243,10 +244,14 @@ export function AccountScreen(): React.ReactElement {
           <ProfileSection user={user} />
           <PasswordSection />
         </>
-      ) : isLoading ? (
+      ) : me.isLoading ? (
         <LoadingState label="Loading your account" />
       ) : (
-        <ErrorState message="Could not load your account." />
+        <ErrorState
+          message="Could not load your account."
+          onRetry={() => void me.refetch()}
+          retrying={me.isFetching}
+        />
       )}
     </div>
   );

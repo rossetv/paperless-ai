@@ -112,3 +112,18 @@ describe('Password', () => {
     expect(await screen.findByText('Your password was changed elsewhere. Sign in again.')).toBeInTheDocument();
   });
 });
+
+describe('When the account will not load', () => {
+  it('offers Try again, which loads it', async () => {
+    let failing = true;
+    fakeApi({
+      'GET /api/auth/me': () => (failing ? { status: 500, json: { detail: 'database is locked' } } : { json: { user: ADMIN } }),
+    });
+    renderScreen(<AccountScreen />);
+    await screen.findByText('Could not load your account.');
+    expect(screen.queryByText(/database is locked/)).not.toBeInTheDocument();
+    failing = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByLabelText('Name')).toHaveValue('Alex Morgan');
+  });
+});

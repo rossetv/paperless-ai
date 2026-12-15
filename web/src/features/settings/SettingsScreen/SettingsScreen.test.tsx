@@ -170,6 +170,7 @@ function renderScreen(path = '/settings', client = newClient()) {
       { path: '/settings', element: <SettingsScreen /> },
       { path: '/library', element: <p>Library page</p> },
       { path: '/login', element: <p>Login page</p> },
+      { path: '/setup', element: <p>Setup wizard</p> },
     ],
     { initialEntries: [path] },
   );
@@ -220,10 +221,12 @@ describe('SettingsScreen', () => {
     ).toBeNull();
   });
 
-  it('shows an error placeholder when the fetch fails', async () => {
+  it('shows plain words and Try again when the fetch fails, never the server detail', async () => {
     mockFetchSequence([{ status: 500, body: { detail: 'boom' } }]);
     renderScreen();
     expect(await screen.findByText(/could not load/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByText(/boom/)).not.toBeInTheDocument();
   });
 
   it('keeps the loaded settings when a later refetch fails', async () => {
@@ -1354,6 +1357,48 @@ describe('SettingsScreen', () => {
     await screen.findByRole('spinbutton', { name: 'Top K' });
     await waitFor(() => expect(screen.queryByText(/checking the setup/i)).toBeNull());
     expect(screen.queryByRole('heading', { name: 'Setup' }) !== null).toBe(shown);
+  });
+
+  it('says plainly that the setup could not be checked, never the server detail', async () => {
+    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+    (fetch as ReturnType<typeof vi.fn>).mockImplementation((url: string) =>
+      Promise.resolve(
+        url.endsWith('/api/setup/readiness')
+          ? mockResponse({ status: 500, body: { detail: 'boom' } })
+          : (sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody(SETTINGS) })),
+      ),
+    );
+    renderScreen();
+    expect(await screen.findByText(/could not check the setup/i)).toBeInTheDocument();
+    expect(screen.queryByText(/boom/)).not.toBeInTheDocument();
+  });
+
+  it('offers Continue setup while something is left, which opens the setup wizard', async () => {
+    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+    (fetch as ReturnType<typeof vi.fn>).mockImplementation((url: string) =>
+      Promise.resolve(
+        url.endsWith('/api/setup/readiness')
+          ? mockResponse({
+              status: 200,
+              body: {
+                ready: false,
+                missing: [],
+                items: [{ key: 'pipeline_tags', ok: false, message: 'Create the OCR queue tag in Paperless.' }],
+              },
+            })
+          : (sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody(SETTINGS) })),
+      ),
+    );
+    renderScreen();
+    await userEvent.click(await screen.findByRole('link', { name: 'Continue setup' }));
+    expect(await screen.findByText('Setup wizard')).toBeInTheDocument();
+  });
+
+  it('offers no Continue setup once everything is set up', async () => {
+    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+    renderScreen();
+    await screen.findByText('Everything is set up.');
+    expect(screen.queryByRole('link', { name: 'Continue setup' })).not.toBeInTheDocument();
   });
 
   it('lists what is left to set up first, and the passed checks only on request', async () => {

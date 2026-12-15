@@ -82,6 +82,19 @@
   background-color: var(--colour-fill-pressed);
 }
 
+.action.continue {
+  display: inline-flex;
+  align-items: center;
+  background-color: var(--colour-accent);
+  color: var(--colour-on-accent);
+  font-weight: var(--font-weight-semibold);
+  text-decoration: none;
+}
+
+.action.continue:hover {
+  background-color: var(--colour-accent-hover);
+}
+
 .list {
   padding: 0 0 var(--space-6);
   list-style: none;
