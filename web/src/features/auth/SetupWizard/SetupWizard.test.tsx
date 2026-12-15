@@ -133,9 +133,56 @@ describe('SetupWizard: connections', () => {
       'GET /api/settings': { json: { settings: FRESH_SETTINGS, reindex_triggered: false } },
       'PUT /api/settings': { json: { settings: FRESH_SETTINGS, reindex_triggered: false } },
       'GET /api/setup/pipeline-tags': { json: { tags: [] } },
+      'POST /api/settings/test-connection': { json: { ok: true, document_count: 3, detail: 'Connected.' } },
       ...(extra as Record<string, { json: unknown }>),
     });
   }
+
+  /** Paperless refuses its token; every other service answers. */
+  const PAPERLESS_REFUSES = {
+    'POST /api/settings/test-connection': (body: unknown) =>
+      (body as { service: string }).service === 'paperless'
+        ? { json: { ok: false, document_count: 0, detail: 'Paperless rejected the access token (401).' } }
+        : { json: { ok: true, document_count: 0, detail: 'Connected.' } },
+  };
+
+  it('tests what was not tested on Save and continue, and stays to say why one failed', async () => {
+    const calls = connectionsServer(PAPERLESS_REFUSES);
+    renderWizard({ needed: false, me: ADMIN });
+    await userEvent.type(await screen.findByLabelText('Access token'), 'pl-wrong');
+    await userEvent.type(screen.getByLabelText('OpenAI API key'), 'sk-sample');
+    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    expect(await screen.findByRole('button', { name: 'Continue anyway' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(/Paperless/);
+    expect(screen.getByRole('heading', { name: 'Connect your services' })).toBeInTheDocument();
+    expect(bodiesOf(calls, 'POST /api/settings/test-connection').map((b) => (b as { service: string }).service).sort()).toEqual([
+      'openai',
+      'paperless',
+    ]);
+    expect(bodiesOf(calls, 'PUT /api/settings')).toHaveLength(0);
+  });
+
+  it('goes on when asked, and the last step lists the failed connection as still to do', async () => {
+    const calls = connectionsServer({ ...PAPERLESS_REFUSES, 'GET /api/setup/readiness': { json: readiness([]) } });
+    renderWizard({ needed: false, me: ADMIN });
+    // Everything reads as set, so the wizard opens on its last step; go back to the connections.
+    await userEvent.click(await screen.findByRole('button', { name: 'Back' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Back' }));
+    await userEvent.type(await screen.findByLabelText('Access token'), 'pl-wrong');
+    await userEvent.type(screen.getByLabelText('OpenAI API key'), 'sk-sample');
+    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Continue anyway' }));
+    expect(bodiesOf(calls, 'PUT /api/settings')).toHaveLength(1);
+    await userEvent.click(await screen.findByRole('button', { name: 'Skip for now' }));
+
+    expect(await screen.findByRole('heading', { level: 1 })).not.toHaveTextContent(/ready|done/i);
+    const todo = await screen.findByRole('list', { name: 'Still to do' });
+    expect(within(todo).getByText(/Paperless/)).toBeInTheDocument();
+    const done = screen.getByRole('list', { name: 'Done' });
+    expect(within(done).queryByText('paperless_token message')).not.toBeInTheDocument();
+    expect(within(done).queryByText('paperless_reachable message')).not.toBeInTheDocument();
+    expect(within(done).getByText('admin message')).toBeInTheDocument();
+  });
 
   it('reports a passed Paperless test with its document count', async () => {
     const calls = connectionsServer({
@@ -245,7 +292,7 @@ describe('SetupWizard: tags', () => {
     await userEvent.clear(toRead);
     await userEvent.type(toRead, 'Inbox AI');
     await userEvent.click(screen.getByRole('button', { name: 'Use these tags' }));
-    expect(await screen.findByRole('heading', { name: 'Setup is done' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'A few things are left' })).toBeInTheDocument();
     expect(bodiesOf(calls, 'POST /api/setup/tags')).toEqual([{ name: 'Inbox AI' }, { name: 'ai-failed' }]);
     expect(bodiesOf(calls, 'PUT /api/settings')[0]).toEqual({ changes: { PRE_TAG_ID: '900', ERROR_TAG_ID: '901' } });
   });
@@ -265,7 +312,7 @@ describe('SetupWizard: tags', () => {
     const calls = tagsServer(MISSING);
     renderWizard({ needed: false, me: ADMIN });
     await userEvent.click(await screen.findByRole('button', { name: 'Skip for now' }));
-    expect(await screen.findByRole('heading', { name: 'Setup is done' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'A few things are left' })).toBeInTheDocument();
     expect(bodiesOf(calls, 'POST /api/setup/tags')).toHaveLength(0);
     expect(bodiesOf(calls, 'PUT /api/settings')).toHaveLength(0);
   });
@@ -275,7 +322,7 @@ describe('SetupWizard: tags', () => {
     renderWizard({ needed: false, me: ADMIN });
     expect(await screen.findByText('Could not reach Paperless.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Skip for now' }));
-    expect(await screen.findByRole('heading', { name: 'Setup is done' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'A few things are left' })).toBeInTheDocument();
   });
 });
 
@@ -283,7 +330,7 @@ describe('SetupWizard: done', () => {
   it('lists what is still open and opens the app on finish', async () => {
     fakeServer({ 'GET /api/setup/readiness': { json: readiness(['index_built']) } });
     const client = renderWizard({ needed: false, me: ADMIN });
-    const list = await screen.findByRole('list', { name: 'Setup checklist' });
+    const list = await screen.findByRole('list', { name: 'Still to do' });
     expect(within(list).getByText('index_built message')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Start using Paperless AI' }));
     expect(await screen.findByText('Home')).toBeInTheDocument();

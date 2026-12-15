@@ -98,7 +98,8 @@
   background-color: var(--colour-ok);
 }
 
-.result[data-tone='bad'] .dot {
+.result[data-tone='bad'] .dot,
+.check[data-failed='true'] .dot {
   background-color: var(--colour-bad);
 }
 
@@ -142,4 +143,8 @@
   .column {
     padding-top: var(--space-24);
   }
+}
+
+.failed {
+  margin: 0 0 var(--space-10);
 }
