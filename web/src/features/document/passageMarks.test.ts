@@ -43,3 +43,26 @@ describe('findPassageMarks', () => {
     expect(marked(text, ['the deposit is £500.'])).toEqual(['The deposit is £500.']);
   });
 });
+
+describe('findPassageMarks across pages', () => {
+  it('marks a passage that runs over a page break, without the break’s marker line', () => {
+    const text = '--- Page 1 ---\nThe tenancy ends on\n--- Page 2 (ocr) ---\n30 June 2027 at noon.';
+    const result = findPassageMarks(text, [{ text: 'The tenancy ends on 30 June 2027' }]);
+    expect(result.missing).toEqual([]);
+    expect(result.marks.map((m) => text.slice(m.start, m.end))).toEqual([
+      'The tenancy ends on\n--- Page 2 (ocr) ---\n30 June 2027',
+    ]);
+  });
+
+  it('prefers the occurrence on the cited page over an earlier one', () => {
+    const text = '--- Page 1 ---\nAcme Lettings Ltd\nIntro.\n--- Page 2 ---\nAcme Lettings Ltd\nDetails.';
+    const [mark] = findPassageMarks(text, [{ text: 'Acme Lettings Ltd', page_hint: 2 }]).marks;
+    expect(mark?.start).toBe(text.lastIndexOf('Acme'));
+  });
+
+  it('falls back to the first occurrence when the cited page does not hold it', () => {
+    const text = '--- Page 1 ---\nAcme Lettings Ltd\n--- Page 2 ---\nNothing here.';
+    const [mark] = findPassageMarks(text, [{ text: 'Acme Lettings Ltd', page_hint: 2 }]).marks;
+    expect(mark?.start).toBe(text.indexOf('Acme'));
+  });
+});
