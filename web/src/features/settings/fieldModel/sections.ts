@@ -44,7 +44,7 @@ export const CLAUDE_EFFORT_OPTIONS = [
 export const EFFORT_VISIBLE_ON = ['openai', 'anthropic'];
 
 export const EFFORT_HINT =
-  'Higher tiers think longer and cost more. Not available on Ollama.';
+  'More thinking gives better results, slower and at a higher cost. Not on Ollama.';
 
 /**
  * The per-step provider toggle, so each pipeline step picks OpenAI, Anthropic or Ollama
@@ -60,43 +60,43 @@ export const PROVIDER_OPTIONS = [
 export const EMBEDDING_PROVIDER_OPTIONS = PROVIDER_OPTIONS.filter((o) => o.value !== 'anthropic');
 
 const PROVIDER_HINT =
-  'Where this step runs. Changing it resets the step to that provider\'s recommended models and effort. Ollama needs its URL under Connections.';
+  'Where this step runs. Changing it sets the step to that provider\'s recommended models. Ollama needs its address, above.';
 
 /** The settings sections in pipeline order. */
 export const SETTINGS_SECTIONS: SettingsSection[] = [
   {
     id: 'connections',
-    title: 'Connections',
-    subtitle: 'External services this app talks to.',
+    title: 'Services',
+    subtitle: 'The rest of each connection. The address, token, provider and key are on Connections.',
     groups: [
       {
         id: 'paperless',
-        title: 'Paperless-ngx',
-        subtitle: 'Where the daemons reach Paperless, and where the browser opens documents.',
+        title: 'Paperless',
+        subtitle: 'Where your documents come from, and where they open.',
         fields: [
           {
             key: 'PAPERLESS_URL',
-            label: 'Server URL',
-            hint: 'API base URL of your Paperless-ngx instance, reachable from this container.',
+            label: 'Address',
+            hint: 'The address of your Paperless, as this server reaches it.',
             control: { kind: 'text', mono: true },
           },
           {
             key: 'PAPERLESS_PUBLIC_URL',
-            label: 'Public URL',
-            hint: 'Browser-facing base URL for document deep-links. Falls back to the server URL.',
+            label: 'Address for links',
+            hint: 'Where a link to a document opens, if your browser reaches Paperless at another address. Empty uses the address above.',
             control: { kind: 'text', mono: true },
           },
           {
             key: 'PAPERLESS_TOKEN',
             label: 'API token',
-            hint: 'Found in Paperless under Settings → Users & Groups → API Token.',
+            hint: 'In Paperless, under Settings → Users & Groups → API Token.',
             control: { kind: 'secret' },
             secret: true,
           },
           {
             key: 'ALLOW_INSECURE_HTTP',
-            label: 'Allow plaintext HTTP',
-            hint: 'Accept http:// to a public host for the Paperless and Ollama URLs, sending the token unencrypted. Local and private-network hosts never need this.',
+            label: 'Allow unencrypted connections',
+            hint: 'Lets Paperless and Ollama use an http:// address on the internet, which sends the token in the clear. Addresses on your own network never need this.',
             control: { kind: 'toggle' },
           },
         ],
@@ -109,14 +109,14 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
           {
             key: 'OPENAI_API_KEY',
             label: 'OpenAI API key',
-            hint: 'Required whenever OpenAI handles chat or embeddings.',
+            hint: 'Needed while anything runs on OpenAI.',
             control: { kind: 'secret' },
             secret: true,
           },
           {
             key: 'OPENAI_FLEX_TIER',
-            label: 'Flex processing',
-            hint: 'Applies to OpenAI steps only. Run OCR and classification on the ~50%-cheaper Flex tier. Slower; waits out capacity shortages. Search always uses the standard tier.',
+            label: 'Cheaper, slower processing',
+            hint: 'Only for what runs on OpenAI: reads and sorts new documents for about half the price, more slowly, waiting when OpenAI is busy. Questions always run at full speed.',
             control: { kind: 'toggle' },
           },
         ],
@@ -129,7 +129,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
           {
             key: 'ANTHROPIC_API_KEY',
             label: 'Anthropic API key',
-            hint: 'From the Claude Console, under API keys. Required whenever Anthropic handles a step. Stored encrypted when APP_SECRET_KEY or APP_SECRET_KEY_FILE is set; otherwise in plain text in the app database.',
+            hint: 'From the Claude Console, under API keys. Needed while anything runs on Anthropic. Stored encrypted when APP_SECRET_KEY or APP_SECRET_KEY_FILE is set; otherwise in plain text in the app database.',
             control: { kind: 'secret' },
             secret: true,
           },
@@ -138,12 +138,12 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       {
         id: 'ollama',
         title: 'Ollama',
-        subtitle: 'A local Ollama server (OpenAI-compatible endpoint).',
+        subtitle: 'An AI server you run yourself.',
         fields: [
           {
             key: 'OLLAMA_BASE_URL',
-            label: 'Ollama base URL',
-            hint: 'Must end with /v1/. Used when Ollama handles chat or embeddings.',
+            label: 'Ollama address',
+            hint: 'Ends with /v1/. Needed while anything runs on Ollama.',
             control: { kind: 'text', mono: true, placeholder: 'http://ollama.lan:11434/v1/' },
           },
         ],
@@ -153,13 +153,13 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
 
   {
     id: 'ocr',
-    title: 'OCR',
-    subtitle: 'Vision-model transcription of scanned pages.',
+    title: 'Reading scans',
+    subtitle: 'How scanned pages are turned into text you can search.',
     groups: [
       {
         id: 'model',
         title: 'Model',
-        subtitle: 'Pick the provider, then the models. Tried in order; first success wins.',
+        subtitle: 'Where this runs, and the models it tries, one after another, until one succeeds.',
         fields: [
           {
             key: 'OCR_PROVIDER',
@@ -169,8 +169,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
           },
           {
             key: 'OCR_MODELS',
-            label: 'Model fallback chain',
-            hint: 'Model ids tried in order until one accepts the request. OpenAI, Claude or Ollama ids, matching the provider.',
+            label: 'Models, in order',
+            hint: 'If the first model fails, the next one is tried.',
             control: { kind: 'list', claudeModels: { providerKey: 'OCR_PROVIDER', step: 'ocr' } },
           },
           {
@@ -184,70 +184,70 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       },
       {
         id: 'imaging',
-        title: 'Imaging & throughput',
-        subtitle: 'Resolution, image size, and page-level parallelism.',
+        title: 'Image quality and limits',
+        subtitle: 'How sharp each page is, and how much is read at once.',
         fields: [
           {
             key: 'OCR_DPI',
-            label: 'OCR DPI',
-            hint: 'Higher DPI gives better accuracy and larger images. 300 is a good default.',
+            label: 'Scan resolution',
+            hint: 'Higher reads small print better and costs more. 300 suits most documents.',
             control: { kind: 'number', min: 1 },
           },
           {
             key: 'OCR_MAX_SIDE',
-            label: 'Max image side',
-            hint: 'Pages are thumbnailed to fit this longest-edge size before submission.',
+            label: 'Largest page image',
+            hint: 'Each page is shrunk to fit this size before it is read.',
             control: { kind: 'number', min: 1, suffix: 'px' },
           },
           {
             key: 'OCR_MAX_PAGES',
-            label: 'Max pages',
-            hint: 'Documents longer than this are flagged with the error tag instead of being OCR-d. 0 means no limit.',
+            label: 'Page limit',
+            hint: 'Longer documents are not read and get the error tag. 0 means no limit.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'MAX_DOCUMENT_MB',
-            label: 'Max document size',
-            hint: 'Larger downloads are stopped and the document is flagged with the error tag. 0 means no limit.',
+            label: 'Size limit',
+            hint: 'Larger files are not read and get the error tag. 0 means no limit.',
             control: { kind: 'number', min: 0, suffix: 'MB' },
           },
           {
             key: 'PAGE_WORKERS',
-            label: 'Page workers',
-            hint: 'Pages OCR-d in parallel within a document. Drop to 1–2 on Ollama single-GPU.',
+            label: 'Pages at once',
+            hint: 'How many pages of one document are read at the same time. Use 1 or 2 with Ollama on one graphics card.',
             control: { kind: 'number', min: 1 },
           },
         ],
         advanced: [
           {
             key: 'OCR_INCLUDE_PAGE_MODELS',
-            label: 'Include model in page headers',
-            hint: 'Tag each OCR-d page with the model that transcribed it.',
+            label: 'Name the model on each page',
+            hint: 'Notes which model read each page above its text.',
             control: { kind: 'toggle' },
           },
           {
             key: 'OCR_REFUSAL_MARKERS',
-            label: 'Refusal markers',
-            hint: 'Comma-separated phrases (case-insensitive). If detected, the next model is tried.',
+            label: 'Refusal phrases',
+            hint: 'Phrases, separated by commas, that mean a model declined to read the page. The next model is tried.',
             control: { kind: 'list' },
           },
         ],
       },
       {
         id: 'born-digital',
-        title: 'Born-digital skip',
-        subtitle: 'Skip AI OCR on PDFs that already have a real text layer.',
+        title: 'Documents that already have text',
+        subtitle: 'PDFs made on a computer carry their own text and need no reading.',
         fields: [
           {
             key: 'OCR_SKIP_BORN_DIGITAL',
-            label: 'Skip AI OCR on born-digital PDFs',
-            hint: 'Detect PDFs with a genuine text layer and skip the vision model. Scans, images and searchable scans still get AI OCR.',
+            label: 'Skip PDFs that already have text',
+            hint: 'Saves the cost of reading them. Scans and photos are still read.',
             control: { kind: 'toggle' },
           },
           {
             key: 'OCR_BORN_DIGITAL_MIN_CHARS',
-            label: 'Born-digital min characters/page',
-            hint: 'A page that carries an image needs at least this many characters of real text to count as born-digital; imageless pages are exempt.',
+            label: 'Text needed per page',
+            hint: 'A page with an image needs at least this many characters of real text to be skipped. Pages without images always are.',
             control: { kind: 'number', min: 1 },
           },
         ],
@@ -257,13 +257,13 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
 
   {
     id: 'classification',
-    title: 'Classification',
-    subtitle: 'Metadata enrichment — title, correspondent, type, tags.',
+    title: 'Sorting and tagging',
+    subtitle: 'How each document gets its title, sender, type and tags.',
     groups: [
       {
         id: 'model',
         title: 'Model',
-        subtitle: 'Pick the provider, then the models. Tried in order; first success wins.',
+        subtitle: 'Where this runs, and the models it tries, one after another, until one succeeds.',
         fields: [
           {
             key: 'CLASSIFY_PROVIDER',
@@ -273,8 +273,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
           },
           {
             key: 'CLASSIFY_MODELS',
-            label: 'Model fallback chain',
-            hint: 'Model ids tried in order until one accepts the request. OpenAI, Claude or Ollama ids, matching the provider.',
+            label: 'Models, in order',
+            hint: 'If the first model fails, the next one is tried.',
             control: { kind: 'list', claudeModels: { providerKey: 'CLASSIFY_PROVIDER', step: 'classify' } },
           },
           {
@@ -288,63 +288,63 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       },
       {
         id: 'tagging',
-        title: 'Tagging',
-        subtitle: 'Limits and taxonomy context for classification output.',
+        title: 'Tags and limits',
+        subtitle: 'How many tags a document gets, and how much of it is read.',
         fields: [
           {
             key: 'CLASSIFY_TAG_LIMIT',
-            label: 'Tag limit',
-            hint: 'Max optional tags to keep. Required tags (year, country) do not count.',
+            label: 'Tags per document',
+            hint: 'The most tags a document gets. The year and country tags do not count.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'CLASSIFY_DEFAULT_COUNTRY_TAG',
             label: 'Default country tag',
-            hint: 'A country name always added to every classified document. Empty to skip.',
+            hint: 'A country tag added to every document. Leave empty for none.',
             control: { kind: 'text' },
           },
         ],
         advanced: [
           {
             key: 'CLASSIFY_MAX_PAGES',
-            label: 'Max pages sent to classifier',
-            hint: 'Keeps the first N pages of OCR text. 0 means no limit.',
+            label: 'Pages read',
+            hint: 'Only this many pages from the start are read. 0 means all of them.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'CLASSIFY_TAIL_PAGES',
-            label: 'Tail pages',
-            hint: 'Extra pages from the end of the document, included when truncating.',
+            label: 'Pages from the end',
+            hint: 'Also read this many pages from the end of a long document.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'CLASSIFY_MAX_CHARS',
-            label: 'Max characters',
-            hint: 'Hard character cap on the classifier prompt. 0 means no cap.',
+            label: 'Most characters read',
+            hint: 'A cap on how much text is read. 0 means no cap.',
             control: { kind: 'number', min: 0, suffix: 'chars' },
           },
           {
             key: 'CLASSIFY_MAX_TOKENS',
-            label: 'Max tokens',
-            hint: 'Hard token cap on the classifier prompt. 0 means no cap.',
+            label: 'Most tokens read',
+            hint: 'The same cap, counted in tokens. 0 means no cap.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'CLASSIFY_HEADERLESS_CHAR_LIMIT',
-            label: 'Headerless character limit',
-            hint: 'Character budget when a document has no page headers.',
+            label: 'Characters without page breaks',
+            hint: 'How much text is read when a document has no page markers.',
             control: { kind: 'number', min: 0, suffix: 'chars' },
           },
           {
             key: 'CLASSIFY_TAXONOMY_LIMIT',
-            label: 'Taxonomy context limit',
-            hint: 'Max correspondents / types / tags included in the LLM prompt as context.',
+            label: 'Known names shown to the AI',
+            hint: 'How many of your senders, types and tags the AI sees to choose from.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'CLASSIFY_PERSON_FIELD_ID',
-            label: 'Person custom-field ID',
-            hint: 'A text custom field where the classifier stores the inferred person name.',
+            label: 'Person field ID',
+            hint: 'The ID of a text custom field in Paperless where the person a document is about is written.',
             control: { kind: 'number', min: 0 },
           },
         ],
@@ -354,25 +354,25 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
 
   {
     id: 'indexing',
-    title: 'Indexing',
-    subtitle: 'How the indexer chunks, embeds and reconciles your library.',
+    title: 'Search index',
+    subtitle: 'How documents are stored for search, and how often new ones are picked up.',
     groups: [
       {
         id: 'embeddings',
         title: 'Embeddings',
-        subtitle: 'Provider and model sit together.',
+        subtitle: 'The model that turns text into something search can compare.',
         note: 'Changing the provider or the model clears the search index and embeds every document again. Until that finishes, answers draw only on the documents done so far.',
         fields: [
           {
             key: 'EMBEDDING_PROVIDER',
             label: 'Provider',
-            hint: 'Where embeddings run. Ollama needs its URL under Connections.',
+            hint: 'Where this runs. Ollama needs its address, above.',
             control: { kind: 'segmented', options: EMBEDDING_PROVIDER_OPTIONS },
           },
           {
             key: 'EMBEDDING_MODEL',
             label: 'Embedding model',
-            hint: 'OpenAI: pick a model. Ollama: type a pulled embedding model (e.g. nomic-embed-text). Changing this re-embeds the library.',
+            hint: 'On Ollama, type the name of a model you have pulled, such as nomic-embed-text. Changing it rebuilds the whole index.',
             control: {
               kind: 'conditional',
               on: 'EMBEDDING_PROVIDER',
@@ -391,46 +391,46 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
           {
             key: 'EMBEDDING_DIMENSIONS',
             label: 'Embedding dimensions',
-            hint: 'Must match the model exactly (e.g. text-embedding-3-large = 3072, nomic-embed-text = 768).',
+            hint: 'Must match the model: 3072 for text-embedding-3-large, 768 for nomic-embed-text.',
             control: { kind: 'number', min: 1 },
           },
         ],
       },
       {
         id: 'chunking',
-        title: 'Chunking & schedule',
-        subtitle: 'How long each text chunk is, how much overlap, and when the indexer runs.',
+        title: 'Pieces and schedule',
+        subtitle: 'How text is cut into pieces for search, and how often the library is checked.',
         fields: [
           {
             key: 'CHUNK_SIZE',
-            label: 'Chunk size',
-            hint: 'Characters per text chunk fed to embedding.',
+            label: 'Piece size',
+            hint: 'Characters in each piece of text.',
             control: { kind: 'number', min: 1, suffix: 'chars' },
           },
           {
             key: 'CHUNK_OVERLAP',
-            label: 'Chunk overlap',
-            hint: 'Adjacent-chunk overlap, so boundaries do not split context. Must be < chunk size.',
+            label: 'Overlap',
+            hint: 'Characters shared by neighbouring pieces, so a sentence is never cut off. Smaller than the piece size.',
             control: { kind: 'number', min: 0, suffix: 'chars' },
           },
           {
             key: 'RECONCILE_INTERVAL',
-            label: 'Reconcile interval',
-            hint: 'Seconds between incremental sync cycles.',
+            label: 'Check for changes every',
+            hint: 'How often new and changed documents are picked up.',
             control: { kind: 'number', min: 1, suffix: 's' },
           },
         ],
         advanced: [
           {
             key: 'DELETION_SWEEP_INTERVAL',
-            label: 'Deletion sweep interval',
-            hint: 'Seconds between full deletion sweeps.',
+            label: 'Check for deletions every',
+            hint: 'How often documents deleted in Paperless are dropped from search.',
             control: { kind: 'number', min: 1, suffix: 's' },
           },
           {
             key: 'EMBEDDING_MAX_CONCURRENT',
-            label: 'Embedding max concurrent',
-            hint: 'Global cap on concurrent embedding calls. 0 is unbounded.',
+            label: 'Pieces at once',
+            hint: 'How many pieces are sent for indexing at the same time. 0 means no limit.',
             control: { kind: 'number', min: 0 },
           },
         ],
@@ -440,61 +440,61 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
 
   {
     id: 'search',
-    title: 'Search',
-    subtitle: 'Tune the agentic search pipeline — planning, retrieval, synthesis.',
+    title: 'Answers',
+    subtitle: 'How a question is understood, which documents are used, and how the answer is written.',
     groups: [
       {
         id: 'models',
         title: 'Models',
         subtitle:
-          'Planner, Judge and Answer each pick their own provider and model. ' +
-          'Mix freely — e.g. a local judge with a cloud answer.',
+          'Three steps answer a question: one reads it, one checks which documents fit, one writes the answer. ' +
+          'Each can run on its own provider.',
         fields: [
           ...searchStageFields({
             key: 'PLANNER',
             step: 'planner',
-            label: 'Planner',
-            hint: 'Cheap model for structured query extraction.',
+            label: 'Question reader',
+            hint: 'Works out what the question asks for. A cheap model is enough.',
             ollamaPlaceholder: 'gemma3:12b',
           }),
           ...searchStageFields({
             key: 'JUDGE',
             step: 'judge',
-            label: 'Judge',
-            hint: 'Screens retrieved documents. Defaults to the planner.',
+            label: 'Document checker',
+            hint: 'Checks which documents found fit the question. Follows the question reader unless set.',
             ollamaPlaceholder: 'gemma3:12b',
           }),
           ...searchStageFields({
             key: 'ANSWER',
             step: 'answer',
-            label: 'Answer',
-            hint: 'Stronger model for the user-facing synthesis.',
+            label: 'Answer writer',
+            hint: 'Writes the answer you read. A stronger model writes better answers.',
             ollamaPlaceholder: 'gemma3:27b',
           }),
         ],
       },
       {
         id: 'retrieval',
-        title: 'Retrieval & relevance',
+        title: 'Which documents are used',
         subtitle:
-          'How many documents the synthesiser sees and how results are gated and tiered.',
+          'How many documents an answer draws on, and how close a match must be.',
         fields: [
           {
             key: 'SEARCH_TOP_K',
-            label: 'Top K',
-            hint: 'How many documents are fed to the synthesiser.',
+            label: 'Documents per answer',
+            hint: 'The most documents an answer is written from.',
             control: { kind: 'number', min: 1 },
           },
           {
             key: 'SEARCH_RELEVANCE_MIN_SIMILARITY',
-            label: 'Gate floor',
-            hint: 'Results whose best similarity falls below this — and that have no keyword hit — are rejected as "no matches" before synthesis. 0 shows everything; default 0.60.',
+            label: 'Closest match needed',
+            hint: 'With nothing this close and no word matching, the answer says nothing was found. 0 shows everything; default 0.60.',
             control: { kind: 'number', min: 0, max: 1, step: 0.01 },
           },
           {
             key: 'SEARCH_RELEVANCE_TIER_STRONG',
-            label: 'Strong match ≥',
-            hint: 'A shown result at or above this similarity badges "Strong match". Default 0.70.',
+            label: 'Strong match from',
+            hint: 'A result this close or closer is marked "Strong match". Default 0.70.',
             control: { kind: 'number', min: 0, max: 1, step: 0.01 },
           },
         ],
@@ -502,68 +502,68 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       {
         id: 'behaviour',
         title: 'Behaviour',
-        subtitle: 'Judge gating and identity-aware resolution.',
+        subtitle: 'Checking documents before answering, and knowing who is asking.',
         fields: [
           {
             key: 'SEARCH_GATE_JUDGE',
-            label: 'Enable judge',
-            hint: 'Screen documents on the cheap judge model before the expensive answer model. Default on.',
+            label: 'Check documents first',
+            hint: 'The document checker drops poor matches before the answer writer sees them, which saves cost. Default on.',
             control: { kind: 'toggle' },
           },
           {
             key: 'SEARCH_IDENTITY_AWARE',
-            label: 'Identity-aware search',
-            hint: 'Resolve first-person references to the signed-in user\'s display name. Requires the account to have a display name set. Default on.',
+            label: 'Know who is asking',
+            hint: 'Reads "my" and "I" as the person signed in, by their display name. Needs a display name on the account. Default on.',
             control: { kind: 'toggle' },
           },
         ],
         advanced: [
           {
             key: 'SEARCH_MAX_REFINEMENTS',
-            label: 'Max refinements',
-            hint: 'Agentic refinement passes. Each adds one LLM call per query, so cost and latency scale with it. No hard cap; default 1.',
+            label: 'Extra searches',
+            hint: 'How many more times a question may search when the first try finds too little. Each one adds cost and time. Default 1.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'SEARCH_RELEVANCE_TIER_GOOD',
-            label: 'Good match ≥',
-            hint: 'Badges "Good match" at or above this. Must sit between the Partial and Strong cut-points. Default 0.66.',
+            label: 'Good match from',
+            hint: 'Marked "Good match" from here. Between the partial and strong values. Default 0.66.',
             control: { kind: 'number', min: 0, max: 1, step: 0.01 },
           },
           {
             key: 'SEARCH_RELEVANCE_TIER_PARTIAL',
-            label: 'Partial match ≥',
-            hint: 'Badges "Partial match" at or above this; anything lower badges "Weak match". Default 0.60.',
+            label: 'Partial match from',
+            hint: 'Marked "Partial match" from here; anything lower is a "Weak match". Default 0.60.',
             control: { kind: 'number', min: 0, max: 1, step: 0.01 },
           },
           {
             key: 'SEARCH_JUDGE_RATIONALES',
-            label: 'Judge rationales',
-            hint: 'Have the relevance judge write a one-line reason per document. Costs a few extra tokens per query; turn off to save them.',
+            label: 'Explain each document',
+            hint: 'The document checker writes a line on why each document fits. Costs a little more per question.',
             control: { kind: 'toggle' },
           },
           {
             key: 'SEARCH_SERVER_HOST',
-            label: 'Server host',
-            hint: '0.0.0.0 binds all interfaces.',
+            label: 'Listen on address',
+            hint: 'The network address this server answers on. 0.0.0.0 means every address.',
             control: { kind: 'text', mono: true },
           },
           {
             key: 'SEARCH_SERVER_PORT',
-            label: 'Server port',
-            hint: 'The TCP port the search server listens on.',
+            label: 'Port',
+            hint: 'The port this server answers on.',
             control: { kind: 'number', min: 1, max: 65535 },
           },
           {
             key: 'SEARCH_MAX_CONCURRENT',
-            label: 'Max concurrent requests',
-            hint: 'Bounds in-flight /api/search work via a global semaphore. 0 is unbounded.',
+            label: 'Questions at once',
+            hint: 'How many questions are answered at the same time; others wait. 0 means no limit.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'SEARCH_SESSION_TTL',
-            label: 'Session TTL',
-            hint: 'How long a signed session cookie stays valid after login.',
+            label: 'Stay signed in for',
+            hint: 'How long a sign-in lasts.',
             control: { kind: 'number', min: 1, suffix: 's' },
           },
         ],
@@ -573,111 +573,111 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
 
   {
     id: 'automation',
-    title: 'Automation & Daemons',
-    subtitle: 'Pipeline tag IDs, worker concurrency, and polling behaviour.',
+    title: 'Background work',
+    subtitle: 'The tags that move documents along, and how much runs at once.',
     groups: [
       {
         id: 'tags',
-        title: 'Pipeline tags',
-        subtitle: 'The numeric tag IDs that drive document state. Set 0 to disable a tag.',
+        title: 'Tags that move documents along',
+        subtitle: 'The ID of each tag in Paperless. 0 turns a tag off.',
         fields: [
           {
             key: 'PRE_TAG_ID',
-            label: 'OCR queue',
-            hint: 'Documents tagged with this ID get picked up by the OCR daemon.',
+            label: 'To be read',
+            hint: 'Documents with this tag are read next.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'POST_TAG_ID',
-            label: 'OCR complete',
-            hint: 'Tag applied after a successful OCR pass. Defaults to the classifier queue tag.',
+            label: 'Read',
+            hint: 'Added once a document has been read. Unless set, the same as To be sorted.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'ERROR_TAG_ID',
-            label: 'Error tag',
-            hint: 'Applied when OCR or classification fails. Pipeline tags are removed.',
+            label: 'Failed',
+            hint: 'Added when reading or sorting fails, in place of the tags above.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'OCR_BORN_DIGITAL_TAG_ID',
-            label: 'Born-digital marker',
-            hint: 'Optional. Tag applied to documents skipped as born-digital, so you can audit and force a re-OCR. 0 to disable.',
+            label: 'Already had text',
+            hint: 'Optional. Added to PDFs skipped because they had text, so you can find them and have them read anyway. 0 turns it off.',
             control: { kind: 'number', min: 0 },
           },
         ],
       },
       {
         id: 'workers',
-        title: 'Workers & polling',
-        subtitle: 'Parallelism within each daemon and how often they check for work.',
+        title: 'Pace',
+        subtitle: 'How much runs at once, and how often Paperless is checked for new documents.',
         fields: [
           {
             key: 'DOCUMENT_WORKERS',
-            label: 'Document workers',
-            hint: 'How many documents each daemon processes in parallel.',
+            label: 'Documents at once',
+            hint: 'How many documents are read or sorted at the same time.',
             control: { kind: 'number', min: 1 },
           },
           {
             key: 'LLM_MAX_CONCURRENT',
-            label: 'LLM max concurrent',
-            hint: 'Global cap on LLM calls. 0 is unbounded.',
+            label: 'AI requests at once',
+            hint: 'A cap on AI requests running at the same time. 0 means no limit.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'POLL_INTERVAL',
-            label: 'Poll interval',
-            hint: 'Seconds between polling Paperless for new work.',
+            label: 'Check Paperless every',
+            hint: 'How often Paperless is checked for documents to read or sort.',
             control: { kind: 'number', min: 1, suffix: 's' },
           },
         ],
         advanced: [
           {
             key: 'CLASSIFY_PRE_TAG_ID',
-            label: 'Classifier queue',
-            hint: 'Tag marking documents that need classification. Defaults to OCR complete.',
+            label: 'To be sorted',
+            hint: 'Documents with this tag are sorted next. Unless set, the same as Read.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'CLASSIFY_POST_TAG_ID',
-            label: 'Classification complete',
-            hint: 'Optional tag applied after success. If unset, pipeline tags are simply removed.',
+            label: 'Sorted',
+            hint: 'Optional. Added once a document is sorted. Unless set, the tags above are just removed.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'OCR_PROCESSING_TAG_ID',
-            label: 'OCR in-progress lock',
-            hint: 'Optional. Needed only for multi-instance deployments to claim a document.',
+            label: 'Being read',
+            hint: 'Optional. Only needed when more than one copy of this app shares a Paperless.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'CLASSIFY_PROCESSING_TAG_ID',
-            label: 'Classifier in-progress lock',
-            hint: 'Optional. Multi-instance deployments use this to claim a document.',
+            label: 'Being sorted',
+            hint: 'Optional. Only needed when more than one copy of this app shares a Paperless.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'REQUEST_TIMEOUT',
-            label: 'Request timeout',
-            hint: 'HTTP timeout for model API calls.',
+            label: 'Wait for an AI answer',
+            hint: 'How long to wait for a reply from an AI provider before giving up.',
             control: { kind: 'number', min: 1, suffix: 's' },
           },
           {
             key: 'MAX_RETRIES',
-            label: 'Max retries',
-            hint: 'How many times a failing operation is retried before giving up.',
+            label: 'Tries after a failure',
+            hint: 'How many more times something that failed is tried.',
             control: { kind: 'number', min: 1 },
           },
           {
             key: 'MAX_RETRY_BACKOFF_SECONDS',
-            label: 'Max retry backoff',
-            hint: 'Upper bound on the exponential-backoff delay between retries.',
+            label: 'Longest wait between tries',
+            hint: 'Each wait is longer than the last, up to this.',
             control: { kind: 'number', min: 1, suffix: 's' },
           },
           {
             key: 'SELF_HOSTED_TLS_MIN_VERSION',
-            label: 'Self-hosted TLS minimum',
-            hint: 'Lowest TLS version accepted from Paperless, Ollama and the price list over HTTPS. OpenAI always requires 1.3.',
+            label: 'Oldest encryption allowed',
+            hint: 'The oldest TLS version accepted from Paperless and Ollama over https. OpenAI always needs 1.3.',
             control: {
               kind: 'segmented',
               options: [
@@ -693,18 +693,18 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
 
   {
     id: 'logging',
-    title: 'Logging',
-    subtitle: 'What gets logged and how.',
+    title: 'Logs',
+    subtitle: 'What the server writes to its log, for finding problems.',
     groups: [
       {
         id: 'output',
-        title: 'Output',
-        subtitle: 'Severity threshold and emit format.',
+        title: 'Log output',
+        subtitle: 'How much is written, and in what form.',
         fields: [
           {
             key: 'LOG_LEVEL',
-            label: 'Log level',
-            hint: 'Minimum severity to emit.',
+            label: 'Detail',
+            hint: 'DEBUG writes the most, ERROR only failures.',
             control: {
               kind: 'segmented',
               options: [
@@ -717,8 +717,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
           },
           {
             key: 'LOG_FORMAT',
-            label: 'Log format',
-            hint: 'JSON when you ship logs to an aggregator; console for local debugging.',
+            label: 'Format',
+            hint: 'JSON for a log collector; Console to read it yourself.',
             control: {
               kind: 'segmented',
               options: [
