@@ -308,3 +308,25 @@ def test_a_reader_open_across_the_build_sees_word_forms(seeded_db: str) -> None:
     hits = reader.keyword_search(["bands"], 10, make_search_filters())
     reader.close()
     assert {hit.document_id for hit in hits} == {1}
+
+
+def test_start_rebuilds_a_stemmed_index_whose_text_drifted_under_the_same_ids(
+    seeded_db: str,
+) -> None:
+    # A wipe and re-index on the previous release can reuse chunk ids for other
+    # text, leaving the row count and highest id equal.
+    conn = sqlite3.connect(seeded_db)
+    for chunk_id, text in ((1, "heating oil delivered"), (2, "council tax band D")):
+        conn.execute("UPDATE chunks SET text = ? WHERE id = ?", (text, chunk_id))
+        conn.execute("DELETE FROM chunks_fts WHERE rowid = ?", (chunk_id,))
+        conn.execute(
+            "INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)", (chunk_id, text)
+        )
+    conn.commit()
+    conn.close()
+    assert _documents(seeded_db, ["bands"]) == {1}
+
+    open_writer(seeded_db).close()
+
+    _assert_in_step(seeded_db)
+    assert _documents(seeded_db, ["bands"]) == {2}
