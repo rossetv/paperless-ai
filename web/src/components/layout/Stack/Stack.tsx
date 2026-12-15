@@ -5,7 +5,7 @@ import styles from './Stack.module.css';
 
 export type StackDirection = 'vertical' | 'horizontal';
 
-/** Gap between children, on the spacing scale shared with Grid. */
+/** Gap between children, on the spacing scale. */
 export type StackGap = SpacingScale;
 
 /** Cross-axis alignment (align-items). */

@@ -6,9 +6,9 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--spacing-10);
+  gap: var(--space-20);
   min-height: 100dvh;
-  padding: var(--spacing-14);
+  padding: var(--space-28);
   background-color: var(--colour-bg);
   color: var(--colour-text-primary);
   font-family: var(--font-text);
@@ -17,6 +17,12 @@
 
 .heading {
   margin: 0;
-  font-size: var(--font-size-section-title);
-  font-weight: var(--font-weight-section-title);
+  font-size: var(--font-size-title-2);
+  font-weight: var(--font-weight-semibold);
+}
+
+.detail {
+  margin: var(--space-8) 0 0;
+  color: var(--colour-text-secondary);
+  font-size: var(--font-size-body);
 }
