@@ -5,6 +5,7 @@ import type {
   DocumentsResponse,
   LibraryDocument,
   DocumentPatch,
+  DocumentText,
 } from '../types';
 import { BASE_URL, request } from './core';
 
@@ -59,6 +60,13 @@ export async function getDocuments(
  */
 export async function getDocument(documentId: number): Promise<LibraryDocument> {
   return request<LibraryDocument>(`${BASE_URL}/api/documents/${documentId}`, {
+    method: 'GET',
+  });
+}
+
+/** GET /api/documents/{id}/text — the document's text, in order, capped by the server. */
+export async function getDocumentText(documentId: number): Promise<DocumentText> {
+  return request<DocumentText>(`${BASE_URL}/api/documents/${documentId}/text`, {
     method: 'GET',
   });
 }

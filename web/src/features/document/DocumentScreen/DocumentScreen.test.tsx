@@ -1,11 +1,11 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { UseMutationResult, UseQueryResult, UseMutateFunction } from '@tanstack/react-query';
 import type { LibraryDocument, TaxonomyItem } from '../../../api/types';
-import { ApiError, patchDocument, getDocument, deleteDocument } from '../../../api/client';
+import { ApiError, patchDocument, getDocument, getDocumentText, deleteDocument } from '../../../api/client';
 import { useDocument } from '../../../api/hooks/library';
 import { DocumentScreen } from './DocumentScreen';
 import { RETURN_TO_RESULTS } from '../../search/useStreamingSearch';
@@ -16,6 +16,7 @@ vi.mock('../../../api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../api/client')>()),
   patchDocument: vi.fn(),
   getDocument: vi.fn(),
+  getDocumentText: vi.fn(),
   deleteDocument: vi.fn(),
 }));
 
@@ -46,6 +47,7 @@ import {
 
 const mockPatchDocument = patchDocument as ReturnType<typeof vi.fn>;
 const mockGetDocument = getDocument as ReturnType<typeof vi.fn>;
+const mockGetDocumentText = getDocumentText as ReturnType<typeof vi.fn>;
 const mockUseCorrespondents = useCorrespondents as ReturnType<typeof vi.fn>;
 const mockUseDocumentTypes = useDocumentTypes as ReturnType<typeof vi.fn>;
 const mockUseTags = useTags as ReturnType<typeof vi.fn>;
@@ -234,6 +236,12 @@ beforeEach(() => {
   mockUseReclassifyDocument.mockReturnValue(voidMutationStub());
   mockUseRetranscribeDocument.mockReturnValue(voidMutationStub());
   mockDeleteDocument.mockReset().mockResolvedValue(undefined);
+  mockGetDocumentText.mockReset().mockResolvedValue({
+    id: DOC.id,
+    text: 'Payslip for May.\nNet pay for May was\n2,385.00 after tax.',
+    truncated: false,
+    total_chars: 55,
+  });
   // Pending by default; tests that need MatchCard content override it.
   mockUseSearch.mockReturnValue(searchPendingStub());
 });
@@ -587,6 +595,51 @@ describe('DocumentScreen', () => {
       </QueryClientProvider>,
     );
     expect(screen.getByTitle(/pdf$/i).getAttribute('src')).toMatch(/#.*\bpage=3\b/);
+  });
+
+  describe('opened from a citation', () => {
+    let scrolledTo: string[];
+
+    beforeEach(() => {
+      scrolledTo = [];
+      Element.prototype.scrollIntoView = function (this: Element) {
+        scrolledTo.push(this.tagName);
+      };
+    });
+
+    afterEach(() => {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    });
+
+    function renderCited(passage: string): void {
+      render(
+        <QueryClientProvider client={makeQueryClient()}>
+          <MemoryRouter>
+            <DocumentScreen
+              document={DOC}
+              parent={{ screen: 'search', search: '?q=net+pay' }}
+              role="member"
+              passages={[{ text: passage, page_hint: 1 }]}
+              cite={2}
+            />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    }
+
+    it('scrolls to the passage marked on the page, not to the quote beside it', async () => {
+      renderCited('Net pay for May was 2,385.00');
+      await waitFor(() => expect(scrolledTo).toEqual(['MARK']));
+      expect(document.querySelector('mark')).toHaveTextContent('Net pay for May was 2,385.00');
+      // The quote stays beside the page too.
+      expect(document.querySelector('blockquote')).toHaveTextContent('Net pay for May was 2,385.00');
+    });
+
+    it('scrolls to the quote beside the page when the passage is not in the text', async () => {
+      renderCited('Gross pay for June');
+      await waitFor(() => expect(scrolledTo).toEqual(['BLOCKQUOTE']));
+      expect(document.querySelector('mark')).toBeNull();
+    });
   });
 
   it('says which source of the answer it is when the passages did not come along', () => {

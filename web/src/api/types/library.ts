@@ -54,6 +54,15 @@ export interface DocumentsResponse {
   page_size: number;
 }
 
+/** Response body for GET /api/documents/{id}/text: the document's text, capped. */
+export interface DocumentText {
+  id: number;
+  text: string;
+  /** The text was cut at the server's cap; `total_chars` is its whole length. */
+  truncated: boolean;
+  total_chars: number;
+}
+
 /** A correspondent, document type or tag; all three taxonomy endpoints share this shape. */
 export interface TaxonomyItem {
   id: number;
