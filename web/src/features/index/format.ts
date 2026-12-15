@@ -88,15 +88,14 @@ export function plainDetail(text: string): string {
 }
 
 /**
- * When a rebuild ended. The indexer records the rebuild when it clears the index; the sync that
- * reads the archive again is the next one it records, so that sync's end is the rebuild's.
- * Falls back to the time the index was cleared when no such sync is recorded.
+ * The sync that read the archive again after a rebuild. The indexer records the rebuild when it
+ * clears the index; the next sync it records is the read, so that sync's end is the rebuild's.
+ * Null when no such sync is recorded.
  */
-export function rebuildFinishedAt(rebuild: ReconcileCycle, cycles: readonly ReconcileCycle[]): string {
-  const next = cycles
+export function rebuildRead(rebuild: ReconcileCycle, cycles: readonly ReconcileCycle[]): ReconcileCycle | null {
+  return cycles
     .filter((cycle) => cycle.kind === 'sync' && cycle.id > rebuild.id)
     .reduce<ReconcileCycle | null>((first, cycle) => (first === null || cycle.id < first.id ? cycle : first), null);
-  return next === null ? rebuild.finished_at : next.finished_at;
 }
 
 /** What a cycle did, in words: its counts, else its own line. */

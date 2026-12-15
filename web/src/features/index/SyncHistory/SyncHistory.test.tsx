@@ -13,3 +13,38 @@ describe('SyncHistory', () => {
     expect(row).toHaveTextContent('took 2400 s');
   });
 });
+
+describe('SyncHistory after a rebuild', () => {
+  const wipe = { id: 8, kind: 'rebuild', started_at: '2026-12-15T09:00:00Z', finished_at: '2026-12-15T09:00:01Z', ok: true, summary: { rebuilt: 1 }, detail: '' };
+  const read = { id: 9, kind: 'sync', started_at: '2026-12-15T09:00:02Z', finished_at: '2026-12-15T13:00:00Z', ok: true, summary: { indexed: 621 }, detail: '' };
+  const before = { id: 7, kind: 'sync', started_at: '2026-12-15T08:00:00Z', finished_at: '2026-12-15T08:00:05Z', ok: true, summary: { indexed: 3 }, detail: '' };
+
+  function rows(): HTMLElement[] {
+    return screen.getAllByRole('listitem');
+  }
+
+  it('shows a finished rebuild as one row that carries the counts of the sync that read the archive again', () => {
+    render(<SyncHistory cycles={[read, wipe, before]} />);
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0]).toHaveTextContent('Index rebuilt');
+    expect(rows()[0]).toHaveTextContent('621 indexed');
+    expect(rows()[1]).toHaveTextContent('3 indexed');
+  });
+
+  it('dates the rebuild by the first sync after it and lists a later sync as its own row above it', () => {
+    const later = { id: 10, kind: 'sync', started_at: '2026-12-15T14:00:00Z', finished_at: '2026-12-15T14:00:03Z', ok: true, summary: { indexed: 2 }, detail: '' };
+    render(<SyncHistory cycles={[later, read, wipe]} />);
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0]).toHaveTextContent('Sync finished');
+    expect(rows()[0]).toHaveTextContent('2 indexed');
+    expect(rows()[1]).toHaveTextContent('Index rebuilt');
+    expect(rows()[1]?.querySelector('time')).toHaveAttribute('datetime', '2026-12-15T13:00:00Z');
+  });
+
+  it('lists the rows newest first by the time each one shows', () => {
+    const sweep = { id: 10, kind: 'sweep', started_at: '2026-12-15T10:00:00Z', finished_at: '2026-12-15T10:00:01Z', ok: true, summary: { pruned: 1 }, detail: '' };
+    render(<SyncHistory cycles={[sweep, read, wipe]} />);
+    const times = rows().map((row) => row.querySelector('time')?.getAttribute('datetime') ?? '');
+    expect(times).toEqual(['2026-12-15T13:00:00Z', '2026-12-15T10:00:00Z']);
+  });
+});
