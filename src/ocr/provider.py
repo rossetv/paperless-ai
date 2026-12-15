@@ -3,16 +3,25 @@
 from __future__ import annotations
 
 import base64
+import os
 from io import BytesIO
 
 import structlog
 from openai.types.chat import ChatCompletion
 from PIL import Image
 
+from appdb.connection import connect as connect_app_db
+from appdb.key_usage import utc_today
+from appdb.llm_usage import add_usage
 from common.anthropic_chat import _base_id
 from common.config import Settings
 from common.content_checks import is_model_refusal
-from common.llm import OpenAIChatMixin, service_tier_params, unique_models
+from common.llm import (
+    LlmCallUsage,
+    OpenAIChatMixin,
+    service_tier_params,
+    unique_models,
+)
 from .prompts import TRANSCRIPTION_PROMPT
 from .text_assembly import PageResult
 
@@ -40,6 +49,32 @@ class OcrProvider(OpenAIChatMixin):
     def __init__(self, settings: Settings):
         self.settings = settings
         self._init_stats()
+        self.usage_recorder = self._record_usage
+
+    def _record_usage(self, usage: LlmCallUsage) -> None:
+        """Add one call's tokens to the day's OCR usage in ``app.db``."""
+        path = self.settings.APP_DB_PATH
+        # connect() would create a missing file; the daemon creates it at start.
+        if not os.path.exists(path):
+            return
+        # Page threads share this provider and a connection must not cross
+        # threads, so each record opens its own.
+        conn = connect_app_db(path)
+        try:
+            add_usage(
+                conn,
+                usage_date=utc_today(),
+                stage="ocr",
+                model=usage.model,
+                prompt=usage.prompt,
+                completion=usage.completion,
+                reasoning=usage.reasoning,
+                cache_read=usage.cache_read,
+                cache_write=usage.cache_write,
+                calls=0 if usage.continues_request else 1,
+            )
+        finally:
+            conn.close()
 
     @property
     def _provider(self) -> str:
