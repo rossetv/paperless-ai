@@ -17,7 +17,7 @@ export const Letter: Story = { args: { kind: 'letter', matched: [] } };
 
 export const AllKinds: StoryObj = {
   render: () => (
-    <div style={{ display: 'flex', gap: 'var(--spacing-13)' }}>
+    <div style={{ display: 'flex', gap: 'var(--space-20)' }}>
       <DocThumb kind="statement" matched={[3, 4, 7]} />
       <DocThumb kind="invoice" matched={[5, 6]} />
       <DocThumb kind="letter" matched={[2]} />

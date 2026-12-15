@@ -1,36 +1,33 @@
 import { cn } from '../../../lib/cn';
 import styles from './IconButton.module.css';
 
-export interface IconButtonProps {
+export interface IconButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'aria-label'> {
   /** Required: icon-only controls have no visible text, so this becomes the aria-label. */
   label: string;
-  /** The icon element to render inside the button. */
+  ref?: React.Ref<HTMLButtonElement>;
+  /** The icon to show. */
   children: React.ReactNode;
-  disabled?: boolean;
   /** HTML button type attribute. Defaults to 'button'. */
   type?: 'button' | 'submit' | 'reset';
-  onClick?: React.MouseEventHandler<HTMLButtonElement>;
-  className?: string;
+  /** small = 28px (inside a chip or field), default = 36px, large = 40px (top-bar avatar). */
+  size?: 'small' | 'default' | 'large';
 }
 
-/** Circular icon-only button; `label` becomes its aria-label. */
+/** A round icon-only button; `label` becomes its aria-label. Its hit area is at least 44px. */
 export function IconButton({
   label,
   children,
-  disabled = false,
   type = 'button',
-  onClick,
+  size = 'default',
   className,
+  ...rest
 }: IconButtonProps): React.ReactElement {
-  const classes = cn(styles['icon-button'], className);
-
   return (
     <button
       type={type}
       aria-label={label}
-      disabled={disabled}
-      onClick={onClick}
-      className={classes}
+      className={cn(styles['icon-button'], size !== 'default' && styles[size], className)}
+      {...rest}
     >
       {children}
     </button>

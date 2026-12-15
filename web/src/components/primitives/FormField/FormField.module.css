@@ -1,71 +1,25 @@
-/* Field scaffolding shared by Input, TextArea, SearchField and Select via `composes`. */
-
 .field {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-2);
+  gap: var(--space-6);
+  min-width: 0;
 }
 
 .label {
-  font-family: var(--font-text);
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-body-emphasis);
-  color: var(--colour-text-primary);
-  letter-spacing: var(--letter-spacing-caption);
-  line-height: var(--line-height-caption);
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-secondary);
 }
 
-/* Shared by <input>, <textarea> and the Select trigger. Padding is left to each
-   consumer because SearchField needs asymmetric padding for its icon and button. */
-.control {
-  font-family: var(--font-text);
-  font-size: var(--font-size-body);
-  font-weight: var(--font-weight-body);
-  line-height: var(--line-height-body);
-  letter-spacing: var(--letter-spacing-body);
-  color: var(--colour-text-primary);
-  background-color: var(--colour-button-light-bg);
-  border: var(--spacing-1) solid var(--colour-field-border);
-  border-radius: var(--radius-comfortable);
-  width: 100%;
-  box-sizing: border-box;
-  transition:
-    border-color var(--duration-standard) var(--easing-standard),
-    box-shadow var(--duration-standard) var(--easing-standard);
+.hint,
+.error {
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-snug);
 }
 
-.control:focus-visible {
-  outline: var(--spacing-1) solid var(--colour-focus-ring);
-  outline-offset: var(--spacing-1);
+.hint {
+  color: var(--colour-text-tertiary);
 }
 
-.control:disabled {
-  opacity: var(--opacity-disabled);
-  cursor: not-allowed;
-}
-
-.control-error {
-  border-color: var(--colour-status-danger-fg);
-}
-
-.error-message {
-  font-family: var(--font-text);
-  font-size: var(--font-size-micro);
-  font-weight: var(--font-weight-micro);
-  line-height: var(--line-height-micro);
-  letter-spacing: var(--letter-spacing-micro);
-  color: var(--colour-status-danger-fg);
-}
-
-/* Forced-dark login/setup island. `field-dark` is a marker class the Input
-   module uses to re-theme descendant controls. */
-.field-dark {
-  /* Marker only — descendant controls opt in via their own dark class. */
-  color: var(--colour-dark-text-primary);
-}
-
-.label-dark {
-  color: var(--colour-dark-label);
-  text-transform: uppercase;
-  letter-spacing: var(--letter-spacing-caption);
+.error {
+  color: var(--colour-bad);
 }

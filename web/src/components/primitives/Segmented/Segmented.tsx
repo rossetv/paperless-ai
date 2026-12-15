@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { cn } from '../../../lib/cn';
 import styles from './Segmented.module.css';
 
@@ -44,6 +44,32 @@ export function Segmented({
   className,
 }: SegmentedProps): React.ReactElement {
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const groupRef = useRef<HTMLDivElement>(null);
+  const [highlight, setHighlight] = useState<{ x: number; width: number; placed: boolean } | null>(null);
+  const selectedIndex = options.findIndex((o) => o.value === value);
+
+  // The highlight is one element that slides to the selected segment; it
+  // jumps into place the first time, and follows size changes (fonts, resizes).
+  useLayoutEffect(() => {
+    const group = groupRef.current;
+    function measure(): void {
+      const button = buttonRefs.current[selectedIndex];
+      if (!button) {
+        setHighlight(null);
+        return;
+      }
+      setHighlight((previous) => ({
+        x: button.offsetLeft,
+        width: button.offsetWidth,
+        placed: previous !== null,
+      }));
+    }
+    measure();
+    if (!group || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(group);
+    return () => observer.disconnect();
+  }, [selectedIndex, options.length]);
   const isEnabled = (option: SegmentedOption): boolean =>
     !disabled && !(option.disabled ?? false);
   // Roving tabindex: the checked radio is the one tab stop; fall back to the
@@ -75,10 +101,18 @@ export function Segmented({
 
   return (
     <div
+      ref={groupRef}
       role="radiogroup"
       aria-label={label}
       className={cn(styles['group'], disabled && styles['group-disabled'], className)}
     >
+      {highlight !== null && highlight.width > 0 && (
+        <span
+          aria-hidden="true"
+          className={cn(styles['highlight'], highlight.placed && styles['highlight-moving'])}
+          style={{ transform: `translateX(${highlight.x}px)`, width: highlight.width }}
+        />
+      )}
       {options.map((option, index) => {
         const selected = option.value === value;
         const optionDisabled = disabled || (option.disabled ?? false);

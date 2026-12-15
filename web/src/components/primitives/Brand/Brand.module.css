@@ -1,7 +1,14 @@
-/* Flex reset so the mark aligns when placed inline with text. */
-
 .brand {
   display: inline-block;
-  flex-shrink: 0;
-  vertical-align: middle;
+  font-family: var(--font-display);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-none);
+  letter-spacing: var(--letter-spacing-headline);
+  color: var(--colour-text-primary);
+  white-space: nowrap;
+}
+
+.ai {
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-tertiary);
 }

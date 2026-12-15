@@ -1,100 +1,25 @@
 import { render, screen } from '@testing-library/react';
-import { Icon } from './Icon';
+import { Icon, ICON_NAMES } from './Icon';
 
 describe('Icon', () => {
-  it('renders an <i> element', () => {
+  it('is hidden from assistive technology when it has no label', () => {
     const { container } = render(<Icon name="search" />);
-    expect(container.querySelector('i')).toBeInTheDocument();
+    expect(container.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
   });
 
-  it('applies the fa-solid family class', () => {
-    const { container } = render(<Icon name="search" />);
-    expect(container.querySelector('i')?.className).toMatch(/\bfa-solid\b/);
+  it('is announced as an image with its label when labelled', () => {
+    render(<Icon name="warning" label="Warning" />);
+    expect(screen.getByRole('img', { name: 'Warning' })).toBeInTheDocument();
   });
 
-  it('applies the mapped Font Awesome glyph class', () => {
-    const { container } = render(<Icon name="search" />);
-    // search maps to fa-magnifying-glass in the FA_CLASS table.
-    expect(container.querySelector('i')?.className).toMatch(/\bfa-magnifying-glass\b/);
-  });
-
-  it('is aria-hidden by default (decorative)', () => {
-    const { container } = render(<Icon name="search" />);
-    expect(container.querySelector('i')).toHaveAttribute('aria-hidden', 'true');
-  });
-
-  it('sets aria-hidden="true" when label is not provided', () => {
-    const { container } = render(<Icon name="close" />);
-    expect(container.querySelector('i')).toHaveAttribute('aria-hidden', 'true');
-  });
-
-  it('provides an accessible label when label prop is given', () => {
-    render(<Icon name="search" label="Search" />);
-    // When labelled, the element has role="img" and aria-label.
-    const el = screen.getByRole('img', { name: 'Search' });
-    expect(el).toBeInTheDocument();
-    expect(el).not.toHaveAttribute('aria-hidden');
-  });
-
-  it('renders the correct icon for each supported name', () => {
-    const names = [
-      'search',
-      'close',
-      'document',
-      'external-link',
-      'chevron-down',
-      'chevron-right',
-      'info',
-      'check',
-      'warning',
-      'tag',
-      'link',
-      'sparkle',
-      'waves',
-      'eye',
-      'eye-off',
-      'paragraph',
-      'lightning',
-      'list-lines',
-      'users',
-      'key',
-      'library',
-      'index',
-      'settings',
-      'tags',
-      'gears',
-      'arrows-rotate',
-      'arrow-up',
-      'arrow-down',
-    ] as const;
-
-    for (const name of names) {
+  it('draws at least one stroke for every name', () => {
+    for (const name of ICON_NAMES) {
       const { container, unmount } = render(<Icon name={name} />);
-      const el = container.querySelector('i');
-      expect(el).toBeInTheDocument();
-      expect(el?.className).toMatch(/\bfa-solid\b/);
-      expect(el?.className).toMatch(/\bfa-/);
+      const paths = container.querySelectorAll('path');
+      expect(paths.length, name).toBeGreaterThan(0);
+      paths.forEach((path) => expect(path.getAttribute('d'), name).toMatch(/^M/));
       unmount();
     }
-  });
-
-  it('applies the size-small class when size is "small"', () => {
-    const { container } = render(<Icon name="search" size="small" />);
-    expect(container.querySelector('i')?.className).toMatch(/small/);
-  });
-
-  it('applies the size-medium class by default', () => {
-    const { container } = render(<Icon name="search" />);
-    expect(container.querySelector('i')?.className).toMatch(/medium/);
-  });
-
-  it('applies the size-large class when size is "large"', () => {
-    const { container } = render(<Icon name="search" size="large" />);
-    expect(container.querySelector('i')?.className).toMatch(/large/);
-  });
-
-  it('forwards a custom className', () => {
-    const { container } = render(<Icon name="info" className="my-icon" />);
-    expect(container.querySelector('i')?.className).toContain('my-icon');
   });
 });

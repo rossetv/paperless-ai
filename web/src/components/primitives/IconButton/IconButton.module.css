@@ -1,37 +1,43 @@
 .icon-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: var(--size-control);
+  height: var(--size-control);
   border-radius: var(--radius-circle);
-  border: none;
-  background-color: var(--colour-overlay);
-  color: var(--colour-text-tertiary);
-  width: var(--size-touch-target);
-  height: var(--size-touch-target);
+  color: var(--colour-text-secondary);
   transition:
-    background-color var(--duration-standard) var(--easing-standard),
-    transform var(--duration-fast) var(--easing-standard);
+    background-color var(--duration-quick) var(--easing-out),
+    color var(--duration-quick) var(--easing-out),
+    transform var(--duration-quick) var(--easing-out);
 }
 
-/* Declared before :hover/:active to avoid specificity ordering issues. */
+.icon-button::after {
+  content: '';
+  position: absolute;
+  inset: min(0%, calc((100% - var(--size-touch)) / 2));
+}
+
 .icon-button:disabled {
   opacity: var(--opacity-disabled);
-  cursor: not-allowed;
-}
-
-.icon-button:focus-visible {
-  outline: var(--spacing-1) solid var(--colour-focus-ring);
-  outline-offset: var(--spacing-1);
-  background-color: var(--colour-surface);
-  color: var(--colour-text-primary);
 }
 
 .icon-button:hover:not(:disabled) {
-  background-color: var(--colour-button-light-bg);
+  background-color: var(--colour-fill-strong);
+  color: var(--colour-text-primary);
 }
 
 .icon-button:active:not(:disabled) {
-  transform: scale(0.9);
-  background-color: var(--colour-button-active-bg);
+  transform: scale(var(--motion-press-scale));
+}
+
+.small {
+  width: var(--size-avatar-small);
+  height: var(--size-avatar-small);
+}
+
+.large {
+  width: var(--size-control-large);
+  height: var(--size-control-large);
 }

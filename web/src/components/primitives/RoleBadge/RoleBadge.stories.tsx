@@ -21,7 +21,7 @@ export const Service: Story = { args: { role: 'service' } };
 
 export const AllRoles: StoryObj = {
   render: () => (
-    <div style={{ display: 'flex', gap: 'var(--spacing-6)', alignItems: 'center', flexWrap: 'wrap' }}>
+    <div style={{ display: 'flex', gap: 'var(--space-8)', alignItems: 'center', flexWrap: 'wrap' }}>
       <RoleBadge role="admin" />
       <RoleBadge role="member" />
       <RoleBadge role="readonly" />

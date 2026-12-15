@@ -1,0 +1,81 @@
+.checkbox {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-12);
+  min-height: var(--size-touch);
+  padding: var(--space-10) 0;
+  font-size: var(--font-size-body);
+  color: var(--colour-text-primary);
+  cursor: pointer;
+}
+
+.box-wrap {
+  position: relative;
+  flex: none;
+  width: var(--size-check);
+  height: var(--size-check);
+  margin-top: var(--space-1);
+}
+
+/* The real input sits over the drawn box, so it keeps its focus and its clicks. */
+.input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.box {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-small);
+  box-shadow: var(--edge-check);
+  color: var(--colour-on-accent);
+  transition:
+    background-color var(--duration-quick) var(--easing-out),
+    box-shadow var(--duration-quick) var(--easing-out);
+}
+
+.tick {
+  stroke-width: 2.4;
+  opacity: 0;
+  transform: scale(var(--motion-pop-scale));
+  transition:
+    opacity var(--duration-quick) var(--easing-out),
+    transform var(--duration-standard) var(--easing-spring);
+}
+
+.input:checked + .box {
+  background-color: var(--colour-accent);
+  box-shadow: none;
+}
+
+.input:checked + .box .tick {
+  opacity: 1;
+  transform: none;
+}
+
+.input:focus-visible + .box {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.description {
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-secondary);
+}
+
+.input:disabled + .box,
+.input:disabled ~ .text {
+  opacity: var(--opacity-disabled);
+}

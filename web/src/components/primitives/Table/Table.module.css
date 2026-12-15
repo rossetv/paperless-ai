@@ -1,129 +1,77 @@
-/* Column widths and alignment are per-column data, applied inline by the component. */
-
 .wrapper {
-  /* Anchors visually-hidden header text so it cannot widen the page. */
-  position: relative;
-  background-color: var(--colour-surface);
-  border: var(--spacing-1) solid var(--colour-border);
-  border-radius: var(--radius-large);
-  overflow: hidden;
   overflow-x: auto;
-
-  /* A focused control scrolls clear of the edge fade; the extra 4px is its focus ring. */
-  scroll-padding-inline:
-    calc(var(--table-fade-start, 0px) + var(--spacing-2))
-    calc(var(--table-fade-end, 0px) + var(--spacing-2));
+  scrollbar-width: none;
 }
 
-/*
- * The table can be wider than its container at any viewport (fixed-width
- * columns), so the wrapper scrolls whenever it overflows. The edge fade cues
- * the columns scrolled out of view; the Table sets the data attributes only
- * for edges that have more content beyond them.
- */
+.wrapper::-webkit-scrollbar {
+  display: none;
+}
+
+/* A scroll hint: the edge with more content beyond it fades out. */
 .wrapper[data-fade-start='true'],
 .wrapper[data-fade-end='true'] {
-  --table-fade-start: 0px;
-  --table-fade-end: 0px;
+  --fade-start: 0%;
+  --fade-end: 0%;
 
-  /* stylelint-disable-next-line property-no-vendor-prefix */
-  -webkit-mask-image: linear-gradient(
-    to right,
-    transparent 0,
-    #000 var(--table-fade-start),
-    #000 calc(100% - var(--table-fade-end)),
-    transparent 100%
-  );
   mask-image: linear-gradient(
     to right,
-    transparent 0,
-    #000 var(--table-fade-start),
-    #000 calc(100% - var(--table-fade-end)),
-    transparent 100%
+    transparent,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent
   );
 }
 
 .wrapper[data-fade-start='true'] {
-  --table-fade-start: var(--spacing-16);
+  --fade-start: var(--size-edge-fade);
 }
 
 .wrapper[data-fade-end='true'] {
-  --table-fade-end: var(--spacing-16);
-}
-
-/* Narrow viewports: the table keeps a legible min-width and long words wrap. */
-@media (width <= 699.98px) {
-  .table {
-    /* Widest caller (API Keys): fixed columns sum to ≈530 px; the extra width
-       leaves the flex Name column room to read a key name without clipping. */
-    min-width: calc(var(--width-table-min-scroll) + var(--width-col-date));
-  }
-
-  /* Words move to the next line first; only one wider than its cell breaks. */
-  .cell {
-    overflow-wrap: break-word;
-  }
+  --fade-end: var(--size-edge-fade);
 }
 
 .table {
   width: 100%;
   border-collapse: collapse;
-  font-family: var(--font-text);
-}
-
-.head {
-  background-color: var(--colour-button-light-bg);
+  font-size: var(--font-size-body);
 }
 
 .head-cell {
-  padding: var(--spacing-9) var(--spacing-14);
-  text-align: left;
-  font-size: var(--font-size-micro);
-  font-weight: var(--font-weight-micro-bold);
-  text-transform: uppercase;
-  letter-spacing: var(--letter-spacing-caption);
+  padding: 0 var(--space-16) var(--space-10);
+  font-size: var(--font-size-footnote);
+  font-weight: var(--font-weight-regular);
   color: var(--colour-text-tertiary);
-  border-bottom: var(--spacing-1) solid var(--colour-border);
+  text-align: left;
   white-space: nowrap;
 }
 
-.head-cell-end {
-  text-align: right;
-}
-
-.row {
-  border-bottom: var(--spacing-1) solid var(--colour-border);
-}
-
-.row:last-child {
-  border-bottom: none;
-}
-
-.cell {
-  padding: var(--spacing-10) var(--spacing-14);
-  font-size: var(--font-size-caption);
-  color: var(--colour-text-secondary);
-  vertical-align: middle;
-}
-
-/* A row focused below the fold keeps its focus ring clear of the viewport edge. */
-.cell :focus-visible {
-  scroll-margin-block: var(--spacing-6);
-}
-
-/* Muted rows — suspended users, expired keys: plain text steps down a tone;
-   badges, state labels and buttons keep their own full-strength colours. */
-.row[data-muted='true'] .cell {
-  color: var(--colour-text-tertiary);
-}
-
+.head-cell-end,
 .cell-end {
   text-align: right;
 }
 
-.empty-cell {
-  padding: var(--spacing-section) var(--spacing-14);
-  text-align: center;
-  font-size: var(--font-size-caption);
+.row {
+  border-top: var(--space-1) solid var(--colour-line);
+  transition: background-color var(--duration-quick) var(--easing-out);
+}
+
+.row:hover {
+  background-color: var(--colour-fill-hover);
+}
+
+.row[data-muted='true'] {
   color: var(--colour-text-tertiary);
+}
+
+.cell {
+  height: var(--size-bar);
+  padding: var(--space-10) var(--space-16);
+  vertical-align: middle;
+  color: inherit;
+}
+
+.empty-cell {
+  padding: var(--space-32) var(--space-16);
+  border-top: var(--space-1) solid var(--colour-line);
+  color: var(--colour-text-secondary);
 }

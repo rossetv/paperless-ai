@@ -1,46 +1,48 @@
 .disclosure {
-  border-radius: var(--radius-large);
-  background-color: var(--colour-button-light-bg);
-  overflow: hidden;
+  border-radius: var(--radius-row);
 }
 
 .summary {
   display: flex;
   align-items: center;
-  gap: var(--spacing-9);
-  padding: var(--spacing-10) var(--spacing-13);
-  cursor: pointer;
-
-  /* Remove the native disclosure triangle. */
+  gap: var(--space-8);
+  min-height: var(--size-touch);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-row);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-primary);
   list-style: none;
+  cursor: pointer;
+  transition: background-color var(--duration-quick) var(--easing-out);
 }
 
 .summary::-webkit-details-marker {
   display: none;
 }
 
-.summary:focus-visible {
-  outline: var(--spacing-1) solid var(--colour-focus-ring);
-  outline-offset: calc(-1 * var(--spacing-1));
+.summary:hover {
+  background-color: var(--colour-fill-hover);
 }
 
-/* Chevron — rotates a quarter-turn when the panel is open. */
 .chevron {
-  display: inline-flex;
+  display: inline-grid;
+  place-items: center;
   color: var(--colour-text-tertiary);
-  transition: transform var(--duration-slow) var(--easing-emphasis);
+  transition: transform var(--duration-standard) var(--easing-spring);
 }
 
-.disclosure[open] .chevron {
+.disclosure[open] > .summary .chevron {
   transform: rotate(90deg);
 }
 
 .body {
-  padding: var(--spacing-6) var(--spacing-13) var(--spacing-13);
+  padding: var(--space-8) var(--space-4) var(--space-16) var(--space-28);
+  animation: body-in var(--duration-standard) var(--easing-out) both;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .chevron {
-    transition: none;
+@keyframes body-in {
+  from {
+    opacity: 0;
   }
 }

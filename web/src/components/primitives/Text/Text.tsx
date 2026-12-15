@@ -2,14 +2,19 @@ import React from 'react';
 import { cn } from '../../../lib/cn';
 import styles from './Text.module.css';
 
-/** Typographic variant; each maps to one step of the type scale. */
+/**
+ * Typographic variant; each maps to one step of the type scale.
+ * hero 40 (idle Ask), title 32 (page titles), card-title 24, body-large 20
+ * (answers, read at length), sub-heading 17, body 15, caption 13, micro 12.
+ */
 export type TextVariant =
   | 'hero'
+  | 'title'
+  | 'card-title'
   | 'body-large'
+  | 'sub-heading'
   | 'body'
   | 'body-emphasis'
-  | 'sub-heading'
-  | 'card-title'
   | 'caption'
   | 'caption-bold'
   | 'micro';

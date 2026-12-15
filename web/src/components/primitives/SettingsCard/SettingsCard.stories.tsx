@@ -14,7 +14,7 @@ export const Basic: Story = {
   args: {
     title: 'Provider',
     subtitle: 'OpenAI is hosted; Ollama runs locally.',
-    children: <p style={{ margin: 'var(--spacing-13) 0' }}>Rows go here.</p>,
+    children: <p style={{ margin: 'var(--space-20) 0' }}>Rows go here.</p>,
   },
 };
 
@@ -29,7 +29,7 @@ export const WithHeaderActions: Story = {
           background: 'transparent',
           border: '1px solid var(--colour-hairline-strong)',
           borderRadius: 'var(--radius-pill)',
-          padding: 'var(--spacing-5) var(--spacing-10)',
+          padding: 'var(--space-8) var(--space-14)',
           fontSize: 'var(--font-size-caption)',
           color: 'var(--colour-text-primary)',
           cursor: 'pointer',
@@ -38,6 +38,6 @@ export const WithHeaderActions: Story = {
         Test connection
       </button>
     ),
-    children: <p style={{ margin: 'var(--spacing-13) 0' }}>Rows go here.</p>,
+    children: <p style={{ margin: 'var(--space-20) 0' }}>Rows go here.</p>,
   },
 };

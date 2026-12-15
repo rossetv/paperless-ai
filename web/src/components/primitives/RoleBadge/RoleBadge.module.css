@@ -1,32 +1,27 @@
 .badge {
   display: inline-flex;
   align-items: center;
+  height: var(--size-tag);
+  padding: 0 var(--space-10);
   border-radius: var(--radius-pill);
-  padding: var(--spacing-1) var(--spacing-7);
-  font-family: var(--font-text);
-  font-size: var(--font-size-micro);
-  font-weight: var(--font-weight-micro-bold);
-  line-height: var(--line-height-micro);
-  letter-spacing: var(--letter-spacing-micro);
+  background-color: var(--colour-fill);
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-primary);
   white-space: nowrap;
 }
 
 .admin {
-  background-color: var(--colour-status-info-bg);
-  color: var(--colour-status-info-fg);
+  background-color: var(--colour-accent-wash);
+  color: var(--colour-accent);
 }
 
-.member {
-  background-color: var(--colour-status-neutral-bg);
-  color: var(--colour-status-neutral-fg);
-}
-
-.readonly {
-  background-color: var(--colour-status-neutral-bg);
-  color: var(--colour-text-tertiary);
-}
-
+.member,
+.readonly,
 .service {
-  background-color: var(--colour-status-warn-bg);
-  color: var(--colour-status-warn-fg);
+  background-color: var(--colour-fill);
+}
+
+.readonly,
+.service {
+  color: var(--colour-text-secondary);
 }

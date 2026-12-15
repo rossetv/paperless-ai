@@ -35,7 +35,7 @@ export const Row: StoryObj = {
       style={{
         display: 'grid',
         gridTemplateColumns: 'repeat(4, 1fr)',
-        gap: 'var(--spacing-10)',
+        gap: 'var(--space-14)',
       }}
     >
       <StatTile value="14,238" label="Documents indexed" sub="+12 in the last cycle" accent />

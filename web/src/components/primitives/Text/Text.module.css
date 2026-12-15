@@ -1,94 +1,88 @@
 .text {
-  /* Reset element-level margins (a raw <p> carries a global bottom margin);
-     spacing between text blocks is the caller's job, via a layout primitive. */
   margin: 0;
-  font-family: var(--font-text);
   color: var(--colour-text-primary);
 }
 
-/* Hero: 56 px semibold, the display headline on the idle search screen. */
 .hero {
   font-family: var(--font-display);
-  font-size: var(--font-size-hero);
-  font-weight: var(--font-weight-hero);
-  line-height: var(--line-height-hero);
-  letter-spacing: var(--letter-spacing-hero);
+  font-size: var(--font-size-display);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  letter-spacing: var(--letter-spacing-display);
 }
 
-/* Body large: 24 px light, the hero subtitle / subnav scale. */
-.body-large {
+.title {
   font-family: var(--font-display);
-  font-size: var(--font-size-subnav);
-  font-weight: var(--font-weight-subnav);
-  line-height: var(--line-height-subnav);
-  letter-spacing: var(--letter-spacing-subnav);
+  font-size: var(--font-size-title-1);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
+  letter-spacing: var(--letter-spacing-title);
+  text-wrap: balance;
 }
 
-/* Body: 17 px regular, the default running-text style. */
-.body {
-  font-size: var(--font-size-body);
-  font-weight: var(--font-weight-body);
-  line-height: var(--line-height-body);
-  letter-spacing: var(--letter-spacing-body);
-}
-
-/* Body emphasis: 17 px semibold, an emphasised run of body text. */
-.body-emphasis {
-  font-size: var(--font-size-body-emphasis);
-  font-weight: var(--font-weight-body-emphasis);
-  line-height: var(--line-height-body-emphasis);
-  letter-spacing: var(--letter-spacing-body);
-}
-
-/* Sub-heading: 22 px semibold display, a section title below card level. */
-.sub-heading {
-  font-family: var(--font-display);
-  font-size: var(--font-size-section-title);
-  font-weight: var(--font-weight-section-title);
-  line-height: var(--line-height-section-title);
-  letter-spacing: var(--letter-spacing-section-title);
-}
-
-/* Card title: 21 px bold, the heading of a card-sized content block. */
 .card-title {
   font-family: var(--font-display);
-  font-size: var(--font-size-card-title);
-  font-weight: var(--font-weight-card-title);
-  line-height: var(--line-height-card-title);
-  letter-spacing: var(--letter-spacing-card-title);
+  font-size: var(--font-size-title-2);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
+  letter-spacing: var(--letter-spacing-title-2);
+  text-wrap: balance;
 }
 
-/* Caption: 14 px regular, secondary text, metadata, timestamps. */
+.body-large {
+  font-size: var(--font-size-title-3);
+  line-height: var(--line-height-reading);
+  letter-spacing: var(--letter-spacing-reading);
+}
+
+.sub-heading {
+  font-size: var(--font-size-headline);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-snug);
+  letter-spacing: var(--letter-spacing-headline);
+}
+
+.body {
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+}
+
+.body-emphasis {
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-body);
+}
+
 .caption {
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-caption);
-  line-height: var(--line-height-caption);
-  letter-spacing: var(--letter-spacing-caption);
-  color: var(--colour-text-secondary);
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-snug);
 }
 
-/* Caption bold: 14 px semibold, an emphasised caption or small label. */
 .caption-bold {
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-caption-bold);
-  line-height: var(--line-height-caption);
-  letter-spacing: var(--letter-spacing-caption);
+  font-size: var(--font-size-footnote);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-snug);
 }
 
-/* Micro: 12 px regular, the smallest readable supporting text. */
 .micro {
-  font-size: var(--font-size-micro);
-  font-weight: var(--font-weight-micro);
-  line-height: var(--line-height-micro);
-  letter-spacing: var(--letter-spacing-micro);
-  color: var(--colour-text-tertiary);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-snug);
 }
 
-/* Tone modifiers override the variant's default colour. */
 .tone-secondary {
   color: var(--colour-text-secondary);
 }
 
 .tone-tertiary {
   color: var(--colour-text-tertiary);
+}
+
+@media (width < 700px) {
+  .hero {
+    font-size: var(--font-size-display-phone);
+  }
+
+  .title {
+    font-size: var(--font-size-title-1-phone);
+  }
 }
