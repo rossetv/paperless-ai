@@ -153,7 +153,10 @@ class TestHttpxClientAndCleanup:
         assert mock_openai_cls.call_args.kwargs["http_client"] is mock_http
         # Registering the module function rather than a client's .close means
         # exit closes whichever clients are active, not ones a hot-reload replaced.
-        mock_register.assert_called_once_with(library_setup._close_active_http_clients)
+        # Other libraries register their own exit hooks on first use (certifi
+        # does while the TLS context is built), so count only ours.
+        registered = [c.args[0] for c in mock_register.call_args_list]
+        assert registered.count(library_setup._close_active_http_clients) == 1
 
     @patch("common.library_setup.openai.OpenAI")
     @patch("common.library_setup.httpx2.Client")
@@ -172,7 +175,8 @@ class TestHttpxClientAndCleanup:
 
         first_http.close.assert_called_once()
         assert library_setup._active_http_clients == [second_http]
-        mock_register.assert_called_once()
+        registered = [c.args[0] for c in mock_register.call_args_list]
+        assert registered.count(library_setup._close_active_http_clients) == 1
 
     @patch("common.library_setup.openai.OpenAI")
     @patch("common.library_setup.httpx2.Client")
