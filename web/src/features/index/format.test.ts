@@ -1,5 +1,5 @@
 import type { ReconcileCycle } from '../../api/types';
-import { cycleDetail, cycleOk, cycleTitle, heartbeatAge, plainDetail, progressText, summaryText } from './format';
+import { cycleDetail, cycleOk, cycleTitle, rebuildFinishedAt, heartbeatAge, plainDetail, progressText, summaryText } from './format';
 
 const NOON = new Date('2026-12-15T12:00:00Z');
 
@@ -85,5 +85,19 @@ describe('heartbeatAge', () => {
 
   it('is empty for a value that is not a time', () => {
     expect(heartbeatAge('never', NOON)).toBe('');
+  });
+});
+
+describe('rebuildFinishedAt', () => {
+  const wipe = cycle({ id: 5, kind: 'rebuild', started_at: '2026-12-15T09:00:00Z', finished_at: '2026-12-15T09:00:01Z', summary: { rebuilt: 1 } });
+  const read = cycle({ id: 6, started_at: '2026-12-15T09:00:02Z', finished_at: '2026-12-15T09:40:00Z' });
+
+  it('ends a rebuild when the sync that read the archive again ended, not when the index was cleared', () => {
+    expect(rebuildFinishedAt(wipe, [read, wipe])).toBe('2026-12-15T09:40:00Z');
+  });
+
+  it('ignores a sync from before the rebuild and falls back to the time the index was cleared', () => {
+    const before = cycle({ id: 4, finished_at: '2026-12-15T08:00:00Z' });
+    expect(rebuildFinishedAt(wipe, [wipe, before])).toBe('2026-12-15T09:00:01Z');
   });
 });

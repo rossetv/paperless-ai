@@ -355,7 +355,7 @@ describe('AppRoutes', () => {
       await waitFor(() => expect(screen.getByTestId('search-page')).toBeInTheDocument());
     });
 
-    it('takes an admin who signs in to setup while the checklist has open steps, without showing Ask', async () => {
+    it('ends an admin who signs in on setup, with Ask gone again, while the checklist has open steps', async () => {
       mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
       mockGetReadiness.mockResolvedValue({
         ready: false,

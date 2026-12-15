@@ -3,7 +3,7 @@ import { Button } from '../../../components/primitives/Button/Button';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
 import { useReadiness, type ReadinessItem } from '../../../api/readiness';
 import { useIndexLive } from '../../../api/indexStatus';
-import { useStats } from '../../../api/hooks';
+import { useFailedDocuments, useIndexActivity, useStats } from '../../../api/hooks';
 import type { SyncProgress } from '../../../api/types';
 import { documentCount } from '../../index/format';
 import type { FailedConnection, Service } from './ConnectionsStep';
@@ -76,9 +76,13 @@ function Reading({ onWatch, onIdle }: { onWatch: () => void; onIdle: () => void 
   const progress = live.data?.sync_progress ?? null;
   const idle = live.data !== undefined && progress === null;
   // The status only says whether a run is going; the checklist says whether the first read is over.
+  // Ask for it (each ask pings Paperless) when the indexer first sits idle, when a run ends, and
+  // when the count of documents it has handled moves while idle, not on every poll.
+  const handled = (live.data?.daemons ?? []).reduce((sum, daemon) => sum + daemon.processed_count, 0);
+  const idleAt = idle ? handled : null;
   React.useEffect(() => {
-    if (idle) onIdle();
-  }, [idle, live.dataUpdatedAt, onIdle]);
+    if (idleAt !== null) onIdle();
+  }, [idleAt, onIdle]);
   return (
     <ReadingGroup text={readCount(progress)}>
       <a
@@ -98,7 +102,17 @@ function Reading({ onWatch, onIdle }: { onWatch: () => void; onIdle: () => void 
 /** The first read over, with the number of documents it read. */
 function ReadingDone(): React.ReactElement {
   const count = useStats().data?.document_count;
-  return <ReadingGroup text={count === undefined ? 'All your documents are read.' : `All ${documentCount(count)} read`} />;
+  const failed = useFailedDocuments().data?.documents.length ?? 0;
+  const lastSync = useIndexActivity().data?.cycles.find((cycle) => cycle.kind === 'sync');
+  const unread = failed + (lastSync?.summary['skipped'] ?? 0);
+  const read = count === undefined ? 'Your documents are read' : `${documentCount(count)} read`;
+  const text =
+    unread === 0
+      ? count === undefined
+        ? 'All your documents are read.'
+        : `All ${read}`
+      : `${read}, ${unread.toLocaleString('en-GB')} couldn’t be read`;
+  return <ReadingGroup text={text} />;
 }
 
 function ReadingGroup({ text, children }: { text: string; children?: React.ReactNode }): React.ReactElement {
