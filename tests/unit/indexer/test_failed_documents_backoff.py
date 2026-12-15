@@ -126,6 +126,26 @@ def test_a_failed_attempt_keeps_the_error_and_time(tmp_path) -> None:
     assert stored["4"]["last_attempt_at"]
 
 
+def test_a_failed_attempt_keeps_the_title_through_a_failed_refetch_and_a_retry(
+    tmp_path,
+) -> None:
+    writer = open_writer(str(tmp_path / "index.db"))
+    try:
+        indexer = MagicMock()
+        indexer.index_document.side_effect = ValueError("cannot read page 3")
+        _index_one(indexer, {}, {"id": 4, "title": "Water-damaged lease"})
+        update_failed_documents(writer, read_failed_documents(writer), {4: None})
+        # The next cycle cannot fetch it from Paperless, so it has no title to give.
+        update_failed_documents(writer, read_failed_documents(writer), {4: None})
+        (tmp_path / RETRY_SENTINEL_NAME).touch()
+        read_failed_documents(writer)
+        stored = json.loads(writer.read_meta("failure_records") or "{}")
+    finally:
+        writer.close()
+    assert stored["4"]["title"] == "Water-damaged lease"
+    assert stored["4"]["attempts"] == 0
+
+
 def test_the_old_attempt_count_format_reads_and_upgrades(tmp_path) -> None:
     writer = _store(tmp_path, {"6": 2})
     try:

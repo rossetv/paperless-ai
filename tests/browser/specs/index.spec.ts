@@ -28,6 +28,9 @@ test('a document that failed to index is listed with its reason and can be retri
   await page.goto(`${populated.url}/index`);
 
   const failed = page.getByRole('region', { name: /^Failed documents/ });
+  // It never reached the index, so its name comes from what Paperless said when it failed.
+  await expect(failed).toContainText('Water-damaged lease scan');
+  await expect(failed).not.toContainText(/Document \d+/);
   await expect(failed).toContainText("Couldn't be prepared for search");
   await expect(failed).toContainText('Non-retryable embedding failure');
   await expect(failed.getByRole('link', { name: /^View PDF of document/ })).toBeVisible();

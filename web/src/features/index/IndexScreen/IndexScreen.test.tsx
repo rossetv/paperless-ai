@@ -179,6 +179,17 @@ describe('IndexScreen', () => {
     expect(mocks.stats['refetch']).toHaveBeenCalledTimes(1);
   });
 
+  it('reads the stats again as soon as the status shows a sync has ended, before the history does', () => {
+    load({ status: { sync_progress: { done: 3, total: 9 } } });
+    const rerender = view();
+    expect(mocks.stats['refetch']).not.toHaveBeenCalled();
+    mocks.status = { ...mocks.status, data: { ...STATUS, sync_progress: null } };
+    rerender();
+    expect(mocks.stats['refetch']).toHaveBeenCalledTimes(1);
+    rerender();
+    expect(mocks.stats['refetch']).toHaveBeenCalledTimes(1);
+  });
+
   it('opens a failed document\'s PDF through the API base URL', () => {
     load();
     view();

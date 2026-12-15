@@ -112,6 +112,18 @@ def test_a_failed_document_missing_from_the_index_has_no_title() -> None:
     ]
 
 
+def test_an_unindexed_failed_document_is_named_by_its_failure_record() -> None:
+    from search.index_service import read_failed_documents
+
+    reader = MagicMock()
+    reader.read_meta.side_effect = {
+        "failed_documents": '{"23": 1}',
+        "failure_records": '{"23": {"attempts": 1, "title": "Water-damaged lease"}}',
+    }.get
+    reader.get_document_summary.return_value = None
+    assert [v.title for v in read_failed_documents(reader)] == ["Water-damaged lease"]
+
+
 def test_a_corrupt_failed_documents_value_reads_as_no_failures() -> None:
     from search.index_service import read_failed_documents
 

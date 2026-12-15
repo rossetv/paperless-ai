@@ -71,6 +71,17 @@ export function IndexScreen(): React.ReactElement {
     seenCycle.current = newestCycle;
   }, [historyLoaded, newestCycle, refetchStats]);
 
+  // The status is polled faster than the history, so a sync it sees end reads the stats at once.
+  // The indexer's own state reads "running" between cycles too, so only the progress tells.
+  const working =
+    status.data === undefined ? null : status.data.sync_progress != null || status.data.rebuilding != null;
+  const wasWorking = useRef(false);
+  useEffect(() => {
+    if (working === null) return;
+    if (wasWorking.current && !working) void refetchStats();
+    wasWorking.current = working;
+  }, [working, refetchStats]);
+
   const rebuilding = status.data?.rebuilding != null;
   const newestRebuild = lastRebuildId(activity.data?.cycles);
   // The request is over once the indexer has picked the rebuild up, or once the
