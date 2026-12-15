@@ -690,6 +690,26 @@ async def test_deep_search_core_exception_does_not_leak_path() -> None:
 
 
 @pytest.mark.anyio
+async def test_deep_search_names_an_ai_account_out_of_credit() -> None:
+    """The client learns the account is out of credit, not a bare failure."""
+    from search.errors import ProviderOutOfCreditError
+    from tests.helpers.mcp_client import connect_client
+
+    core = _make_core()
+    core.answer.side_effect = ProviderOutOfCreditError()
+    mcp_app = build_mcp_app(core, _make_settings(), _app_db_path())
+
+    async with connect_client(mcp_app._server) as client:
+        result = await client.call_tool("deep_search", {"question": "test"})
+
+    assert result.isError is True
+    error_text = " ".join(
+        block.text for block in result.content if hasattr(block, "text")
+    )
+    assert "out of credit" in error_text
+
+
+@pytest.mark.anyio
 async def test_semantic_search_rejects_over_length_query() -> None:
     """semantic_search must reject a query exceeding 4000 characters."""
     from tests.helpers.mcp_client import connect_client

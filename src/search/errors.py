@@ -35,3 +35,16 @@ class LlmBudgetExceededError(SearchError):
     ``SearchCore``'s loop cannot breach it; this is a guard so a regression that
     adds a call fails loudly instead of silently billing the operator.
     """
+
+
+class ProviderOutOfCreditError(SearchError):
+    """An AI provider refused a search call because the account is out of credit.
+
+    Raised instead of a "not found" answer, which would blame the documents for
+    what is a billing problem. The message is safe to show the person.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The AI provider refused the request: your account is out of credit."
+        )

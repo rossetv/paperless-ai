@@ -23,7 +23,13 @@ from typing import TYPE_CHECKING, get_args
 
 import structlog
 
-from common.llm import CALL_REFUSED, OpenAIChatMixin, extract_json_object
+from common.llm import (
+    CALL_OUT_OF_CREDIT,
+    CALL_REFUSED,
+    OpenAIChatMixin,
+    extract_json_object,
+)
+from search.errors import ProviderOutOfCreditError
 from search.models import (
     Answered,
     AnswerOutcome,
@@ -198,6 +204,10 @@ class Synthesizer(OpenAIChatMixin):
                 cache_key="search-answer",
             )
         if raw_content is None:
+            if CALL_OUT_OF_CREDIT in outcomes:
+                # A degraded answer would read as "not found"; the account is
+                # the problem, not the documents.
+                raise ProviderOutOfCreditError
             if outcomes[-1:] == [CALL_REFUSED]:
                 return self._degrade(
                     mode,

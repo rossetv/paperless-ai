@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import httpx
+import openai
 import pytest
 import structlog
 
@@ -241,3 +242,28 @@ class TestAttemptFailureLog:
         failed = [e for e in captured if e["event"] == "retry.attempt_failed"]
         assert failed[0]["error"] == "ConnectError"
         assert "SENTINEL" not in repr(captured)
+
+
+class TestOutOfCredit:
+    @patch("common.retry._sleep_backoff")
+    def test_an_insufficient_quota_429_is_raised_without_a_retry(self, mock_sleep):
+        calls = 0
+
+        class _Provider:
+            settings = _FakeSettings(max_retries=3)
+
+            @retry(retryable_exceptions=(openai.RateLimitError,))
+            def call(self) -> None:
+                nonlocal calls
+                calls += 1
+                raise openai.RateLimitError(
+                    message="You exceeded your current quota",
+                    response=MagicMock(status_code=429, headers={}),
+                    body={"code": "insufficient_quota"},
+                )
+
+        with pytest.raises(openai.RateLimitError):
+            _Provider().call()
+
+        assert calls == 1
+        mock_sleep.assert_not_called()
