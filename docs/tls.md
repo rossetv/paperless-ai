@@ -24,10 +24,10 @@ The hybrid protects the key exchange, which is what keeps recorded traffic confi
 
 Behind a proxy, only the proxy should reach port 8080:
 
-- Remove the `ports:` entry from the `search` service, and put the proxy on the same Docker network so it can reach `search:8080`. If the proxy runs on the host instead, publish the port on loopback only: `"127.0.0.1:8080:8080"`.
+- Remove the `ports:` entry from the `search` service, and put the proxy on the same Docker network so it can reach `search:8080`. If the proxy runs on the host instead, keep the port on loopback only, as `docker-compose.yml` does: `"127.0.0.1:8080:8080"`.
 - `SEARCH_FORWARDED_ALLOW_IPS` lists the peers trusted to set `X-Forwarded-For` and `X-Forwarded-Proto`. The server needs these from the proxy: `X-Forwarded-Proto: https` is what marks the session cookie `Secure`, and `X-Forwarded-For` is the client address recorded against sessions and used to throttle sign-in attempts. The default trusts loopback and the private address ranges, which covers a proxy on the same host or Docker network. If machines on your own network can also reach port 8080, set it to the proxy's address.
 
-Like most settings, `SEARCH_FORWARDED_ALLOW_IPS` in `docker-compose.yml` only seeds the first start, and it is not on the web UI's **Settings** page. Set it before the first start, or later as an admin with `PUT /api/settings`. It is read when the search server starts, so restart the server after changing it.
+Like most settings, `SEARCH_FORWARDED_ALLOW_IPS`, if you add it under `environment:` in `docker-compose.yml`, only seeds the first start, and it is not on the web UI's **Settings** page. Set it before the first start, or later as an admin with `PUT /api/settings`. It is read when the search server starts, so restart the server after changing it.
 
 All three proxies below send both headers.
 
@@ -161,7 +161,7 @@ Some things to know:
 
 - With no proxy in front, nothing should be trusted to set `X-Forwarded-*`. Set `SEARCH_FORWARDED_ALLOW_IPS` to an empty value (see [Keep the plain port private](#keep-the-plain-port-private) for how), so a client cannot claim another address. The session cookie stays `Secure`, because the connection itself is HTTPS.
 - The certificate is loaded only at start. After renewing it, run `docker compose restart search`.
-- Anything that calls the port directly, such as a health check, must now use `https://`.
+- Anything that calls the port directly must now use `https://`. That includes the `healthcheck:` in `docker-compose.yml`, which reports `unhealthy` until its test is changed to `import ssl, urllib.request; urllib.request.urlopen('https://127.0.0.1:8080/api/healthz', timeout=5, context=ssl._create_unverified_context())`. The certificate cannot match a loopback address, so this skips the check on a call that never leaves the container.
 
 ## Check it works
 
