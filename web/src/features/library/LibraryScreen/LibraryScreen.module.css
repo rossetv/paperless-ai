@@ -45,15 +45,7 @@
 }
 
 .groups {
-  scroll-margin-top: calc(var(--safe-top) + var(--space-96));
   transition: opacity var(--duration-quick) var(--easing-out);
-}
-
-/* The phone's top row is 64px, so the filter chips stay in view under it. */
-@media (width < 700px) {
-  .groups {
-    scroll-margin-top: calc(var(--safe-top) + var(--space-64));
-  }
 }
 
 /* The page being replaced stays on screen, quieter, until the next one is in. */
@@ -76,14 +68,24 @@
   color: var(--colour-text-tertiary);
 }
 
+/* A card's padding hangs outside the column, so its paper lines up with the title above. */
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--width-label), 1fr));
   gap: var(--space-12);
+  margin-inline: calc(var(--space-8) * -1);
 }
 
+/* The card fills its cell, so every date in a row can sit at the same foot. */
 .cell {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+}
+
+/* A sender's or a kind's heading over its own rows of cards, in the type of the month headings. */
+.set {
+  font-size: var(--font-size-callout);
 }
 
 /* Every card keeps a line above it, so a heading over a group's first card leaves its row level. */

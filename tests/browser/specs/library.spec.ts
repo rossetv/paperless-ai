@@ -163,23 +163,64 @@ test('the grid flows cards on across months, so a month of a few documents leave
   await capture(page, testInfo, 'grid across months');
 });
 
-test('a grid heading too long for its card wraps, keeps the whole name in its title and leaves rows level', async ({ page }, testInfo) => {
+test('in the grid each sender starts a row of its own under a heading as wide as the column', async ({ page }, testInfo) => {
   await page.goto(`${stage('populated').url}/library?view=grid&sort=sender`);
   await expect(page.getByText('2,421 documents')).toBeVisible();
   const headings = page.getByRole('heading', { level: 2 });
   await expect(headings.first()).toBeVisible();
-  const marks = await headings.evaluateAll((hs) =>
-    hs.map((h) => ({ title: h.getAttribute('title'), text: h.textContent, wrapped: getComputedStyle(h).whiteSpace !== 'nowrap' })),
+  expect(await headings.count()).toBeGreaterThan(1);
+  const groups = await headings.evaluateAll((hs) =>
+    hs.map((h) => {
+      const cards = [...(h.parentElement?.querySelectorAll('a') ?? [])].map((a) => a.firstElementChild!.getBoundingClientRect());
+      const box = h.getBoundingClientRect();
+      return {
+        title: h.getAttribute('title'),
+        text: h.textContent,
+        wrapped: getComputedStyle(h).whiteSpace !== 'nowrap',
+        left: Math.round(box.left),
+        width: Math.round(box.width),
+        gap: Math.round((cards[0]?.top ?? 0) - box.bottom),
+        firstCardLeft: Math.round(cards[0]?.left ?? -1),
+        cardsBelow: cards.every((c) => c.top > box.bottom),
+      };
+    }),
   );
-  for (const mark of marks) {
-    expect(mark.title).toBe(mark.text);
-    expect(mark.wrapped).toBe(true);
+  const columnLeft = Math.min(...groups.map((g) => g.firstCardLeft));
+  for (const group of groups) {
+    expect(group.title).toBe(group.text);
+    expect(group.wrapped).toBe(true);
+    // A group never begins part-way along a row another group started.
+    expect(group.firstCardLeft, group.text ?? '').toBe(columnLeft);
+    expect(group.left, group.text ?? '').toBe(columnLeft);
+    expect(group.width).toBe(groups[0]!.width);
+    expect(group.cardsBelow).toBe(true);
+    expect(group.gap, group.text ?? '').toBeLessThanOrEqual(20);
   }
-  const tops = await rows(page).evaluateAll((links) => links.map((a) => Math.round(a.getBoundingClientRect().top)));
-  const perRow = tops.filter((top) => top === tops[0]).length;
-  expect(new Set(tops).size).toBe(Math.ceil(tops.length / perRow));
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'grid by sender');
+});
+
+test('in the grid every date in a row sits on one line, however many lines the titles take', async ({ page }) => {
+  await page.goto(`${stage('populated').url}/library?view=grid`);
+  await expect(rows(page)).toHaveCount(24);
+  const cards = await rows(page).evaluateAll((links) =>
+    links.map((a) => ({ top: Math.round(a.getBoundingClientRect().top), date: Math.round(a.querySelector('time')!.getBoundingClientRect().top) })),
+  );
+  const byRow = new Map<number, Set<number>>();
+  for (const card of cards) byRow.set(card.top, (byRow.get(card.top) ?? new Set()).add(card.date));
+  for (const dates of byRow.values()) expect([...dates]).toHaveLength(1);
+});
+
+test('the Library title, the headings and the cards share one left edge', async ({ page }) => {
+  await page.goto(`${stage('populated').url}/library?view=grid`);
+  await expect(rows(page)).toHaveCount(24);
+  const lefts = await page.evaluate(() => {
+    const left = (el: Element | null | undefined): number => Math.round(el?.getBoundingClientRect().left ?? -1);
+    const card = [...document.querySelectorAll('a')].find((a) => a.querySelector('time'));
+    return { title: left(document.querySelector('h1')), heading: left(document.querySelector('h2')), card: left(card?.firstElementChild) };
+  });
+  expect(lefts.heading).toBe(lefts.title);
+  expect(lefts.card).toBe(lefts.title);
 });
 
 test('under a date sort each card names its full date, year included', async ({ page }) => {
@@ -269,7 +310,7 @@ async function scrollToEnd(page: import('@playwright/test').Page): Promise<void>
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
 }
 
-test('Next and Previous from the end of a page bring the new page to the top and read out its first heading', async ({ page }) => {
+test('Next and Previous from the end of a page start the new page at the top of the Library and read out its first heading', async ({ page }) => {
   const pager = page.getByRole('navigation', { name: 'Pages' });
   // Previous lands on a page already fetched, which swaps in at once with a different height.
   for (const [move, to] of [
@@ -281,12 +322,12 @@ test('Next and Previous from the end of a page bring the new page to the top and
     await pager.getByRole('button', { name: move }).click();
     await expect(pager).toContainText(`Page ${to} of 101`);
     await expect(page.getByRole('heading', { level: 2 }).first()).toBeFocused();
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThan(250);
-    await expect(page.getByRole('heading', { level: 2 }).first()).toBeInViewport();
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+    await expect(page.getByRole('heading', { name: 'Library', level: 1 })).toBeInViewport();
   }
 });
 
-test('paging under a title order, which has no headings, moves focus to the first result below the top row', async ({ page }, testInfo) => {
+test('paging under a title order, which has no headings, moves focus to the first result', async ({ page }) => {
   await page.goto(`${stage('populated').url}/library?sort=title`);
   const pager = page.getByRole('navigation', { name: 'Pages' });
   await expect(pager).toContainText('Page 1 of 101');
@@ -295,19 +336,7 @@ test('paging under a title order, which has no headings, moves focus to the firs
   await expect(pager).toContainText('Page 2 of 101');
   await expect(rows(page).first()).toBeFocused();
   await expect(rows(page).first()).toBeInViewport();
-  if (isPhone(testInfo)) {
-    // The first result sits just under the 64px top row, not 96px down with the filter chips half hidden.
-    // The scroll is smooth, so only a position that has stopped moving counts.
-    let last = -1;
-    await expect
-      .poll(async () => {
-        const y = (await rows(page).first().boundingBox())?.y ?? 999;
-        const settled = y === last;
-        last = y;
-        return settled ? y : 999;
-      })
-      .toBeLessThan(80);
-  }
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
 });
 
 test('Back from a document lands where the list was left', async ({ page }) => {
@@ -322,7 +351,7 @@ test('Back from a document lands where the list was left', async ({ page }) => {
   await page.goBack();
   await expect(page).toHaveURL(/\/library(\?|$)/);
   await expect(page.getByText('2,421 documents')).toBeVisible();
-  await expect.poll(async () => Math.abs((await page.evaluate(() => window.scrollY)) - before)).toBeLessThan(120);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(before);
 });
 
 test('a search that matches nothing says so and can be cleared', async ({ page }, testInfo) => {
