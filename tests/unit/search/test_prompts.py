@@ -415,6 +415,17 @@ class TestSynthesiserEvidenceGatingPrompt:
         lower = SYNTHESISER_SYSTEM_PROMPT.lower()
         assert "compare" in lower or "attribute" in lower
 
+    def test_exploratory_mode_asks_for_more_instead_of_not_found(self) -> None:
+        # Otherwise a first pass that finds nothing answers "not_found" and
+        # refinement never runs.
+        rules = [
+            paragraph
+            for paragraph in SYNTHESISER_SYSTEM_PROMPT.split("\n\n")
+            if '"not_found"' in paragraph and "exploratory" in paragraph
+        ]
+        assert rules
+        assert '"needs_more"' in rules[0]
+
     def test_system_prompt_still_carries_the_final_mode_rule(self) -> None:
         # The final-mode rule is still present.
         assert "FINAL" in SYNTHESISER_SYSTEM_PROMPT

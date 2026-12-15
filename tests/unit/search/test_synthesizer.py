@@ -506,3 +506,15 @@ class TestAnswerStatus:
         )
         assert isinstance(outcome, Answered)
         assert outcome.answer_status == "not_found"
+
+
+class TestDegradedAnswerStatus:
+    """A final answer that could not be produced says nothing was found."""
+
+    def test_an_unparseable_final_answer_is_not_found(self) -> None:
+        synthesiser = build_synthesizer(make_search_settings(), "not json at all")
+        outcome = synthesiser.synthesise(
+            "What did the plumber charge?", [_chunk(4, "text")], mode="final"
+        )
+        assert isinstance(outcome, Answered)
+        assert outcome.answer_status == "not_found"

@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from common.prompt_fences import build_data_fence
 from search.models import JudgeCandidate
+from search.wire.search import MAX_HISTORY_TURNS
 
 if TYPE_CHECKING:
     from common.config import Settings
@@ -364,10 +365,6 @@ def build_planner_taxonomy_block(facets: FacetSet, limit: int) -> str:
     )
 
 
-#: A follow-up carries at most this many earlier turns into a prompt.
-MAX_HISTORY_TURNS: int = 3
-
-
 def _render_history(history: tuple[tuple[str, str], ...]) -> str:
     """Render the last turns of the conversation as a fenced data block.
 
@@ -561,6 +558,8 @@ If the retrieved context is too thin or irrelevant to answer reliably
 "answer_status" says how far the chunks answer the question: "direct" when they
 state the answer, "partial" when they answer only part of it or something close
 to it, "not_found" when they do not answer it (the answer then says so).
+"not_found" is for FINAL mode only: in exploratory mode, chunks that do not
+answer the question get "needs_more", so a further search can look again.
 
 # Citation rules
 

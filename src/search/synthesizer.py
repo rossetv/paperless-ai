@@ -283,7 +283,9 @@ class Synthesizer(OpenAIChatMixin):
     ) -> AnswerOutcome:
         """Log *reason* and return the safe fallback outcome for *mode*.
 
-        *final_answer* is what a final-mode search shows the person.
+        *final_answer* is what a final-mode search shows the person; it is
+        ``not_found`` so the retrieved documents, which answered nothing, are
+        not shown as its sources.
         """
         log.warning(
             "synthesiser.degraded_to_fallback",
@@ -291,5 +293,7 @@ class Synthesizer(OpenAIChatMixin):
             mode=mode,
         )
         if mode == "final":
-            return Answered(answer=final_answer, citations=())
+            return Answered(
+                answer=final_answer, citations=(), answer_status="not_found"
+            )
         return NeedsMore(adjustment=_FALLBACK_EXPLORATORY_ADJUSTMENT)
