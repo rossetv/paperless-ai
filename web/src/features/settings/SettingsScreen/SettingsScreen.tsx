@@ -48,6 +48,9 @@ function useView(): View {
   return useLocation().pathname === ADVANCED_PATH ? 'advanced' : 'connections';
 }
 
+/** The setting that, when empty, uses another one's value. */
+const FALLBACK_KEY = 'PAPERLESS_PUBLIC_URL';
+
 /**
  * Parse the server's `SettingItem[]` into the typed draft the screen edits.
  *
@@ -60,7 +63,8 @@ function toDraft(items: SettingItem[]): SettingsDraft {
   for (const item of items) {
     const field = fieldByKey(item.key);
     if (field) {
-      const raw = item.value ?? item.default_value ?? null;
+      // Its default is only the Paperless address it falls back to: shown as a placeholder, never as a value.
+      const raw = item.value ?? (item.key === FALLBACK_KEY ? null : item.default_value) ?? null;
       draft[item.key] = parseValue(field, raw);
     }
   }
@@ -107,20 +111,24 @@ const KEYED_PROVIDERS = [
   { provider: 'anthropic', name: 'Anthropic', key: 'ANTHROPIC_API_KEY' },
 ] as const;
 
-const WORK_KEYS = [
+const STEP_PROVIDER_KEYS = [
   'OCR_PROVIDER',
   'CLASSIFY_PROVIDER',
   'SEARCH_PLANNER_PROVIDER',
   'SEARCH_JUDGE_PROVIDER',
   'SEARCH_ANSWER_PROVIDER',
-  'EMBEDDING_PROVIDER',
 ] as const;
 
-/** The first provider that something runs on but that has no key, which the server would refuse. */
+/**
+ * The first provider that something runs on but that has no key, which the server would refuse.
+ * The steps come before the search index, so a switch names the provider just chosen and not
+ * the one the index still uses.
+ */
 function providerMissingKey(draft: SettingsDraft): (typeof KEYED_PROVIDERS)[number] | undefined {
-  return KEYED_PROVIDERS.find(
-    ({ provider, key }) =>
-      WORK_KEYS.some((work) => draft[work] === provider) && String(draft[key] ?? '').trim() === '',
+  const missing = ({ key }: (typeof KEYED_PROVIDERS)[number]): boolean => String(draft[key] ?? '').trim() === '';
+  return (
+    KEYED_PROVIDERS.find((p) => missing(p) && STEP_PROVIDER_KEYS.some((work) => draft[work] === p.provider)) ??
+    KEYED_PROVIDERS.find((p) => missing(p) && draft['EMBEDDING_PROVIDER'] === p.provider)
   );
 }
 

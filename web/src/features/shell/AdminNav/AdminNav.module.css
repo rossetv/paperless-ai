@@ -29,6 +29,30 @@
   }
 }
 
+/* All five sections fit across a phone, so none sits unseen past the edge. */
+@media (width < 700px) {
+  .nav {
+    gap: 0;
+  }
+
+  .link {
+    padding: 0 var(--space-8);
+    font-size: var(--font-size-callout);
+  }
+}
+
+@media (width < 420px) {
+  .link {
+    padding: 0 var(--space-6);
+  }
+}
+
+@media (width < 380px) {
+  .link {
+    font-size: var(--font-size-footnote);
+  }
+}
+
 .link:hover {
   color: var(--colour-text-primary);
   text-decoration: none;
