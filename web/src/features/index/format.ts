@@ -51,7 +51,6 @@ const SUMMARY_LABELS: Record<string, string> = {
   failed: 'failed',
   given_up: 'given up',
   pruned: 'removed',
-  rebuilt: 'rebuilt',
 };
 
 /** "12 indexed · 2 failed": the counts that are not zero, in the words a person uses. */
@@ -65,7 +64,32 @@ export function summaryText(summary: Record<string, number>): string {
 /** What the cycle was, with how it ended: "Sync failed", "Rebuild finished". */
 export function cycleTitle(cycle: ReconcileCycle): string {
   const ok = cycleOk(cycle);
-  if (cycle.kind === 'rebuild') return ok ? 'Rebuild finished' : 'Rebuild failed';
+  // The indexer records a rebuild when it wipes the index; the sync after it reads the documents again.
+  if (cycle.kind === 'rebuild') return ok ? 'Rebuild started' : 'Rebuild failed';
   if (cycle.kind === 'sweep') return ok ? 'Cleanup finished' : 'Cleanup failed';
   return ok ? 'Sync finished' : 'Sync failed';
+}
+
+/** "1 document", "2,412 documents". */
+export function documentCount(count: number): string {
+  return `${count.toLocaleString('en-GB')} ${count === 1 ? 'document' : 'documents'}`;
+}
+
+/** How far a sync has got: "340 of 2,412 documents", or "12 documents so far" while the total is unknown. */
+export function progressText(done: number, total: number | null): string {
+  return total !== null ? `${done.toLocaleString('en-GB')} of ${documentCount(total)}` : `${documentCount(done)} so far`;
+}
+
+/** A worker's own line with its "document(s)" read by the count before it: "indexed 1 document". */
+export function plainDetail(text: string): string {
+  return text.replace(/(\d[\d,]*)(\s+(?:[a-z]+\s+)?)document\(s\)/gi, (_, count: string, between: string) =>
+    `${count}${between}${count === '1' ? 'document' : 'documents'}`,
+  );
+}
+
+/** What a cycle did, in words: its counts, else its own line. */
+export function cycleDetail(cycle: ReconcileCycle): string {
+  if (cycle.kind === 'rebuild' && cycleOk(cycle)) return 'The index was cleared and every document is read again.';
+  const counts = summaryText(cycle.summary);
+  return counts !== '' ? counts : plainDetail(cycle.detail);
 }

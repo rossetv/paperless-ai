@@ -3,7 +3,7 @@ import { cn } from '../../../lib/cn';
 import { Card } from '../../../components/primitives/Card/Card';
 import motion from '../../../styles/motion.module.css';
 import type { IndexStatusResponse } from '../../../api/types';
-import { formatWhen, heartbeatAge } from '../format';
+import { formatWhen, heartbeatAge, progressText } from '../format';
 import { useNow } from '../useNow';
 import styles from './SyncProgress.module.css';
 
@@ -74,9 +74,7 @@ export function SyncProgress({
               aria-valuemax={known ? total : undefined}
               aria-valuenow={known ? done : undefined}
               aria-valuetext={
-                known
-                  ? `${done.toLocaleString('en-GB')} of ${total.toLocaleString('en-GB')} documents`
-                  : `${done.toLocaleString('en-GB')} documents so far`
+progressText(done, known ? total : null)
               }
             >
               <span
@@ -85,9 +83,7 @@ export function SyncProgress({
               />
             </div>
             <p className={styles['count']}>
-              {known
-                ? `${done.toLocaleString('en-GB')} of ${total.toLocaleString('en-GB')} documents`
-                : `${done.toLocaleString('en-GB')} documents so far`}
+              {progressText(done, known ? total : null)}
             </p>
           </>
         )}
