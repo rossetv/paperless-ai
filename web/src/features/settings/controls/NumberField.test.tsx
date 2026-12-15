@@ -36,3 +36,15 @@ describe('NumberField', () => {
     expect(onValue).toHaveBeenLastCalledWith(6);
   });
 });
+
+describe('NumberField with a value stored out of its range', () => {
+  it('says the range beside it, without refusing it', () => {
+    const onReject = vi.fn();
+    render(<NumberField label="Limit" value={9999} min={1} max={100} rejected={undefined} onReject={onReject} onChange={vi.fn()} />);
+    const box = screen.getByRole('spinbutton', { name: 'Limit' });
+    expect(box).toHaveValue(9999);
+    expect(box).toHaveAttribute('aria-invalid', 'true');
+    expect(box).toHaveAccessibleDescription('Enter a number from 1 to 100.');
+    expect(onReject).not.toHaveBeenCalled();
+  });
+});

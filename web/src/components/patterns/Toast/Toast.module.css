@@ -33,14 +33,14 @@
   }
 }
 
-/* On a phone the nav is at the bottom and the top row holds only the wordmark and the account
-   button: the toast takes that row, in the room between them, and wraps rather than cover either. */
+/* On a phone the nav and the save bar are at the bottom, and the top row is full: the wordmark,
+   the index's state and the account button. The toast drops in just under that row. */
 @media (width < 700px) {
   .toast {
-    top: calc(var(--safe-top) + var(--space-12));
+    top: calc(var(--safe-top) + var(--space-10) + var(--size-touch) + var(--space-8));
     right: auto;
     left: 50%;
-    max-width: calc(100vw - 2 * (var(--space-20) + var(--size-avatar) + var(--space-8)));
+    max-width: calc(100vw - var(--space-20) * 2);
     translate: -50% 0;
   }
 }

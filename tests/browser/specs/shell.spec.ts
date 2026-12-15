@@ -107,7 +107,7 @@ function overlap(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 }
 
-test('a toast never covers the page title, the nav or the account button', async ({ page }, testInfo) => {
+test('a toast never covers the page title, the nav, the top row or the account button', async ({ page }, testInfo) => {
   const phone = isPhone(testInfo);
   const widths = phone ? [page.viewportSize()?.width ?? 0] : [820, 1024, 1440];
   const save = page.getByRole('button', { name: 'Save', exact: true });
@@ -144,6 +144,8 @@ test('a toast never covers the page title, the nav or the account button', async
           if (shown !== null && rect !== null) expect(overlap(shown, rect), `${name} at ${JSON.stringify(rect)}; ${where}`).toBe(false);
         };
         await clear('the account button', await account.boundingBox());
+        // The wordmark, the index's state and the account button.
+        await clear('the top row', await page.locator('header').first().boundingBox());
         if (!phone) {
           await clear('the page title', await page.getByRole('heading', { level: 1 }).boundingBox());
           // The nav is on the top bar here: each link stays where a click lands.

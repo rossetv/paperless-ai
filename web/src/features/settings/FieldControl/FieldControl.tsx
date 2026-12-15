@@ -45,7 +45,7 @@ export function FieldControl({
           label={field.label}
           value={typeof value === 'number' ? value : 0}
           min={control.min}
-          {...(control.max !== undefined ? { max: control.max } : {})}
+          max={control.max}
           {...(control.step !== undefined ? { step: control.step } : {})}
           suffix={control.suffix}
           onChange={(next) => onChange(field.key, next)}
