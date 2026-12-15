@@ -87,7 +87,11 @@ def test_anthropic_test_connection_succeeds_with_the_typed_key(admin_client) -> 
     fake = _FakeClient()
     with _fake(fake) as build:
         response = _test_anthropic(client, anthropic_api_key=_KEY)
-    assert response.json() == {"ok": True, "document_count": 0, "detail": "Connected"}
+    assert response.json() == {
+        "ok": True,
+        "document_count": 0,
+        "detail": "Connected to Anthropic successfully.",
+    }
     assert build.call_args.args[0] == _KEY
     assert fake.calls == [{"limit": 1}]
 
@@ -123,7 +127,10 @@ def test_anthropic_test_connection_says_when_the_key_is_rejected(admin_client) -
     )
     with _fake(_FakeClient(error=error)):
         response = _test_anthropic(client, anthropic_api_key=_KEY)
-    assert response.json()["detail"] == "Anthropic rejected the API key."
+    assert (
+        response.json()["detail"]
+        == "Anthropic rejected the API key. Check that the key is correct."
+    )
     assert _KEY not in response.text
 
 
@@ -135,7 +142,10 @@ def test_anthropic_test_connection_says_when_anthropic_is_unreachable(
     with _fake(_FakeClient(error=error)):
         body = _test_anthropic(client, anthropic_api_key=_KEY).json()
     assert body["ok"] is False
-    assert body["detail"] == "Could not reach Anthropic."
+    assert (
+        body["detail"]
+        == "Could not reach Anthropic. Check the address and your network."
+    )
 
 
 def test_anthropic_test_connection_describes_other_errors_without_their_text(
@@ -150,7 +160,7 @@ def test_anthropic_test_connection_describes_other_errors_without_their_text(
     with _fake(_FakeClient(error=error)):
         response = _test_anthropic(client, anthropic_api_key=_KEY)
     assert response.json()["ok"] is False
-    assert "status=529" in response.json()["detail"]
+    assert "(529)" in response.json()["detail"]
     assert _KEY not in response.text
 
 
@@ -168,7 +178,10 @@ def test_openai_test_connection_does_not_return_the_provider_error_text(
             "/api/settings/test-connection",
             json={"service": "openai", "openai_api_key": "sk-leaked"},
         )
-    assert response.json()["detail"] == "OpenAI rejected the API key."
+    assert (
+        response.json()["detail"]
+        == "OpenAI rejected the API key. Check that the key is correct."
+    )
     assert "sk-leaked" not in response.text
 
 
@@ -184,7 +197,10 @@ def test_ollama_test_connection_does_not_return_the_raw_error_text(
             "/api/settings/test-connection",
             json={"service": "ollama", "ollama_base_url": "http://localhost:11434"},
         )
-    assert response.json()["detail"] == "Could not reach Ollama."
+    assert (
+        response.json()["detail"]
+        == "Could not reach Ollama. Check the address and your network."
+    )
 
 
 def _providers(client):

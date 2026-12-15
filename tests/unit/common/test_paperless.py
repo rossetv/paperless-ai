@@ -1038,6 +1038,16 @@ class TestCountDocuments:
         assert count == 14238
         client.close()
 
+    @pytest.mark.parametrize("body", [[], "ok", 5, None])
+    def test_count_documents_rejects_a_body_that_is_not_an_object(self, body):
+        url = f"{BASE}/api/documents/?page_size=1"
+        with respx.mock:
+            respx.get(url__eq=url).mock(return_value=httpx.Response(200, json=body))
+            client = _make_client()
+            with pytest.raises(ValueError):
+                client.count_documents()
+        client.close()
+
     def test_count_documents_raises_on_http_error(self):
         url = f"{BASE}/api/documents/?page_size=1"
         with respx.mock:
@@ -1307,8 +1317,7 @@ class TestDownloadStream:
         pdf = b"%PDF-1.7\nfake pdf payload\n%%EOF"
         client = self._streaming_client(monkeypatch, body=pdf)
         try:
-            content_type, chunks = client.download_stream(100)
-            assembled = b"".join(chunks)
+            assembled = b"".join(client.download_stream(100).body)
         finally:
             client.close()
         assert assembled == pdf
@@ -1320,7 +1329,8 @@ class TestDownloadStream:
             monkeypatch, body=b"%PDF-1.7", content_type="application/pdf"
         )
         try:
-            content_type, chunks = client.download_stream(100)
+            stream = client.download_stream(100)
+            content_type, chunks = stream.content_type, stream.body
             list(chunks)  # drain so the stream context closes cleanly
         finally:
             client.close()
@@ -1341,11 +1351,96 @@ class TestDownloadStream:
         client._client.close()
         client._client = httpx.Client(transport=httpx.MockTransport(_handler))
         try:
-            content_type, chunks = client.download_stream(100)
+            stream = client.download_stream(100)
+            content_type, chunks = stream.content_type, stream.body
             list(chunks)
         finally:
             client.close()
         assert content_type == "application/pdf"
+
+    def test_download_stream_forwards_range_and_returns_length_headers(self) -> None:
+        """Range goes upstream uncompressed; status and range headers come back."""
+        seen: list[httpx.Request] = []
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(
+                206,
+                content=b"%PDF",
+                headers={
+                    "Content-Type": "application/pdf",
+                    "Content-Length": "4",
+                    "Content-Range": "bytes 0-3/40",
+                },
+            )
+
+        settings = MagicMock()
+        settings.PAPERLESS_URL = "https://paperless.example"
+        settings.PAPERLESS_TOKEN = "tok"
+        settings.REQUEST_TIMEOUT = 30
+        settings.SELF_HOSTED_TLS_MIN_VERSION = "1.2"
+        client = PaperlessClient(settings)
+        client._client.close()
+        client._client = httpx.Client(transport=httpx.MockTransport(_handler))
+
+        stream = client.download_stream(100, "bytes=0-3")
+        assert b"".join(stream.body) == b"%PDF"
+
+        assert seen[0].headers["Range"] == "bytes=0-3"
+        assert seen[0].headers["Accept-Encoding"] == "identity"
+        assert stream.status_code == 206
+        assert stream.headers["Content-Range"] == "bytes 0-3/40"
+        assert stream.headers["Content-Length"] == "4"
+
+    def _encoded_client(self, seen: list[httpx.Request]) -> PaperlessClient:
+        """A client whose upstream gzips: a range answers 206, no range 200."""
+        import gzip
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            ranged = "Range" in request.headers
+            body = gzip.compress(b"%PDF" if ranged else b"%PDF-whole")
+            headers = {
+                "Content-Type": "application/pdf",
+                "Content-Encoding": "gzip",
+                "Content-Length": str(len(body)),
+                "Accept-Ranges": "bytes",
+            }
+            if ranged:
+                headers["Content-Range"] = "bytes 0-3/40"
+            return httpx.Response(206 if ranged else 200, content=body, headers=headers)
+
+        settings = MagicMock()
+        settings.PAPERLESS_URL = "https://paperless.example"
+        settings.PAPERLESS_TOKEN = "tok"
+        settings.REQUEST_TIMEOUT = 30
+        settings.SELF_HOSTED_TLS_MIN_VERSION = "1.2"
+        client = PaperlessClient(settings)
+        client._client.close()
+        client._client = httpx.Client(transport=httpx.MockTransport(_handler))
+        return client
+
+    def test_an_encoded_upstream_reply_drops_the_length_it_cannot_keep(self) -> None:
+        """iter_bytes decodes, so the upstream byte count no longer matches."""
+        client = self._encoded_client([])
+
+        stream = client.download_stream(100)
+
+        assert b"".join(stream.body) == b"%PDF-whole"
+        assert "Content-Length" not in stream.headers
+        assert "Content-Range" not in stream.headers
+
+    def test_an_encoded_upstream_range_reply_is_refetched_whole(self) -> None:
+        """A decoded 206 slice cannot honour its Content-Range, so send the whole."""
+        seen: list[httpx.Request] = []
+        client = self._encoded_client(seen)
+
+        stream = client.download_stream(100, "bytes=0-3")
+
+        assert b"".join(stream.body) == b"%PDF-whole"
+        assert stream.status_code == 200
+        assert "Range" not in seen[-1].headers
+        assert "Content-Range" not in stream.headers
 
     def test_download_stream_raises_on_404(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1377,8 +1472,7 @@ class TestDownloadStream:
         client._client.close()
         client._client = httpx.Client(transport=httpx.MockTransport(_handler))
         try:
-            _content_type, chunks = client.download_stream(100)
-            list(chunks)
+            list(client.download_stream(100).body)
         finally:
             client.close()
         assert len(requests) == 1

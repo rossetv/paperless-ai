@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Annotated, TYPE_CHECKING
 
-from pydantic import AfterValidator, BaseModel, Field, field_validator
+from pydantic import AfterValidator, BeforeValidator, BaseModel, Field, field_validator
 
 from search.validation import (
     validate_display_name,
@@ -27,7 +27,16 @@ _Password = Annotated[str, AfterValidator(validate_password)]
 _LoginPassword = Annotated[str, Field(min_length=1)]
 _Role = Annotated[str, AfterValidator(validate_role)]
 _DisplayName = Annotated[str | None, AfterValidator(validate_display_name)]
-_Email = Annotated[str | None, AfterValidator(validate_email)]
+
+
+def _blank_to_none(value: object) -> object:
+    return None if isinstance(value, str) and not value.strip() else value
+
+
+# A blank email on a new account counts as absent.
+_Email = Annotated[
+    str | None, BeforeValidator(_blank_to_none), AfterValidator(validate_email)
+]
 
 
 def _validate_optional_role(value: str | None) -> str | None:
@@ -38,8 +47,16 @@ def _validate_optional_password(value: str | None) -> str | None:
     return None if value is None else validate_password(value)
 
 
+def _validate_clearable_email(value: str | None) -> str | None:
+    if value is not None and not value.strip():
+        return ""
+    return validate_email(value)
+
+
 _OptionalRole = Annotated[str | None, AfterValidator(_validate_optional_role)]
 _OptionalPassword = Annotated[str | None, AfterValidator(_validate_optional_password)]
+# In an update ``null`` leaves the email as it is, so a blank string clears it.
+_ClearableEmail = Annotated[str | None, AfterValidator(_validate_clearable_email)]
 
 
 class LoginRequest(BaseModel):
@@ -59,6 +76,8 @@ class SetupRequest(BaseModel):
     token: str
     username: _Username
     password: _Password
+    display_name: _DisplayName = None
+    email: _Email = None
 
 
 class CreateUserRequest(BaseModel):
@@ -74,14 +93,14 @@ class CreateUserRequest(BaseModel):
 class UpdateUserRequest(BaseModel):
     """Body for ``PATCH /api/users/{id}`` — a partial account update.
 
-    Every field is optional; only those present are applied. ``status``
-    accepts ``active`` or ``suspended``; ``password`` triggers a reset, and
-    ``revoke_api_keys`` makes that reset also revoke the user's API keys (it
-    has no effect without a ``password``).
+    Every field is optional; only those present are applied. ``email: ""``
+    clears the email. ``status`` accepts ``active`` or ``suspended``;
+    ``password`` triggers a reset, and ``revoke_api_keys`` makes that reset
+    also revoke the user's API keys (it has no effect without a ``password``).
     """
 
     display_name: _DisplayName = None
-    email: _Email = None
+    email: _ClearableEmail = None
     role: _OptionalRole = None
     status: str | None = None
     password: _OptionalPassword = None
@@ -100,6 +119,27 @@ class UpdateUserRequest(BaseModel):
         if value is not None and value not in ("active", "suspended"):
             raise ValueError("status must be 'active' or 'suspended'")
         return value
+
+
+class UpdateOwnAccountRequest(BaseModel):
+    """Body for ``PATCH /api/auth/me`` — the caller's own profile.
+
+    Only the fields present are applied; ``email: ""`` clears the email.
+    """
+
+    display_name: _DisplayName = None
+    email: _ClearableEmail = None
+
+
+class ChangeOwnPasswordRequest(BaseModel):
+    """Body for ``POST /api/auth/me/password``.
+
+    ``current_password`` has no minimum, like a login: the creation minimum is
+    newer than some existing accounts' passwords.
+    """
+
+    current_password: _LoginPassword
+    new_password: _Password
 
 
 class UserResponse(BaseModel):

@@ -234,17 +234,18 @@ def delete(conn: sqlite3.Connection, api_key_id: int) -> None:
     log.info("appdb.api_key_deleted", api_key_id=api_key_id)
 
 
-def touch(conn: sqlite3.Connection, api_key_id: int, *, used_at: str) -> None:
-    """Record a use of the key: stamp ``last_used_at`` and bump the count.
+def touch(conn: sqlite3.Connection, api_key_id: int, *, used_at: str | None) -> None:
+    """Count a use of the key; stamp ``last_used_at`` too when *used_at* is given.
 
-    Always writes; the caller throttles it (see
-    :func:`search.api_keys.should_touch`) so auth is not a write per request.
-    A no-op when *api_key_id* is absent.
+    One UPDATE per call. The caller passes ``None`` for *used_at* inside the
+    refresh interval (see :func:`search.api_keys.should_touch`) so the stamp is
+    not rewritten on every request. A no-op when *api_key_id* is absent.
     """
     with conn:
         conn.execute(
             "UPDATE api_keys "
-            "SET last_used_at = ?, request_count = request_count + 1 "
+            "SET last_used_at = COALESCE(?, last_used_at), "
+            "request_count = request_count + 1 "
             "WHERE id = ?",
             (used_at, api_key_id),
         )

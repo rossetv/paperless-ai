@@ -80,20 +80,6 @@ class ChunkHit:
 
 
 @dataclass(frozen=True, slots=True)
-class FailedDocument:
-    """A document the indexer has failed to index, for the Index dashboard.
-
-    Read from the ``failed_documents`` map in meta. ``title`` is ``None`` when
-    the document failed before it was ever stored; ``failure_count`` counts
-    consecutive failed cycles.
-    """
-
-    document_id: int
-    title: str | None
-    failure_count: int
-
-
-@dataclass(frozen=True, slots=True)
 class IndexedDocument:
     """A documents row joined to taxonomy display names."""
 
