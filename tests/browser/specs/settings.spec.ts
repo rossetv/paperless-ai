@@ -10,7 +10,9 @@ async function openSettings(page: import('@playwright/test').Page, state: StateN
   return target;
 }
 
-const group = (page: import('@playwright/test').Page, name: string) => page.getByRole('group', { name, exact: true });
+// A service's status line and its Test button share one parent.
+const group = (page: import('@playwright/test').Page, name: string) =>
+  page.getByRole('button', { name: `Test ${name}` }).locator('xpath=..');
 
 test('Test on a connection reports what it found', async ({ page }, testInfo) => {
   await openSettings(page, 'populated');
