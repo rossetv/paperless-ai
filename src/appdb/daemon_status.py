@@ -10,6 +10,7 @@ crashed daemon cannot write ``stopped``:
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -29,7 +30,29 @@ DEFAULT_STALE_AFTER_SECONDS: int = 90
 # The detail a daemon writes when it has no work.
 IDLE_DETAIL: str = "idle"
 
+# Daemons write these leads on their detail while they wait out a failure; the
+# state stays "running", so :attr:`DaemonStatus.waiting` reads them back.
+RETRYING_PREFIX: str = "retrying after error"
+PAUSED_PREFIX: str = "paused:"
+
+# Details a daemon writes that carry no URL, path or upstream error text. A
+# non-admin sees a detail only if it fully matches one of these.
+_SAFE_DETAILS = re.compile(
+    r"idle|alive|no heartbeat recorded|reconciling with Paperless"
+    r"|(processing|working|classifying) — waiting on a slow upstream call"
+    r"|(processing|classifying) \d+ document\(s\)"
+    r"|serving search requests"
+    r"|waiting for configuration; search answers 503 until it is saved"
+    r"|indexed \d+( document\(s\)|, \d+ failed)"
+    r"|pruned \d+ deleted document\(s\)"
+    r"|sweep aborted: Paperless enumeration failed"
+    r"|index rebuilt — re-indexing the whole archive"
+    r"|(indexing |rebuilding index: )[\d,]+( of [\d,]+| documents)"
+    r"|paused: OCR provider unavailable, retrying next poll"
+)
+
 DaemonState = Literal["running", "idle", "stopped"]
+WaitingReason = Literal["retrying", "paused"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +67,41 @@ class DaemonStatus:
     detail: str
     processed_count: int
     last_heartbeat: str
+
+    @property
+    def waiting(self) -> WaitingReason | None:
+        """Why a running daemon is waiting out a failure, or ``None``."""
+        if self.state != "running":
+            return None
+        lead = self.detail.strip().lower()
+        if lead.startswith(RETRYING_PREFIX):
+            return "retrying"
+        if lead.startswith(PAUSED_PREFIX):
+            return "paused"
+        return None
+
+    def public_detail(self) -> str:
+        """The detail with nothing that could hold a URL or an upstream error.
+
+        Only a known-safe fixed line passes; a retry or pause lead and any
+        other text become a plain line, so a stopped row cannot leak the error
+        it was last retrying on.
+        """
+        text = self.detail.strip()
+        if _SAFE_DETAILS.fullmatch(text):
+            return text
+        lead = text.lower()
+        if lead.startswith(RETRYING_PREFIX):
+            return "Retrying after an error"
+        if lead.startswith(PAUSED_PREFIX):
+            return "Paused: the AI provider is unavailable"
+        if lead.startswith("halted:"):
+            return "Halted: Paperless is rejecting changes"
+        if lead.startswith("index rebuild failed"):
+            return "Index rebuild failed"
+        if lead.startswith("waiting for configuration"):
+            return "Waiting for configuration"
+        return "Not running" if self.state == "stopped" else "Working"
 
 
 def record_heartbeat(

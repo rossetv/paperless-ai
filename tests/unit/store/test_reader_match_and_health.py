@@ -10,8 +10,12 @@ from store.migrations import StoreError
 from store.reader import _lookups
 from store.reader._filters import MAX_FTS_TERMS, build_match_expr
 from store.reader._reader import StoreReader
-from tests.helpers.factories import make_search_filters
-from tests.helpers.store import make_store_settings, open_reader
+from tests.helpers.factories import (
+    make_chunk_input,
+    make_document_meta,
+    make_search_filters,
+)
+from tests.helpers.store import make_store_settings, open_reader, open_writer
 
 
 def test_match_expr_without_repeats_is_and_of_quoted_terms() -> None:
@@ -97,9 +101,9 @@ def test_quick_check_is_cached_for_thirty_seconds(
     calls: list[int] = []
     real = _lookups.quick_check
 
-    def counting(conn, lock):
+    def counting(db_path):
         calls.append(1)
-        return real(conn, lock)
+        return real(db_path)
 
     monkeypatch.setattr(_lookups, "quick_check", counting)
     clock = _Clock()
@@ -119,7 +123,7 @@ def test_quick_check_is_cached_for_thirty_seconds(
 def test_quick_check_caches_a_failing_result(populated_db: str, monkeypatch) -> None:
     calls: list[int] = []
 
-    def failing(conn, lock):
+    def failing(db_path):
         calls.append(1)
         return False
 
@@ -135,7 +139,7 @@ def test_quick_check_caches_a_failing_result(populated_db: str, monkeypatch) -> 
 def test_quick_check_error_is_not_cached(populated_db: str, monkeypatch) -> None:
     calls: list[int] = []
 
-    def flaky(conn, lock):
+    def flaky(db_path):
         calls.append(1)
         if len(calls) == 1:
             raise StoreError("busy")
@@ -153,3 +157,52 @@ def test_quick_check_error_is_not_cached(populated_db: str, monkeypatch) -> None
 
 def test_match_any_joins_terms_with_or() -> None:
     assert build_match_expr(["a", "b"], match_any=True) == '"a" OR "b"'
+
+
+def _reindex_every_document(db_path: str, count: int, text: str) -> None:
+    writer = open_writer(db_path)
+    for doc_id in range(1, count + 1):
+        writer.upsert_document(
+            make_document_meta(id=doc_id, content_hash=text),
+            [make_chunk_input(0, text=f"{text} {doc_id}")],
+        )
+    writer.write_meta("last_reconcile_at", "2024-09-01T00:00:00+00:00")
+    writer.close()
+
+
+def test_quick_check_stays_ok_after_a_bulk_reindex_by_another_connection(
+    db_path: str,
+) -> None:
+    _reindex_every_document(db_path, 50, "council tax band")
+    clock = _Clock()
+    reader = _reader_with_clock(db_path, clock)
+    assert reader.quick_check() is True
+
+    _reindex_every_document(db_path, 50, "water rates")
+    clock.now += 31
+
+    assert reader.quick_check() is True
+    reader.close()
+
+
+def test_quick_check_reports_a_corrupt_keyword_index(populated_db: str) -> None:
+    reader = open_reader(populated_db)
+    tamper = sqlite3.connect(populated_db)
+    with tamper:
+        tamper.execute(
+            "UPDATE chunks_fts_content SET c0 = 'tampered' "
+            "WHERE id = (SELECT min(id) FROM chunks_fts_content)"
+        )
+    tamper.close()
+
+    assert reader.quick_check() is False
+    reader.close()
+
+
+def test_quick_check_of_a_missing_file_fails_without_creating_it(tmp_path) -> None:
+    missing = tmp_path / "absent.db"
+
+    with pytest.raises(StoreError):
+        _lookups.quick_check(str(missing))
+
+    assert not missing.exists()

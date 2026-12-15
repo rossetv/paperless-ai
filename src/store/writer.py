@@ -15,7 +15,12 @@ from common.clock import utc_now_iso
 from common.config import Settings
 from store._reembed_guard import log_reembed_projection, project_reembed_scope
 from store._sql import placeholders
-from store.migrations import StoreError
+from store.migrations import (
+    STEMMED_FTS_TABLE,
+    StoreError,
+    stemmed_fts_exists,
+    sync_stemmed_fts,
+)
 from store.models import ChunkInput, DocumentMeta, IndexState, TaxonomyEntry
 from store.schema import connect, ensure_schema
 
@@ -30,14 +35,16 @@ REBUILDING_META_KEY = "rebuilding"
 
 # Sync state that describes the wiped index, so the wipe drops it too: the
 # watermark and backfill checkpoint (the next sync must re-fetch everything),
-# the failed-document map and in-flight progress. The last reconcile time stays
-# so the health check does not report the index as never built mid-rebuild.
+# the failed-document map, in-flight progress and the outage streak. The last
+# reconcile time stays so the health check does not report the index as never
+# built mid-rebuild.
 _WIPED_META_KEYS: tuple[str, ...] = (
     "modified_watermark",
     "backfill_checkpoint",
     "failed_documents",
     "failure_records",
     "sync_progress",
+    "outage_streak",
 )
 
 
@@ -50,11 +57,25 @@ class StoreWriter:
     """
 
     def __init__(self, settings: Settings) -> None:
-        """Open a read-write connection and apply pending migrations."""
+        """Open a read-write connection, apply pending migrations, sync the stemmed index.
+
+        A failed stemmed-index build is logged, not raised: keyword search then
+        matches exact words only, and the next start tries again.
+        """
         self._settings = settings
         self._conn = connect(settings.INDEX_DB_PATH)
         self._write_lock = threading.Lock()
         ensure_schema(self._conn)
+        try:
+            sync_stemmed_fts(self._conn)
+        except sqlite3.Error as exc:
+            log.warning("store.stemmed_fts_rebuild_failed", error=str(exc))
+        # Every chunk write keeps each of these in step with chunks.
+        self._fts_tables: tuple[str, ...] = (
+            ("chunks_fts", STEMMED_FTS_TABLE)
+            if stemmed_fts_exists(self._conn)
+            else ("chunks_fts",)
+        )
 
     @property
     def db_path(self) -> str:
@@ -122,8 +143,8 @@ class StoreWriter:
         """Atomically replace one document and its chunks.
 
         One transaction, so a crash leaves the prior version intact. Each chunk's
-        ``chunks_fts`` row reuses the chunk's id as its rowid; that invariant is
-        how FTS rows are found and deleted later.
+        keyword-index row (plain and stemmed) reuses the chunk's id as its
+        rowid; that invariant is how those rows are found and deleted later.
         """
         now = utc_now_iso()
         tag_ids_json = json.dumps(list(meta.tag_ids))
@@ -178,10 +199,11 @@ class StoreWriter:
                                 f"lastrowid for document {meta.id}"
                             )
                         fts_rows.append((chunk_id, chunk.text))
-                    self._conn.executemany(
-                        "INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)",
-                        fts_rows,
-                    )
+                    for table in self._fts_tables:
+                        self._conn.executemany(
+                            f"INSERT INTO {table} (rowid, text) VALUES (?, ?)",  # nosec B608 - table is a fixed FTS table name
+                            fts_rows,
+                        )
         except sqlite3.Error as exc:
             raise StoreError(f"failed to upsert document {meta.id}") from exc
 
@@ -238,7 +260,7 @@ class StoreWriter:
     def delete_documents(self, ids: Iterable[int]) -> None:
         """Delete documents and all their chunks from the index.
 
-        The FK cascade removes chunks but not their ``chunks_fts`` rows, so those
+        The FK cascade removes chunks but not their keyword-index rows, so those
         are deleted first, while the chunk ids are still known.
         """
         document_ids = list(ids)
@@ -372,7 +394,8 @@ class StoreWriter:
             stamped.append((REBUILDING_META_KEY, rebuilding_since))
         with self._write_lock:
             with self._conn:
-                self._conn.execute("DELETE FROM chunks_fts")
+                for table in self._fts_tables:
+                    self._conn.execute(f"DELETE FROM {table}")  # nosec B608 - table is a fixed FTS table name
                 self._conn.execute("DELETE FROM chunks")
                 self._conn.execute("DELETE FROM documents")
                 self._conn.execute("DELETE FROM taxonomy")
@@ -438,19 +461,20 @@ class StoreWriter:
         self._conn.close()
 
     def _delete_fts_rows(self, chunk_ids: list[int]) -> None:
-        """Delete chunks_fts rows for *chunk_ids*; FTS5 ignores the FK cascade.
+        """Delete the keyword-index rows for *chunk_ids*; FTS5 ignores the FK cascade.
 
         Caller must hold the write lock and be inside a transaction.
         """
         for start in range(0, len(chunk_ids), _DELETE_SLICE):
             batch = chunk_ids[start : start + _DELETE_SLICE]
-            self._conn.execute(
-                f"DELETE FROM chunks_fts WHERE rowid IN ({placeholders(len(batch))})",  # nosec B608 - placeholders() emits `?,?,?` from an int; ids bound via ?
-                batch,
-            )
+            for table in self._fts_tables:
+                self._conn.execute(
+                    f"DELETE FROM {table} WHERE rowid IN ({placeholders(len(batch))})",  # nosec B608 - table is a fixed FTS table name; placeholders() emits `?,?,?`; ids bound via ?
+                    batch,
+                )
 
     def _delete_chunks_for_document(self, document_id: int) -> None:
-        """Delete chunks and chunks_fts rows for *document_id*.
+        """Delete chunks and keyword-index rows for *document_id*.
 
         Caller must hold the write lock and be inside a transaction.
         """

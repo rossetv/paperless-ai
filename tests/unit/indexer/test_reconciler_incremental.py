@@ -716,7 +716,7 @@ class TestChangedFetchFailureIsolated:
 
         def _get_document(doc_id: int) -> dict:
             if doc_id == 12:
-                raise ConnectionError("Paperless dropped fetching doc 12")
+                raise ValueError("malformed response for doc 12")
             return good
 
         paperless.get_document.side_effect = _get_document

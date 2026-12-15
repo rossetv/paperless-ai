@@ -166,6 +166,23 @@ def test_revoke_marks_the_key_revoked_in_the_listing(setup) -> None:
     assert keys[0]["revoked_at"] is not None
 
 
+def test_create_and_edit_report_the_daily_quota_and_usage(setup, monkeypatch) -> None:
+    client, app_db = setup
+    _as_admin(client)
+    monkeypatch.setattr(
+        "search.api_key_routes.current_settings",
+        lambda _path: SimpleNamespace(SEARCH_KEY_DAILY_TOKEN_QUOTA=5000),
+    )
+    created = client.post("/api/api-keys", json={"name": "CI", "scopes": ["api"]})
+    assert created.json()["api_key"]["daily_token_quota"] == 5000
+    key_id = created.json()["api_key"]["id"]
+    add_usage(app_db, key_id, utc_today(), tokens=1234, calls=2)
+
+    edited = client.patch(f"/api/api-keys/{key_id}", json={"name": "CI 2"}).json()
+    assert edited["api_key"]["daily_token_quota"] == 5000
+    assert edited["api_key"]["tokens_used_today"] == 1234
+
+
 def test_edit_a_key_changes_name_and_scopes(setup) -> None:
     client, _ = setup
     _as_admin(client)
