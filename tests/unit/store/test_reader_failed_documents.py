@@ -73,3 +73,25 @@ def test_a_corrupt_failed_documents_value_yields_an_empty_list(db_path: str) -> 
         assert reader.get_failed_documents() == []
     finally:
         reader.close()
+
+
+def test_a_dead_lettered_document_is_still_listed(db_path: str) -> None:
+    writer = open_writer(db_path)
+    try:
+        writer.write_meta(
+            "failed_documents",
+            '{"9": {"attempts": 6, "last_error": "boom",'
+            ' "last_attempt_at": "2026-01-01T00:00:00+00:00", "dead_lettered": true}}',
+        )
+    finally:
+        writer.close()
+
+    reader = open_reader(db_path)
+    try:
+        failed = reader.get_failed_documents()
+        assert reader.read_meta("failed_documents") is not None
+        assert reader.read_meta("absent") is None
+    finally:
+        reader.close()
+
+    assert [(f.document_id, f.failure_count) for f in failed] == [(9, 6)]

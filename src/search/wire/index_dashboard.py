@@ -23,15 +23,26 @@ class DaemonStatusResponse(BaseModel):
     last_heartbeat: str
 
 
+class SyncProgressResponse(BaseModel):
+    """How far the running sync has got; ``total`` is ``None`` while unknown."""
+
+    done: int
+    total: int | None
+
+
 class IndexStatusResponse(BaseModel):
     """Body of ``GET /api/index/status``.
 
     ``health`` is ``ok``, ``degraded`` or ``down``; ``daemons`` always has one
-    entry per known daemon.
+    entry per known daemon. ``rebuilding`` is the ISO-8601 start time of a
+    running index rebuild, else ``None``; ``sync_progress`` is the running
+    sync's progress, else ``None``.
     """
 
     health: str
     daemons: list[DaemonStatusResponse]
+    rebuilding: str | None = None
+    sync_progress: SyncProgressResponse | None = None
 
 
 class ReconcileCycleResponse(BaseModel):
@@ -39,7 +50,7 @@ class ReconcileCycleResponse(BaseModel):
 
     Attributes:
         id: Also the cycles' chronological order.
-        kind: ``sync`` or ``sweep``.
+        kind: ``sync``, ``sweep`` or ``rebuild``.
         ok: Whether the cycle completed without aborting or erroring.
         summary: The SyncReport/SweepReport counts.
     """
@@ -63,12 +74,18 @@ class FailedDocumentResponse(BaseModel):
     """One document the indexer has failed to index.
 
     ``title`` is ``None`` when the document has no indexed row;
-    ``failure_count`` counts consecutive failed cycles.
+    ``failure_count`` counts consecutive failed attempts. ``last_error`` and
+    ``last_attempt_at`` (ISO-8601 UTC) are ``None`` for a failure recorded
+    before they were kept. A ``dead_lettered`` document is no longer retried
+    every cycle.
     """
 
     document_id: int
     title: str | None
     failure_count: int
+    last_error: str | None = None
+    last_attempt_at: str | None = None
+    dead_lettered: bool = False
 
 
 class IndexFailedResponse(BaseModel):
@@ -79,6 +96,13 @@ class IndexFailedResponse(BaseModel):
 
 class RebuildResponse(BaseModel):
     """Body of ``POST /api/index/rebuild``."""
+
+    accepted: bool
+    detail: str
+
+
+class RetryResponse(BaseModel):
+    """Body of ``POST /api/index/retry``."""
 
     accepted: bool
     detail: str

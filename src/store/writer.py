@@ -30,11 +30,11 @@ REBUILDING_META_KEY = "rebuilding"
 
 # Sync state that describes the wiped index, so the wipe drops it too: the
 # watermark and backfill checkpoint (the next sync must re-fetch everything),
-# the last reconcile time, the failed-document map and in-flight progress.
+# the failed-document map and in-flight progress. The last reconcile time stays
+# so the health check does not report the index as never built mid-rebuild.
 _WIPED_META_KEYS: tuple[str, ...] = (
     "modified_watermark",
     "backfill_checkpoint",
-    "last_reconcile_at",
     "failed_documents",
     "sync_progress",
 )

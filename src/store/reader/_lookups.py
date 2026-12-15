@@ -10,6 +10,7 @@ from collections.abc import Iterable
 import structlog
 
 from store._sql import placeholders
+from store.failures import FAILED_DOCUMENTS_META_KEY, parse_failures
 
 # A fresh, empty index raises "no such table", mapped to SchemaNotReadyError.
 from store.migrations import (
@@ -315,11 +316,6 @@ def get_stats(conn: sqlite3.Connection, query_lock: threading.Lock) -> IndexStat
     )
 
 
-# JSON object of str(doc_id) -> consecutive failure count, written by
-# indexer.reconciler._failed_documents.
-_FAILED_DOCUMENTS_META_KEY = "failed_documents"
-
-
 def get_failed_documents(
     conn: sqlite3.Connection, query_lock: threading.Lock
 ) -> list[FailedDocument]:
@@ -336,12 +332,12 @@ def get_failed_documents(
         with query_lock:
             meta_row = conn.execute(
                 "SELECT value FROM meta WHERE key = ?",
-                (_FAILED_DOCUMENTS_META_KEY,),
+                (FAILED_DOCUMENTS_META_KEY,),
             ).fetchone()
-            failure_counts = _parse_failed_documents(meta_row[0] if meta_row else None)
-            if not failure_counts:
+            failures = parse_failures(meta_row[0] if meta_row else None)
+            if not failures:
                 return []
-            titles = _fetch_titles(conn, list(failure_counts))
+            titles = _fetch_titles(conn, list(failures))
     except sqlite3.Error as exc:
         if _is_missing_table_error(exc):
             raise SchemaNotReadyError(
@@ -353,23 +349,31 @@ def get_failed_documents(
         FailedDocument(
             document_id=doc_id,
             title=titles.get(doc_id),
-            failure_count=count,
+            failure_count=record.attempts,
         )
-        for doc_id, count in sorted(failure_counts.items())
+        for doc_id, record in sorted(failures.items())
     ]
 
 
-def _parse_failed_documents(raw: str | None) -> dict[int, int]:
-    """Decode the failed_documents meta JSON; malformed input yields ``{}``."""
-    if not raw:
-        return {}
+def read_meta(
+    conn: sqlite3.Connection, query_lock: threading.Lock, key: str
+) -> str | None:
+    """Return the meta value for *key*, or ``None`` when absent.
+
+    Raises:
+        SchemaNotReadyError: The index schema is not present.
+        StoreError: On any other SQLite error.
+    """
     try:
-        decoded = json.loads(raw)
-        if not isinstance(decoded, dict):
-            return {}
-        return {int(key): int(value) for key, value in decoded.items()}
-    except (json.JSONDecodeError, ValueError, TypeError):
-        return {}
+        with query_lock:
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?", (key,)
+            ).fetchone()
+    except sqlite3.Error as exc:
+        if _is_missing_table_error(exc):
+            raise SchemaNotReadyError("read_meta query failed: no schema") from exc
+        raise StoreError(f"failed to read meta key {key!r}") from exc
+    return row[0] if row else None
 
 
 def _fetch_titles(conn: sqlite3.Connection, ids: list[int]) -> dict[int, str | None]:

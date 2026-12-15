@@ -30,3 +30,13 @@ def test_request_index_rebuild_raises_when_data_dir_missing(tmp_path) -> None:
     (the routes turn it into a 503 / a logged best-effort failure)."""
     with pytest.raises(OSError):
         request_index_rebuild(str(tmp_path / "does-not-exist" / "index.db"))
+
+
+def test_request_failed_retry_writes_the_retry_and_reconcile_sentinels(
+    tmp_path,
+) -> None:
+    from search.index_sentinel import RETRY_SENTINEL_NAME, request_failed_retry
+
+    request_failed_retry(str(tmp_path / "index.db"))
+    assert (tmp_path / RETRY_SENTINEL_NAME).exists()
+    assert (tmp_path / RECONCILE_SENTINEL_NAME).exists()
