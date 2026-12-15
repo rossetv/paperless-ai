@@ -73,6 +73,7 @@ function Reveal({
   secret,
   quota,
   askingToClose,
+  onCopied,
   onKeepOpen,
   onCloseAnyway,
 }: {
@@ -80,6 +81,7 @@ function Reveal({
   /** Daily token limit the server set for the key; 0 or absent means none. */
   quota: number;
   askingToClose: boolean;
+  onCopied: () => void;
   onKeepOpen: () => void;
   onCloseAnyway: () => void;
 }): React.ReactElement {
@@ -100,6 +102,7 @@ function Reveal({
       await navigator.clipboard.writeText(secret);
       setCopied(true);
       setCopyFailed(false);
+      onCopied();
     } catch {
       setCopied(false);
       setCopyFailed(true);
@@ -152,12 +155,14 @@ export interface CreateKeySheetProps {
 }
 
 /**
- * Make a key. Once made, the sheet shows the secret one time and cannot be
- * dismissed except with Done, so it is not lost by a stray click.
+ * Make a key. Once made, the sheet shows the secret one time; a stray click or
+ * Escape does not dismiss it, and the x asks first until the key was copied.
  */
 export function CreateKeySheet({ isOpen, onClose }: CreateKeySheetProps): React.ReactElement {
   const [created, setCreated] = React.useState<{ secret: string; quota: number } | null>(null);
   const [askingToClose, setAskingToClose] = React.useState(false);
+  // Once copied the key is safe, so the x closes the sheet without asking.
+  const [copied, setCopied] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
 
   // The secret stays while the sheet leaves, then goes, so it is never in memory
@@ -173,12 +178,13 @@ export function CreateKeySheet({ isOpen, onClose }: CreateKeySheetProps): React.
     setWasOpen(isOpen);
     if (isOpen) setCreated(null);
     setAskingToClose(false);
+    setCopied(false);
   }
 
   // While the key is being made the sheet stays, or its one-time secret would arrive unseen.
-  // The x on the key's reveal asks first: closing it unread loses the key for good.
+  // The x on a key not yet copied asks first: closing it unread loses the key for good.
   const revealing = created !== null;
-  const close = busy ? () => undefined : revealing ? () => setAskingToClose(true) : onClose;
+  const close = busy ? () => undefined : revealing && !copied ? () => setAskingToClose(true) : onClose;
   return (
     <Modal
       isOpen={isOpen}
@@ -210,6 +216,10 @@ export function CreateKeySheet({ isOpen, onClose }: CreateKeySheetProps): React.
           secret={created.secret}
           quota={created.quota}
           askingToClose={askingToClose}
+          onCopied={() => {
+            setCopied(true);
+            setAskingToClose(false);
+          }}
           onKeepOpen={() => setAskingToClose(false)}
           onCloseAnyway={onClose}
         />
