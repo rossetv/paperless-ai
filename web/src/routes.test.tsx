@@ -45,7 +45,16 @@ vi.mock('./pages/DocumentPage', () => ({
 vi.mock('./pages/AccountPage', () => ({
   AccountPage: () => React.createElement('div', { 'data-testid': 'account-page' }, 'Account'),
 }));
-vi.mock('./api/readiness', () => ({ getReadiness: vi.fn() }));
+// The hook as the real one builds it, over the mocked fetch, so the gate's use of it is what is tested.
+vi.mock('./api/readiness', async () => {
+  const { useQuery } = await import('@tanstack/react-query');
+  const getReadiness = vi.fn();
+  return {
+    getReadiness,
+    useReadiness: ({ enabled = true }: { enabled?: boolean } = {}) =>
+      useQuery({ queryKey: ['settings', 'readiness'], queryFn: () => getReadiness(), staleTime: 0, enabled }),
+  };
+});
 
 vi.mock('./api/hooks', () => ({
   useSetupStatus: vi.fn(),
