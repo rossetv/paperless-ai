@@ -11,9 +11,9 @@ export interface PdfFrameProps {
    */
   title: string;
   /**
-   * Called once when the PDF fails to load: on an `error` event, or when `load`
-   * has not fired within LOAD_TIMEOUT_MS. The caller renders its own fallback
-   * over the frame.
+   * Called once when the PDF fails to load: when the server answers its first
+   * byte with an error, on an `error` event, or when `load` has not fired
+   * within LOAD_TIMEOUT_MS. The caller renders its own fallback over the frame.
    */
   onLoadError?: () => void;
   className?: string;
@@ -69,7 +69,25 @@ export function PdfFrame({
     loadedRef.current = false;
     reportedRef.current = false;
     const timer = window.setTimeout(reportFailure, LOAD_TIMEOUT_MS);
-    return () => window.clearTimeout(timer);
+    // An error page loads in the frame like a PDF would, so the frame's own
+    // events cannot tell them apart; the first byte, asked for beside it, can.
+    const controller = new AbortController();
+    fetch(src.split('#')[0] ?? src, { headers: { Range: 'bytes=0-0' }, signal: controller.signal }).then(
+      (response) => {
+        void response.body?.cancel();
+        const pdf = (response.headers.get('Content-Type') ?? '').includes('pdf');
+        if (!response.ok || !pdf) {
+          loadedRef.current = false;
+          reportFailure();
+        }
+      },
+      // Unreachable, the frame cannot load either, and the timeout reports it.
+      () => undefined,
+    );
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
   }, [src, reportFailure]);
 
   return (

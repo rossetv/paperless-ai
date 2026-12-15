@@ -2,6 +2,7 @@ import React from 'react';
 import { documentPdfUrl, documentThumbUrl } from '../../../api/client';
 import { cn } from '../../../lib/cn';
 import { Paper } from '../../../components/primitives/Paper/Paper';
+import { Button } from '../../../components/primitives/Button/Button';
 import { PdfFrame } from '../../../components/primitives/PdfFrame/PdfFrame';
 import type { CitedPassage } from '../../../api/ask';
 import { pdfViewerFragment } from '../citation';
@@ -14,6 +15,8 @@ export interface DocumentPaperProps {
   title: string;
   /** The viewer opens at the first passage's page. */
   passages: CitedPassage[];
+  /** Shows the document's text instead; offered when the page cannot be shown. */
+  onShowText?: (() => void) | undefined;
 }
 
 /**
@@ -21,9 +24,11 @@ export interface DocumentPaperProps {
  * over it, read in the browser's own viewer. Phone browsers show a framed PDF
  * badly or not at all, so there the page links to the PDF instead.
  */
-export function DocumentPaper({ documentId, title, passages }: DocumentPaperProps): React.ReactElement {
+export function DocumentPaper({ documentId, title, passages, onShowText }: DocumentPaperProps): React.ReactElement {
   const phone = usePhoneViewport();
   const [failed, setFailed] = React.useState(false);
+  // Each try mounts a fresh frame, which asks for the PDF again.
+  const [attempt, setAttempt] = React.useState(0);
   const [thumbGone, setThumbGone] = React.useState(false);
   const pdfUrl = documentPdfUrl(documentId);
 
@@ -46,6 +51,7 @@ export function DocumentPaper({ documentId, title, passages }: DocumentPaperProp
         ) : (
           !failed && (
             <PdfFrame
+              key={attempt}
               src={`${pdfUrl}${pdfViewerFragment(passages)}`}
               title={`${title} PDF`}
               onLoadError={() => setFailed(true)}
@@ -56,7 +62,23 @@ export function DocumentPaper({ documentId, title, passages }: DocumentPaperProp
         {failed && !phone && (
           <div className={styles['failed']} role="alert">
             <p className={styles['failed-title']}>Couldn't load the preview</p>
-            <p className={styles['failed-detail']}>Open it in Paperless or download the original.</p>
+            <p className={styles['failed-detail']}>Paperless did not send the page. Try again, or read the document's text here.</p>
+            <div className={styles['failed-actions']}>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setFailed(false);
+                  setAttempt((n) => n + 1);
+                }}
+              >
+                Try again
+              </Button>
+              {onShowText !== undefined && (
+                <Button variant="secondary" onClick={onShowText}>
+                  Show the text
+                </Button>
+              )}
+            </div>
           </div>
         )}
       </div>

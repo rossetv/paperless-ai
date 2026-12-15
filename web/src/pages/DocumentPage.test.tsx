@@ -87,8 +87,31 @@ describe('DocumentPage', () => {
     await Promise.resolve();
     expect(stub).not.toHaveBeenCalled();
     await waitFor(() =>
-      expect(screen.getByText(/could not load document/i)).toBeInTheDocument(),
+      expect(screen.getByText(/document not found/i)).toBeInTheDocument(),
     );
+  });
+
+  it('reads an id the server cannot take as a document not found', async () => {
+    vi.spyOn(client, 'getDocument').mockRejectedValue(new ApiError(422, 'bad id'));
+    renderAt('/document/42');
+    expect(await screen.findByText(/document not found/i)).toBeInTheDocument();
+  });
+
+  it('loads the document again when asked after a failure', async () => {
+    const getDocument = vi.spyOn(client, 'getDocument').mockRejectedValueOnce(new ApiError(500, 'boom'));
+    getDocument.mockResolvedValue({
+      id: 42,
+      title: 'Back again',
+      correspondent: null,
+      document_type: null,
+      created: null,
+      tags: [],
+      page_count: null,
+      paperless_url: 'https://paperless.test/documents/42/',
+    });
+    renderAt('/document/42');
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Back again')).toBeInTheDocument();
   });
 
   it('opening another cached document does not carry over an unsaved edit', async () => {
@@ -223,7 +246,16 @@ describe('DocumentPage', () => {
       await screen.findByRole('heading', { level: 1, name: 'The index is initialising.' }),
     ).toBeInTheDocument();
     expect(screen.queryByText(/could not load document/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Search is ready/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry now' }));
     expect(await screen.findByText('Ready doc')).toBeInTheDocument();
+  });
+
+  it('shows the retry at work while the document is asked for again', async () => {
+    const getDocument = vi.spyOn(client, 'getDocument').mockRejectedValueOnce(new ApiError(503, 'not ready'));
+    getDocument.mockReturnValue(new Promise(() => {}));
+    renderAt('/document/42');
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry now' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Trying again/ })).toBeDisabled());
   });
 });
