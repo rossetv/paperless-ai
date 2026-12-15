@@ -139,7 +139,7 @@
     padding: var(--space-16);
   }
 
-  /* The main action goes under the thumb, full width, with the quieter ones above it. */
+  /* The main action sits first and full width, with the quieter ones below it. */
   .actions {
     flex-direction: column-reverse;
     align-items: stretch;
