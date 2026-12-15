@@ -1,269 +1,196 @@
 import React from 'react';
-import { SettingsLayout } from '../../../components/layout/SettingsLayout/SettingsLayout';
-import { Table } from '../../../components/primitives/Table/Table';
-import type { Column } from '../../../components/primitives/Table/Table';
+import { AdminNav } from '../../shell/AdminNav/AdminNav';
+import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader';
 import { Button } from '../../../components/primitives/Button/Button';
-import { cn } from '../../../lib/cn';
 import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
-import { Spinner } from '../../../components/primitives/Spinner/Spinner';
-import { ScopePill } from '../../../components/primitives/ScopePill/ScopePill';
-import { useApiKeys, useDeleteApiKey } from '../../../api/hooks';
+import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
+import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
 import { Toast } from '../../../components/patterns/Toast/Toast';
 import { errorDetail } from '../../../api/client';
+import { useApiKeys, useDeleteApiKey } from '../../../api/hooks';
 import { useAuth } from '../../../hooks/useAuth';
 import type { ApiKey } from '../../../api/types';
-import { APIKeyCreatePanel } from '../APIKeyCreatePanel/APIKeyCreatePanel';
-import { APIKeyEditPanel } from '../APIKeyEditPanel/APIKeyEditPanel';
+import { cn } from '../../../lib/cn';
 import { formatShortDate } from '../../../lib/formatDate';
+import { relativeTime } from '../../../lib/relativeTime';
+import { keyStateOf, scopeLabel } from '../apiKeyFormData';
+import type { KeyWithUsage } from '../apiKeyFormData';
 import { useArmedConfirm } from '../useArmedConfirm';
+import { CreateKeySheet } from '../APIKeySheets/CreateKeySheet';
+import { EditKeySheet } from '../APIKeySheets/EditKeySheet';
+import access from '../access.module.css';
 import styles from './APIKeysScreen.module.css';
 
-type KeyState = 'active' | 'expired' | 'revoked';
-
-function keyStateOf(key: ApiKey): KeyState {
-  if (key.revoked_at !== null) return 'revoked';
-  if (key.expires_at !== null && new Date(key.expires_at).getTime() < Date.now()) {
-    return 'expired';
-  }
-  return 'active';
+/** Said after the use count, so it starts in lower case. */
+function expiryText(key: ApiKey): string {
+  if (key.revoked_at !== null) return `revoked ${formatShortDate(key.revoked_at)}`;
+  if (key.expires_at === null) return 'never expires';
+  const date = formatShortDate(key.expires_at);
+  return keyStateOf(key) === 'expired' ? `expired ${date}` : `expires ${date}`;
 }
 
-/** Format the "last used" cell — a date, or a dash when never used. */
-function formatLastUsed(iso: string | null): string {
-  return iso === null ? 'Never used' : formatShortDate(iso);
+function usageText(key: ApiKey): string {
+  const requests = `${key.request_count.toLocaleString()} ${key.request_count === 1 ? 'request' : 'requests'}`;
+  const last = key.last_used_at === null ? 'never used' : `last used ${relativeTime(key.last_used_at)}`;
+  return `${requests} · ${last} · ${expiryText(key)}`;
 }
 
-/**
- * The expiry cell — "Never" for an open key, a date otherwise, prefixed with
- * "Expired" once the date is in the past.
- */
-function ExpiryLabel({ keyRow }: { keyRow: ApiKey }): React.ReactElement {
-  if (keyRow.expires_at === null) {
-    return <span>Never</span>;
+/** Today's tokens against the daily limit: a line, and a thin bar when there is a limit. */
+function Quota({ apiKey }: { apiKey: KeyWithUsage }): React.ReactElement | null {
+  const used = apiKey.tokens_used_today;
+  const limit = apiKey.daily_token_quota ?? 0;
+  if (used === undefined || (limit === 0 && used === 0)) return null;
+  if (limit === 0) {
+    return <span className={styles['line']}>{used.toLocaleString()} tokens today, no daily limit</span>;
   }
-  const state = keyStateOf(keyRow);
-  if (state === 'expired') {
-    return (
-      <span className={styles['expiry-expired']}>
-        Expired {formatShortDate(keyRow.expires_at)}
+  const share = Math.min(1, used / limit);
+  const full = used >= limit;
+  return (
+    <>
+      <span className={styles['line']}>
+        {used.toLocaleString()} of {limit.toLocaleString()} tokens today{full ? ' · limit reached' : ''}
       </span>
-    );
-  }
-  return <span>{formatShortDate(keyRow.expires_at)}</span>;
+      <span
+        className={styles['meter']}
+        role="meter"
+        aria-label={`Tokens used today by ${apiKey.name}`}
+        aria-valuemin={0}
+        aria-valuemax={limit}
+        aria-valuenow={Math.min(used, limit)}
+      >
+        <span
+          className={cn(styles['meter-fill'], full && styles['meter-full'])}
+          style={{ width: `${Math.round(share * 100)}%` }}
+        />
+      </span>
+    </>
+  );
 }
 
 /**
- * The API-key management screen.
- *
- * Lists every key in a {@link Table}, derives each key's lifecycle state,
- * and offers a confirm-guarded revoke (active key) or delete (expired /
- * revoked key) — both via `useDeleteApiKey`, since the server decides which
- * applies. The {@link APIKeyCreatePanel} mints new keys and reveals the
- * secret once; the {@link APIKeyEditPanel} edits an existing key.
- *
- * Editing is owner-only on the server (`PATCH` returns 403 for a non-owner),
- * so the Edit affordance is shown only on an active key the signed-in caller
- * owns — `useAuth` supplies the caller's id. An admin viewing another user's
- * key sees Revoke but not Edit.
+ * Every key anyone made, with what it may do and how much it is used. Making a
+ * key shows the secret once; an admin can revoke any key but only edit their own.
  */
 export function APIKeysScreen(): React.ReactElement {
   const keysQuery = useApiKeys();
   const deleteKey = useDeleteApiKey();
   const { user: me } = useAuth();
-  const [panelOpen, setPanelOpen] = React.useState(false);
-  const [editingKey, setEditingKey] = React.useState<ApiKey | null>(null);
+  const [creating, setCreating] = React.useState(false);
+  const [editing, setEditing] = React.useState<ApiKey | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
   const confirm = useArmedConfirm<number>();
-  const [deleteError, setDeleteError] = React.useState<string | null>(null);
 
-  const keys = keysQuery.data?.keys ?? [];
+  const keys: KeyWithUsage[] = keysQuery.data?.keys ?? [];
+  const failed = keysQuery.isError && keysQuery.data === undefined;
 
-  async function handleDelete(id: number): Promise<void> {
-    setDeleteError(null);
+  async function remove(key: ApiKey): Promise<void> {
+    setError(null);
     try {
-      await deleteKey.mutateAsync(id);
-    } catch (error) {
-      setDeleteError(errorDetail(error, 'Could not revoke the key. Try again.'));
+      await deleteKey.mutateAsync(key.id);
+    } catch (caught) {
+      setError(errorDetail(caught, 'Could not revoke the key. Try again.'));
     } finally {
       confirm.disarm();
     }
   }
 
-  const columns: Column<ApiKey>[] = [
-    {
-      key: 'name',
-      header: 'Name & key',
-      width: '34%',
-      render: (k) => {
-        const state = keyStateOf(k);
-        return (
-          <div className={styles['key-cell']}>
-            <span className={styles['key-name']}>
-              {k.name}
-              {state === 'expired' && (
-                <span className={styles['expiry-expired']}>· expired</span>
-              )}
-              {state === 'revoked' && (
-                <span className={styles['expiry-expired']}>· revoked</span>
-              )}
-            </span>
-            <span className={styles['key-meta']}>
-              <span className={styles['key-prefix']}>
-                <span>{k.key_prefix}</span>
-                <span>••••••••••</span>
-              </span>
-              <span className={styles['key-count']}>
-                {k.request_count.toLocaleString()} requests · created{' '}
-                {formatShortDate(k.created_at)}
-              </span>
-            </span>
-          </div>
-        );
-      },
-    },
-    {
-      key: 'scopes',
-      header: 'Scopes',
-      width: 'var(--width-col-badge)',
-      render: (k) => (
-        <div className={styles['scopes']}>
-          {k.scopes.map((s) => (
-            <ScopePill key={s} scope={s} />
-          ))}
-        </div>
-      ),
-    },
-    {
-      key: 'last',
-      header: 'Last used',
-      width: 'var(--width-col-date)',
-      render: (k) => formatLastUsed(k.last_used_at),
-    },
-    {
-      key: 'expires',
-      header: 'Expires',
-      width: 'var(--width-col-expiry)',
-      render: (k) => <ExpiryLabel keyRow={k} />,
-    },
-    {
-      key: 'actions',
-      header: <span className="visually-hidden">Actions</span>,
-      width: 'var(--width-col-actions-narrow)',
-      align: 'end',
-      render: (k) => {
-        const state = keyStateOf(k);
-        const actionLabel = state === 'active' ? 'Revoke' : 'Delete';
-        // Editing is owner-only; the server enforces this too.
-        const canEdit = state === 'active' && k.owner_id === me?.id;
-        return (
-          <div
-            className={styles['row-actions']}
-            aria-busy={confirm.armed === k.id && deleteKey.isPending ? true : undefined}
-            {...confirm.armedProps}
-          >
-            {canEdit && (
-              <Button
-                variant="ghost"
-                size="small"
-                onClick={() => setEditingKey(k)}
-              >
-                Edit
-              </Button>
-            )}
-            {confirm.armed === k.id ? (
-              <Button
-                variant="destructive"
-                size="small"
-                className={cn(deleteKey.isPending && styles['pending'])}
-                aria-label={`Confirm ${actionLabel.toLowerCase()} ${k.name}`}
-                onClick={() => {
-                  // Not disabled while pending: a disabled button would drop keyboard focus.
-                  if (confirm.canConfirm() && !deleteKey.isPending) void handleDelete(k.id);
-                }}
-              >
-                Confirm
-              </Button>
-            ) : (
-              <Button
-                variant="destructive"
-                size="small"
-                onClick={() => confirm.arm(k.id)}
-              >
-                {actionLabel}
-              </Button>
-            )}
-          </div>
-        );
-      },
-    },
-  ];
-
   return (
-    <SettingsLayout
-      title="API Keys"
-      subtitle="Bearer tokens for the REST API, the MCP server, and external integrations."
-      actions={
-        keys.length > 0 && (
-          <Button variant="primary" size="small" onClick={() => setPanelOpen(true)}>
-            + New API key
+    <div className={access['column']}>
+      <AdminNav />
+      <PageHeader
+        title="API keys"
+        description="Let a script or an assistant use your documents without signing in."
+        className={access['lede-gap']}
+        actions={
+          <Button icon="plus" onClick={() => setCreating(true)}>
+            New key
           </Button>
-        )
-      }
-    >
+        }
+      />
+
       {keysQuery.isLoading ? (
-        <Spinner size="large" label="Loading API keys…" />
-      ) : keysQuery.isError && keysQuery.data === undefined ? (
-        <div role="alert">
-          <EmptyState
-            icon="warning"
-            message="Could not load API keys"
-            description="Something went wrong fetching the key list. Refresh to try again."
-          />
-        </div>
+        <LoadingState label="Loading API keys" />
+      ) : failed ? (
+        <ErrorState
+          message="Could not load API keys."
+          onRetry={() => void keysQuery.refetch()}
+          retrying={keysQuery.isFetching}
+        />
       ) : keys.length === 0 ? (
         <EmptyState
-          icon="key"
           message="No API keys yet"
-          description="Create the first one to authenticate REST or MCP clients. The full key is shown once at creation — copy it then."
-          action={
-            <Button variant="primary" onClick={() => setPanelOpen(true)}>
-              + New API key
-            </Button>
-          }
+          description="Make one to connect a script or an assistant. You will see the key once, when you make it."
         />
       ) : (
         <>
-          <Table
-            columns={columns}
-            rows={keys}
-            getRowKey={(k) => k.id}
-            isRowMuted={(k) => keyStateOf(k) !== 'active'}
-            emptyMessage="No API keys match the current filter."
-          />
-          <p className={styles['note']}>
-            The full key is shown once at creation. After that only the prefix
-            is stored. {'Pass an active key as Authorization: Bearer <key>.'}
+          <div className={access['group']}>
+            <ul className={styles['list']}>
+              {keys.map((key) => {
+                const state = keyStateOf(key);
+                const isActive = state === 'active';
+                const armed = confirm.armed === key.id;
+                const action = isActive ? 'revoke' : 'delete';
+                return (
+                  <li key={key.id} className={cn(styles['item'], !isActive && styles['muted'])}>
+                    <div className={styles['main']}>
+                      <span className={styles['name']}>
+                        {key.name}
+                        {state === 'expired' && <span className={styles['aside']}> · expired</span>}
+                        {state === 'revoked' && <span className={styles['aside']}> · revoked</span>}
+                      </span>
+                      <span className={styles['line']}>
+                        <span className={styles['prefix']}>{key.key_prefix}…</span> ·{' '}
+                        {key.scopes.map(scopeLabel).join(', ')}
+                        {key.owner_id !== me?.id && ` · ${key.owner_name}`}
+                      </span>
+                      <span className={styles['line']}>{usageText(key)}</span>
+                      {isActive && <Quota apiKey={key} />}
+                    </div>
+                    <div className={styles['actions']} {...confirm.armedProps} aria-busy={armed && deleteKey.isPending ? true : undefined}>
+                      {isActive && key.owner_id === me?.id && (
+                        <Button variant="ghost" size="small" onClick={() => setEditing(key)}>
+                          Edit
+                        </Button>
+                      )}
+                      {armed ? (
+                        <Button
+                          variant="destructive"
+                          size="small"
+                          aria-label={`Confirm ${action} ${key.name}`}
+                          onClick={() => {
+                            // Not disabled while deleting: a disabled button would drop keyboard focus.
+                            if (confirm.canConfirm() && !deleteKey.isPending) void remove(key);
+                          }}
+                        >
+                          {deleteKey.isPending ? 'Working…' : 'Confirm'}
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="destructive"
+                          size="small"
+                          aria-label={`${isActive ? 'Revoke' : 'Delete'} ${key.name}`}
+                          onClick={() => confirm.arm(key.id)}
+                        >
+                          {isActive ? 'Revoke' : 'Delete'}
+                        </Button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+          <p className={access['note']}>
+            Send a key as <code>Authorization: Bearer &lt;key&gt;</code>. Only the first characters are kept, so a lost key
+            cannot be shown again: revoke it and make a new one.
           </p>
         </>
       )}
 
-      {panelOpen && (
-        <APIKeyCreatePanel onClose={() => setPanelOpen(false)} />
-      )}
+      <CreateKeySheet isOpen={creating} onClose={() => setCreating(false)} />
+      <EditKeySheet apiKey={editing} onClose={() => setEditing(null)} />
 
-      {editingKey !== null && (
-        <APIKeyEditPanel
-          apiKey={editingKey}
-          onClose={() => setEditingKey(null)}
-        />
-      )}
-
-      {deleteError !== null && (
-        <Toast
-          message={deleteError}
-          variant="error"
-          onDismiss={() => setDeleteError(null)}
-        />
-      )}
-    </SettingsLayout>
+      {error !== null && <Toast message={error} variant="error" onDismiss={() => setError(null)} />}
+    </div>
   );
 }

@@ -1,0 +1,67 @@
+/* One column for the admin screens and the account page: the same width and left edge as the library and Settings. */
+.column {
+  width: 100%;
+  max-width: calc(var(--width-column) + var(--space-16) * 2);
+  margin-inline: auto;
+  padding-inline: var(--space-16);
+}
+
+.lede-gap {
+  margin-bottom: var(--space-28);
+}
+
+/* A run of rows on a faint card. Rows divide with a hairline that starts at the text, not the edge. */
+.group {
+  border-radius: var(--radius-card);
+  background-color: var(--colour-fill-card);
+  box-shadow: var(--elevation-card);
+}
+
+.group + .group {
+  margin-top: var(--space-16);
+}
+
+.note {
+  margin-top: var(--space-16);
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-tertiary);
+}
+
+/* Fields in a sheet. */
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+}
+
+.field-label {
+  font-size: var(--font-size-callout);
+  color: var(--colour-text-secondary);
+}
+
+.error {
+  margin-top: var(--space-12);
+  font-size: var(--font-size-callout);
+  color: var(--colour-bad);
+}
+
+.section-title {
+  margin-top: var(--space-8);
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-secondary);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}

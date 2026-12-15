@@ -1,22 +1,14 @@
 import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
 import { KeysPage } from './KeysPage';
 
-vi.mock('../features/shell/AppNavBar/AppNavBar', () => ({
-  AppNavBar: () => <div data-testid="app-nav" />,
-}));
 vi.mock('../features/access/APIKeysScreen/APIKeysScreen', () => ({
   APIKeysScreen: () => <div data-testid="keys-screen" />,
 }));
 
 describe('KeysPage', () => {
-  it('renders the app nav bar and the keys screen', () => {
-    render(
-      <MemoryRouter>
-        <KeysPage />
-      </MemoryRouter>,
-    );
-    expect(screen.getByTestId('app-nav')).toBeInTheDocument();
-    expect(screen.getByTestId('keys-screen')).toBeInTheDocument();
+  it('holds the keys screen in the page\'s main landmark, with no nav of its own', () => {
+    render(<KeysPage />);
+    expect(screen.getByRole('main')).toContainElement(screen.getByTestId('keys-screen'));
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
   });
 });

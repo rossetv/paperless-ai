@@ -1,190 +1,167 @@
 import React from 'react';
-import { SettingsLayout } from '../../../components/layout/SettingsLayout/SettingsLayout';
-import { Table } from '../../../components/primitives/Table/Table';
-import type { Column } from '../../../components/primitives/Table/Table';
+import { Link as RouterLink } from 'react-router-dom';
+import { AdminNav } from '../../shell/AdminNav/AdminNav';
+import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader';
 import { Avatar } from '../../../components/primitives/Avatar/Avatar';
 import { Button } from '../../../components/primitives/Button/Button';
-import { RoleBadge } from '../../../components/primitives/RoleBadge/RoleBadge';
-import { StatusBadge } from '../../../components/primitives/StatusBadge/StatusBadge';
-import { Spinner } from '../../../components/primitives/Spinner/Spinner';
+import { Skeleton } from '../../../components/primitives/Skeleton/Skeleton';
 import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
+import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
+import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
+import { Toast } from '../../../components/patterns/Toast/Toast';
 import { useApiKeys, useUsers } from '../../../api/hooks';
 import { useAuth } from '../../../hooks/useAuth';
 import type { User } from '../../../api/types';
-import { StatTile } from '../../../components/primitives/StatTile/StatTile';
-import { SearchField } from '../../../components/patterns/SearchField/SearchField';
-import { UserEditDrawer } from '../UserEditDrawer/UserEditDrawer';
-import { formatShortDate } from '../../../lib/formatDate';
+import { cn } from '../../../lib/cn';
 import { deriveInitials } from '../../../lib/deriveInitials';
+import { relativeTime } from '../../../lib/relativeTime';
+import { CreateUserSheet } from '../UserSheets/CreateUserSheet';
+import { EditUserSheet } from '../UserSheets/EditUserSheet';
+import { ROLE_LABELS, userLabel } from '../userLabels';
+import access from '../access.module.css';
 import styles from './UsersScreen.module.css';
 
-/** Avatar colours (the --colour-avatar-N tokens), picked deterministically per user id. */
-const AVATAR_PALETTE = [
-  'var(--colour-avatar-0)',
-  'var(--colour-avatar-1)',
-  'var(--colour-avatar-2)',
-  'var(--colour-avatar-3)',
-  'var(--colour-avatar-4)',
-  'var(--colour-avatar-5)',
-] as const;
-
-function avatarColour(id: number): string {
-  // Modulo guarantees the index is in bounds; the fallback satisfies TypeScript.
-  return AVATAR_PALETTE[id % AVATAR_PALETTE.length] ?? AVATAR_PALETTE[0];
+function lastSignIn(user: User): string {
+  if (user.last_login_at === null) return 'Never signed in';
+  return relativeTime(user.last_login_at);
 }
 
-/**
- * The user-management screen.
- *
- * Lists every account in a {@link Table}, with a stat row, a header search
- * box, and a {@link UserEditDrawer} for create / edit. Admin-gated by the
- * route guard — this component assumes the caller is an admin and renders
- * the current user (`useAuth`) with a "You" tag and disabled self-actions.
- */
+/** The people who can sign in: a list to open, and a sheet to add or change one. */
 export function UsersScreen(): React.ReactElement {
   const usersQuery = useUsers();
   const keysQuery = useApiKeys();
   const { user: me } = useAuth();
-  const [query, setQuery] = React.useState('');
-  // `undefined` = drawer closed; `null` = create mode; a User = edit mode.
-  const [drawerUser, setDrawerUser] = React.useState<User | null | undefined>(
-    undefined,
-  );
+  // The sheet for one person, or the add sheet.
+  const [editing, setEditing] = React.useState<User | null>(null);
+  const [adding, setAdding] = React.useState(false);
+  const [notice, setNotice] = React.useState<string | null>(null);
+  // The person just added, so their row eases in once.
+  const [arrivedId, setArrivedId] = React.useState<number | null>(null);
 
   const users = usersQuery.data?.users ?? [];
-  const now = Date.now();
-  // `undefined` until the keys have loaded, so the drawer shows no count.
-  const activeKeyCount =
-    drawerUser === undefined || drawerUser === null || keysQuery.data === undefined
-      ? undefined
-      : keysQuery.data.keys.filter(
-          (k) =>
-            k.owner_id === drawerUser.id &&
-            k.revoked_at === null &&
-            (k.expires_at === null || new Date(k.expires_at).getTime() >= now),
-        ).length;
+  const failed = usersQuery.isError && usersQuery.data === undefined;
+  // Looked up from the list, so a save that changes the row shows in the open sheet.
+  const editingUser = editing === null ? null : (users.find((u) => u.id === editing.id) ?? editing);
 
-  const total = users.length;
-  const active = users.filter((u) => u.status === 'active').length;
-  const admins = users.filter((u) => u.role === 'admin').length;
-  const suspended = users.filter((u) => u.status === 'suspended').length;
-
-  // Case-insensitive match over name, username and email.
-  const needle = query.trim().toLowerCase();
-  const filtered =
-    needle.length === 0
-      ? users
-      : users.filter((u) =>
-          [u.display_name ?? '', u.username, u.email ?? '']
-            .join(' ')
-            .toLowerCase()
-            .includes(needle),
-        );
-
-  const columns: Column<User>[] = [
-    {
-      key: 'user',
-      header: 'User',
-      render: (u) => (
-        <div className={styles['identity']}>
-          <Avatar initials={deriveInitials(u.display_name ?? null, u.username)} colour={avatarColour(u.id)} />
-          <div className={styles['identity-text']}>
-            <div className={styles['name-row']}>
-              <span className={styles['name']}>
-                {u.display_name ?? u.username}
-              </span>
-              {me?.id === u.id && <span className={styles['tag']}>You</span>}
-              {u.status === 'suspended' && (
-                <StatusBadge tone="danger">Suspended</StatusBadge>
-              )}
-            </div>
-            <div className={styles['username']}>{u.username}</div>
-          </div>
-        </div>
-      ),
-    },
-    { key: 'email', header: 'Email', render: (u) => u.email ?? '—' },
-    { key: 'role', header: 'Role', width: 'var(--width-col-badge)', render: (u) => <RoleBadge role={u.role} /> },
-    {
-      key: 'last',
-      header: 'Last sign-in',
-      width: 'var(--width-col-date-wide)',
-      render: (u) => formatShortDate(u.last_login_at),
-    },
-    {
-      key: 'actions',
-      header: <span className="visually-hidden">Actions</span>,
-      width: 'var(--width-col-actions-narrow)',
-      align: 'end',
-      render: (u) => (
-        <div className={styles['row-actions']}>
-          <Button
-            variant="ghost"
-            size="small"
-            onClick={() => setDrawerUser(u)}
-          >
-            Edit
-          </Button>
-        </div>
-      ),
-    },
-  ];
+  function activeKeyCount(user: User): number | undefined {
+    if (keysQuery.data === undefined) return undefined;
+    const now = Date.now();
+    return keysQuery.data.keys.filter(
+      (k) =>
+        k.owner_id === user.id &&
+        k.revoked_at === null &&
+        (k.expires_at === null || new Date(k.expires_at).getTime() >= now),
+    ).length;
+  }
 
   return (
-    <SettingsLayout
-      title="Users"
-      subtitle="Anyone with a username and password who can sign in to the web UI."
-      actions={
-        <Button variant="primary" size="small" onClick={() => setDrawerUser(null)}>
-          + Add user
-        </Button>
-      }
-    >
+    <div className={access['column']}>
+      <AdminNav />
+      <PageHeader
+        title="Users"
+        description="People who can sign in. You set their password when you add them."
+        className={access['lede-gap']}
+        actions={
+          <Button icon="plus" onClick={() => setAdding(true)}>
+            Add user
+          </Button>
+        }
+      />
+
       {usersQuery.isLoading ? (
-        <Spinner size="large" label="Loading users…" />
-      ) : usersQuery.isError && usersQuery.data === undefined ? (
-        <div role="alert">
-          <EmptyState
-            icon="warning"
-            message="Could not load users"
-            description="Something went wrong fetching the user list. Refresh to try again."
-          />
-        </div>
-      ) : (
         <>
-          <div className={styles['stat-row']}>
-            <StatTile value={total} label="total accounts" />
-            <StatTile value={active} label="active accounts" />
-            <StatTile value={admins} label="administrators" />
-            <StatTile value={suspended} label="suspended" />
+          <LoadingState label="Loading users" />
+          <div className={access['group']} aria-hidden="true">
+            {[0, 1, 2].map((n) => (
+              <div key={n} className={styles['skeleton-row']}>
+                <Skeleton variant="circular" />
+                <Skeleton variant="text" lines={2} width="half" />
+              </div>
+            ))}
           </div>
-          <div className={styles['toolbar']}>
-            <SearchField
-              id="users-search"
-              placeholder="Search users…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onSubmit={setQuery}
-            />
-          </div>
-          <Table
-            columns={columns}
-            rows={filtered}
-            getRowKey={(u) => u.id}
-            isRowMuted={(u) => u.status === 'suspended'}
-            emptyMessage="No users match — adjust the search or add one."
-          />
         </>
+      ) : failed ? (
+        <ErrorState
+          message="Could not load users."
+          onRetry={() => void usersQuery.refetch()}
+          retrying={usersQuery.isFetching}
+        />
+      ) : users.length === 0 ? (
+        <EmptyState
+          message="No users yet"
+          description="Add the first person who should be able to sign in."
+          action={<Button onClick={() => setAdding(true)}>Add user</Button>}
+        />
+      ) : (
+        <div className={access['group']}>
+          <ul className={styles['list']}>
+            {users.map((user) => {
+              const isMe = me?.id === user.id;
+              const suspended = user.status === 'suspended';
+              const content = (
+                <>
+                  <Avatar initials={deriveInitials(user.display_name, user.username)} />
+                  <span className={styles['who']}>
+                    <span className={styles['name']}>
+                      {userLabel(user)}
+                      {isMe && <span className={styles['aside']}> (you)</span>}
+                      {suspended && <span className={styles['aside']}> · suspended</span>}
+                    </span>
+                    <span className={styles['email']}>{user.email ?? user.username}</span>
+                  </span>
+                  <span className={styles['role']}>{ROLE_LABELS[user.role]}</span>
+                  <span className={styles['last']}>{lastSignIn(user)}</span>
+                </>
+              );
+              return (
+                <li
+                  key={user.id}
+                  className={cn(styles['item'], suspended && styles['muted'], arrivedId === user.id && styles['arrive'])}
+                >
+                  {isMe ? (
+                    // Your own account is changed on the account page, where the current password is asked for.
+                    <RouterLink to="/settings/account" className={styles['row']}>
+                      {content}
+                    </RouterLink>
+                  ) : (
+                    <button
+                      type="button"
+                      className={styles['row']}
+                      aria-label={`Edit ${userLabel(user)}`}
+                      onClick={() => setEditing(user)}
+                    >
+                      {content}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
 
-      {drawerUser !== undefined && (
-        <UserEditDrawer
-          user={drawerUser}
-          isSelf={drawerUser !== null && drawerUser.id === me?.id}
-          {...(activeKeyCount !== undefined && { activeKeyCount })}
-          onClose={() => setDrawerUser(undefined)}
-        />
+      <CreateUserSheet
+        isOpen={adding}
+        onClose={() => setAdding(false)}
+        onCreated={(created) => {
+          setAdding(false);
+          setArrivedId(created.id);
+          setNotice(`Added ${userLabel(created)}.`);
+        }}
+      />
+      <EditUserSheet
+        user={editingUser}
+        activeKeyCount={editingUser === null ? undefined : activeKeyCount(editingUser)}
+        onClose={() => setEditing(null)}
+        onDone={(message) => {
+          setEditing(null);
+          setNotice(message);
+        }}
+      />
+
+      {notice !== null && (
+        <Toast message={notice} variant="info" dismissAfterMs={4000} onDismiss={() => setNotice(null)} />
       )}
-    </SettingsLayout>
+    </div>
   );
 }
