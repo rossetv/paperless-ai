@@ -40,6 +40,10 @@ _MONTH_PATTERN = "|".join(sorted(_MONTH_NAMES, key=len, reverse=True))
 # Rule 1: an ISO date, e.g. "2025-04-25"
 _RE_ISO_DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 
+# Rule 1b: a year and month, e.g. "2024-03". The lookahead leaves a malformed
+# full date such as "2025-04-31" to fail rather than widen to the month.
+_RE_YEAR_MONTH = re.compile(r"\b(\d{4})-(0[1-9]|1[0-2])\b(?!-)")
+
 # Rule 2: quarter notation, e.g. "Q2 2025"
 _RE_QUARTER = re.compile(r"\bQ([1-4])\s+(\d{4})\b", re.IGNORECASE)
 
@@ -107,6 +111,15 @@ def extract_date_range(
             pass
         else:
             return iso, iso
+
+    m = _RE_YEAR_MONTH.search(text)
+    if m:
+        year, month_num = int(m.group(1)), int(m.group(2))
+        last_day = calendar.monthrange(year, month_num)[1]
+        return (
+            f"{year:04d}-{month_num:02d}-01",
+            f"{year:04d}-{month_num:02d}-{last_day:02d}",
+        )
 
     m = _RE_QUARTER.search(text)
     if m:

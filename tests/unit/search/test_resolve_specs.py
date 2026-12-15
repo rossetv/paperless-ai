@@ -589,3 +589,48 @@ def test_safety_net_twin_deduplicates_against_original_broad_spec() -> None:
     assert len(specs) == 2
     assert specs[0].filters.date_from is None
     assert specs[1].filters.date_from == "2025-04-01"
+
+
+def _resolved_dates(date_from: str | None, date_to: str | None) -> tuple:
+    spec = _semantic_spec(date_from=date_from, date_to=date_to)
+    plan = RetrievalPlan(specs=(spec,), clarify=None)
+    filters = resolve_specs(plan, make_facet_set(), ui_filters=None, today=_TODAY)[
+        0
+    ].filters
+    return filters.date_from, filters.date_to
+
+
+def test_a_bare_year_as_the_only_upper_bound_means_the_end_of_that_year() -> None:
+    assert _resolved_dates(None, "2024") == (None, "2024-12-31")
+
+
+def test_year_month_bounds_resolve_to_first_and_last_day() -> None:
+    assert _resolved_dates("2024-03", "2024-06") == ("2024-03-01", "2024-06-30")
+
+
+def test_an_iso_bound_does_not_stop_the_other_bound_resolving() -> None:
+    assert _resolved_dates("2024-03-05", "June 2024") == ("2024-03-05", "2024-06-30")
+
+
+def test_document_scope_adds_no_unfiltered_twin_and_survives_the_ui_merge() -> None:
+    spec = _semantic_spec(date_from="2025-04-01")
+    plan = RetrievalPlan(specs=(spec,), clarify=None)
+    ui = SearchFilters(
+        date_from=None,
+        date_to=None,
+        correspondent_id=None,
+        document_type_id=None,
+        tag_ids=(),
+        document_ids=(4, 9),
+    )
+
+    resolved = resolve_specs(
+        plan, make_facet_set(), ui_filters=ui, today=_TODAY, max_specs=4
+    )
+
+    assert len(resolved) == 1
+    assert resolved[0].filters.document_ids == (4, 9)
+
+
+def test_a_lone_period_as_lower_bound_names_the_whole_period() -> None:
+    assert _resolved_dates("2024", None) == ("2024-01-01", "2024-12-31")
