@@ -20,8 +20,10 @@ class TestBootstrapDaemon:
     @patch(f"{MODULE}.setup_libraries")
     @patch(f"{MODULE}.configure_logging")
     @patch(f"{MODULE}.current_settings")
+    @patch(f"{MODULE}.current_settings_or_placeholder")
     def test_successful_bootstrap(
         self,
+        mock_lenient_settings,
         mock_current_settings,
         mock_configure_logging,
         mock_setup_libraries,
@@ -36,6 +38,7 @@ class TestBootstrapDaemon:
         mock_settings.OCR_PROCESSING_TAG_ID = 55
         mock_settings.PRE_TAG_ID = 443
         mock_current_settings.return_value = mock_settings
+        mock_lenient_settings.return_value = (mock_settings, [])
         mock_client = MagicMock()
         mock_paperless_cls.return_value = mock_client
 
@@ -49,6 +52,7 @@ class TestBootstrapDaemon:
         assert settings is mock_settings
         assert client is mock_client
 
+        mock_setup_libraries.assert_called_once_with(mock_settings)
         mock_register_signals.assert_called_once()
         mock_llm_limiter.init.assert_called_once_with(8)
         mock_recover.assert_called_once_with(
@@ -57,9 +61,9 @@ class TestBootstrapDaemon:
             pre_tag_id=443,
         )
 
-    @patch(f"{MODULE}.current_settings")
-    def test_value_error_from_settings_returns_none(self, mock_current_settings):
-        mock_current_settings.side_effect = ValueError("bad config")
+    @patch(f"{MODULE}.current_settings_or_placeholder")
+    def test_value_error_from_settings_returns_none(self, mock_lenient_settings):
+        mock_lenient_settings.side_effect = ValueError("bad config")
 
         result = bootstrap_daemon(
             get_processing_tag_id=lambda s: s.OCR_PROCESSING_TAG_ID,
@@ -69,13 +73,13 @@ class TestBootstrapDaemon:
         assert result is None
 
     @patch(f"{MODULE}.configure_logging")
-    @patch(f"{MODULE}.current_settings")
+    @patch(f"{MODULE}.current_settings_or_placeholder")
     def test_value_error_from_configure_logging_returns_none(
         self,
-        mock_current_settings,
+        mock_lenient_settings,
         mock_configure_logging,
     ):
-        mock_current_settings.return_value = MagicMock(LLM_MAX_CONCURRENT=0)
+        mock_lenient_settings.return_value = (MagicMock(LLM_MAX_CONCURRENT=0), [])
         mock_configure_logging.side_effect = ValueError("bad log config")
 
         result = bootstrap_daemon(
@@ -85,6 +89,7 @@ class TestBootstrapDaemon:
 
         assert result is None
 
+    @patch(f"{MODULE}.StatusWait")
     @patch(f"{MODULE}.run_preflight_checks")
     @patch(f"{MODULE}.PaperlessClient")
     @patch(f"{MODULE}.llm_limiter")
@@ -92,8 +97,10 @@ class TestBootstrapDaemon:
     @patch(f"{MODULE}.setup_libraries")
     @patch(f"{MODULE}.configure_logging")
     @patch(f"{MODULE}.current_settings")
-    def test_preflight_error_returns_none_and_closes_client(
+    @patch(f"{MODULE}.current_settings_or_placeholder")
+    def test_preflight_error_closes_client_and_returns_none_on_shutdown(
         self,
+        mock_lenient_settings,
         mock_current_settings,
         mock_configure_logging,
         mock_setup_libraries,
@@ -101,12 +108,16 @@ class TestBootstrapDaemon:
         mock_llm_limiter,
         mock_paperless_cls,
         mock_preflight,
+        mock_status_wait,
     ):
         mock_settings = MagicMock(LLM_MAX_CONCURRENT=0)
+        mock_lenient_settings.return_value = (mock_settings, [])
         mock_current_settings.return_value = mock_settings
         mock_client = MagicMock()
         mock_paperless_cls.return_value = mock_client
         mock_preflight.side_effect = PreflightError("paperless unreachable")
+        # Shutdown arrives during the first retry wait.
+        mock_status_wait.return_value.pause.return_value = False
 
         result = bootstrap_daemon(
             get_processing_tag_id=lambda s: s.OCR_PROCESSING_TAG_ID,

@@ -9,7 +9,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlparse, urlsplit
@@ -23,16 +23,29 @@ log = structlog.get_logger(__name__)
 _DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434/v1/"
 
 
-def _get_required_env(source: Mapping[str, str], var_name: str) -> str:
-    """Return *var_name* from *source*, raising ``ValueError`` if it is unset.
+def _get_required_env(
+    source: Mapping[str, str],
+    var_name: str,
+    missing: dict[str, str],
+    *,
+    placeholder: str,
+    needed_by: Sequence[str] = (),
+) -> str:
+    """Return *var_name* from *source*, or *placeholder* when it is unset.
 
-    Blank counts as unset: a secret saved as ``""`` through the Settings API
-    must be rejected here, not discovered when Paperless answers 401.
+    An unset *var_name* is recorded in *missing* with the message that names
+    it, for the caller to raise or report. Blank counts as unset: a secret
+    saved as ``""`` through the Settings API must be caught here, not
+    discovered when Paperless answers 401.
     """
     value = source.get(var_name)
-    if value is None or not value.strip():
-        raise ValueError(f"Required environment variable '{var_name}' is not set.")
-    return value
+    if value is not None and value.strip():
+        return value
+    reason = f" (needed by {', '.join(needed_by)})" if needed_by else ""
+    missing[var_name] = (
+        f"Required environment variable '{var_name}' is not set{reason}."
+    )
+    return placeholder
 
 
 def _get_str_env(source: Mapping[str, str], var_name: str, default: str) -> str:
