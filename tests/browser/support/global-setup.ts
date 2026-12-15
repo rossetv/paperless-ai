@@ -8,6 +8,12 @@ import type { FullConfig } from '@playwright/test';
 
 const BOOT_TIMEOUT_MS = 10 * 60 * 1000;
 
+// Specs that finish setup each take their own fresh install: two per project.
+function defaultStates(projects: number): string {
+  const fresh = Array.from({ length: projects * 2 }, (_, i) => `fresh-${i + 1}`);
+  return ['fresh', 'populated', 'rebuilding', 'ai-quota', 'paperless-down', ...fresh].join(',');
+}
+
 export default async function globalSetup(config: FullConfig): Promise<() => Promise<void>> {
   if (process.env['STAGE_FILE'] && existsSync(process.env['STAGE_FILE'])) {
     return async () => {};
@@ -15,7 +21,7 @@ export default async function globalSetup(config: FullConfig): Promise<() => Pro
   const repo = path.resolve(path.dirname(config.configFile ?? ''), '..');
   const folder = mkdtempSync(path.join(tmpdir(), 'paperless-ai-browser-'));
   const file = path.join(folder, 'stage.json');
-  const states = (process.env['STAGE_STATES'] ?? 'fresh,populated').split(',');
+  const states = (process.env['STAGE_STATES'] ?? defaultStates(config.projects.length)).split(',');
   const python = process.env['STAGE_PYTHON'] ?? 'python3';
 
   const stage = spawn(python, ['-m', 'tests.browser.stage', ...states, '--json', file], {

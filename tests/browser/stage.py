@@ -9,10 +9,13 @@ interrupted, then stops everything and deletes the data (``--keep`` keeps it).
 
 States:
   fresh           never set up: the setup wizard, with a known setup token
+  fresh-N         another fresh install (fresh-1, fresh-2 ...), for specs that finish setup
   populated       admin, member and read-only users; the sample archive indexed
   paperless-down  populated, then Paperless stops answering
   ai-quota        populated, then the AI providers report their quota used up
   rebuilding      populated, then an index rebuild held part-way by a slow Paperless
+
+The last three index 300 generated documents, not --documents, to boot faster.
 """
 
 from __future__ import annotations
@@ -49,7 +52,8 @@ DIST = REPO / "web" / "dist"
 STATES = ("fresh", "populated", "paperless-down", "ai-quota", "rebuilding")
 # Someone else's development servers listen here.
 _RESERVED_PORTS = frozenset({8772, 8773})
-_REBUILD_PAGE_DELAY = 30.0
+_REBUILD_PAGE_DELAY = 300.0
+_BROKEN_BULK = 300
 
 USERS = [
     {
@@ -80,6 +84,17 @@ _DAEMONS = {
     "ocr": "ocr.daemon",
     "classifier": "classifier.daemon",
 }
+
+
+def state_kind(name: str) -> str:
+    """The state a name stands for: ``fresh-3`` is a third, separate ``fresh``."""
+    return "fresh" if re.fullmatch(r"fresh-\d+", name) else name
+
+
+def _state_name(name: str) -> str:
+    if name not in STATES and state_kind(name) not in STATES:
+        raise argparse.ArgumentTypeError(f"unknown state {name!r}")
+    return name
 
 
 class StageError(RuntimeError):
@@ -133,10 +148,13 @@ class Stage:
         self, state: str, root: Path, documents: int, stop: threading.Event
     ) -> None:
         self.state = state
+        self.kind = state_kind(state)
         self._stop = stop
         self.dir = root / state
         self.dir.mkdir(parents=True)
-        self.archive = build_archive(documents)
+        # The broken states only need an archive to break, which boots much faster.
+        bulk = documents if self.kind in ("populated", "fresh") else min(documents, _BROKEN_BULK)
+        self.archive = build_archive(bulk)
         self.paperless = FakePaperless(self.archive)
         self.ai = FakeAI()
         self.port = free_port()
@@ -168,7 +186,7 @@ class Stage:
                 "MAX_RETRY_BACKOFF_SECONDS": "2",
             }
         )
-        if self.state == "fresh":
+        if self.kind == "fresh":
             # What an install with a bare .env has: nothing listens at this Paperless.
             env.update(
                 {
@@ -239,7 +257,7 @@ class Stage:
             r"SETUP TOKEN: ([\w-]+)", (self.dir / "server.log").read_text()
         )
         self.setup_token = match.group(1) if match else None
-        if self.state != "fresh":
+        if self.kind != "fresh":
             self._populate(client)
 
     def _populate(self, client: _Client) -> None:
@@ -285,11 +303,11 @@ class Stage:
             ),
             600,
         )
-        if self.state == "paperless-down":
+        if self.kind == "paperless-down":
             self.paperless.set_down(True)
-        elif self.state == "ai-quota":
+        elif self.kind == "ai-quota":
             self.ai.quota_exceeded = True
-        elif self.state == "rebuilding":
+        elif self.kind == "rebuilding":
             self.paperless.list_delay = _REBUILD_PAGE_DELAY
             client.expect("POST", "/api/index/rebuild")
             self._wait(
@@ -305,7 +323,7 @@ class Stage:
         return {
             "url": self.url,
             "setup_token": self.setup_token,
-            "users": [] if self.state == "fresh" else USERS,
+            "users": [] if self.kind == "fresh" else USERS,
             "paperless_url": self.paperless.url,
             "paperless_token": PAPERLESS_TOKEN,
             "openai_key": OPENAI_KEY,
@@ -339,7 +357,7 @@ def _summary(stages: list[Stage]) -> str:
         lines.append(f"{stage.state:<15} {stage.url}")
         if stage.setup_token:
             lines.append(f"{'':<15} setup token  {stage.setup_token}")
-        for user in [] if stage.state == "fresh" else USERS:
+        for user in [] if stage.kind == "fresh" else USERS:
             lines.append(
                 f"{'':<15} {user['role']:<12} {user['username']} / {user['password']}"
             )
@@ -359,7 +377,7 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("states", nargs="+", choices=STATES)
+    parser.add_argument("states", nargs="+", type=_state_name, metavar="STATE")
     parser.add_argument(
         "--documents",
         type=int,

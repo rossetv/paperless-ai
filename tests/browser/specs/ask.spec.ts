@@ -1,0 +1,129 @@
+import type { Page } from '@playwright/test';
+import { capture } from '../support/capture';
+import { ASK, askUrl, expect, expectNoSidewaysScroll, signIn, test } from '../support/app';
+import { stage, user } from '../support/stage';
+
+const STREAM = '**/api/search/stream';
+
+test.beforeEach(async ({ page }) => {
+  const populated = stage('populated');
+  await signIn(page, populated, user(populated, 'admin'));
+});
+
+const answers = (page: Page) => page.getByRole('article');
+const field = (page: Page) => page.getByRole('textbox', { name: /^Ask (a question|a follow-up)$/ });
+
+async function ask(page: Page, question: string): Promise<void> {
+  await field(page).fill(question);
+  await page.keyboard.press('Enter');
+}
+
+test('the start offers questions from the archive, and one asks itself', async ({ page }, testInfo) => {
+  await expect(page.getByRole('heading', { name: 'Ask your documents' })).toBeVisible();
+  const suggestions = page.getByRole('region', { name: /From your archive/ }).getByRole('button');
+  await expect(suggestions.first()).toBeVisible();
+  expect(await suggestions.count()).toBeGreaterThan(2);
+  await expect(page.getByRole('button', { name: 'Ask', exact: true })).toBeDisabled();
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'idle');
+
+  const first = (await suggestions.first().textContent()) ?? '';
+  await suggestions.first().click();
+  await expect(answers(page)).toHaveCount(1);
+  await expect(answers(page).getByRole('heading', { level: 2 })).toHaveText(first);
+  await expect(page).toHaveURL(/\?q=/);
+});
+
+test('an answer names its sources and each one can be read', async ({ page }, testInfo) => {
+  await field(page).fill(ASK.insurance);
+  await page.keyboard.press('Enter');
+
+  const turn = answers(page);
+  await expect(turn.getByText('Answered from 2 documents')).toBeVisible();
+  await expect(turn.getByRole('button', { name: 'Source 1: Home insurance policy renewal' })).toBeVisible();
+  await expect(turn.getByRole('button', { name: 'Source 2: Car insurance certificate' })).toBeVisible();
+  const sources = turn.getByRole('region', { name: 'Sources' });
+  await expect(sources).toContainText('Excess 250 EUR');
+  await expect(sources).toContainText('Excess 400 EUR');
+  await expect(turn.getByRole('button', { name: 'Copy' })).toBeVisible();
+  await expect(turn.getByRole('button', { name: 'Ask about these' })).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'answer');
+});
+
+test('a follow-up becomes a second turn and the same question can be asked again', async ({ page }, testInfo) => {
+  await page.goto(askUrl(ASK.electricity));
+  await expect(answers(page)).toHaveCount(1);
+  await expect(answers(page).getByText('Answered from 1 document')).toBeVisible();
+
+  await ask(page, ASK.boiler);
+  await expect(answers(page)).toHaveCount(2);
+  await expect(answers(page).last().getByText(/^Answered from \d+ documents?$/)).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(ASK.boiler);
+  await capture(page, testInfo, 'follow-up');
+
+  // The question just answered is asked once more as a turn of its own, not swallowed.
+  await ask(page, ASK.boiler);
+  await expect(answers(page)).toHaveCount(3);
+  await expect(answers(page).last().getByRole('heading', { level: 2 })).toHaveText(ASK.boiler);
+  await expect(answers(page).last().getByText(/^Answered from \d+ documents?$/)).toBeVisible();
+  await expectNoSidewaysScroll(page);
+});
+
+test('stopping an answer that never comes ends it and offers to ask again', async ({ page }, testInfo) => {
+  await page.route(STREAM, () => new Promise<void>(() => undefined));
+  await page.goto(askUrl(ASK.electricity));
+  await expect(answers(page)).toHaveCount(1);
+  await expect(answers(page).getByRole('list')).toBeVisible();
+  await capture(page, testInfo, 'waiting');
+
+  await page.getByRole('button', { name: 'Stop answering' }).click();
+  await expect(answers(page).getByText('Stopped')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Stop answering' })).toBeHidden();
+  await capture(page, testInfo, 'stopped');
+
+  await page.unroute(STREAM);
+  await answers(page).getByRole('button', { name: 'Ask again' }).click();
+  await expect(answers(page).getByText('Answered from 1 document')).toBeVisible();
+});
+
+test('a question with no answer in the archive says so', async ({ page }, testInfo) => {
+  await page.goto(askUrl(ASK.notFound));
+  const turn = answers(page);
+  await expect(turn.getByText('Not found in your documents')).toBeVisible();
+  await expect(turn.getByRole('button', { name: /^Source / })).toHaveCount(0);
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'not found');
+
+  await page.goto(askUrl(ASK.vague));
+  await expect(answers(page).getByText('Needs a little more detail')).toBeVisible();
+});
+
+test('a search that fails can be tried again', async ({ page, problems }, testInfo) => {
+  problems.allow(/status of 500/);
+  let fail = true;
+  await page.route(STREAM, async (route) => {
+    if (!fail) return route.continue();
+    await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'The search service broke' }) });
+  });
+  await page.goto(askUrl(ASK.electricity));
+  const turn = answers(page);
+  await expect(turn.getByText('The search did not finish.')).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'error');
+
+  fail = false;
+  await turn.getByRole('button', { name: 'Try again' }).click();
+  await expect(turn.getByText('Answered from 1 document')).toBeVisible();
+  await expect(turn.getByText('The search did not finish.')).toBeHidden();
+});
+
+test('a link with a question asks it, and a reload asks it again', async ({ page }) => {
+  await page.goto(askUrl(ASK.boiler));
+  await expect(answers(page).getByText('Answered from 1 document')).toBeVisible();
+
+  await page.reload();
+  await expect(answers(page)).toHaveCount(1);
+  await expect(answers(page).getByRole('heading', { level: 2 })).toHaveText(ASK.boiler);
+  await expect(answers(page).getByText('Answered from 1 document')).toBeVisible();
+});

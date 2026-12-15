@@ -12,7 +12,7 @@ npx playwright install chromium webkit
 npx playwright test
 ```
 
-The suite boots the `fresh` and `populated` states, runs every spec in Chromium and WebKit at 393 and 1440 px wide, and stops the stage when done. Step screenshots land in `tests/browser/output/shots/<project>/<test>/`.
+The suite boots `fresh`, `populated`, `rebuilding`, `ai-quota`, `paperless-down` and two `fresh-N` installs per project (specs that finish setup use their own), runs every spec in Chromium and WebKit at 393 and 1440 px wide, and stops the stage when done. Step screenshots land in `tests/browser/output/shots/<project>/<test>/`.
 
 | To | Set |
 |---|---|
@@ -34,7 +34,7 @@ It prints each state's URL, the sign-in details and the fake services' URLs and 
 
 | State | What you get |
 |---|---|
-| `fresh` | Never set up: the setup page, with the setup token printed |
+| `fresh`, `fresh-1`, `fresh-2` ... | Never set up: the setup page, with the setup token printed; each name is a separate install |
 | `populated` | Users `admin`, `maria` (member), `tom` (read-only); about 2,400 documents indexed |
 | `paperless-down` | Populated, then Paperless refuses connections |
 | `ai-quota` | Populated, then OpenAI and Anthropic answer with their out-of-credit errors |
@@ -53,3 +53,7 @@ In the setup wizard, point Paperless at the printed fake URL with token `stage-p
 - "stuff" asks for more detail.
 
 `test_fakes.py` checks the fakes themselves: `pytest tests/browser`.
+
+The `rebuilding`, `ai-quota` and `paperless-down` states index 300 generated documents instead of `--documents`, so they boot quickly.
+
+Specs live in `specs/`, one per area. Import `test` and `expect` from `support/app.ts`: its `test` also fails a spec when the page logs a console error or throws (`problems.allow(/pattern/)` lets an expected one through).

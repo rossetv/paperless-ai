@@ -21,7 +21,13 @@ export type StageState = {
   logs: string;
 };
 
-export type StateName = 'fresh' | 'populated' | 'paperless-down' | 'ai-quota' | 'rebuilding';
+export type StateName =
+  | 'fresh'
+  | `fresh-${number}`
+  | 'populated'
+  | 'paperless-down'
+  | 'ai-quota'
+  | 'rebuilding';
 
 export function stage(name: StateName): StageState {
   const file = process.env['STAGE_FILE'];

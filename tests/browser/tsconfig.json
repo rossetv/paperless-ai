@@ -6,6 +6,8 @@
     "moduleResolution": "bundler",
     "strict": true,
     "noEmit": true,
+    "typeRoots": ["../../web/node_modules/@types"],
+    "types": ["node"],
     "skipLibCheck": true,
     "paths": {
       "@playwright/test": ["../../web/node_modules/@playwright/test"]
