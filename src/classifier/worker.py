@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import os
+import sqlite3
 from dataclasses import dataclass
 
 import httpx
 import structlog
 
+from appdb.connection import connect as connect_app_db
+from appdb.document_attempts import clear_attempts, forget_attempt, record_attempt
+from appdb.document_errors import clear_error
 from common.claims import claim_processing_tag
 from common.config import Settings
-from common.llm import OutagePause, ProviderUnavailable
+from common.llm import RETRYABLE_PROVIDER_EXCEPTIONS, OutagePause, ProviderUnavailable
 from common.paperless import (
     PAPERLESS_CALL_EXCEPTIONS,
     PaperlessClient,
@@ -21,9 +26,11 @@ from common.tags import (
     clean_pipeline_tags,
     extract_tags,
     finalise_document_with_error,
+    get_latest_tags,
     pipeline_tag_ids,
     release_processing_tag,
 )
+from .constants import MAX_CLASSIFY_ATTEMPTS
 from .content_prep import (
     truncate_content_by_chars,
     truncate_content_by_pages,
@@ -43,7 +50,7 @@ from .normalisers import (
 )
 from .provider import ClassificationProvider
 from .result import ClassificationResult
-from .quality_gates import is_generic_document_type, needs_error_tag
+from .quality_gates import content_error_reason, is_generic_document_type
 from .tag_filters import (
     enrich_tags,
     filter_blacklisted_tags,
@@ -56,6 +63,31 @@ log = structlog.get_logger(__name__)
 # Set when the classification provider is down or out of credit, so the rest of
 # the queue waits for the next poll instead of each document finding that out.
 _outage_pause = OutagePause()
+
+_CONTENT_ERROR_DETAILS = {
+    "refusal": "The stored OCR text is a model refusal.",
+    "redacted_marker": "A page of the stored OCR text is only a redaction marker.",
+}
+
+
+def provider_outage_active() -> bool:
+    """True while a provider outage holds the classification queue back."""
+    return _outage_pause.active()
+
+
+def _is_outage(exc: BaseException) -> bool:
+    """True when *exc* says Paperless or the model API is unreachable or busy.
+
+    A Paperless 5xx is not one: it answered, and failing the same document again
+    and again must count toward its attempt cap.
+    """
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code in (408, 429)
+    return isinstance(
+        exc,
+        (httpx.TransportError, ConnectionError, TimeoutError)
+        + RETRYABLE_PROVIDER_EXCEPTIONS,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +135,11 @@ class ClassificationProcessor:
         self.settings = settings
         self.document_id: int = doc["id"]  # type: ignore[assignment]
         self.title: str = doc.get("title") or "<untitled>"  # type: ignore[assignment]
+        self._attempts_db: sqlite3.Connection | None = None
+        # Set when this run error-tags the document, or fails through no fault
+        # of the document; either way its attempt count is settled at the end.
+        self._gave_up = False
+        self._not_the_documents_fault = False
 
     def process(self) -> WriteBackOutcome | None:
         """Screen, truncate, classify and write back one document.
@@ -119,6 +156,9 @@ class ClassificationProcessor:
             return None
         log.info("Classifying document", doc_id=self.document_id)
         self.classifier.reset_stats()
+        self._gave_up = False
+        self._not_the_documents_fault = False
+        saved = False
         # A "not claimed" default so the finally block is safe if
         # _prepare_or_divert raises.
         prepare = _PrepareOutcome(
@@ -127,6 +167,8 @@ class ClassificationProcessor:
         try:
             prepare = self._prepare_or_divert()
             if prepare.content is None:
+                return None
+            if self._too_many_attempts(prepare.current_tags):
                 return None
 
             input_text, truncation_notes = self._truncate_content(prepare.content)
@@ -139,6 +181,7 @@ class ClassificationProcessor:
                         truncation_note=truncation_note,
                     )
             except ProviderUnavailable as exc:
+                self._not_the_documents_fault = True
                 if _outage_pause.start(self.settings.POLL_INTERVAL):
                     log.warning(
                         "Classification provider unavailable; leaving documents "
@@ -154,7 +197,7 @@ class ClassificationProcessor:
                     )
                 return None
 
-            usable = self._usable_result(result, prepare.current_tags)
+            usable = self._usable_result(result, prepare.document)
             if usable is None:
                 return None
             try:
@@ -165,6 +208,7 @@ class ClassificationProcessor:
                     usable,
                     model,
                 )
+                saved = True
                 return WriteBackOutcome.SAVED
             except PAPERLESS_CALL_EXCEPTIONS as exc:
                 # A 4xx here is permanent: leaving the document queued would
@@ -172,25 +216,35 @@ class ClassificationProcessor:
                 # Transient errors re-raise so the loop retries them later.
                 if not is_permanent_paperless_error(exc):
                     raise
+                status = (
+                    exc.response.status_code
+                    if isinstance(exc, httpx.HTTPStatusError)
+                    else None
+                )
                 log.error(
                     "Paperless rejected classification write; quarantining "
                     "document to break the reprocessing loop",
                     doc_id=self.document_id,
                     error=type(exc).__name__,
-                    status=(
-                        exc.response.status_code
-                        if isinstance(exc, httpx.HTTPStatusError)
-                        else None
-                    ),
+                    status=status,
                 )
-                finalise_document_with_error(
-                    self.paperless_client,
-                    self.document_id,
-                    prepare.current_tags,
-                    self.settings,
+                self._error_tag(
+                    get_latest_tags(
+                        self.paperless_client,
+                        self.document_id,
+                        fallback_doc=prepare.document,
+                    ),
+                    "paperless_rejected_4xx",
+                    f"Paperless rejected the classification write (HTTP {status}).",
                 )
                 return WriteBackOutcome.QUARANTINED
+        except BaseException as exc:
+            # A signal or SystemExit is not an Exception.
+            if _is_outage(exc) or not isinstance(exc, Exception):
+                self._not_the_documents_fault = True
+            raise
         finally:
+            self._settle_attempt(saved)
             if prepare.claimed:
                 release_processing_tag(
                     self.paperless_client,
@@ -199,6 +253,96 @@ class ClassificationProcessor:
                     purpose="classification",
                 )
             self._log_classification_stats()
+
+    def _too_many_attempts(self, tags: set[int]) -> bool:
+        """Count this run as an attempt; error-tag the document past the cap.
+
+        Counted before the model call, so a run that dies part-way still counts.
+        """
+        attempts = self._record_attempt()
+        if attempts <= MAX_CLASSIFY_ATTEMPTS:
+            return False
+        log.error(
+            "Document failed classification too many times; marking error",
+            doc_id=self.document_id,
+            attempts=attempts - 1,
+        )
+        self._error_tag(
+            tags,
+            "attempts_exceeded",
+            f"Classification started {attempts - 1} times without finishing.",
+        )
+        return True
+
+    def _record_attempt(self) -> int:
+        """Count one more attempt; ``0`` when the count cannot be stored.
+
+        Counting is best-effort: without ``app.db`` the document is classified
+        as if it had no earlier attempts.
+        """
+        path = self.settings.APP_DB_PATH
+        # connect() would create a missing file; the daemon creates it at start.
+        if not os.path.exists(path):
+            log.warning(
+                "Classification attempt count unavailable", doc_id=self.document_id
+            )
+            return 0
+        try:
+            self._attempts_db = connect_app_db(path)
+            return record_attempt(
+                self._attempts_db, self.document_id, stage="classifier"
+            )
+        except sqlite3.Error:
+            log.warning(
+                "Classification attempt count unavailable",
+                doc_id=self.document_id,
+                exc_info=True,
+            )
+            return 0
+
+    def _settle_attempt(self, saved: bool) -> None:
+        """Close out this run's attempt and the ``app.db`` connection.
+
+        A saved document, or one this run error-tagged, starts afresh if it is
+        queued again, and a saved one loses any recorded error. A run that failed
+        through no fault of the document (an outage, a signal, a shutdown) takes
+        its attempt back. Any other failure leaves the attempt counted.
+        """
+        conn = self._attempts_db
+        if conn is None:
+            return
+        self._attempts_db = None
+        try:
+            if saved or self._gave_up:
+                clear_attempts(conn, self.document_id, stage="classifier")
+            elif self._not_the_documents_fault or is_shutdown_requested():
+                forget_attempt(conn, self.document_id, stage="classifier")
+            if saved:
+                clear_error(conn, self.document_id)
+        except sqlite3.Error:
+            log.warning(
+                "Failed to update classification attempt count",
+                doc_id=self.document_id,
+                exc_info=True,
+            )
+        finally:
+            conn.close()
+
+    def _error_tag(self, tags: set[int], reason: str, detail: str) -> None:
+        """Error-tag the document, recording *reason* and plain *detail*.
+
+        *detail* is shown to people, so it never holds document text.
+        """
+        finalise_document_with_error(
+            self.paperless_client,
+            self.document_id,
+            tags,
+            self.settings,
+            reason=reason,
+            stage="classifier",
+            detail=detail,
+        )
+        self._gave_up = True
 
     def _prepare_or_divert(self) -> _PrepareOutcome:
         """Fetch the document, claim it, and run the pre-LLM screening checks."""
@@ -225,9 +369,13 @@ class ClassificationProcessor:
                 doc_id=self.document_id,
             )
             # Not a bare clean_pipeline_tags() write: that removes ERROR_TAG_ID,
-            # which must be kept.
+            # which must be kept. No reason, so whatever was recorded stays.
             finalise_document_with_error(
-                self.paperless_client, self.document_id, current_tags, self.settings
+                self.paperless_client,
+                self.document_id,
+                current_tags,
+                self.settings,
+                stage="classifier",
             )
             return _divert(claimed=False)
 
@@ -247,14 +395,14 @@ class ClassificationProcessor:
             self._requeue_for_ocr(current_tags)
             return _divert(claimed=True)
 
-        if needs_error_tag(content):
+        reason = content_error_reason(content)
+        if reason is not None:
             log.warning(
                 "OCR content contains refusal markers; marking error",
                 doc_id=self.document_id,
+                reason=reason,
             )
-            finalise_document_with_error(
-                self.paperless_client, self.document_id, current_tags, self.settings
-            )
+            self._error_tag(current_tags, reason, _CONTENT_ERROR_DETAILS[reason])
             return _divert(claimed=True)
 
         return _PrepareOutcome(
@@ -265,12 +413,13 @@ class ClassificationProcessor:
         )
 
     def _usable_result(
-        self, result: ClassificationResult | None, current_tags: set[int]
+        self, result: ClassificationResult | None, document: dict[str, object]
     ) -> ClassificationResult | None:
         """Return the classifier output when it is fit to apply, else ``None``.
 
         An empty result or a vague document type error-tags the document before
-        returning ``None``.
+        returning ``None``, over its latest tags: *document* was read before the
+        model call, and the user may have changed them since.
         """
         if not result or is_empty_classification(result):
             if is_shutdown_requested():
@@ -283,8 +432,12 @@ class ClassificationProcessor:
                 )
                 return None
             log.warning("Classification returned empty result", doc_id=self.document_id)
-            finalise_document_with_error(
-                self.paperless_client, self.document_id, current_tags, self.settings
+            self._error_tag(
+                get_latest_tags(
+                    self.paperless_client, self.document_id, fallback_doc=document
+                ),
+                "empty_result",
+                "No classification model returned a usable result.",
             )
             return None
 
@@ -294,8 +447,12 @@ class ClassificationProcessor:
                 doc_id=self.document_id,
                 document_type_length=len(result.document_type),
             )
-            finalise_document_with_error(
-                self.paperless_client, self.document_id, current_tags, self.settings
+            self._error_tag(
+                get_latest_tags(
+                    self.paperless_client, self.document_id, fallback_doc=document
+                ),
+                "generic_type",
+                "The model gave only a generic document type.",
             )
             return None
         return result
@@ -355,8 +512,10 @@ class ClassificationProcessor:
                 "Failed to requeue document for OCR; marking error",
                 doc_id=self.document_id,
             )
-            finalise_document_with_error(
-                self.paperless_client, self.document_id, tags, self.settings
+            self._error_tag(
+                tags,
+                "requeue_failed",
+                "The document has no text and could not be sent back to OCR.",
             )
             return
         log.info("Requeued document for OCR", doc_id=self.document_id)
@@ -463,16 +622,22 @@ class ClassificationProcessor:
         tag_names = self._build_tag_names(result, content, date_for_tags, current_tags)
         resolved = self._resolve_taxonomy_ids(result, tag_names)
 
-        current_tags = clean_pipeline_tags(current_tags, self.settings)
+        # The model call takes minutes; merge over what the user may have
+        # changed meanwhile instead of the copy read before it.
+        latest = self._latest_document(document)
+        tags = clean_pipeline_tags(
+            extract_tags(latest, doc_id=self.document_id, context="classify-write"),
+            self.settings,
+        )
         if self.settings.CLASSIFY_POST_TAG_ID is not None:
-            current_tags.add(self.settings.CLASSIFY_POST_TAG_ID)
-        current_tags.update(resolved.tag_ids)
+            tags.add(self.settings.CLASSIFY_POST_TAG_ID)
+        tags.update(resolved.tag_ids)
 
         custom_fields = None
         if self.settings.CLASSIFY_PERSON_FIELD_ID and result.person:
             if fits_paperless_limit(result.person):
                 custom_fields = update_custom_fields(
-                    document.get("custom_fields"),  # type: ignore[arg-type]
+                    latest.get("custom_fields"),  # type: ignore[arg-type]
                     self.settings.CLASSIFY_PERSON_FIELD_ID,
                     result.person,
                 )
@@ -493,7 +658,7 @@ class ClassificationProcessor:
             correspondent_id=resolved.correspondent_id,
             document_type_id=resolved.document_type_id,
             document_date=parsed_date,
-            tags=current_tags,
+            tags=tags,
             language=language,
             custom_fields=custom_fields,
         )
@@ -504,6 +669,18 @@ class ClassificationProcessor:
             model=model,
             tags_added=len(resolved.tag_ids),
         )
+
+    def _latest_document(self, snapshot: dict[str, object]) -> dict[str, object]:
+        """Re-read the document; fall back to *snapshot* when Paperless fails."""
+        try:
+            return self.paperless_client.get_document(self.document_id)
+        except PAPERLESS_CALL_EXCEPTIONS:
+            log.warning(
+                "Failed to re-read document before writing; using the earlier copy",
+                doc_id=self.document_id,
+                exc_info=True,
+            )
+            return snapshot
 
     def _log_classification_stats(self) -> None:
         stats = self.classifier.get_stats()

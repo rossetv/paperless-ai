@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from classifier.quality_gates import is_generic_document_type, needs_error_tag
+from classifier.quality_gates import content_error_reason, is_generic_document_type
 
 
 class TestIsGenericDocumentType:
@@ -24,18 +24,29 @@ class TestIsGenericDocumentType:
         assert is_generic_document_type("Unknown") is True
 
 
-class TestNeedsErrorTag:
+class TestContentErrorReason:
     def test_refusal_phrase(self):
-        assert needs_error_tag("I'm sorry, I can't assist with that.") is True
+        assert content_error_reason("I'm sorry, I can't assist with that.") == "refusal"
 
     def test_normal_text(self):
-        assert needs_error_tag("This is a normal invoice from Acme Corp.") is False
+        assert content_error_reason("This is a normal invoice from Acme Corp.") is None
 
-    def test_redacted_marker(self):
-        assert needs_error_tag("Customer name: [REDACTED]") is True
+    def test_a_page_that_is_only_a_redaction_marker_is_flagged(self):
+        content = (
+            "--- Page 1 ---\nInvoice 7 from Acme\n\n--- Page 2 ---\n[REDACTED]"
+            "\n\nTranscribed by model: gpt-6-luna"
+        )
+        assert content_error_reason(content) == "redacted_marker"
+
+    def test_a_single_page_redaction_marker_with_footer_is_flagged(self):
+        content = "[REDACTED]\n\nTranscribed by model: gpt-6-luna"
+        assert content_error_reason(content) == "redacted_marker"
+
+    def test_text_quoting_a_redaction_marker_is_not_flagged(self):
+        assert content_error_reason("Customer name: [REDACTED]") is None
 
     def test_empty_string(self):
-        assert needs_error_tag("") is False
+        assert content_error_reason("") is None
 
     def test_long_document_quoting_a_soft_phrase_is_not_flagged(self):
         letter = (
@@ -46,11 +57,14 @@ class TestNeedsErrorTag:
         )
         assert len(letter) > 200
 
-        assert needs_error_tag(letter) is False
+        assert content_error_reason(letter) is None
 
     def test_hard_markers_flag_a_long_document(self):
         letter = "Dear Mr Smith, please find the details of your account below. " * 5
 
-        assert needs_error_tag(f"{letter} Name: [REDACTED]") is True
-        assert needs_error_tag(f"{letter} MODEL REFUSED TO TRANSCRIBE") is True
-        assert needs_error_tag(f"{letter} CHATGPT REFUSED TO TRANSCRIBE") is True
+        assert (
+            content_error_reason(f"{letter} MODEL REFUSED TO TRANSCRIBE") == "refusal"
+        )
+        assert (
+            content_error_reason(f"{letter} CHATGPT REFUSED TO TRANSCRIBE") == "refusal"
+        )
