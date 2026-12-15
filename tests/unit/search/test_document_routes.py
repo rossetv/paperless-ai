@@ -859,7 +859,7 @@ def test_patch_document_answers_a_minimal_summary_when_the_reread_fails(
 def test_the_minimal_patch_summary_carries_the_fields_the_request_set(
     app_db_path, conn
 ) -> None:
-    """Set fields come back as sent (ids for names); unset fields stay null."""
+    """Title and date come back as sent; ids never stand in for names."""
     paperless = PaperlessStub()
 
     def _down(_doc_id):
@@ -878,15 +878,19 @@ def test_the_minimal_patch_summary_carries_the_fields_the_request_set(
 
     response = client.patch(
         "/api/documents/42",
-        json={"title": "Fresh", "tags": [3, 5], "correspondent_id": 7},
+        json={
+            "title": "Fresh",
+            "document_date": "2024-03-01",
+            "tags": [3, 5],
+            "correspondent_id": 7,
+            "document_type_id": 9,
+        },
     )
 
     body = response.json()
-    assert (body["title"], body["tags"], body["correspondent"]) == (
-        "Fresh",
-        ["3", "5"],
-        "7",
-    )
+    assert (body["title"], body["created"]) == ("Fresh", "2024-03-01")
+    assert body["tags"] == []
+    assert body["correspondent"] is None
     assert body["document_type"] is None
 
 
