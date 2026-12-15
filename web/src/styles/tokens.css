@@ -74,10 +74,12 @@
   /* ---------- glass: one material, three weights ---------- */
 
   /* regular: bars and the nav over the page. dense: over the cream paper, so
-     labels keep their contrast. solid: menus, sheets and toasts. */
-  --glass-tint-regular:          rgb(38 38 44 / 62%);
-  --glass-tint-dense:            rgb(24 24 28 / 80%);
-  --glass-tint-solid:            rgb(32 32 37 / 84%);
+     labels keep their contrast. solid: menus, sheets and toasts. Each tint holds
+     text back on its own, so a browser that draws no blur still never shows the
+     page's text through. */
+  --glass-tint-regular:          rgb(38 38 44 / 90%);
+  --glass-tint-dense:            rgb(24 24 28 / 94%);
+  --glass-tint-solid:            rgb(32 32 37 / 97%);
 
   /* Without backdrop-filter the tint is all there is, so it goes near opaque. */
   --glass-tint-fallback:         rgb(30 30 35 / 97%);

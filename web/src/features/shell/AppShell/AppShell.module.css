@@ -44,6 +44,11 @@
   background: linear-gradient(var(--colour-bg) calc(var(--safe-top) + var(--space-64)), transparent);
 }
 
+/* The cream paper runs up to the window's edge; a dark fade would band across it. */
+.on-document .fade-top {
+  display: none;
+}
+
 .fade-bottom {
   bottom: 0;
   height: calc(var(--safe-bottom) + var(--space-28));
