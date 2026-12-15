@@ -10,6 +10,7 @@ from pydantic import AfterValidator, BaseModel, Field, field_validator, model_va
 from search.dates import normalise_iso_date
 from search.models import NoMatchReason
 from store import SearchFilters
+from store.reader._filters import MAX_DOCUMENT_IDS
 
 if TYPE_CHECKING:
     from search.models import Cost, PhaseRecord, SearchResult, TokenUsage
@@ -26,7 +27,6 @@ FILTER_ID_MIN = -(2**63)
 FILTER_ID_MAX = 2**63 - 1
 FilterId = Annotated[int, Field(ge=FILTER_ID_MIN, le=FILTER_ID_MAX)]
 
-MAX_DOCUMENT_IDS = 50
 MAX_HISTORY_TURNS = 3
 # A turn is context for the planner, not a transcript; bounds the prompt size.
 MAX_HISTORY_QUESTION_LENGTH = MAX_QUERY_LENGTH
@@ -169,7 +169,7 @@ class SourceDocumentResponse(BaseModel):
     score: float
     relevance_tier: str
     passages: list[PassageResponse] = Field(default_factory=list)
-    """Quotes of the chunks the answer cited, for highlighting in the document."""
+    """Short quotes from the chunks of this source the answer was given, best first."""
 
 
 class SpecResponse(BaseModel):
