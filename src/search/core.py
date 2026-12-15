@@ -80,6 +80,7 @@ from search.text import (
 )
 from search.fetch import assemble_fetched
 from search.trace import OnEvent, PhaseRecord, PhaseStart, _Telemetry
+from search.index_service import read_sync_state
 from store import StoreError
 from store.models import DocumentBrowseQuery, KeywordHit, KeywordPage, SearchFilters
 
@@ -1418,6 +1419,8 @@ class SearchCore:
             trace=tele.trace(),
             cost=tele.cost_summary(),
         )
+        if self._index_is_building():
+            reason = "index_building"
         return SearchResult(
             answer=_NO_MATCHES_ANSWER,
             sources=(),
@@ -1427,6 +1430,21 @@ class SearchCore:
             no_match_reason=reason,
             candidate_count=candidate_count,
         )
+
+    def _index_is_building(self) -> bool:
+        """Whether the index is being rebuilt or has not finished its first sync.
+
+        Until then a miss says nothing about the documents.
+        """
+        rebuilding, progress = read_sync_state(self._store_reader)
+        if isinstance(rebuilding, str):
+            return True
+        if progress is None:
+            return False
+        try:
+            return self._store_reader.get_stats().last_reconcile_at is None
+        except StoreError:
+            return False
 
     def _clarify_result(
         self,

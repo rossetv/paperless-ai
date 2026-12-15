@@ -212,7 +212,7 @@ export type OutcomeKind = 'answered' | 'clarify' | 'no_match';
  * Why a search returned nothing: no candidates retrieved, all below the relevance
  * gate, or all rejected by the judge.
  */
-export type NoMatchReason = 'empty_retrieval' | 'weak_relevance' | 'judge_rejected';
+export type NoMatchReason = 'empty_retrieval' | 'weak_relevance' | 'judge_rejected' | 'index_building';
 
 /** Response body for POST /api/search. */
 export interface SearchResponse {

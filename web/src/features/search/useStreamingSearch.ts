@@ -30,6 +30,8 @@ export type StreamStatus = 'idle' | 'streaming' | 'done' | 'error' | 'stopped';
 export interface StreamFailure {
   /** HTTP status of a failed initial response; absent for in-stream errors. */
   status?: number;
+  /** The kind of an in-stream error frame, e.g. `provider` when the AI account is out of credit. */
+  kind?: string;
   message: string;
 }
 
@@ -335,6 +337,7 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
                 error: {
                   // Same state as a 503 on the initial response.
                   ...(event.kind === 'index_not_ready' ? { status: 503 } : {}),
+                  kind: event.kind,
                   message: event.message,
                 },
               });

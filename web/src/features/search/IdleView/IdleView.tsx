@@ -46,6 +46,13 @@ function archiveLine(
       ? `Rebuilding the index · ${progress.done.toLocaleString('en-GB')} of ${plural(progress.total, 'document')}`
       : 'Rebuilding the index';
   }
+  const progress = index?.sync_progress;
+  // A sync running before any has finished is the first read of the archive.
+  if (progress != null && indexedAt == null) {
+    return progress.total != null
+      ? `Reading your documents for the first time · ${progress.done.toLocaleString('en-GB')} of ${plural(progress.total, 'document')}`
+      : 'Reading your documents for the first time';
+  }
   if (documents === undefined) return null;
   const when = indexedAt != null ? relativeTime(indexedAt) : '';
   return when !== '' ? `${plural(documents, 'document')} · indexed ${when}` : plural(documents, 'document');

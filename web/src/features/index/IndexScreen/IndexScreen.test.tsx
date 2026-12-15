@@ -346,6 +346,22 @@ describe('IndexScreen', () => {
     expect(within(screen.getByRole('region', { name: 'Index' })).getByText('Working')).toBeInTheDocument();
   });
 
+  it('says the index is starting, not working, while no worker has reported', () => {
+    const never = '1970-01-01T00:00:00+00:00';
+    load({
+      status: {
+        health: 'ok',
+        daemons: ['ocr', 'classifier', 'indexer'].map((name) => ({
+          name, state: 'running', detail: '', processed_count: 0, last_heartbeat: never,
+        })),
+      },
+    });
+    view();
+    const index = within(screen.getByRole('region', { name: 'Index' }));
+    expect(index.getByText('Starting')).toBeInTheDocument();
+    expect(index.queryByText('Working')).not.toBeInTheDocument();
+  });
+
   it('shows nothing about progress when nothing is running', () => {
     load();
     view();

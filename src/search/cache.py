@@ -85,12 +85,15 @@ def is_cacheable(result: SearchResult) -> bool:
     saying it was not found (which carries no sources); the synthesiser's
     degraded answers (the fallback and the refusal) are never cached, so a
     model recovery shows on the next query. Clarify and no-match results are
-    cached too: a no-match is dropped when indexing moves the index version.
+    cached too: a no-match is dropped when indexing moves the index version,
+    except one from an index still being built, which is never kept.
     """
     # Local import: synthesizer imports this module.
     from search.synthesizer import _FALLBACK_FINAL_ANSWER, _REFUSED_FINAL_ANSWER
 
     if result.answer in (_FALLBACK_FINAL_ANSWER, _REFUSED_FINAL_ANSWER):
+        return False
+    if result.no_match_reason == "index_building":
         return False
     if result.outcome_kind in ("no_match", "clarify"):
         return True

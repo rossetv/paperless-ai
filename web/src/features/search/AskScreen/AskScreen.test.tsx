@@ -15,14 +15,15 @@ vi.mock('../../../api/client', async (importOriginal) => ({
 }));
 
 let recentSearches: Array<{ query: string; created_at: string }> = [];
-let indexStatus: { rebuilding?: string | null } | undefined;
+let indexStatus: { rebuilding?: string | null; sync_progress?: { done: number; total: number | null } | null } | undefined;
+let indexedDocuments: number | undefined = 2421;
 let role = 'member';
 let setupReady = true;
 let failingKeys: string[] = [];
 
 vi.mock('../../../api/hooks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../api/hooks')>()),
-  useStats: () => ({ data: { document_count: 2421, last_reconcile_at: null } }),
+  useStats: () => ({ data: indexedDocuments === undefined ? undefined : { document_count: indexedDocuments, last_reconcile_at: null } }),
   useFacets: () => ({
     data: {
       tags: [{ id: 3, name: 'Receipt' }],
@@ -136,6 +137,7 @@ async function ask(question: string, field = 'Ask a question'): Promise<void> {
 }
 
 beforeEach(() => {
+  indexedDocuments = 2421;
   mockStream.mockReset();
   mockParse.mockReset();
   mockRequest.mockReset();
@@ -208,6 +210,22 @@ describe('AskScreen', () => {
     renderAsk();
     expect(screen.getAllByText(/Rebuilding the index/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/2,421 documents/)).not.toBeInTheDocument();
+  });
+
+  it('says the first read of the documents is under way, with its count, and keeps the field open', () => {
+    indexedDocuments = 12;
+    indexStatus = { rebuilding: null, sync_progress: { done: 12, total: 40 } };
+    renderAsk();
+    expect(screen.getAllByText(/Reading your documents for the first time · 12 of 40 documents/).length).toBeGreaterThan(0);
+    expect(screen.getByRole('textbox', { name: /ask/i })).toBeEnabled();
+    expect(screen.queryByText(/Finish setup/)).not.toBeInTheDocument();
+  });
+
+  it('says the first read is under way without numbers while the total is unknown', () => {
+    indexedDocuments = 0;
+    indexStatus = { rebuilding: null, sync_progress: { done: 0, total: null } };
+    renderAsk();
+    expect(screen.getAllByText('Reading your documents for the first time').length).toBeGreaterThan(0);
   });
 
   it('points an admin with setup left to finish it, and nobody else', () => {

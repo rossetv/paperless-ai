@@ -17,7 +17,9 @@ SearchMode = Literal["exploratory", "final"]
 #: ``"empty_retrieval"`` (no chunks), ``"weak_relevance"`` (best vector
 #: similarity below the gate threshold), ``"judge_rejected"`` (the relevance
 #: judge dropped every candidate).
-NoMatchReason = Literal["empty_retrieval", "weak_relevance", "judge_rejected"]
+NoMatchReason = Literal[
+    "empty_retrieval", "weak_relevance", "judge_rejected", "index_building"
+]
 
 #: How fully the answer answers the question: ``"direct"`` (answered),
 #: ``"partial"`` (some of it), ``"not_found"`` (the documents do not hold it).
