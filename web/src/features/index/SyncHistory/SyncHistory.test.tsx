@@ -10,7 +10,16 @@ describe('SyncHistory', () => {
     render(<SyncHistory cycles={cycles} />);
     const row = screen.getByText('Index rebuilt').closest('li') as HTMLElement;
     expect(row.querySelector('time')).toHaveAttribute('datetime', '2026-12-15T09:40:00Z');
-    expect(row).toHaveTextContent('took 2400 s');
+    expect(row).toHaveTextContent('took 40 min');
+  });
+});
+
+describe('SyncHistory durations', () => {
+  it('reads a long rebuild in hours, not thousands of seconds', () => {
+    const cycle = { id: 3, kind: 'sync', started_at: '2026-12-15T09:00:00Z', finished_at: '2026-12-15T13:00:00Z', ok: true, summary: { indexed: 5 }, detail: '' };
+    render(<SyncHistory cycles={[cycle]} />);
+    expect(screen.getByText(/took 4 h/)).toBeInTheDocument();
+    expect(screen.queryByText(/14400/)).not.toBeInTheDocument();
   });
 });
 

@@ -17,6 +17,7 @@ test('an index rebuild in progress shows how far it has got and cannot be starte
   // The rebuild is one row while it runs, not a running row above a finished one.
   await expect(history.getByRole('listitem').filter({ hasText: /rebuil/i })).toHaveCount(1);
   await expect(page.getByText(/document\(s\)/)).toHaveCount(0);
+  await expect(page.getByText(/rebuilding index: |pruned 0/)).toHaveCount(0);
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'rebuilding');
 });
@@ -27,6 +28,7 @@ test('a document that failed to index is listed with its reason and can be retri
   await page.goto(`${populated.url}/index`);
 
   const failed = page.getByRole('region', { name: /^Failed documents/ });
+  await expect(failed).toContainText("Couldn't be prepared for search");
   await expect(failed).toContainText('Non-retryable embedding failure');
   await expect(failed.getByRole('link', { name: /^View PDF of document/ })).toBeVisible();
   await expectNoSidewaysScroll(page);
