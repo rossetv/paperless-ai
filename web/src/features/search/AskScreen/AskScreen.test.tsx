@@ -184,6 +184,63 @@ describe('AskScreen', () => {
     expect(screen.getByTestId('url')).toHaveTextContent('?q=How+was+it+paid%3F');
   });
 
+  it('asks the current question again as a new turn', async () => {
+    answers(answer(), answer({ answer: 'Still 120.00 EUR [7].' }));
+    renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    await ask('How much was the bill?', 'Ask a follow-up');
+
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(2));
+    expect(sentBodies()[1]?.history).toEqual([{ question: 'How much was the bill?', answer: 'The bill was 120.00 EUR [7].' }]);
+    expect(await screen.findAllByRole('heading', { name: 'How much was the bill?' })).toHaveLength(2);
+    expect(screen.getByRole('textbox', { name: 'Ask a follow-up' })).toHaveValue('');
+  });
+
+  it('keeps an answer that is still coming when a follow-up is typed, and sends it only once the answer is in', async () => {
+    let finish = (): void => undefined;
+    mockStream.mockResolvedValue({ body: {} } as Response);
+    mockParse
+      .mockImplementationOnce(() =>
+        (async function* (): AsyncGenerator<StreamEvent> {
+          yield { type: 'result', seq: 1, result: answer() } as StreamEvent;
+        })(),
+      )
+      .mockImplementationOnce(() =>
+        (async function* (): AsyncGenerator<StreamEvent> {
+          await new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+          yield { type: 'result', seq: 1, result: answer({ answer: 'By direct debit [7].' }) } as StreamEvent;
+        })(),
+      );
+    renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    await ask('How was it paid?', 'Ask a follow-up');
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(2));
+
+    await ask('When is the next one due?', 'Ask a follow-up');
+    expect(mockStream).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('textbox', { name: 'Ask a follow-up' })).toHaveValue('When is the next one due?');
+    expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Ask a follow-up' })).toHaveAccessibleDescription(/once this answer is in/);
+
+    finish();
+    await waitFor(() => expect(screen.getAllByText(/Answered from 1 document/)).toHaveLength(2));
+    expect(screen.getByRole('heading', { name: 'How was it paid?' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ask' })).toBeEnabled();
+  });
+
+  it('asks a follow-up opened from a link on its own, as the start of a new thread', async () => {
+    answers(answer());
+    renderAsk('/?q=How+was+it+paid%3F');
+    await screen.findByText(/Answered from 1 document/);
+    expect(mockStream).toHaveBeenCalledTimes(1);
+    expect(sentBodies()[0]?.history).toBeUndefined();
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+  });
+
   it('keeps a question to the document in the link, until the chip is cleared', async () => {
     answers(answer(), answer());
     renderAsk('/?doc=7');

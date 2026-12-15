@@ -5,6 +5,10 @@
  * link asks it again. A follow-up replaces that URL rather than adding a
  * history entry, and carries the thread's last turns as history. Back, or a
  * link back from a document, shows the kept thread without asking again.
+ *
+ * The earlier turns are not in the URL: the server reads a follow-up against
+ * their answers, which a link cannot hold, so a reload or a shared link asks
+ * the newest question on its own, as the start of a new thread.
  */
 
 import React from 'react';
@@ -120,6 +124,8 @@ export function AskScreen(): React.ReactElement {
 
   const idle = query === '' || unauthenticated;
   const turns = idle ? [] : threadOf(state, query, filters, documentIds);
+  const current = turns[turns.length - 1];
+  const answering = current?.state.status === 'streaming';
 
   // An answer that arrives while the screen is open is revealed; a kept one is simply there.
   const [liveQuery, setLiveQuery] = React.useState<string | null>(null);
@@ -149,13 +155,16 @@ export function AskScreen(): React.ReactElement {
   }
 
   function ask(question: string): void {
+    // A follow-up waits for the answer coming in, which would otherwise be cut off and lost.
+    if (answering) return;
     setDraft('');
     const ids = scopeIds(scope);
     if (idle) {
       reset();
       setQuery(question, { documentIds: ids });
     } else {
-      run(question, filters, { documentIds: ids, earlier: finishedTurns() });
+      // Always a new turn, even for the question just asked.
+      run(question, filters, { documentIds: ids, earlier: finishedTurns(), again: true });
       setQuery(question, { documentIds: ids, replace: true });
     }
     keepFieldFocus();
@@ -217,7 +226,6 @@ export function AskScreen(): React.ReactElement {
     }
   }, [turnCount]);
 
-  const current = turns[turns.length - 1];
   const announcement =
     current?.state.status === 'done'
       ? (() => {
@@ -285,6 +293,7 @@ export function AskScreen(): React.ReactElement {
         placeholder={placeholder}
         scopeLabel={scopeLabel}
         onClearScope={() => setScope([])}
+        waiting={answering ? 'You can ask once this answer is in.' : null}
         anchor={idle ? slot : null}
         inputRef={fieldRef}
       />
