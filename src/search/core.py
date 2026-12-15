@@ -28,6 +28,7 @@ if a logic regression ever tries an extra call.
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, replace
 from datetime import date
@@ -45,6 +46,7 @@ from search.errors import LlmBudgetExceededError
 from search.judge import RelevanceJudge
 from search.models import (
     Answered,
+    AnswerStatus,
     ClarifyNeeded,
     Cost,
     CostSummary,
@@ -71,7 +73,7 @@ from search.refinement import (
 from search.prompts import build_planner_taxonomy_block
 from search.retriever import NameMatch, _match_name, resolve_specs
 from search.relevance import RelevanceThresholds
-from search.sources import _paperless_url, _snippet, assemble_sources
+from search.sources import _paperless_url, assemble_sources, snippet_for
 from search.text import (
     is_trivial_query,
 )
@@ -264,6 +266,7 @@ class SearchCore:
         on_event: OnEvent | None = None,
         on_cache_hit: Callable[[], None] | None = None,
         on_usage: Callable[[LlmCallUsage], None] | None = None,
+        history: tuple[tuple[str, str], ...] = (),
     ) -> SearchResult:
         """Run the full pipeline and return a synthesised SearchResult.
 
@@ -289,6 +292,9 @@ class SearchCore:
                 result's own cost still reports the original spend.
             on_usage: Called with each LLM call's usage as the call returns,
                 so a caller can charge a search that raises for what it spent.
+            history: Earlier ``(question, answer)`` turns when *query* is a
+                follow-up. The planner rewrites it to a standalone question,
+                which the judge, the answer step and any re-plan then use.
         """
         # A core retired by a settings save must not build the cache (it would
         # fix the old TTL into it) nor read or fill it.
@@ -301,7 +307,7 @@ class SearchCore:
             cache = get_search_result_cache(self._settings.SEARCH_CACHE_TTL_SECONDS)
             # Building the key costs a get_stats() round-trip, so only do it
             # when the cache is on.
-            cache_key = self._cache_key(query, ui_filters, asker)
+            cache_key = self._cache_key(query, ui_filters, asker, history)
         if cache is not None and cache_key is not None:
             cached = cache.get(cache_key)
             if cached is not None:
@@ -313,7 +319,12 @@ class SearchCore:
                 return cached
 
         result = self._answer_uncached(
-            query, ui_filters, asker, on_event=on_event, on_usage=on_usage
+            query,
+            ui_filters,
+            asker,
+            on_event=on_event,
+            on_usage=on_usage,
+            history=history,
         )
 
         if cache is not None and cache_key is not None and is_cacheable(result):
@@ -350,6 +361,7 @@ class SearchCore:
         asker: str | None = None,
         on_event: OnEvent | None = None,
         on_usage: Callable[[LlmCallUsage], None] | None = None,
+        history: tuple[tuple[str, str], ...] = (),
     ) -> SearchResult:
         """Run the bounded pipeline once, ignoring the cache.
 
@@ -365,6 +377,9 @@ class SearchCore:
           similarity is below ``SEARCH_RELEVANCE_MIN_SIMILARITY`` *and* that
           have no keyword hit are a no_match. A ``None`` similarity (no vector
           pass ran) always proceeds.
+
+        A search scoped to chosen documents (``ui_filters.document_ids``) is
+        never judged: the person picked those documents.
         """
         started = time.monotonic()
         tele = _Telemetry(on_event)
@@ -377,13 +392,16 @@ class SearchCore:
         # Fetched once: the planner sees the real taxonomy names, and the same
         # facets are reused for filter resolution in the retrieve phase.
         facets = self._store_reader.list_facets()
-        plan_outcome = self._plan_phase(query, budget, asker, tele, facets)
+        plan_outcome = self._plan_phase(query, budget, asker, tele, facets, history)
         if isinstance(plan_outcome, ClarifyNeeded):
             return self._clarify_result(plan_outcome.reason, budget, started, tele)
         plan = plan_outcome
+        # A follow-up's rewrite stands on its own; the raw words may not.
+        asked = plan.standalone_query or query
+        judge_on = self._settings.SEARCH_GATE_JUDGE and not _is_scoped(ui_filters)
 
         retrieved = self._retrieve_phase(
-            plan, ui_filters, tele, query=query, facets=facets
+            plan, ui_filters, tele, query=asked, facets=facets
         )
         chunks, signal = retrieved.chunks, retrieved.signal
         current_specs = retrieved.specs
@@ -427,7 +445,7 @@ class SearchCore:
         judge_scores: dict[int, float] = {}
         today_iso = date.today().isoformat()
         filtered = self._judge_and_filter(
-            query,
+            asked,
             chunks,
             budget,
             tele,
@@ -435,6 +453,7 @@ class SearchCore:
             documents_by_id,
             asker=asker,
             today=today_iso,
+            enabled=judge_on,
         )
         if filtered is None:
             log.info("search.judge_bailed", query_length=len(query))
@@ -455,7 +474,7 @@ class SearchCore:
         # With no refinement allowed nothing could act on a needs-more outcome,
         # so the only synthesis must answer.
         outcome = self._synthesise(
-            query,
+            asked,
             chunks,
             mode="final" if max_refinements <= 0 else "exploratory",
             budget=budget,
@@ -463,6 +482,7 @@ class SearchCore:
             tele=tele,
             documents_by_id=documents_by_id,
             synthesised_ids=synthesised_ids,
+            history=history,
         )
 
         # Intermediate passes stay "exploratory" (may ask for more); the last
@@ -472,7 +492,7 @@ class SearchCore:
         while isinstance(outcome, NeedsMore) and refinements < max_refinements:
             is_last = refinements + 1 >= max_refinements
             outcome, chunks, current_specs = self._refine(
-                query,
+                asked,
                 outcome,
                 chunks,
                 current_specs,
@@ -485,11 +505,12 @@ class SearchCore:
                 judge_scores=judge_scores,
                 documents_by_id=documents_by_id,
                 synthesised_ids=synthesised_ids,
+                judge_on=judge_on,
+                history=history,
             )
             refinements += 1
         refined = refinements > 0
 
-        answer_text = outcome.answer if isinstance(outcome, Answered) else ""
         sources = assemble_sources(
             chunks,
             self._store_reader,
@@ -497,7 +518,7 @@ class SearchCore:
             self._relevance_thresholds(),
             judge_scores,
         )
-        sources = _cited_sources(sources, outcome)
+        answer_text, sources = _cited_sources(sources, outcome)
         return self._build_result(
             answer_text,
             sources,
@@ -507,6 +528,9 @@ class SearchCore:
             tele,
             refined=refined,
             synthesised_document_ids=tuple(sorted(synthesised_ids)),
+            answer_status=(
+                outcome.answer_status if isinstance(outcome, Answered) else "direct"
+            ),
         )
 
     def _cache_key(
@@ -514,6 +538,7 @@ class SearchCore:
         query: str,
         ui_filters: SearchFilters | None,
         asker: str | None = None,
+        history: tuple[tuple[str, str], ...] = (),
     ) -> _CacheKey | None:
         """Build the result-cache key, or None when the index version is unreadable.
 
@@ -524,7 +549,12 @@ class SearchCore:
         if index_version is None:
             return None
         return build_cache_key(
-            query=query, filters=ui_filters, index_version=index_version, asker=asker
+            query=query,
+            filters=ui_filters,
+            index_version=index_version,
+            asker=asker,
+            today=date.today().isoformat(),
+            history=history,
         )
 
     def _index_version(self) -> str | None:
@@ -659,15 +689,16 @@ class SearchCore:
         asker: str | None,
         tele: _Telemetry,
         facets: FacetSet,
+        history: tuple[tuple[str, str], ...] = (),
     ) -> RetrievalPlan | ClarifyNeeded:
         """Run the plan stage, emitting the ``plan`` phase with its detail."""
         tele.start("plan", "Planning the query")
         started = time.monotonic()
         sink = budget.usage_sink()
-        skipped_trivial = (
-            self._settings.SEARCH_SKIP_PLANNER_FOR_TRIVIAL and is_trivial_query(query)
+        skipped_trivial = self._skips_planner(query, history)
+        outcome = self._plan(
+            query, budget, asker, usage_sink=sink, facets=facets, history=history
         )
-        outcome = self._plan(query, budget, asker, usage_sink=sink, facets=facets)
         plan = outcome if isinstance(outcome, RetrievalPlan) else None
         tele.done(
             "plan",
@@ -691,6 +722,7 @@ class SearchCore:
         usage_sink: list[LlmCallUsage] | None = None,
         *,
         facets: FacetSet,
+        history: tuple[tuple[str, str], ...] = (),
     ) -> RetrievalPlan | ClarifyNeeded:
         """Run the planner, or skip it for a trivial query.
 
@@ -700,7 +732,7 @@ class SearchCore:
 
         Returns ``ClarifyNeeded`` when the planner's adequacy gate fires.
         """
-        if self._settings.SEARCH_SKIP_PLANNER_FOR_TRIVIAL and is_trivial_query(query):
+        if self._skips_planner(query, history):
             log.info(
                 "search.planner_skipped_trivial",
                 query_length=len(query),
@@ -711,7 +743,23 @@ class SearchCore:
             facets, self._settings.SEARCH_PLANNER_TAXONOMY_LIMIT
         )
         return self._planner.plan(
-            query, asker=asker, usage_sink=usage_sink, taxonomy_block=taxonomy_block
+            query,
+            asker=asker,
+            usage_sink=usage_sink,
+            taxonomy_block=taxonomy_block,
+            history=history,
+        )
+
+    def _skips_planner(self, query: str, history: tuple[tuple[str, str], ...]) -> bool:
+        """Return whether *query* takes the trivial plan instead of the planner.
+
+        A follow-up never does: its few words only make sense with the history
+        the planner folds in.
+        """
+        return (
+            self._settings.SEARCH_SKIP_PLANNER_FOR_TRIVIAL
+            and not history
+            and is_trivial_query(query)
         )
 
     def _retrieve_phase(
@@ -853,12 +901,14 @@ class SearchCore:
         otherwise answerable query returning nothing, so the retry drops every
         spec's filters, including UI-set ones.
 
+        A search scoped to chosen documents is never broadened past them.
+
         Returns:
             ``(chunks, signal, broadened)``; *broadened* is True iff the
             filter-dropped pass ran.
         """
         chunks, signal = self._retriever.retrieve(specs)
-        if chunks:
+        if chunks or any(spec.filters.document_ids for spec in specs):
             return chunks, signal, False
 
         broadened_specs = resolve_specs(
@@ -870,13 +920,15 @@ class SearchCore:
 
     def _judge_candidates(
         self,
+        query: str,
         chunks: list[RetrievedChunk],
         *,
         documents_by_id: dict[int, IndexedDocument],
     ) -> list[JudgeCandidate]:
         """Reduce chunks to one document-level candidate each, with metadata.
 
-        The snippet is the document's highest-``rrf_score`` chunk. The title,
+        The snippet is the part of the document's highest-``rrf_score`` chunk
+        that best matches *query*. The title,
         date, correspondent and type let the judge score relevance to the asked
         period or entity, not just the snippet. A document pruned between
         retrieval and the judge keeps a snippet-only candidate.
@@ -887,7 +939,7 @@ class SearchCore:
             current = best_score.get(chunk.document_id)
             if current is None or chunk.rrf_score > current:
                 best_score[chunk.document_id] = chunk.rrf_score
-                snippet[chunk.document_id] = _snippet(chunk.text)
+                snippet[chunk.document_id] = snippet_for(chunk.text, query)
         candidates: list[JudgeCandidate] = []
         for document_id in best_score:
             indexed = documents_by_id.get(document_id)
@@ -918,10 +970,12 @@ class SearchCore:
         *,
         asker: str | None = None,
         today: str | None = None,
+        enabled: bool = True,
     ) -> list[RetrievedChunk] | None:
         """Judge the retrieved documents; return filtered chunks, or None to bail.
 
-        Returns chunks unchanged when the judge is disabled. Bails (None) only
+        Returns chunks unchanged when the judge is off in the settings or
+        *enabled* is false (a document-scoped search). Bails (None) only
         when a non-degraded verdict drops every document; fails open (all
         chunks) if filtering would otherwise keep nothing.
 
@@ -929,9 +983,11 @@ class SearchCore:
         the new documents into *documents_by_id*. *judge_scores*, when given,
         receives each document's score (a re-judge overwrites earlier ones).
         """
-        if not self._settings.SEARCH_GATE_JUDGE:
+        if not (self._settings.SEARCH_GATE_JUDGE and enabled):
             return chunks
-        candidates = self._judge_candidates(chunks, documents_by_id=documents_by_id)
+        candidates = self._judge_candidates(
+            query, chunks, documents_by_id=documents_by_id
+        )
         tele.start("judge", "Judging relevance")
         started = time.monotonic()
         sink = budget.usage_sink()
@@ -995,6 +1051,7 @@ class SearchCore:
         tele: _Telemetry,
         documents_by_id: dict[int, IndexedDocument],
         synthesised_ids: set[int],
+        history: tuple[tuple[str, str], ...] = (),
     ) -> Answered | NeedsMore:
         """Run one synthesiser LLM call, emit the ``synthesise`` phase, budget it.
 
@@ -1013,6 +1070,8 @@ class SearchCore:
             asker=asker,
             usage_sink=sink,
             documents_by_id=_synth_metadata(chunks, documents_by_id),
+            doc_labels=_synth_labels(chunks, documents_by_id),
+            history=history,
         )
         tele.done(
             "synthesise",
@@ -1039,6 +1098,8 @@ class SearchCore:
         judge_scores: dict[int, float],
         documents_by_id: dict[int, IndexedDocument],
         synthesised_ids: set[int],
+        judge_on: bool = True,
+        history: tuple[tuple[str, str], ...] = (),
     ) -> tuple[Answered | NeedsMore, list[RetrievedChunk], tuple[RetrievalSpec, ...]]:
         """Run one refinement pass driven by the synthesiser's gap hint.
 
@@ -1048,7 +1109,9 @@ class SearchCore:
         :class:`ClarifyNeeded` (refinement never asks the user to clarify), the
         pass skips the redundant, billable retrieve + judge and just
         synthesises once on the existing evidence. Otherwise it retrieves,
-        merges, re-judges and re-synthesises in *mode*.
+        merges, judges only the documents no judge has seen yet (one kept
+        before stays kept, one dropped stays dropped) and re-synthesises in
+        *mode*.
 
         Returns:
             The synthesiser outcome, the chunks used as its context, and the
@@ -1122,19 +1185,25 @@ class SearchCore:
             noop=False,
             tele=tele,
         )
-        # A bail mid-refine falls back to the merged chunks: there was already
-        # relevant evidence, so never downgrade to no_match.
-        judged = self._judge_and_filter(
-            query,
-            merged,
-            budget,
-            tele,
-            judge_scores,
-            documents_by_id,
-            asker=asker,
-            today=date.today().isoformat(),
-        )
-        kept = judged if judged is not None else merged
+        kept_before = {c.document_id for c in previous_chunks}
+        unjudged = [c for c in merged if c.document_id not in judge_scores]
+        newly_kept: set[int] = set()
+        if unjudged:
+            judged = self._judge_and_filter(
+                query,
+                unjudged,
+                budget,
+                tele,
+                judge_scores,
+                documents_by_id,
+                asker=asker,
+                today=date.today().isoformat(),
+                enabled=judge_on,
+            )
+            # A bail here drops only the new documents: the evidence already
+            # kept still answers, so never downgrade to no_match.
+            newly_kept = {c.document_id for c in judged or []}
+        kept = [c for c in merged if c.document_id in kept_before | newly_kept]
         outcome = self._synthesise(
             query,
             kept,
@@ -1144,6 +1213,7 @@ class SearchCore:
             tele=tele,
             documents_by_id=documents_by_id,
             synthesised_ids=synthesised_ids,
+            history=history,
         )
         return outcome, kept, new_specs
 
@@ -1249,6 +1319,7 @@ class SearchCore:
         *,
         refined: bool,
         synthesised_document_ids: tuple[int, ...] = (),
+        answer_status: AnswerStatus = "direct",
     ) -> SearchResult:
         """Assemble the final SearchResult with execution statistics.
 
@@ -1267,6 +1338,7 @@ class SearchCore:
             sources=sources,
             plan=plan,
             stats=stats,
+            answer_status=answer_status,
             synthesised_document_ids=synthesised_document_ids,
         )
 
@@ -1371,6 +1443,23 @@ def _synth_metadata(
         for document_id in {c.document_id for c in chunks}
         if (doc := documents_by_id.get(document_id)) is not None
     }
+
+
+def _synth_labels(
+    chunks: list[RetrievedChunk],
+    documents_by_id: dict[int, IndexedDocument],
+) -> dict[int, tuple[str | None, str | None]]:
+    """Build the ``{document_id: (correspondent, document_type)}`` chunk labels."""
+    return {
+        document_id: (doc.correspondent, doc.document_type)
+        for document_id in {c.document_id for c in chunks}
+        if (doc := documents_by_id.get(document_id)) is not None
+    }
+
+
+def _is_scoped(ui_filters: SearchFilters | None) -> bool:
+    """Return whether the person scoped the search to chosen documents."""
+    return ui_filters is not None and bool(ui_filters.document_ids)
 
 
 def _finding_titles(
@@ -1726,20 +1815,39 @@ def _is_irrelevant(signal: RetrievalSignal, *, min_similarity: float) -> bool:
     return signal.best_vector_similarity < min_similarity and not signal.has_keyword_hit
 
 
+# An inline citation: "[12]", or several ids in one pair, "[11, 12]".
+_CITATION_MARKER = re.compile(r"(\s*)\[(\s*\d+(?:\s*[,;]\s*\d+)*\s*)\]")
+
+
 def _cited_sources(
     sources: tuple[SourceDocument, ...],
     outcome: Answered | NeedsMore,
-) -> tuple[SourceDocument, ...]:
-    """Narrow assembled sources to the documents the answer actually cited.
+) -> tuple[str, tuple[SourceDocument, ...]]:
+    """Return the answer text and the sources it cites, in rank order.
 
-    The frontend resolves each ``[n]`` marker against ``sources``, so an
-    uncited document is noise. Rank order is kept. With no usable citations
-    (a :class:`NeedsMore`, a degraded answer, or none cited) every retrieved
-    source is returned, so the answer still shows its supporting documents.
+    *sources* are the documents the last synthesis was given. A cited document
+    is one marked inline or listed in the citations, and given. Each marker is
+    rewritten to one ``[n]`` per given id ("[11, 12]" becomes "[11][12]"); a
+    marker naming no given document is removed, so every ``[n]`` the client
+    sees resolves. With no usable citation every given source is returned,
+    unless the answer is ``not_found``, which shows no unrelated documents.
     """
-    if not isinstance(outcome, Answered) or not outcome.citations:
-        return sources
-    cited_ids = set(outcome.citations)
+    if not isinstance(outcome, Answered):
+        return "", sources
+    given = {source.document_id for source in sources}
+    marked: set[int] = set()
+
+    def _rewrite(match: re.Match[str]) -> str:
+        ids = [int(number) for number in re.findall(r"\d+", match.group(2))]
+        kept = list(dict.fromkeys(n for n in ids if n in given))
+        marked.update(kept)
+        if not kept:
+            return ""
+        return match.group(1) + "".join(f"[{n}]" for n in kept)
+
+    answer = _CITATION_MARKER.sub(_rewrite, outcome.answer).strip()
+    cited_ids = marked | (set(outcome.citations) & given)
     cited = tuple(source for source in sources if source.document_id in cited_ids)
-    # Every cited id hallucinated: show the retrieved set, not nothing.
-    return cited if cited else sources
+    if cited or outcome.answer_status == "not_found":
+        return answer, cited
+    return answer, sources

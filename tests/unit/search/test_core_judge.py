@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from search.cache import reset_search_result_cache
+from store.models import SearchFilters
 from tests.helpers.factories import (
     make_chunk_hit,
     make_facet_set,
@@ -14,8 +15,10 @@ from tests.helpers.factories import (
 )
 from tests.helpers.llm import (
     ScriptedLLMClient,
+    _make_spec,
     answered_response_json,
     judge_response_json,
+    needs_more_response_json,
     planner_response_json,
 )
 from tests.unit.search.conftest import build_search_core
@@ -366,3 +369,129 @@ def test_judge_candidates_carry_resolved_metadata() -> None:
     assert "from: Acme Ltd" in user
     assert "type: Payslip" in user
     assert "date: 2025-04-28T00:00:00+00:00" in user
+
+
+class _RecordingClient(ScriptedLLMClient):
+    """Records the user turn of every judge and synthesiser call."""
+
+    def __init__(self, *args, **kwargs) -> None:  # type: ignore[no-untyped-def]
+        super().__init__(*args, **kwargs)
+        self.judge_users: list[str] = []
+        self.synth_users: list[str] = []
+
+    def route(self, *, model, messages, **kw):  # type: ignore[no-untyped-def]
+        system = next((m["content"] for m in messages if m["role"] == "system"), "")
+        user = next((m["content"] for m in messages if m["role"] == "user"), "")
+        if "document-relevance judge" in system:
+            self.judge_users.append(user)
+        elif "search-query planning engine" not in system:
+            self.synth_users.append(user)
+        return super().route(model=model, messages=messages, **kw)
+
+
+def test_refinement_judges_only_documents_not_judged_before() -> None:
+    """Pass 1 judges 1 and 2 (keeps 1); the refinement finds 2 again and 3."""
+    reset_search_result_cache()
+    llm_client = _RecordingClient(
+        planner_response=planner_response_json(),
+        replan_response=planner_response_json(
+            specs=[_make_spec(semantic="the boiler certificate")]
+        ),
+        synthesiser_responses=[
+            needs_more_response_json("Look for the certificate."),
+            answered_response_json("To 2028 [1][3].", citations=[1, 3]),
+        ],
+        judge_response=judge_response_json([1, 3], dropped_document_ids=[2]),
+    )
+    store_reader = _store_reader()
+    store_reader.vector_search.side_effect = [
+        [
+            make_chunk_hit(chunk_id=1, document_id=1, text="pass one doc ONE"),
+            make_chunk_hit(chunk_id=2, document_id=2, text="pass one doc TWO"),
+        ],
+        [
+            make_chunk_hit(chunk_id=2, document_id=2, text="pass one doc TWO"),
+            make_chunk_hit(chunk_id=3, document_id=3, text="pass two doc THREE"),
+        ],
+    ]
+    store_reader.get_documents.side_effect = lambda ids: [
+        make_indexed_document(document_id=document_id) for document_id in ids
+    ]
+    result = _core_with(llm_client, store_reader, SEARCH_MAX_REFINEMENTS=1).answer(
+        "boiler warranty?"
+    )
+
+    assert len(llm_client.judge_users) == 2
+    second = llm_client.judge_users[1]
+    assert "doc THREE" in second
+    assert "doc ONE" not in second and "doc TWO" not in second
+    # Document 2 stays dropped and document 1 stays kept without a second look.
+    assert "doc TWO" not in llm_client.synth_users[1]
+    assert "doc ONE" in llm_client.synth_users[1]
+    assert {s.document_id for s in result.sources} == {1, 3}
+
+
+def test_refinement_that_finds_nothing_new_makes_no_judge_call() -> None:
+    reset_search_result_cache()
+    llm_client = _RecordingClient(
+        planner_response=planner_response_json(),
+        replan_response=planner_response_json(
+            specs=[_make_spec(semantic="something else")]
+        ),
+        synthesiser_responses=[
+            needs_more_response_json("More please."),
+            answered_response_json("Yes [1].", citations=[1]),
+        ],
+        judge_response=judge_response_json([1, 2]),
+    )
+    result = _core(llm_client, SEARCH_MAX_REFINEMENTS=1).answer("warranty?")
+    assert llm_client.judge_calls == 1
+    assert result.outcome_kind == "answered"
+
+
+def test_judge_sees_the_part_of_a_long_chunk_that_matches_the_question() -> None:
+    reset_search_result_cache()
+    llm_client = _RecordingClient(
+        planner_response=planner_response_json(),
+        synthesiser_responses=[answered_response_json("D [1].", citations=[1])],
+        judge_response=judge_response_json([1]),
+    )
+    store_reader = _store_reader()
+    store_reader.vector_search.return_value = [
+        make_chunk_hit(
+            chunk_id=1,
+            document_id=1,
+            text="Payment terms apply. " * 40 + "Your council tax band is D.",
+        )
+    ]
+    _core_with(llm_client, store_reader).answer("what is my council tax band")
+    assert "council tax band is D" in llm_client.judge_users[0]
+
+
+def test_a_search_scoped_to_chosen_documents_skips_the_judge() -> None:
+    reset_search_result_cache()
+    llm_client = ScriptedLLMClient(
+        planner_response=planner_response_json(),
+        synthesiser_responses=[answered_response_json("a [1].", citations=[1])],
+        judge_response=judge_response_json([], dropped_document_ids=[1, 2]),
+    )
+    scope = SearchFilters(
+        date_from=None,
+        date_to=None,
+        correspondent_id=None,
+        document_type_id=None,
+        tag_ids=(),
+        document_ids=(1, 2),
+    )
+    result = _core(llm_client).answer("what does it say?", ui_filters=scope)
+    assert llm_client.judge_calls == 0
+    assert result.outcome_kind == "answered"
+
+
+def _core_with(llm_client, store_reader, **overrides):  # type: ignore[no-untyped-def]
+    return build_search_core(
+        settings=make_search_settings(SEARCH_GATE_JUDGE=True, **overrides),
+        llm_client=llm_client,
+        store_reader=store_reader,
+        embedding_client=_embedding_client(),
+    )
