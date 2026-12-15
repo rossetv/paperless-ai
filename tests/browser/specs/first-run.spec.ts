@@ -60,6 +60,12 @@ test('a blank install goes from the setup token to its first question', async ({
   await page.getByRole('button', { name: 'Start using Paperless AI' }).click();
   await expect(page.getByRole('heading', { name: 'Ask your documents' })).toBeVisible();
 
+  // The idle screen fills by itself when the first sync ends: the count and a suggested question, no reload.
+  const archive = page.getByRole('region', { name: /From your archive/ });
+  await expect(archive).toContainText(/\d[\d,]* documents?/, { timeout: 240_000 });
+  await expect(archive.getByRole('button').first()).toBeVisible();
+  await capture(page, testInfo, 'idle filled');
+
   // The first sync may still be running: a question asked early waits, then gets its answer.
   await page.getByRole('textbox', { name: 'Ask a question' }).fill('How much was the electricity bill in March 2026?');
   await page.keyboard.press('Enter');
