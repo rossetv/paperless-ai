@@ -5,7 +5,11 @@ The raw key must be returned exactly once and never re-exposed afterwards.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
+
+from appdb.key_usage import add_usage, utc_today
 
 from store.reader import StoreReader
 from tests.integration.accounts_helpers import (
@@ -84,6 +88,38 @@ def test_a_minted_key_authenticates_an_api_request(setup) -> None:
 
     response = client.get("/api/stats", headers={"Authorization": f"Bearer {raw_key}"})
     assert response.status_code == 200, response.text
+
+
+def test_every_call_with_a_key_is_counted(setup) -> None:
+    client, _ = setup
+    _as_admin(client)
+    raw_key = client.post(
+        "/api/api-keys", json={"name": "CI", "scopes": ["api"]}
+    ).json()["secret"]
+    client.cookies.clear()
+    for _ in range(5):
+        client.get("/api/stats", headers={"Authorization": f"Bearer {raw_key}"})
+
+    _as_admin(client)
+    keys = client.get("/api/api-keys").json()["keys"]
+    assert keys[0]["request_count"] == 5
+
+
+def test_listing_shows_the_daily_quota_and_todays_usage(setup, monkeypatch) -> None:
+    client, app_db = setup
+    _as_admin(client)
+    key = client.post("/api/api-keys", json={"name": "CI", "scopes": ["api"]}).json()[
+        "api_key"
+    ]
+    add_usage(app_db, key["id"], utc_today(), tokens=1234, calls=2)
+    monkeypatch.setattr(
+        "search.api_key_routes.current_settings",
+        lambda _path: SimpleNamespace(SEARCH_KEY_DAILY_TOKEN_QUOTA=5000),
+    )
+
+    listed = client.get("/api/api-keys").json()["keys"][0]
+    assert listed["tokens_used_today"] == 1234
+    assert listed["daily_token_quota"] == 5000
 
 
 def test_revoked_key_is_rejected(setup) -> None:
