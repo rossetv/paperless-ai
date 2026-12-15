@@ -24,6 +24,14 @@
   border-radius: var(--radius-pill);
 }
 
+/*
+ * Below the bar, which floats where a notice would otherwise land. Doubled to
+ * outrank the toast's own rule whatever order the sheets load in.
+ */
+.notice.notice {
+  top: calc(var(--safe-top) + var(--space-96) + var(--size-control) + var(--space-8) + var(--space-24));
+}
+
 .stepper {
   display: flex;
   align-items: center;
@@ -95,8 +103,7 @@
     margin: 0 0 var(--space-12);
   }
 
-  /* The bar is stuck under the top bar here, where the notice would sit: drop the notice below it. */
-  .view .notice {
+  .notice.notice {
     top: calc(var(--safe-top) + var(--space-56) + var(--size-control) + var(--space-8) + var(--space-24));
   }
 
