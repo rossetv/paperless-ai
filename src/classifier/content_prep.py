@@ -11,7 +11,7 @@ from .constants import PAGE_HEADER_RE
 _PAGE_NUMBER_RE: re.Pattern[str] = re.compile(r"Page (\d{1,6})(?!\d)")
 
 
-def _split_footer(content: str) -> tuple[str, str]:
+def split_footer(content: str) -> tuple[str, str]:
     """Split OCR content into ``(body, footer)`` at the last model-info footer.
 
     *footer* is empty when there is none.
@@ -93,7 +93,7 @@ def truncate_content_by_chars(content: str, max_chars: int) -> str:
     """
     if max_chars <= 0 or len(content) <= max_chars:
         return content
-    body, footer = _split_footer(content)
+    body, footer = split_footer(content)
     body_budget = max(0, max_chars - len(footer))
     return body[:body_budget] + footer
 
@@ -113,7 +113,7 @@ def truncate_content_by_pages(
     if max_pages <= 0:
         return content, None
 
-    body, footer = _split_footer(content)
+    body, footer = split_footer(content)
     matches = list(PAGE_HEADER_RE.finditer(body))
 
     if not matches:
