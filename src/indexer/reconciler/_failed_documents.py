@@ -171,7 +171,7 @@ def _is_due(record: FailureRecord, now: datetime) -> bool:
 
 def _consume_retry_sentinel(store_writer: StoreWriter) -> bool:
     """Delete the retry sentinel beside the index database; True if it existed."""
-    db_path = getattr(getattr(store_writer, "_settings", None), "INDEX_DB_PATH", None)
+    db_path = store_writer.db_path
     if not isinstance(db_path, str):
         return False
     sentinel = Path(db_path).parent / RETRY_SENTINEL_NAME
