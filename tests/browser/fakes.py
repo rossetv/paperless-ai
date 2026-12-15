@@ -534,7 +534,7 @@ def embed(text: str, dims: int = DEFAULT_DIMENSIONS) -> list[float]:
     return [x / norm for x in vector]
 
 
-_MONTH_FROM = re.compile(r"\bfrom ([A-Z][a-z]+) (\d{4})\b")
+_MONTH = re.compile(r"\b(?:from|in) ([A-Z][a-z]+) (\d{4})\b")
 
 
 def _question(user: str) -> str:
@@ -567,14 +567,26 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
     for found in re.findall(r"^\[(\d+)\]", user, re.M):
         if int(found) not in ids:
             ids.append(int(found))
-    titles = dict(
-        (int(i), t.strip())
-        for i, t in re.findall(
-            r"^\[(\d+)\] (?:title: )?(.+?)(?: \(\d{4}-\d\d-\d\d\))?(?: \|.*)?$",
-            user,
-            re.M,
-        )
-    )
+    titles: dict[int, str] = {}
+    dates: dict[int, str] = {}
+    # A chunk header reads "[id] title (date) | from: ..", a judge candidate's
+    # "[id] title: .. | date: .. | from: ..".
+    for i, t, d1, d2 in re.findall(
+        r"^\[(\d+)\] (?:title: )?(.+?)(?: \((\d{4}-\d\d-\d\d)\))?"
+        r"(?: \|(?: date: (\d{4}-\d\d-\d\d)\S*)?.*)?$",
+        user,
+        re.M,
+    ):
+        titles[int(i)] = t.strip()
+        if d1 or d2:
+            dates[int(i)] = d1 or d2
+    month = _MONTH.search(question)
+    asked_month = None
+    if month:
+        try:
+            asked_month = datetime.strptime(f"{month[1]} {month[2]}", "%B %Y")  # noqa: DTZ007
+        except ValueError:
+            pass
     kind = _kind(system, schema)
     if kind == "search_query_plan":
         if key in CLARIFY_QUESTIONS:
@@ -586,18 +598,12 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
             "date_from": None,
             "date_to": None,
         }
-        month = _MONTH_FROM.search(question)
-        if month:
-            try:
-                first = datetime.strptime(f"{month[1]} {month[2]}", "%B %Y")  # noqa: DTZ007
-            except ValueError:
-                first = None
-            if first:
-                last = calendar.monthrange(first.year, first.month)[1]
-                no_filter["date_from"] = first.strftime("%Y-%m-01")
-                no_filter["date_to"] = first.strftime(f"%Y-%m-{last}")
-                # The month is carried by the filter, so the search text drops it.
-                question = _MONTH_FROM.sub("", question).strip()
+        if asked_month:
+            last = calendar.monthrange(asked_month.year, asked_month.month)[1]
+            no_filter["date_from"] = asked_month.strftime("%Y-%m-01")
+            no_filter["date_to"] = asked_month.strftime(f"%Y-%m-{last}")
+            # The month is carried by the filter, so the search text drops it.
+            question = _MONTH.sub("", question).strip()
         return {
             "specs": [
                 {
@@ -624,8 +630,11 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
         known = KNOWN_ANSWERS.get(key)
         targets = {i for i, t in titles.items() if known and t in known.titles}
         verdicts = []
+        in_month = asked_month.strftime("%Y-%m") if asked_month else None
         for n, i in enumerate(ids):
             keep = key not in UNANSWERABLE_QUESTIONS and (not targets or i in targets)
+            if in_month and not targets:
+                keep = keep and dates.get(i, "").startswith(in_month)
             score = 0.97 if i in targets else max(0.1, 0.9 - 0.04 * n)
             verdicts.append(
                 {
@@ -637,16 +646,42 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
             )
         return {"verdicts": verdicts}
     if kind == "search_answer_outcome":
-        return _answer(key, ids, titles)
+        return _answer(
+            key, ids, titles, dates, f"{asked_month:%B %Y}" if asked_month else None
+        )
     return {}
 
 
-def _answer(key: str, ids: list[int], titles: dict[int, str]) -> dict:
+def _long_date(iso: str) -> str:
+    day = datetime.strptime(iso, "%Y-%m-%d")  # noqa: DTZ007 - a calendar date
+    return f"{day.day} {day:%B}"
+
+
+def _answer(
+    key: str,
+    ids: list[int],
+    titles: dict[int, str],
+    dates: dict[int, str],
+    month: str | None,
+) -> dict:
     known = KNOWN_ANSWERS.get(key)
     by_title = {t: i for i, t in titles.items()}
     if known and all(t in by_title for t in known.titles):
         cited = [by_title[t] for t in known.titles]
         text = known.text.format(*cited)
+    elif ids and month:
+        # A question about a month is a listing: name each document and its day.
+        cited = ids
+        items = [
+            f"**{titles.get(i, 'a document')}** [{i}]"
+            + (f" on {_long_date(dates[i])}" if i in dates else "")
+            for i in cited
+        ]
+        listed = (
+            items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+        )
+        count = f"{len(items)} document{'s' if len(items) > 1 else ''}"
+        text = f"You have {count} dated {month}: {listed}."
     elif ids:
         cited = ids[:2]
         names = " and ".join(f"**{titles.get(i, 'a document')}** [{i}]" for i in cited)
