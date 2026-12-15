@@ -41,7 +41,15 @@ export function DocumentRoute({ parentOf }: DocumentRouteProps): React.ReactElem
 
   const backOnly = <DocumentBar parent={parent} />;
 
-  if (docQuery.isLoading) {
+  // A retry clears the query's error while it runs; the failure stays on screen, busy, until it answers.
+  const status = docQuery.error instanceof ApiError ? docQuery.error.status : null;
+  const lastFailure = React.useRef<{ status: number | null } | null>(null);
+  if (docQuery.error !== null) lastFailure.current = { status };
+  else if (docQuery.data !== undefined) lastFailure.current = null;
+  const retrying = docQuery.isFetching && lastFailure.current !== null;
+  const shownStatus = retrying ? (lastFailure.current?.status ?? null) : status;
+
+  if (docQuery.isLoading && !retrying) {
     return (
       <DocumentFrame
         paper={<Paper as="div">{null}</Paper>}
@@ -52,18 +60,25 @@ export function DocumentRoute({ parentOf }: DocumentRouteProps): React.ReactElem
   }
 
   // A cached copy survives a failed refetch, but not a 404: the document is gone.
-  const notFound = docQuery.error instanceof ApiError && docQuery.error.status === 404;
+  // An id that is no document's (not a number, or refused by the server) is not found either.
+  const notFound = documentId === null || shownStatus === 404 || shownStatus === 422;
+  const retry = (): void => void docQuery.refetch();
 
   if (docQuery.data === undefined || notFound) {
-    if (docQuery.error instanceof ApiError && docQuery.error.status === 503) {
+    if (shownStatus === 503) {
       return (
         <DocumentFrame
-          paper={<IndexNotReadyScreen messageAs="h1" onRetry={() => void docQuery.refetch()} />}
+          paper={<IndexNotReadyScreen messageAs="h1" subject="document" onRetry={retry} retrying={retrying} />}
           bar={backOnly}
         />
       );
     }
-    return <DocumentFrame paper={<DocumentErrorScreen notFound={notFound} />} bar={backOnly} />;
+    return (
+      <DocumentFrame
+        paper={notFound ? <DocumentErrorScreen notFound /> : <DocumentErrorScreen notFound={false} onRetry={retry} retrying={retrying} />}
+        bar={backOnly}
+      />
+    );
   }
 
   return (

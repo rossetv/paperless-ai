@@ -2,14 +2,18 @@ import React from 'react';
 import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
 
-export interface DocumentErrorScreenProps {
-  /** True for a 404; false shows a generic load-failure message. */
-  notFound: boolean;
-}
+export type DocumentErrorScreenProps =
+  | { notFound: true }
+  | {
+      notFound: false;
+      onRetry: () => void;
+      /** True while the document is being asked for again. */
+      retrying: boolean;
+    };
 
 /** In place of the page when the document cannot be shown: gone from the index, or failed to load. */
-export function DocumentErrorScreen({ notFound }: DocumentErrorScreenProps): React.ReactElement {
-  if (notFound) {
+export function DocumentErrorScreen(props: DocumentErrorScreenProps): React.ReactElement {
+  if (props.notFound) {
     return (
       <EmptyState
         icon="document"
@@ -23,7 +27,9 @@ export function DocumentErrorScreen({ notFound }: DocumentErrorScreenProps): Rea
     <ErrorState
       messageAs="h1"
       message="Could not load document"
-      detail="The document is unavailable. Try again in a moment."
+      detail="The document is unavailable right now."
+      onRetry={props.onRetry}
+      retrying={props.retrying}
     />
   );
 }

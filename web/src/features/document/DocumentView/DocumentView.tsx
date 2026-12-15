@@ -77,7 +77,10 @@ export function textPieces(text: string, marks: MarkRange[]): Piece[] {
 export function DocumentView({ documentId, title, passages, cited, onUnmarked }: DocumentViewProps): React.ReactElement {
   const reading = cited && passages.length > 0;
   const [view, setView] = React.useState<View>(reading ? 'text' : 'page');
-  const textQuery = useDocumentText(reading ? documentId : null);
+  // Without a citation the text is offered only when the page cannot be shown.
+  const [textAsked, setTextAsked] = React.useState(false);
+  const withText = reading || textAsked;
+  const textQuery = useDocumentText(withText ? documentId : null);
   const doc = textQuery.data;
   const { marks } = React.useMemo(
     () => (doc === undefined ? { marks: [] } : findPassageMarks(doc.text, passages)),
@@ -86,7 +89,7 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
   const [current, setCurrent] = React.useState(0);
   const markRefs = React.useRef<Array<HTMLElement | null>>([]);
 
-  const unmarked = textQuery.isError || (doc !== undefined && marks.length === 0);
+  const unmarked = reading && (textQuery.isError || (doc !== undefined && marks.length === 0));
   const reported = React.useRef(false);
   React.useEffect(() => {
     if (!unmarked || reported.current) return;
@@ -115,8 +118,18 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
     scrollToMark(next);
   }
 
-  if (!reading) {
-    return <DocumentPaper documentId={documentId} title={title} passages={passages} />;
+  if (!withText) {
+    return (
+      <DocumentPaper
+        documentId={documentId}
+        title={title}
+        passages={passages}
+        onShowText={() => {
+          setTextAsked(true);
+          setView('text');
+        }}
+      />
+    );
   }
 
   return (

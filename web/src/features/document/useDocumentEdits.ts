@@ -109,6 +109,10 @@ export interface DocumentEdits {
   documentTypes: TaxonomyItem[];
   /** Undefined until the tag list has loaded; tags cannot be edited before. */
   tags: TaxonomyItem[] | undefined;
+  /** The tag list failed to load and holds nothing to show. */
+  tagsFailed: boolean;
+  tagsReloading: boolean;
+  reloadTags: () => void;
   saveStatus: SaveStatus;
   retry: () => void;
   editFields: (patch: DocumentPatch) => void;
@@ -332,6 +336,9 @@ export function useDocumentEdits(document: LibraryDocument, canEdit: boolean, no
     correspondents: correspondents.data ?? [],
     documentTypes: documentTypes.data ?? [],
     tags: tags.data,
+    tagsFailed: tags.data === undefined && tags.isError,
+    tagsReloading: tags.isFetching,
+    reloadTags: () => void tags.refetch(),
     saveStatus,
     retry: () => save({}),
     editFields,

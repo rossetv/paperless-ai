@@ -40,7 +40,16 @@ const marks = (): string[] => Array.from(document.querySelectorAll('mark')).map(
 
 let scrolled: Array<{ text: string; options: ScrollIntoViewOptions | undefined }>;
 
+let pdfFetch: ReturnType<typeof vi.fn>;
+
+function pdfAnswers(status: number, type: string): void {
+  pdfFetch.mockResolvedValue(new Response('x', { status, headers: { 'Content-Type': type } }));
+}
+
 beforeEach(() => {
+  pdfFetch = vi.fn();
+  pdfAnswers(206, 'application/pdf');
+  vi.stubGlobal('fetch', pdfFetch);
   mockGetText.mockReset().mockResolvedValue(textOf(TEXT));
   scrolled = [];
   Element.prototype.scrollIntoView = function (this: Element, options?: boolean | ScrollIntoViewOptions) {
@@ -117,6 +126,25 @@ describe('DocumentView', () => {
     expect(screen.getByTitle(/pdf$/i)).toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: 'Text' })).not.toBeInTheDocument();
     expect(mockGetText).not.toHaveBeenCalled();
+  });
+
+  it('offers the text when the page cannot be shown', async () => {
+    pdfAnswers(502, 'application/json');
+    renderView({ cited: false, passages: [] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Show the text' }));
+    expect(await screen.findByText(/Dear Alex/)).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Page' })).toBeInTheDocument();
+  });
+
+  it('tries the page again when asked after it could not be shown', async () => {
+    pdfAnswers(502, 'application/json');
+    renderView({ cited: false, passages: [] });
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    pdfAnswers(206, 'application/pdf');
+    fireEvent.click(retry);
+    await waitFor(() => expect(pdfFetch).toHaveBeenCalledTimes(2));
+    expect(screen.getByTitle(/pdf$/i)).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load the preview")).not.toBeInTheDocument();
   });
 
   it('marks nothing and reports it when no passage is in the text', async () => {

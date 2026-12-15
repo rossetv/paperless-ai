@@ -7,6 +7,7 @@ import { useNavigate } from 'react-router-dom';
 import type { LibraryDocument } from '../../../api/types';
 import { useReclassifyDocument, useRetranscribeDocument, useDeleteDocument } from '../../../api/hooks';
 import { errorDetail } from '../../../api/client';
+import { Button } from '../../../components/primitives/Button/Button';
 import { Toast, type ToastVariant } from '../../../components/patterns/Toast/Toast';
 import { DocumentTitle } from '../DocumentTitle/DocumentTitle';
 import { DocumentView } from '../DocumentView/DocumentView';
@@ -138,14 +139,23 @@ export function DocumentScreen({
 
             <section>
               <h2 className="visually-hidden">Tags</h2>
-              <TagEditor
-                selectedIds={edits.shownTagIds}
-                availableTags={edits.tags ?? []}
-                canEdit={canEdit && edits.tags !== undefined}
-                onAdd={edits.addTag}
-                onRemove={edits.removeTag}
-                onCreate={edits.createTag}
-              />
+              {edits.tagsFailed ? (
+                <div className={styles['tags-failed']}>
+                  <p>Couldn't load tags</p>
+                  <Button variant="secondary" size="small" onClick={edits.reloadTags} disabled={edits.tagsReloading}>
+                    Load tags again
+                  </Button>
+                </div>
+              ) : (
+                <TagEditor
+                  selectedIds={edits.shownTagIds}
+                  availableTags={edits.tags ?? []}
+                  canEdit={canEdit && edits.tags !== undefined}
+                  onAdd={edits.addTag}
+                  onRemove={edits.removeTag}
+                  onCreate={edits.createTag}
+                />
+              )}
             </section>
           </>
         }

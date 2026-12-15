@@ -23,3 +23,17 @@
 .byline > :last-child {
   margin-left: auto;
 }
+
+.tags-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  font-size: var(--font-size-callout);
+  color: var(--colour-text-secondary);
+}
+
+.tags-failed p {
+  margin: 0;
+}

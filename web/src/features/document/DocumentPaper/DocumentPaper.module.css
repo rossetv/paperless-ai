@@ -72,3 +72,10 @@
   font-size: var(--font-size-callout);
   color: var(--colour-ink-secondary);
 }
+
+.failed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin-top: var(--space-16);
+}
