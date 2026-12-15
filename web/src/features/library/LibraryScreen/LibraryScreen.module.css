@@ -45,6 +45,7 @@
 }
 
 .groups {
+  scroll-margin-top: calc(var(--safe-top) + var(--space-96));
   transition: opacity var(--duration-quick) var(--easing-out);
 }
 

@@ -506,6 +506,32 @@ describe('LibraryScreen', () => {
       expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
     });
 
+    it('brings the new page to the top and reads out its first heading', async () => {
+      const scrollIntoView = vi.fn();
+      Element.prototype.scrollIntoView = scrollIntoView;
+      mockUseDocuments.mockReturnValue(documentsResult(page([makeDoc(1, 'One')], 50)));
+      renderScreen('/library?page=2');
+      await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start', behavior: 'smooth' });
+      expect(screen.getAllByRole('heading', { level: 2 })[0]).toHaveFocus();
+    });
+
+    it('jumps rather than glides to the top of the new page under reduced motion', async () => {
+      const scrollIntoView = vi.fn();
+      Element.prototype.scrollIntoView = scrollIntoView;
+      vi.stubGlobal('matchMedia', (q: string) => ({
+        matches: q.includes('reduce'),
+        media: q,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }));
+      mockUseDocuments.mockReturnValue(documentsResult(page([makeDoc(1, 'One')], 50)));
+      renderScreen('/library?page=2');
+      await userEvent.click(screen.getByRole('button', { name: 'Previous' }));
+      vi.unstubAllGlobals();
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start', behavior: 'auto' });
+    });
+
     it('shows no pager for a single page', () => {
       mockUseDocuments.mockReturnValue(documentsResult(page([makeDoc(1, 'One')], 5)));
       renderScreen();
