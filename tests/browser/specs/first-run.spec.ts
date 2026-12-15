@@ -73,6 +73,20 @@ test('a blank install goes from the setup token to its first question', async ({
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'done');
 
+  // The step says the read is over soon after it ends, though no poll may ever have shown it running.
+  await expect
+    .poll(async () => ((await (await page.request.get(`${fresh.url}/api/stats`)).json()) as { last_reconcile_at?: string | null }).last_reconcile_at ?? null, {
+      timeout: 240_000,
+      intervals: [2_000],
+    })
+    .not.toBeNull();
+  await expect(page.getByRole('region', { name: 'Reading your documents' }).getByRole('status')).toHaveText(
+    /^(All [\d,]+ documents? read|[\d,]+ documents? read, [\d,]+ couldn’t be read)$/,
+    { timeout: 35_000 },
+  );
+  await expect(page.getByRole('heading', { name: 'Paperless AI is ready' })).toBeVisible();
+  await capture(page, testInfo, 'done read');
+
   await page.getByRole('button', { name: 'Start using Paperless AI' }).click();
   await expect(page.getByRole('heading', { name: 'Ask your documents' })).toBeVisible();
 

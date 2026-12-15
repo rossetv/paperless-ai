@@ -1,9 +1,11 @@
 import React from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Button } from '../../../components/primitives/Button/Button';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
 import { useReadiness, type ReadinessItem } from '../../../api/readiness';
 import { useIndexLive } from '../../../api/indexStatus';
-import { useFailedDocuments, useIndexActivity, useStats } from '../../../api/hooks';
+import { queryKeys, useFailedDocuments, useIndexActivity, useStats } from '../../../api/hooks';
+import { getStats } from '../../../api/client';
 import type { SyncProgress } from '../../../api/types';
 import { documentCount } from '../../index/format';
 import type { FailedConnection, Service } from './ConnectionsStep';
@@ -70,6 +72,8 @@ function readCount(progress: SyncProgress | null): string {
     : `${documentCount(progress.done)} read so far`;
 }
 
+const STATS_POLL_MS = 5_000;
+
 /** The first read of the archive, counted as it goes, with the way to the index to watch it. */
 function Reading({ onWatch, onIdle }: { onWatch: () => void; onIdle: () => void }): React.ReactElement {
   const live = useIndexLive();
@@ -77,12 +81,19 @@ function Reading({ onWatch, onIdle }: { onWatch: () => void; onIdle: () => void 
   const idle = live.data !== undefined && progress === null;
   // The status only says whether a run is going; the checklist says whether the first read is over.
   // Ask for it (each ask pings Paperless) when the indexer first sits idle, when a run ends, and
-  // when the count of documents it has handled moves while idle, not on every poll.
+  // when the count of documents it has handled moves while idle, and when a cycle ends, not on
+  // every poll. A small read can end between two polls without a run or a count ever showing;
+  // the stats (which do not ping Paperless) date the last cycle, and the checklist reads that date.
   const handled = (live.data?.daemons ?? []).reduce((sum, daemon) => sum + daemon.processed_count, 0);
   const idleAt = idle ? handled : null;
   React.useEffect(() => {
     if (idleAt !== null) onIdle();
   }, [idleAt, onIdle]);
+  const cycleEnded = useQuery({ queryKey: queryKeys.stats(), queryFn: getStats, refetchInterval: STATS_POLL_MS, retry: false })
+    .data?.last_reconcile_at;
+  React.useEffect(() => {
+    if (typeof cycleEnded === 'string') onIdle();
+  }, [cycleEnded, onIdle]);
   return (
     <ReadingGroup text={readCount(progress)}>
       <a
