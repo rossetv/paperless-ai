@@ -237,7 +237,9 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
 
   useEffect(() => {
     const userId = currentUserId();
-    if (state.status === 'done' && keyRef.current !== null && userId !== undefined) {
+    // An answer given while the index was filling is not one to come back to.
+    const searchable = state.result?.no_match_reason !== 'index_building';
+    if (state.status === 'done' && searchable && keyRef.current !== null && userId !== undefined) {
       queryClient.setQueryData<KeptSearch>(KEPT_QUERY_KEY, {
         userId,
         key: keyRef.current,

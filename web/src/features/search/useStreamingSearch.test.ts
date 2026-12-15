@@ -388,6 +388,29 @@ describe('useStreamingSearch', () => {
       expect(result.current.state.status).toBe('done');
     });
 
+    it('does not keep an answer that was stopped by an index still being built', async () => {
+      mockStreamSearch.mockResolvedValue({ body: {} } as Response);
+      mockParseNdjson.mockReturnValueOnce(
+        eventsGen([
+          {
+            type: 'result',
+            seq: 1,
+            result: { ...makeResponse(''), outcome_kind: 'no_match', no_match_reason: 'index_building' },
+          },
+        ]),
+      );
+      const first = renderHook(() => useStreamingSearch(), { wrapper });
+      await act(async () => {
+        first.result.current.run('q', EMPTY_FILTERS);
+      });
+      await waitFor(() => expect(first.result.current.state.status).toBe('done'));
+      first.unmount();
+
+      const { result } = renderHook(() => useStreamingSearch(true), { wrapper });
+      expect(result.current.state.status).toBe('idle');
+      expect(result.current.kept).toBeNull();
+    });
+
     describe('how long the kept answer lasts', () => {
       const MINUTE = 60_000;
 

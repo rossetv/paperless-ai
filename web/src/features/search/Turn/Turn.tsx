@@ -41,6 +41,8 @@ export interface TurnProps {
   documentCount: number | null;
   /** Whether the question was limited to some documents, so asking every one could find more. */
   narrowed: boolean;
+  /** Whether the index is still on its first read of the archive, as opposed to a rebuild. */
+  firstSync?: boolean;
   /** An admin can open Connections when the AI account is out of credit. */
   admin?: boolean;
   onOpenSource: (source: AskSource, n: number) => void;
@@ -76,10 +78,12 @@ function statusLine(outcome: TurnOutcome, result: AskResponse, sourceCount: numb
 }
 
 /** Why nothing came back, in the person's terms, for a search that found no match. */
-function noMatchLine(result: AskResponse, narrowed: boolean): string {
+function noMatchLine(result: AskResponse, narrowed: boolean, firstSync: boolean): string {
   switch (result.no_match_reason) {
     case 'index_building':
-      return 'The index is being rebuilt, so what you asked about may not be searchable yet. Try again when it finishes.';
+      return firstSync
+        ? 'Your documents are still being read for the first time, so what you asked about may not be searchable yet. Try again when it finishes.'
+        : 'The index is being rebuilt, so what you asked about may not be searchable yet. Try again when it finishes.';
     case 'judge_rejected': {
       const n = result.candidate_count;
       return n != null
@@ -127,6 +131,7 @@ export function Turn({
   live,
   documentCount,
   narrowed,
+  firstSync = false,
   admin = false,
   onOpenSource,
   onOpenDocument,
@@ -216,7 +221,7 @@ export function Turn({
           {statusLine(kind, done, sources.length)}
         </p>
         {done.outcome_kind === 'no_match' ? (
-          <p className={styles['note']}>{noMatchLine(done, narrowed)}</p>
+          <p className={styles['note']}>{noMatchLine(done, narrowed, firstSync)}</p>
         ) : (
           <AnswerText
             answer={done.answer}

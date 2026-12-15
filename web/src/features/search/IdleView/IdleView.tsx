@@ -8,6 +8,7 @@ import { relativeTime } from '../../../lib/relativeTime';
 import { plural } from '../ask';
 import { archiveIdeas, scopedIdeas } from '../ideas';
 import { useSuggestions } from '../../../api/ask';
+import { useRefreshWhenIndexReady } from '../useRefreshWhenIndexReady';
 import { openItems, useReadiness, type Readiness } from '../../../api/readiness';
 import styles from './IdleView.module.css';
 
@@ -63,6 +64,7 @@ function archiveLine(
  * the archive itself, with the person's recent ones below.
  */
 export function IdleView({ onAsk, lastQuestion, onOpenLast, slotRef, scopeCount }: IdleViewProps): React.ReactElement {
+  useRefreshWhenIndexReady();
   const stats = useStats().data;
   const suggestions = useSuggestions().data?.suggestions ?? [];
   const recent = (useRecentSearches().data?.searches ?? []).slice(0, RECENT_SHOWN);
