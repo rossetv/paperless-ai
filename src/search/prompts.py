@@ -15,8 +15,7 @@ import json
 from typing import TYPE_CHECKING
 
 from common.prompt_fences import build_data_fence
-from search.models import JudgeCandidate
-from search.wire.search import MAX_HISTORY_TURNS
+from search.models import MAX_HISTORY_TURNS, JudgeCandidate
 
 if TYPE_CHECKING:
     from common.config import Settings

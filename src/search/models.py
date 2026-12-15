@@ -24,6 +24,10 @@ NoMatchReason = Literal["empty_retrieval", "weak_relevance", "judge_rejected"]
 AnswerStatus = Literal["direct", "partial", "not_found"]
 
 
+#: Most earlier turns a search request carries and the planner prompt shows.
+MAX_HISTORY_TURNS = 3
+
+
 @dataclass(frozen=True, slots=True)
 class FilterCandidates:
     """Free-text filter guesses emitted by the planner.
