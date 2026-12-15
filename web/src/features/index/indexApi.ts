@@ -42,14 +42,17 @@ export interface RetryResult {
   detail: string;
 }
 
-/** The live index status; polled every 5 s, every 2 s while something runs. */
-export function useIndexLive(): UseQueryResult<IndexStatus, Error> {
+/**
+ * The live index status; polled every 5 s, every 2 s while something runs or
+ * `expectingWork` says something is about to, so a short run is not missed.
+ */
+export function useIndexLive(expectingWork = false): UseQueryResult<IndexStatus, Error> {
   return useQuery({
     queryKey: queryKeys.indexStatus(),
     queryFn: () => request<IndexStatus>(`${BASE_URL}/api/index/status`, { method: 'GET' }),
     refetchInterval: (query) => {
       const data = query.state.data;
-      return data?.sync_progress != null || data?.rebuilding != null
+      return expectingWork || data?.sync_progress != null || data?.rebuilding != null
         ? STATUS_POLL_BUSY_MS
         : STATUS_POLL_MS;
     },

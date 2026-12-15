@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { errorDetail } from '../../../api/client';
 import { useIndexActivity, useReconcile, useStats } from '../../../api/hooks';
+import type { ReconcileCycle } from '../../../api/types';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
 import { Toast } from '../../../components/patterns/Toast/Toast';
@@ -18,6 +19,18 @@ import styles from './IndexScreen.module.css';
 
 type Notice = { variant: 'info' | 'error'; message: string };
 
+/** How long an asked-for rebuild holds the button when no poll ever sees it run. */
+const REBUILD_WAIT_MS = 2 * 60_000;
+
+/** The newest rebuild in the sync history; the indexer records one as a sync with `rebuilt` in its summary. */
+function lastRebuildId(cycles: ReconcileCycle[] | undefined): number {
+  let newest = 0;
+  for (const cycle of cycles ?? []) {
+    if ((cycle.summary['rebuilt'] ?? 0) > 0) newest = Math.max(newest, cycle.id);
+  }
+  return newest;
+}
+
 /**
  * The index page: its health, what the indexer is doing now, the documents it
  * could not index, the sync history, and for an admin the rebuild.
@@ -29,20 +42,31 @@ type Notice = { variant: 'info' | 'error'; message: string };
 export function IndexScreen(): React.ReactElement {
   const { role } = useAuth();
   const isAdmin = role === 'admin';
-  const status = useIndexLive();
+  // The newest rebuild in the history when one was asked for; null while none is.
+  const [rebuildAskedAfter, setRebuildAskedAfter] = useState<number | null>(null);
+  const rebuildRequested = rebuildAskedAfter !== null;
+  const status = useIndexLive(rebuildRequested);
   const activity = useIndexActivity();
   const failed = useFailedItems();
   const stats = useStats();
   const reconcile = useReconcile();
   const retry = useRetryFailed();
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [rebuildRequested, setRebuildRequested] = useState(false);
 
   const rebuilding = status.data?.rebuilding != null;
-  // The request is over once the indexer has picked the rebuild up.
+  const newestRebuild = lastRebuildId(activity.data?.cycles);
+  // The request is over once the indexer has picked the rebuild up, or once the
+  // history shows it done, as a short one can finish between two polls.
+  const rebuildSeen = rebuilding || (rebuildAskedAfter !== null && newestRebuild > rebuildAskedAfter);
   useEffect(() => {
-    if (rebuilding) setRebuildRequested(false);
-  }, [rebuilding]);
+    if (rebuildSeen) setRebuildAskedAfter(null);
+  }, [rebuildSeen]);
+  // Last resort, so the button never stays disabled until a reload.
+  useEffect(() => {
+    if (!rebuildRequested) return undefined;
+    const timer = setTimeout(() => setRebuildAskedAfter(null), REBUILD_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [rebuildRequested]);
 
   function retryAll(): void {
     retry.mutate(undefined, {
@@ -99,7 +123,7 @@ export function IndexScreen(): React.ReactElement {
               Could not refresh. Showing what was last received.
             </p>
           )}
-          <SyncProgress status={status.data} rebuildRequested={rebuildRequested && !rebuilding} />
+          <SyncProgress status={status.data} rebuildRequested={rebuildRequested && !rebuildSeen} />
           <IndexOverview status={status.data} stats={stats.data} />
 
           {failed.isError && failed.data === undefined ? (
@@ -132,8 +156,8 @@ export function IndexScreen(): React.ReactElement {
           {isAdmin && (
             <RebuildControl
               documentCount={stats.data?.document_count}
-              busy={rebuilding || rebuildRequested}
-              onRequested={() => setRebuildRequested(true)}
+              busy={rebuilding || (rebuildRequested && !rebuildSeen)}
+              onRequested={() => setRebuildAskedAfter(newestRebuild)}
             />
           )}
         </div>
