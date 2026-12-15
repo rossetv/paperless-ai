@@ -128,7 +128,11 @@ def _merged_for_build(
 ) -> dict[str, str]:
     """Layer *changes* over the config table over the environment, inject secret
     sentinels, and return a mapping ready for :func:`build_settings`."""
-    merged: dict[str, str] = dict(environ)
+    # A blank environment value is unset (compose passes unset secrets as ""),
+    # except for keys where blank is a real value.
+    merged: dict[str, str] = {
+        k: v for k, v in environ.items() if v.strip() or k in BLANK_IS_A_VALUE
+    }
     merged.update(config_table)
     if changes:
         merged.update(changes)

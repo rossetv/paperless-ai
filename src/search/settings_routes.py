@@ -248,15 +248,6 @@ def _read_settings(
     return SettingsResponse(settings=items, reindex_triggered=reindex_triggered)
 
 
-def _environ_without_blank_secrets() -> dict[str, str]:
-    """The environment with each blank secret dropped.
-
-    Compose passes an unset secret as an empty string; validation must see it
-    as missing, as it does when the variable is absent.
-    """
-    return {k: v for k, v in os.environ.items() if k not in SECRET_KEYS or v.strip()}
-
-
 def _put_settings(
     body: UpdateSettingsRequest, app_db: sqlite3.Connection, settings: Settings
 ) -> SettingsResponse:
@@ -294,7 +285,7 @@ def _put_settings(
                 changed = validate_change_set(
                     changes=body.changes,
                     config_table=config_table,
-                    environ=_environ_without_blank_secrets(),
+                    environ=os.environ,
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -306,7 +297,7 @@ def _put_settings(
             if changed and reindex_required(
                 changes=body.changes,
                 config_table=config_table,
-                environ=_environ_without_blank_secrets(),
+                environ=os.environ,
             ):
                 try:
                     request_index_rebuild(settings.INDEX_DB_PATH)
@@ -424,7 +415,8 @@ def _test_connection(
     fills ``document_count``.
     """
     config_table = config_store.get_all(app_db)
-    merged = _environ_without_blank_secrets()
+    # A blank env value is unset (compose passes unset secrets as "").
+    merged = {k: v for k, v in os.environ.items() if v.strip() or k in BLANK_IS_A_VALUE}
     merged.update(config_table)
     # An empty override means "keep the stored value".
     if body.paperless_url:

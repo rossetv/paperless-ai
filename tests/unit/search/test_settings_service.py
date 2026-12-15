@@ -438,3 +438,17 @@ def test_view_does_not_repeat_the_legacy_effort_warning_for_its_default_builds()
     ]
     by_key = {v.key: v for v in views}
     assert by_key["CLASSIFY_REASONING_EFFORT"].effective_value == "minimal"
+
+
+def test_validate_treats_blank_env_secrets_as_unset() -> None:
+    """Compose passes unset secrets as empty strings; they must not fail the build."""
+    changed = validate_change_set(
+        changes={"CHUNK_SIZE": "3000"},
+        config_table={},
+        environ={
+            "PAPERLESS_TOKEN": "",
+            "OPENAI_API_KEY": "  ",
+            "ANTHROPIC_API_KEY": "",
+        },
+    )
+    assert changed == {"CHUNK_SIZE"}
