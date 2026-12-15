@@ -17,7 +17,7 @@ import structlog
 
 from common.clock import parse_paperless_timestamp, utc_now_iso
 from common.paperless import PAPERLESS_CALL_EXCEPTIONS, PaperlessDocument
-from indexer.reconciler._fanout import pop_failure_error
+from indexer.reconciler._fanout import pop_failure
 from store.failures import FailureRecord, load_failures, store_failures
 
 if TYPE_CHECKING:
@@ -113,8 +113,9 @@ def update_failed_documents(
 
     A success clears the id; a failure (``None``) increments its count, keeps
     its error and time, and dead-letters it at
-    :data:`MAX_CONSECUTIVE_DOCUMENT_FAILURES`. Ids the cycle did not attempt
-    keep their record. Returns the number newly dead-lettered.
+    :data:`MAX_CONSECUTIVE_DOCUMENT_FAILURES`. An outage keeps the error and
+    time but not the count: it was not the document's fault. Ids the cycle did
+    not attempt keep their record. Returns the number newly dead-lettered.
     """
     stored = load_failures(store_writer.read_meta)
     # An id missing from the map was found deleted from Paperless.
@@ -122,15 +123,16 @@ def update_failed_documents(
     now = utc_now_iso()
     given_up = 0
     for document_id, outcome in outcomes.items():
-        error = pop_failure_error(document_id)
+        failure = pop_failure(document_id)
         if outcome is not None:
             failed_map.pop(document_id, None)
             records.pop(document_id, None)
             continue
         previous = records.get(document_id)
-        attempts = failed_map.get(document_id, 0) + 1
+        outage = failure is not None and failure.outage
+        attempts = failed_map.get(document_id, 0) + (0 if outage else 1)
         dead = previous is not None and previous.dead_lettered
-        if not dead and attempts >= MAX_CONSECUTIVE_DOCUMENT_FAILURES:
+        if not dead and not outage and attempts >= MAX_CONSECUTIVE_DOCUMENT_FAILURES:
             dead = True
             given_up += 1
             log.critical(
@@ -147,7 +149,9 @@ def update_failed_documents(
         failed_map[document_id] = attempts
         records[document_id] = FailureRecord(
             attempts=attempts,
-            last_error=error or (previous.last_error if previous else None),
+            last_error=failure.error
+            if failure
+            else (previous.last_error if previous else None),
             last_attempt_at=now,
             dead_lettered=dead,
         )

@@ -5,14 +5,18 @@ a first-run backfill it is the entire archive with full OCR text, enough to
 OOM-kill the host. Failed documents are retried out-of-band (see
 ``_failed_documents``), so a failure never freezes the watermark.
 
-A backfill keeps a checkpoint and its progress in store meta after each batch,
-so a crash resumes the backfill where it stopped instead of from the start.
+A backfill keeps a checkpoint in store meta after each batch, so a crash
+resumes the backfill where it stopped instead of from the start. Every cycle
+that indexes documents keeps its progress there while it runs.
+
+An outage stops the cycle early: the watermark (or, in a backfill, the
+checkpoint) stays where it was, so the documents not reached are picked up by
+the next cycle.
 """
 
 from __future__ import annotations
 
 import itertools
-import json
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -33,6 +37,7 @@ from indexer.reconciler._fanout import (
     _WORKER_THREAD_PREFIX,
     _index_documents,
     clear_failure_errors,
+    outage_seen,
 )
 from indexer.reconciler._light_diff import (
     _LIGHT_DIFF_FIELDS,
@@ -40,8 +45,12 @@ from indexer.reconciler._light_diff import (
     _diff_light_page,
     _fold_modified,
 )
+from indexer.reconciler._progress import (
+    SYNC_PROGRESS_META_KEY,
+    SyncProgress,
+    drop_progress,
+)
 from indexer.worker import IndexOutcome
-from store import StoreError
 from store.models import TaxonomyEntry
 from store.writer import REBUILDING_META_KEY
 
@@ -65,9 +74,6 @@ _LAST_RECONCILE_META_KEY = "last_reconcile_at"
 # resume still pages full documents rather than the steady-state light diff,
 # which would fetch every remaining body into memory at once.
 _BACKFILL_CHECKPOINT_META_KEY = "backfill_checkpoint"
-
-# JSON ``{"done": int, "total": int | null}`` for the backfill in flight.
-SYNC_PROGRESS_META_KEY = "sync_progress"
 
 # Matches the Paperless API page_size, so one batch is one HTTP page of OCR
 # bodies in RAM.
@@ -106,15 +112,15 @@ def run_incremental_sync(
     With no watermark (first run) the sync is a full backfill, resumed from
     its checkpoint if an earlier one was interrupted. The watermark advances
     to ``max(modified) - OVERLAP_MARGIN`` whenever the page held a document,
-    regardless of failures; retried documents do not move it.
+    regardless of failures; retried documents do not move it. An outage
+    holds it, and skips the retries.
     """
+    # Progress a killed run left behind would show a count that is not moving.
+    drop_progress(store_writer)
     try:
         return _run_cycle(paperless, store_writer, indexer, worker_count)
-    except Exception:
-        # Nothing runs until the next cycle resumes from the checkpoint, so
-        # progress left behind would show a backfill in flight.
-        _drop_progress(store_writer)
-        raise
+    finally:
+        drop_progress(store_writer)
 
 
 def _run_cycle(
@@ -161,8 +167,11 @@ def _run_cycle(
                 index_state,
                 _BackfillTracker(
                     store_writer,
-                    done=len(index_state),
-                    total=_count_documents(paperless),
+                    SyncProgress(
+                        store_writer,
+                        done=len(index_state),
+                        total=_count_documents(paperless),
+                    ),
                 ),
             )
         else:
@@ -178,11 +187,17 @@ def _run_cycle(
                 paperless,
                 light_rows,
                 index_state,
+                SyncProgress(store_writer, done=0, total=None),
             )
 
         failed_map = _failed_documents.read_failed_documents(store_writer)
-        retry_documents = _failed_documents.fetch_retry_documents(
-            paperless, failed_map, page_ids
+        outage = outage_seen()
+        retry_documents = (
+            []
+            if outage
+            else _failed_documents.fetch_retry_documents(
+                paperless, failed_map, page_ids
+            )
         )
         for batch in _batched(retry_documents, _WATERMARK_PAGE_BATCH_SIZE):
             outcomes.update(_index_documents(pool, indexer, list(batch), index_state))
@@ -191,7 +206,9 @@ def _run_cycle(
         store_writer, failed_map, outcomes
     )
 
-    if backfill:
+    if outage:
+        log.warning("reconcile.cycle_stopped_by_outage")
+    elif backfill:
         _finish_backfill(store_writer, latest_modified, resume_from)
     elif page_ids:
         _advance_watermark(store_writer, latest_modified)
@@ -226,8 +243,9 @@ def _index_page_stream(
 
     Each batch is dropped before the next is paged, so peak memory is one batch.
     *tracker* records progress and the resume checkpoint after every batch.
-    Returns ``(outcomes, page_ids, latest_modified)``; *latest_modified* is
-    ``None`` when no document had a parseable timestamp.
+    An outage stops the paging after its batch. Returns ``(outcomes,
+    page_ids, latest_modified)``; *latest_modified* is ``None`` when no
+    document had a parseable timestamp.
     """
     outcomes: dict[int, IndexOutcome | None] = {}
     page_ids: set[int] = set()
@@ -241,6 +259,8 @@ def _index_page_stream(
         latest_modified = _fold_latest_modified(latest_modified, documents)
         tracker.after_batch(documents, batch_outcomes, index_state)
         log.info("reconcile.page_batch_indexed", batch_size=len(documents))
+        if outage_seen():
+            break
     return outcomes, page_ids, latest_modified
 
 
@@ -256,12 +276,9 @@ class _BackfillTracker:
     not hold, so the checkpoint is dropped and the cycle writes no other.
     """
 
-    def __init__(
-        self, store_writer: StoreWriter, *, done: int, total: int | None
-    ) -> None:
+    def __init__(self, store_writer: StoreWriter, progress: SyncProgress) -> None:
         self._store_writer = store_writer
-        self._done = done
-        self._total = total
+        self._progress = progress
         self._newest_seen: datetime | None = None
         self._failed_floor: datetime | None = None
         self._checkpoint: datetime | None = None
@@ -269,10 +286,7 @@ class _BackfillTracker:
 
     def write_progress(self) -> None:
         """Store ``{"done", "total"}`` for the heartbeat and the dashboard."""
-        done = self._done if self._total is None else min(self._done, self._total)
-        self._store_writer.write_meta(
-            SYNC_PROGRESS_META_KEY, json.dumps({"done": done, "total": self._total})
-        )
+        self._progress.write()
 
     def after_batch(
         self,
@@ -281,9 +295,10 @@ class _BackfillTracker:
         index_state: dict[int, IndexState],
     ) -> None:
         """Count the batch, then move the checkpoint as far as is safe."""
-        self._done += sum(1 for doc in documents if doc["id"] not in index_state)
         self._write_checkpoint(documents, outcomes)
-        self.write_progress()
+        self._progress.advance(
+            sum(1 for doc in documents if doc["id"] not in index_state)
+        )
 
     def _write_checkpoint(
         self,
@@ -358,14 +373,6 @@ def _finish_backfill(
         _BACKFILL_CHECKPOINT_META_KEY, SYNC_PROGRESS_META_KEY, REBUILDING_META_KEY
     )
     log.info("reconcile.backfill_finished")
-
-
-def _drop_progress(store_writer: StoreWriter) -> None:
-    """Delete the backfill progress; a store error here must not hide the abort."""
-    try:
-        store_writer.delete_meta(SYNC_PROGRESS_META_KEY)
-    except StoreError:
-        log.warning("reconcile.backfill_progress_not_cleared", exc_info=True)
 
 
 def _advance_watermark(store_writer: StoreWriter, latest: datetime | None) -> None:
