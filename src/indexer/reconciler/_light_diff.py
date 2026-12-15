@@ -70,7 +70,7 @@ def _diff_light_page(
     light_rows: Iterable[_LightDocumentRow],
     index_state: dict[int, IndexState],
     progress: SyncProgress,
-) -> tuple[dict[int, IndexOutcome | None], set[int], datetime | None]:
+) -> tuple[dict[int, IndexOutcome | None], set[int], datetime | None, list[int]]:
     """Skip unchanged rows; fetch and index only new or changed documents.
 
     Every row, skipped or not, feeds the running ``modified`` maximum, or a
@@ -78,12 +78,14 @@ def _diff_light_page(
     changed documents as they finish. An outage stops the fetching, leaving
     the rest for the next cycle; documents already fetched are still indexed
     unless the provider is the one out. Returns ``(outcomes, page_ids,
-    latest_modified)``; skipped ids are absent from *outcomes*.
+    latest_modified, held)``; skipped ids are absent from *outcomes*, and
+    *held* is the changed suspect, left for the caller to fetch with
+    :func:`_fetch_and_index` once every other document has been fetched.
     """
-    outcomes: dict[int, IndexOutcome | None] = {}
     page_ids: set[int] = set()
     latest_modified: datetime | None = None
     to_fetch: list[int] = []
+    held: list[int] = []
 
     for row in light_rows:
         document_id = row["id"]
@@ -93,34 +95,46 @@ def _diff_light_page(
         )
         if _is_unchanged(index_state.get(document_id), row.get("modified")):
             continue
-        to_fetch.append(document_id)
+        # The suspect is fetched after everything else, failed-document
+        # retries included, so a Paperless worker it kills stops nothing.
+        (held if is_suspect(document_id) else to_fetch).append(document_id)
 
-    # The suspect is fetched last, so a Paperless worker it kills stops nothing.
-    to_fetch.sort(key=is_suspect)
-    if to_fetch:
-        skipped = len(page_ids) - len(to_fetch)
-        log.info(
-            "reconcile.steady_state_skipped",
-            skipped=skipped,
-            to_fetch=len(to_fetch),
-        )
-        progress.set_total(len(to_fetch))
-        for start in range(0, len(to_fetch), _FETCH_BATCH_SIZE):
-            batch = to_fetch[start : start + _FETCH_BATCH_SIZE]
-            changed_documents = _fetch_full_documents(
-                paperless, batch, outcomes, progress
-            )
-            outcomes.update(
-                _index_documents(
-                    pool, indexer, changed_documents, index_state, progress.advance
-                )
-            )
-            if outage_seen():
-                break
-    else:
+    if not to_fetch and not held:
         log.info("reconcile.steady_state_all_unchanged", skipped=len(page_ids))
+        return {}, page_ids, latest_modified, held
+    log.info(
+        "reconcile.steady_state_skipped",
+        skipped=len(page_ids) - len(to_fetch) - len(held),
+        to_fetch=len(to_fetch) + len(held),
+    )
+    progress.set_total(len(to_fetch) + len(held))
+    outcomes = _fetch_and_index(
+        pool, indexer, paperless, to_fetch, index_state, progress
+    )
+    return outcomes, page_ids, latest_modified, held
 
-    return outcomes, page_ids, latest_modified
+
+def _fetch_and_index(
+    pool: ThreadPoolExecutor,
+    indexer: DocumentIndexer,
+    paperless: PaperlessClient,
+    document_ids: list[int],
+    index_state: dict[int, IndexState],
+    progress: SyncProgress,
+) -> dict[int, IndexOutcome | None]:
+    """Fetch and index *document_ids* a batch at a time, stopping at an outage."""
+    outcomes: dict[int, IndexOutcome | None] = {}
+    for start in range(0, len(document_ids), _FETCH_BATCH_SIZE):
+        if outage_seen():
+            break
+        batch = document_ids[start : start + _FETCH_BATCH_SIZE]
+        changed_documents = _fetch_full_documents(paperless, batch, outcomes, progress)
+        outcomes.update(
+            _index_documents(
+                pool, indexer, changed_documents, index_state, progress.advance
+            )
+        )
+    return outcomes
 
 
 def _fetch_full_documents(

@@ -133,6 +133,52 @@ def test_a_document_whose_fetch_knocks_paperless_over_is_fetched_last(
     assert indexed == {2, 3, 4, 5}
 
 
+def test_a_document_whose_fetch_knocks_paperless_over_holds_back_no_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    documents = _docs(150)
+    paperless = make_reconciler_paperless(documents=documents)
+    down = [False]
+
+    def _up() -> None:
+        if down[0]:
+            raise httpx.ConnectError("restarting")
+
+    def _get(doc_id: int) -> dict:
+        _up()
+        if doc_id == 1:
+            # Paperless stays down for the rest of the cycle.
+            down[0] = True
+            raise httpx.ConnectError("worker killed")
+        return documents[doc_id - 1] if doc_id <= 150 else {"id": doc_id}
+
+    def _exists(_doc_id: int) -> bool:
+        _up()
+        return True
+
+    paperless.get_document.side_effect = _get
+    paperless.document_exists.side_effect = _exists
+    paperless.ping.side_effect = _up
+    store_writer = make_reconciler_store_writer(watermark=_WATERMARK)
+    store_writer._meta["failure_records"] = json.dumps({"999": {"attempts": 1}})
+    indexed: set[int] = set()
+
+    def _index(_self: object, doc: dict, existing: IndexState | None) -> IndexOutcome:
+        indexed.add(doc["id"])
+        return IndexOutcome.INDEXED
+
+    monkeypatch.setattr("indexer.worker.DocumentIndexer.index_document", _index)
+
+    for _ in range(4):
+        down[0] = False
+        _sync(paperless, store_writer, make_mock_embedding_client())
+
+    assert 999 in indexed
+    assert 999 not in _attempts(store_writer)
+    assert _attempts(store_writer).get(1, 0) >= 1
+    assert store_writer._meta["modified_watermark"] != _WATERMARK
+
+
 def test_a_document_that_indexes_ends_its_outage_streak(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

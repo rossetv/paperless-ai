@@ -47,6 +47,7 @@ from indexer.reconciler._light_diff import (
     _LIGHT_DIFF_FIELDS,
     _LightDocumentRow,
     _diff_light_page,
+    _fetch_and_index,
     _fold_modified,
 )
 from indexer.reconciler._progress import (
@@ -171,6 +172,7 @@ def _run_cycle(
         # bodies only for documents that actually changed.
         backfill = watermark is None
         resume_from: str | None = None
+        held: list[int] = []
         if backfill:
             resume_from = store_writer.read_meta(_BACKFILL_CHECKPOINT_META_KEY)
             log.info("reconcile.backfill_started", resume_from=resume_from)
@@ -199,13 +201,9 @@ def _run_cycle(
                     modified_after=watermark, fields=_LIGHT_DIFF_FIELDS
                 ),
             )
-            outcomes, page_ids, latest_modified = _diff_light_page(
-                pool,
-                indexer,
-                paperless,
-                light_rows,
-                index_state,
-                SyncProgress(store_writer, done=0, total=None),
+            progress = SyncProgress(store_writer, done=0, total=None)
+            outcomes, page_ids, latest_modified, held = _diff_light_page(
+                pool, indexer, paperless, light_rows, index_state, progress
             )
 
         failed_map = _failed_documents.read_failed_documents(store_writer)
@@ -219,6 +217,12 @@ def _run_cycle(
         )
         for batch in _batched(retry_documents, _WATERMARK_PAGE_BATCH_SIZE):
             outcomes.update(_index_documents(pool, indexer, list(batch), index_state))
+        # Last of all, so a Paperless outage the suspect sets off holds back
+        # no other document's fetch.
+        if held:
+            outcomes.update(
+                _fetch_and_index(pool, indexer, paperless, held, index_state, progress)
+            )
     outcomes.update(index_deferred(indexer, index_state))
     outage = outage_seen()
     _failed_documents.update_outage_streak(
