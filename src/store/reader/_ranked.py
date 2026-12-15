@@ -68,8 +68,12 @@ def keyword_search(
     terms: Sequence[str],
     k: int,
     filters: SearchFilters,
+    *,
+    match_any: bool = False,
 ) -> list[ChunkHit]:
-    """FTS5 BM25 search over chunks_fts, *terms* AND-combined, best match first.
+    """FTS5 BM25 search over chunks_fts, best match first.
+
+    *terms* are AND-combined, or OR-combined when *match_any* is set.
 
     ``ChunkHit.score`` is the raw ``bm25()`` value: negative, and the most
     negative is the best match.
@@ -78,7 +82,7 @@ def keyword_search(
         return []
 
     # The whole MATCH expression is bound as one parameter.
-    match_expr = build_match_expr(terms)
+    match_expr = build_match_expr(terms, match_any=match_any)
 
     where_clause, params = build_filters(filters)
     if where_clause:

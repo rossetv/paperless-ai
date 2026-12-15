@@ -23,6 +23,7 @@ from store.models import (
     TaxonomyEntry,
 )
 from store.reader import _browse, _lookups, _ranked
+from store.reader._filters import fold_text
 from store.schema import connect
 
 
@@ -45,6 +46,7 @@ class StoreReader:
     ) -> None:
         """Open a connection to the index database."""
         self._conn = connect(settings.INDEX_DB_PATH)
+        self._conn.create_function("fold", 1, fold_text, deterministic=True)
         self._query_lock = threading.Lock()
         self._clock = clock
         self._quick_check_lock = threading.Lock()
@@ -69,12 +71,16 @@ class StoreReader:
         terms: Sequence[str],
         k: int,
         filters: SearchFilters,
+        *,
+        match_any: bool = False,
     ) -> list[ChunkHit]:
         """FTS5 BM25 search over chunks_fts with the same pre-ranking filters.
 
         See :func:`store.reader._ranked.keyword_search`.
         """
-        return _ranked.keyword_search(self._conn, self._query_lock, terms, k, filters)
+        return _ranked.keyword_search(
+            self._conn, self._query_lock, terms, k, filters, match_any=match_any
+        )
 
     def keyword_document_search(
         self,

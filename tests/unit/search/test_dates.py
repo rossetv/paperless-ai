@@ -70,3 +70,26 @@ def test_valid_iso_date_still_works_as_single_day() -> None:
 def test_normalise_iso_date_returns_the_canonical_day_for_other_iso_spellings() -> None:
     result = normalise_iso_date("2024-W03-1")
     assert result == "2024-01-15"
+
+
+def test_year_and_month_resolves_to_that_month() -> None:
+    assert extract_date_range("2024-02", date(2026, 6, 10)) == (
+        "2024-02-01",
+        "2024-02-29",
+    )
+
+
+def test_malformed_full_date_does_not_widen_to_its_month() -> None:
+    assert extract_date_range("2025-04-31", date(2026, 6, 10)) == (None, None)
+
+
+def test_a_year_month_outside_1900_to_2199_is_not_a_date() -> None:
+    assert extract_date_range("policy 4471-02", T) == (None, None)
+
+
+def test_a_quarter_outside_1900_to_2199_is_not_a_date() -> None:
+    assert extract_date_range("Q2 4471", T) == (None, None)
+
+
+def test_a_month_name_with_a_year_outside_1900_to_2199_is_not_a_date() -> None:
+    assert extract_date_range("May 0000", T) == (None, None)

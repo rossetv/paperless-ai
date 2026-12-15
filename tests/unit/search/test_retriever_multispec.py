@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from store.models import ChunkHit
 from search.models import RetrievalSignal, RetrievalSpec
+from search.core import _is_irrelevant
 from search.retriever import Retriever
 from store.reader import SearchFilters
 from tests.helpers.factories import make_chunk_hit, make_search_settings
@@ -23,9 +24,12 @@ class _FakeStoreReader:
         *,
         vector_results: dict[str, list[ChunkHit]] | None = None,
         keyword_results: dict[tuple[str, ...], list[ChunkHit]] | None = None,
+        any_word_results: dict[tuple[str, ...], list[ChunkHit]] | None = None,
     ) -> None:
         self._vector_results = vector_results or {}
         self._keyword_results = keyword_results or {}
+        self._any_word_results = any_word_results or {}
+        self.keyword_ks: list[int] = []
         self.calls: list[tuple[str, object, SearchFilters]] = []
 
     def vector_search(
@@ -38,11 +42,18 @@ class _FakeStoreReader:
         return self._vector_results.get(text, [])
 
     def keyword_search(
-        self, terms: list[str], k: int, filters: SearchFilters
+        self,
+        terms: list[str],
+        k: int,
+        filters: SearchFilters,
+        *,
+        match_any: bool = False,
     ) -> list[ChunkHit]:
         key = tuple(terms)
-        self.calls.append(("keyword", key, filters))
-        return self._keyword_results.get(key, [])
+        self.keyword_ks.append(k)
+        self.calls.append(("keyword_any" if match_any else "keyword", key, filters))
+        results = self._any_word_results if match_any else self._keyword_results
+        return results.get(key, [])
 
 
 # Maps a vector (as a tuple) back to the text that produced it, so the fake
@@ -255,3 +266,131 @@ def test_keyword_only_chunk_has_no_vector_similarity_vector_chunk_does() -> None
     # The vector pass set the signal; the keyword pass set has_keyword_hit.
     assert signal.best_vector_similarity is not None
     assert signal.has_keyword_hit is True
+
+
+def _hit(chunk_id: int, document_id: int) -> ChunkHit:
+    return make_chunk_hit(chunk_id=chunk_id, document_id=document_id)
+
+
+def test_any_word_search_runs_when_every_word_search_finds_fewer_than_k() -> None:
+    store = _FakeStoreReader(
+        keyword_results={("council", "tax", "band"): []},
+        any_word_results={("council", "tax", "band"): [_hit(1, 10)]},
+    )
+    retriever = _retriever(store)
+
+    chunks, _ = retriever.retrieve(
+        (_spec(mode="keyword", semantic=None, keywords=("council", "tax", "band")),)
+    )
+
+    assert [c.document_id for c in chunks] == [10]
+
+
+def test_any_word_search_is_skipped_when_every_word_search_fills_k() -> None:
+    hits = [_hit(i, 100 + i) for i in range(1, 4)]
+    store = _FakeStoreReader(keyword_results={("a", "b"): hits})
+    retriever = _retriever(store, SEARCH_PER_SPEC_K=3, SEARCH_TOP_K=3)
+
+    retriever.retrieve((_spec(mode="keyword", semantic=None, keywords=("a", "b")),))
+
+    assert [kind for kind, _, _ in store.calls] == ["keyword"]
+
+
+def test_any_word_search_is_skipped_for_a_single_term() -> None:
+    store = _FakeStoreReader()
+    retriever = _retriever(store)
+
+    retriever.retrieve((_spec(mode="keyword", semantic=None, keywords=("band",)),))
+
+    assert [kind for kind, _, _ in store.calls] == ["keyword"]
+
+
+def test_document_matching_every_word_outranks_one_matching_any_word() -> None:
+    store = _FakeStoreReader(
+        keyword_results={("a", "b"): [_hit(1, 10)]},
+        any_word_results={("a", "b"): [_hit(2, 20), _hit(1, 10)]},
+    )
+    retriever = _retriever(store)
+
+    chunks, _ = retriever.retrieve(
+        (_spec(mode="keyword", semantic=None, keywords=("a", "b")),)
+    )
+
+    assert [c.document_id for c in chunks] == [10, 20]
+
+
+def test_each_pass_fetches_enough_chunks_for_k_documents() -> None:
+    store = _FakeStoreReader()
+    retriever = _retriever(store, SEARCH_PER_SPEC_K=4, SEARCH_MAX_CHUNKS_PER_DOC=3)
+
+    retriever.retrieve((_spec(mode="keyword", semantic=None, keywords=("a",)),))
+
+    assert store.keyword_ks == [12]
+
+
+def test_chunks_of_a_scoped_search_are_not_capped_per_document() -> None:
+    hits = [_hit(i, 7) for i in range(1, 6)]
+    store = _FakeStoreReader(keyword_results={("a",): hits})
+    retriever = _retriever(store, SEARCH_MAX_CHUNKS_PER_DOC=2)
+    scoped = SearchFilters(
+        date_from=None,
+        date_to=None,
+        correspondent_id=None,
+        document_type_id=None,
+        tag_ids=(),
+        document_ids=(7,),
+    )
+
+    chunks, _ = retriever.retrieve(
+        (_spec(mode="keyword", semantic=None, keywords=("a",), filters=scoped),)
+    )
+
+    assert len(chunks) == 5
+
+
+def test_a_hit_on_any_one_word_is_not_a_keyword_hit() -> None:
+    terms = ("who", "won", "the", "football", "world", "cup", "in", "1966")
+    store = _FakeStoreReader(
+        vector_results={"q": [make_chunk_hit(chunk_id=1, document_id=10, score=1.5)]},
+        any_word_results={terms: [_hit(2, 20)]},
+    )
+    retriever = _retriever(store)
+
+    _, signal = retriever.retrieve(
+        (_spec(), _spec(mode="keyword", semantic=None, keywords=terms))
+    )
+
+    assert signal.has_keyword_hit is False
+    assert _is_irrelevant(signal, min_similarity=0.5)
+
+
+def test_any_word_search_is_skipped_when_every_word_search_fills_its_chunk_limit() -> (
+    None
+):
+    hits = [_hit(i, 100 + i % 2) for i in range(1, 10)]
+    store = _FakeStoreReader(keyword_results={("a", "b"): hits})
+    retriever = _retriever(store, SEARCH_PER_SPEC_K=3, SEARCH_MAX_CHUNKS_PER_DOC=3)
+
+    retriever.retrieve((_spec(mode="keyword", semantic=None, keywords=("a", "b")),))
+
+    assert [kind for kind, _, _ in store.calls] == ["keyword"]
+
+
+def test_a_scoped_search_keeps_no_more_chunks_than_an_unscoped_one() -> None:
+    hits = [_hit(i, 7) for i in range(1, 10)]
+    store = _FakeStoreReader(keyword_results={("a",): hits})
+    retriever = _retriever(store, SEARCH_TOP_K=2, SEARCH_MAX_CHUNKS_PER_DOC=2)
+    scoped = SearchFilters(
+        date_from=None,
+        date_to=None,
+        correspondent_id=None,
+        document_type_id=None,
+        tag_ids=(),
+        document_ids=(7,),
+    )
+
+    chunks, _ = retriever.retrieve(
+        (_spec(mode="keyword", semantic=None, keywords=("a",), filters=scoped),)
+    )
+
+    assert [c.chunk_id for c in chunks] == [1, 2, 3, 4]

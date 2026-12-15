@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from search.sources import _best_chunk_per_document, _snippet, assemble_sources
+from search.sources import (
+    _best_chunk_per_document,
+    _snippet,
+    assemble_sources,
+    snippet_for,
+)
 from tests.helpers.factories import (
     make_indexed_document,
     make_relevance_thresholds,
@@ -141,3 +146,118 @@ class TestSnippet:
         snippet = _snippet(long_text)
         assert snippet.endswith("…")
         assert len(snippet) <= 281  # 280 chars + the ellipsis
+
+
+class TestSnippetFor:
+    """The judge's snippet is the part of the chunk that matches the question."""
+
+    def test_a_match_deep_in_a_long_text_is_shown(self) -> None:
+        text = "Terms and conditions apply. " * 40 + "Council tax band D for 2024."
+        snippet = snippet_for(text, "what is my council tax band")
+        assert "Council tax band D" in snippet
+        assert len(snippet) <= 282  # 280 chars + an ellipsis at each end
+
+    def test_the_window_with_most_query_words_wins(self) -> None:
+        text = (
+            "Band practice on Monday. "
+            + "filler words here. " * 30
+            + "Your council tax band is C. "
+            + "more filler. " * 30
+        )
+        assert "council tax band is C" in snippet_for(text, "council tax band")
+
+    def test_no_match_falls_back_to_the_start(self) -> None:
+        text = "Opening words. " + "x " * 300
+        assert snippet_for(text, "boiler warranty") == _snippet(text)
+
+    def test_a_short_text_is_returned_whole(self) -> None:
+        assert snippet_for("Boiler   warranty to 2028.", "boiler") == (
+            "Boiler warranty to 2028."
+        )
+
+
+class TestPassages:
+    """Each source carries the chunks it was given, as quotes for highlighting."""
+
+    def test_passages_are_the_documents_best_chunks_normalised(self) -> None:
+        chunks = [
+            make_retrieved_chunk(
+                chunk_id=n,
+                document_id=7,
+                text=f"Line  {n}\n\twith gaps",
+                page_hint=n,
+                rrf_score=n / 10,
+            )
+            for n in range(1, 5)
+        ]
+        sources = _assemble(chunks, _reader(make_indexed_document(document_id=7)))
+        passages = sources[0].passages
+        assert [p.text for p in passages] == [
+            "Line 4 with gaps",
+            "Line 3 with gaps",
+            "Line 2 with gaps",
+        ]
+        assert [p.page_hint for p in passages] == [4, 3, 2]
+
+    def test_passages_belong_to_their_own_document(self) -> None:
+        chunks = [
+            make_retrieved_chunk(chunk_id=1, document_id=7, text="seven"),
+            make_retrieved_chunk(chunk_id=2, document_id=8, text="eight"),
+        ]
+        sources = _assemble(
+            chunks,
+            _reader(
+                make_indexed_document(document_id=7),
+                make_indexed_document(document_id=8),
+            ),
+        )
+        by_id = {s.document_id: [p.text for p in s.passages] for s in sources}
+        assert by_id == {7: ["seven"], 8: ["eight"]}
+
+
+class TestPassagesFollowTheAnswer:
+    """Quotes come from the chunks holding what the answer says, trimmed to fit."""
+
+    def test_passages_are_the_chunks_holding_the_answer(self) -> None:
+        chunks = [
+            make_retrieved_chunk(
+                chunk_id=1,
+                document_id=7,
+                text="Parking permit renewal for the staff car park.",
+                rrf_score=0.9,
+            ),
+            make_retrieved_chunk(
+                chunk_id=2,
+                document_id=7,
+                text="A performance bonus of 500 pounds is paid in March.",
+                rrf_score=0.1,
+            ),
+        ]
+        sources = assemble_sources(
+            chunks,
+            _reader(make_indexed_document(document_id=7)),
+            _BASE_URL,
+            _THRESHOLDS,
+            answer="The performance bonus was 500 pounds [7].",
+        )
+
+        assert [p.text for p in sources[0].passages] == [
+            "A performance bonus of 500 pounds is paid in March."
+        ]
+
+    def test_a_long_passage_is_trimmed_around_the_answer(self) -> None:
+        filler = "lorem ipsum dolor sit amet " * 60
+        text = f"{filler}the deposit refund was 750 pounds {filler}"
+        chunks = [make_retrieved_chunk(chunk_id=1, document_id=7, text=text)]
+        sources = assemble_sources(
+            chunks,
+            _reader(make_indexed_document(document_id=7)),
+            _BASE_URL,
+            _THRESHOLDS,
+            answer="The deposit refund was 750 pounds [7].",
+        )
+
+        passage = sources[0].passages[0].text
+        assert len(passage) <= 600
+        assert not passage.startswith("…")
+        assert "deposit refund was 750 pounds" in passage
