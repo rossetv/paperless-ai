@@ -176,3 +176,10 @@ def test_a_cleared_secret_reads_as_not_set(admin_client) -> None:
     config_store.set_value(app_db, "OPENAI_API_KEY", "")
     item = _item(client.get("/api/settings"), "OPENAI_API_KEY")
     assert item["value"] is None
+
+
+def test_a_whitespace_only_secret_reads_as_not_set(admin_client) -> None:
+    client, app_db = admin_client
+    config_store.set_value(app_db, "OPENAI_API_KEY", "   ")
+    item = _item(client.get("/api/settings"), "OPENAI_API_KEY")
+    assert item["value"] is None

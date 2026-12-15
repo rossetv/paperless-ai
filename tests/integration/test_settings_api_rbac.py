@@ -121,6 +121,27 @@ def test_test_connection_reports_a_non_json_answer_without_a_500(tmp_path) -> No
         app_db.close()
 
 
+def test_test_connection_does_not_hide_a_programming_error_as_a_bad_answer(
+    tmp_path,
+) -> None:
+    """Only decode errors read as "not Paperless"; a bug still surfaces."""
+    client, app_db, store_reader = _admin_client(tmp_path)
+    client.raise_server_exceptions = False
+    try:
+        with patch(
+            "search.settings_routes.PaperlessClient.count_documents",
+            side_effect=AttributeError("oops"),
+        ):
+            response = client.post(
+                "/api/settings/test-connection",
+                json={"paperless_url": "http://x", "paperless_token": "tok"},
+            )
+        assert response.status_code == 500
+    finally:
+        store_reader.close()
+        app_db.close()
+
+
 def test_test_connection_paperless_is_default_when_service_omitted(tmp_path) -> None:
     """Omitting ``service`` still probes Paperless (back-compat)."""
     client, app_db, store_reader = _admin_client(tmp_path)
