@@ -148,7 +148,7 @@ export function APIKeysScreen(): React.ReactElement {
                       </div>
                       <div className={styles['actions']} {...confirm.armedProps} aria-busy={armed && deleteKey.isPending ? true : undefined}>
                         {isActive && key.owner_id === me?.id && (
-                          <Button variant="ghost" size="small" onClick={() => setEditing(key)}>
+                          <Button variant="ghost" size="small" aria-label={`Edit ${key.name}`} onClick={() => setEditing(key)}>
                             Edit
                           </Button>
                         )}

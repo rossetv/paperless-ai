@@ -62,14 +62,21 @@ describe('API key list', () => {
     expect(within(row('Old one')).getByText(/revoked 1 Feb 2026/)).toBeInTheDocument();
     expect(within(row('Lapsed')).getByText(/expired 1 Jan 2020/)).toBeInTheDocument();
     expect(within(row('Lapsed')).getByRole('button', { name: 'Delete Lapsed' })).toBeInTheDocument();
-    expect(within(row('Lapsed')).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(within(row('Lapsed')).queryByRole('button', { name: /^Edit / })).not.toBeInTheDocument();
+  });
+
+  it('names each Edit button after its key', async () => {
+    setup([key({ id: 1, name: 'First key' }), key({ id: 2, name: 'Second key' })]);
+    await screen.findByText('Second key');
+    expect(screen.getByRole('button', { name: 'Edit First key' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Second key' })).toBeInTheDocument();
   });
 
   it('lets you edit only your own active keys, and revoke anyone\'s', async () => {
     setup([key(), OTHERS_KEY]);
     await screen.findByText('Backup script');
-    expect(within(row('Shortcut on my phone')).getByRole('button', { name: 'Edit' })).toBeInTheDocument();
-    expect(within(row('Backup script')).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(within(row('Shortcut on my phone')).getByRole('button', { name: 'Edit Shortcut on my phone' })).toBeInTheDocument();
+    expect(within(row('Backup script')).queryByRole('button', { name: /^Edit / })).not.toBeInTheDocument();
     expect(within(row('Backup script')).getByRole('button', { name: 'Revoke Backup script' })).toBeInTheDocument();
     expect(within(row('Backup script')).getByText(/Sam Rivera/)).toBeInTheDocument();
   });
@@ -283,7 +290,7 @@ describe('Edit key', () => {
     const api = setup([key({ expires_at: '2030-05-01T00:00:00Z' })], {
       'PATCH /api/api-keys/10': { json: { api_key: key() } },
     });
-    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    await userEvent.click(await screen.findByRole('button', { name: /^Edit / }));
     expect(screen.getByText('Now: expires 1 May 2030.')).toBeInTheDocument();
     await userEvent.clear(screen.getByLabelText('Name'));
     await userEvent.type(screen.getByLabelText('Name'), 'Renamed');
@@ -296,7 +303,7 @@ describe('Edit key', () => {
     const api = setup([key({ expires_at: '2030-05-01T00:00:00Z' })], {
       'PATCH /api/api-keys/10': { json: { api_key: key() } },
     });
-    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    await userEvent.click(await screen.findByRole('button', { name: /^Edit / }));
     await userEvent.click(screen.getByRole('button', { name: 'Never' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.lastBody('PATCH /api/api-keys/10')).toMatchObject({ expires_at: null }));
