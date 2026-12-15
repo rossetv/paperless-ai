@@ -138,7 +138,18 @@ def test_touch_heartbeat_seeds_a_new_row_at_zero(conn) -> None:
         (
             "retrying after error: down at http://x:1",
             "stopped",
-            "Retrying after an error",
+            "Stopped after an error",
+        ),
+        ("paused: key sk-123 rejected", "stopped", "Stopped after an error"),
+        (
+            "retrying after error: Paperless-ngx did not answer (http://x:1)",
+            "running",
+            "Retrying: Paperless is not answering",
+        ),
+        (
+            "retrying after error: the embedding model did not answer (sk-1)",
+            "running",
+            "Retrying: the AI provider is not answering",
         ),
         (
             "paused: key sk-123 rejected",
@@ -159,6 +170,7 @@ def _real_daemon_details() -> list[tuple[str, str]]:
     """Every detail the daemons write, with what a non-admin should see."""
     from unittest.mock import patch
 
+    from appdb.daemon_status import PAPERLESS_DOWN_DETAIL, PROVIDER_DOWN_DETAIL
     from classifier.daemon import PAUSED_DETAIL
     from common.circuit_breaker import HALTED_DETAIL
     from indexer.activity import CYCLE_IN_FLIGHT_DETAIL
@@ -187,6 +199,8 @@ def _real_daemon_details() -> list[tuple[str, str]]:
             "paused: OCR provider unavailable, retrying next poll",
         ),
         ("retrying after error: boom at /data/x", "Retrying after an error"),
+        (PAPERLESS_DOWN_DETAIL, "Retrying: Paperless is not answering"),
+        (PROVIDER_DOWN_DETAIL, "Retrying: the AI provider is not answering"),
         (
             "waiting for configuration: PAPERLESS_URL",
             "Waiting for configuration",

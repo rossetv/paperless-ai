@@ -454,3 +454,43 @@ def test_a_cycle_held_back_by_a_provider_outage_says_it_is_paused(
     (status,) = read_statuses(conn)
     conn.close()
     assert status.detail.startswith(expected)
+
+
+def test_a_poll_that_cannot_reach_paperless_says_it_is_retrying() -> None:
+    import httpx
+
+    from appdb.daemon_status import PAPERLESS_DOWN_DETAIL
+
+    tickers: list[dict] = []
+
+    def run_one_poll(**kwargs):
+        kwargs["before_each_poll"]()
+        with pytest.raises(httpx.ConnectError):
+            kwargs["fetch_work"]()
+
+    with (
+        patch(
+            "classifier.daemon.bootstrap_daemon",
+            return_value=(_settings(), MagicMock()),
+        ),
+        patch("classifier.daemon.PaperlessClient"),
+        patch("classifier.daemon.TaxonomyCache"),
+        patch("classifier.daemon.connect_app_db"),
+        patch("classifier.daemon.ensure_schema"),
+        patch("classifier.daemon._reload_if_changed"),
+        patch(
+            "classifier.daemon.run_stall_ticker",
+            side_effect=lambda _hb, **kw: tickers.append(kw),
+        ),
+        patch("classifier.daemon.Heartbeat") as heartbeat_cls,
+        patch(
+            "classifier.daemon._iter_docs_to_classify",
+            side_effect=httpx.ConnectError("refused"),
+        ),
+        patch("classifier.daemon.run_polling_threadpool", side_effect=run_one_poll),
+    ):
+        main()
+
+    beat = heartbeat_cls.return_value.beat
+    assert beat.call_args.kwargs["detail"] == PAPERLESS_DOWN_DETAIL
+    assert not tickers[0]["in_flight"].is_set()

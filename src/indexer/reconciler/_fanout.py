@@ -164,6 +164,14 @@ def outage_seen() -> bool:
         return bool(_outages)
 
 
+def confirmed_outage() -> Service | None:
+    """The service this cycle confirmed is down, Paperless first, or ``None``."""
+    with _failures_lock:
+        if "paperless" in _outages:
+            return "paperless"
+        return "provider" if "provider" in _outages else None
+
+
 def record_failure(document_id: int, exc: Exception, service: Service) -> None:
     """Keep *exc* as *document_id*'s failure in a call to *service*.
 

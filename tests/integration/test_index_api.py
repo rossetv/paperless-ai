@@ -145,8 +145,9 @@ def test_status_hides_the_retry_detail_from_a_non_admin(index_env) -> None:
     tiles = {d["name"]: d for d in response.json()["daemons"]}
     assert "127.0.0.1" not in response.text
     assert "Errno" not in response.text
-    assert tiles["ocr"]["detail"] == "Retrying after an error"
+    assert tiles["ocr"]["detail"] == "Retrying: Paperless is not answering"
     assert tiles["ocr"]["waiting"] == "retrying"
+    assert response.json()["health"] == "degraded"
     assert tiles["classifier"]["detail"] == "processing 1 document(s)"
     assert tiles["classifier"]["waiting"] is None
 
