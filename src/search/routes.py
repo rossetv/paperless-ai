@@ -5,16 +5,18 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.routing import APIRoute
 
 from appdb import recent_searches as recent_search_store
 from appdb.connection import connect
@@ -193,7 +195,7 @@ def build_api_router(
     is one cap across both. *current_settings* is called per request for the
     Library's Paperless links.
     """
-    router = APIRouter()
+    router = APIRouter(route_class=_PlainDateRangeRoute)
     reader_auth = Depends(require_reader)
     member_auth = Depends(require_member)
 
@@ -371,6 +373,31 @@ def _healthz(settings: Settings, store_reader: StoreReader) -> Response:
     else:
         log.info("api.healthz_not_ready", reason=health.reason)
     return _health_response(health.state)
+
+
+class _PlainDateRangeRoute(APIRoute):
+    """Answer a reversed date range with a plain-string 422 detail.
+
+    The library routes already do; pydantic's list detail would reach the user
+    as "Value error, ...". Every other validation error keeps its list.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def plain_handler(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                if any(
+                    isinstance(e.get("ctx", {}).get("error"), ValueError)
+                    and str(e["ctx"]["error"]) == DATE_RANGE_MESSAGE
+                    for e in exc.errors()
+                ):
+                    return JSONResponse({"detail": DATE_RANGE_MESSAGE}, status_code=422)
+                raise
+
+        return plain_handler
 
 
 async def _search(

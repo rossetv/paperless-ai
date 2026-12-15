@@ -500,14 +500,15 @@ def test_search_response_carries_status_query_and_passages() -> None:
     assert body["sources"][0]["passages"] == [{"text": "a quote", "page_hint": 2}]
 
 
-def test_search_with_reversed_dates_is_422_and_never_reaches_core() -> None:
+@pytest.mark.parametrize("path", ["/api/search", "/api/search/stream"])
+def test_search_with_reversed_dates_is_422_and_never_reaches_core(path: str) -> None:
     core = MagicMock()
     settings = _settings()
     client = build_test_client(settings, core=core)
     raw_key = _seed_api_key(settings)
 
     response = client.post(
-        "/api/search",
+        path,
         json={
             "query": "q",
             "filters": {"date_from": "2024-05-02", "date_to": "2024-05-01"},
@@ -516,5 +517,18 @@ def test_search_with_reversed_dates_is_422_and_never_reaches_core() -> None:
     )
 
     assert response.status_code == 422
-    assert "must not be after" in response.text
+    assert response.json() == {"detail": "date_from must not be after date_to"}
     core.answer.assert_not_called()
+
+
+def test_other_validation_errors_keep_the_list_detail() -> None:
+    settings = _settings()
+    client = build_test_client(settings, core=MagicMock())
+    raw_key = _seed_api_key(settings)
+
+    response = client.post(
+        "/api/search", json={"query": "  "}, headers=_bearer_headers(raw_key)
+    )
+
+    assert response.status_code == 422
+    assert isinstance(response.json()["detail"], list)
