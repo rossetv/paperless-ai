@@ -48,7 +48,7 @@ function CreateUserForm({
     if (createUser.isPending) return;
     setServerError(null);
     const next: Errors = {};
-    const usernameError = validateUsername(username.trim());
+    const usernameError = username.trim() === '' ? 'Enter a username.' : validateUsername(username.trim());
     if (usernameError !== undefined) next.username = usernameError;
     if (email.trim() !== '' && !EMAIL_SHAPE.test(email.trim())) next.email = EMAIL_MESSAGE;
     const passwordError = validatePassword(password);
