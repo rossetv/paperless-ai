@@ -343,7 +343,9 @@ class ClassificationProcessor:
 
         *detail* is shown to people, so it never holds document text.
         """
-        finalise_document_with_error(
+        # A failed write keeps the attempt count, so the next poll retries
+        # only this write instead of classifying the document again.
+        self._gave_up = finalise_document_with_error(
             self.paperless_client,
             self.document_id,
             tags,
@@ -352,7 +354,6 @@ class ClassificationProcessor:
             stage="classifier",
             detail=detail,
         )
-        self._gave_up = True
 
     def _prepare_or_divert(self) -> _PrepareOutcome:
         """Fetch the document, claim it, and run the pre-LLM screening checks."""

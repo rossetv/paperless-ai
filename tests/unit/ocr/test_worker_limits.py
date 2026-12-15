@@ -116,6 +116,24 @@ class TestAttemptCount:
         assert ERROR_TAG in state["tags"]
         assert opened.call_count == MAX_OCR_ATTEMPTS
 
+    def test_a_failed_error_tag_write_retries_only_the_tag_write_next_time(
+        self, app_db_path
+    ):
+        conn = connect(app_db_path)
+        for _ in range(MAX_OCR_ATTEMPTS):
+            record_attempt(conn, DOC_ID)
+        conn.close()
+        proc, state = _processor(app_db_path)
+        proc.paperless_client.update_document_metadata.side_effect = _server_error(503)
+
+        with patch("ocr.worker.open_page_source", return_value=_pages(1)):
+            assert proc.process() is None
+            assert proc.process() is None
+
+        proc.ocr_provider.transcribe_image.assert_not_called()
+        assert ERROR_TAG not in state["tags"]
+        assert _attempts(app_db_path) > MAX_OCR_ATTEMPTS
+
     @pytest.mark.parametrize(
         "error",
         [
