@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Literal
 
 from appdb.daemon_status import DaemonStatus
 from store import SchemaNotReadyError, StoreError
-from store.failures import FAILED_DOCUMENTS_META_KEY, FailureRecord, parse_failures
+from store.failures import FailureRecord, load_failures
 
 if TYPE_CHECKING:
     from store.reader import StoreReader
@@ -78,7 +78,7 @@ class FailedDocumentView:
 def read_failed_documents(store_reader: StoreReader) -> list[FailedDocumentView]:
     """Return every kept failure, by id; an index not yet built has none."""
     try:
-        failures = parse_failures(store_reader.read_meta(FAILED_DOCUMENTS_META_KEY))
+        failures = load_failures(store_reader.read_meta)
     except SchemaNotReadyError:
         return []
     views: list[FailedDocumentView] = []

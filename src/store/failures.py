@@ -1,16 +1,20 @@
 """The persisted failed-document records the indexer keeps in store meta.
 
 Each failure keeps its attempt count, last error, last attempt time and whether
-it was dead-lettered. The value of each id is a JSON object; the older format,
-a bare attempt count, is still read.
+it was dead-lettered, under :data:`FAILURE_RECORDS_META_KEY`. The bare
+``id -> attempts`` map is still written to :data:`FAILED_DOCUMENTS_META_KEY`,
+the key earlier releases read and rewrite, so a rollback keeps every failure;
+that map decides which ids are failed and how often, the records add the detail.
 """
 
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, replace
 
 FAILED_DOCUMENTS_META_KEY = "failed_documents"
+FAILURE_RECORDS_META_KEY = "failure_records"
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +31,39 @@ class FailureRecord:
     last_error: str | None = None
     last_attempt_at: str | None = None
     dead_lettered: bool = False
+
+
+def load_failures(read_meta: Callable[[str], str | None]) -> dict[int, FailureRecord]:
+    """Read the kept failures through *read_meta*, merging both meta keys.
+
+    Without records (an index from an earlier release) the attempt map alone is
+    read. An id only in the records was cleared by an earlier release after a
+    rollback, so it is dropped; an id only in the map keeps just its count.
+    """
+    counts_raw = read_meta(FAILED_DOCUMENTS_META_KEY)
+    records = parse_failures(read_meta(FAILURE_RECORDS_META_KEY))
+    counts = parse_failures(counts_raw)
+    if counts_raw is None:
+        return records
+    return {
+        doc_id: replace(records[doc_id], attempts=count.attempts)
+        if doc_id in records
+        else count
+        for doc_id, count in counts.items()
+    }
+
+
+def store_failures(
+    write_meta: Callable[[str, str], None], records: dict[int, FailureRecord]
+) -> None:
+    """Write *records* through *write_meta* under both meta keys.
+
+    The attempt map goes first: a crash between the writes then leaves a new
+    failure with its count rather than losing it.
+    """
+    counts = {str(doc_id): record.attempts for doc_id, record in records.items()}
+    write_meta(FAILED_DOCUMENTS_META_KEY, json.dumps(counts))
+    write_meta(FAILURE_RECORDS_META_KEY, dump_failures(records))
 
 
 def parse_failures(raw: str | None) -> dict[int, FailureRecord]:

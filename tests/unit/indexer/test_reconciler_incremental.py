@@ -13,6 +13,7 @@ from indexer.reconciler import OVERLAP_MARGIN
 from indexer.worker import IndexOutcome
 from store.models import IndexState
 from tests.helpers.factories import make_paperless_document
+from tests.helpers.store import open_writer
 from tests.unit.indexer.conftest import (
     always_indexed,
     make_reconciler_paperless,
@@ -287,6 +288,29 @@ class TestIncrementalSyncIsolatesFailures:
             run_incremental_sync(paperless, store_writer)
 
         assert store_writer._meta["modified_watermark"] == watermark
+
+    def test_an_aborted_backfill_leaves_no_progress_behind(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        store_writer = open_writer(str(tmp_path / "index.db"))
+        paperless = make_reconciler_paperless()
+        paperless.count_documents.return_value = 3
+
+        def _iter_all_documents(**kwargs: object):
+            yield make_paperless_document(doc_id=1)
+            raise ConnectionError("Paperless dropped mid-backfill")
+
+        paperless.iter_all_documents.side_effect = _iter_all_documents
+        monkeypatch.setattr(
+            "indexer.worker.DocumentIndexer.index_document", always_indexed
+        )
+        try:
+            with pytest.raises(ConnectionError):
+                run_incremental_sync(paperless, store_writer)
+            progress = store_writer.read_meta("sync_progress")
+        finally:
+            store_writer.close()
+        assert progress is None
 
 
 class TestIncrementalSyncStreamsThePageStream:

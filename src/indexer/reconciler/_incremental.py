@@ -29,7 +29,11 @@ from common.paperless import (
     PaperlessItem,
 )
 from indexer.reconciler import _failed_documents
-from indexer.reconciler._fanout import _WORKER_THREAD_PREFIX, _index_documents
+from indexer.reconciler._fanout import (
+    _WORKER_THREAD_PREFIX,
+    _index_documents,
+    clear_failure_errors,
+)
 from indexer.reconciler._light_diff import (
     _LIGHT_DIFF_FIELDS,
     _LightDocumentRow,
@@ -37,6 +41,7 @@ from indexer.reconciler._light_diff import (
     _fold_modified,
 )
 from indexer.worker import IndexOutcome
+from store import StoreError
 from store.models import TaxonomyEntry
 from store.writer import REBUILDING_META_KEY
 
@@ -105,6 +110,7 @@ def run_incremental_sync(
     """
     watermark = store_writer.read_meta(_WATERMARK_META_KEY)
     log.info("reconcile.incremental_started", watermark=watermark)
+    clear_failure_errors()
 
     # Before document work, so a rename lands even on a cycle that indexes
     # nothing.
@@ -133,17 +139,23 @@ def run_incremental_sync(
                 "Iterator[PaperlessDocument]",
                 paperless.iter_all_documents(modified_after=resume_from),
             )
-            outcomes, page_ids, latest_modified = _index_page_stream(
-                pool,
-                indexer,
-                page_stream,
-                index_state,
-                _BackfillTracker(
-                    store_writer,
-                    done=len(index_state),
-                    total=_count_documents(paperless),
-                ),
-            )
+            try:
+                outcomes, page_ids, latest_modified = _index_page_stream(
+                    pool,
+                    indexer,
+                    page_stream,
+                    index_state,
+                    _BackfillTracker(
+                        store_writer,
+                        done=len(index_state),
+                        total=_count_documents(paperless),
+                    ),
+                )
+            except Exception:
+                # Nothing runs until the next cycle resumes from the checkpoint,
+                # so progress left behind would show a backfill in flight.
+                _drop_progress(store_writer)
+                raise
         else:
             light_rows = cast(
                 "Iterator[_LightDocumentRow]",
@@ -337,6 +349,14 @@ def _finish_backfill(
         _BACKFILL_CHECKPOINT_META_KEY, SYNC_PROGRESS_META_KEY, REBUILDING_META_KEY
     )
     log.info("reconcile.backfill_finished")
+
+
+def _drop_progress(store_writer: StoreWriter) -> None:
+    """Delete the backfill progress; a store error here must not hide the abort."""
+    try:
+        store_writer.delete_meta(SYNC_PROGRESS_META_KEY)
+    except StoreError:
+        log.warning("reconcile.backfill_progress_not_cleared", exc_info=True)
 
 
 def _advance_watermark(store_writer: StoreWriter, latest: datetime | None) -> None:

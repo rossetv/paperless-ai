@@ -35,6 +35,12 @@ _failure_errors: dict[int, str] = {}
 _failure_errors_lock = threading.Lock()
 
 
+def clear_failure_errors() -> None:
+    """Forget every kept error, so one a cycle left behind never reaches the next."""
+    with _failure_errors_lock:
+        _failure_errors.clear()
+
+
 def pop_failure_error(document_id: int) -> str | None:
     """Return and forget the error text of *document_id*'s last failure."""
     with _failure_errors_lock:

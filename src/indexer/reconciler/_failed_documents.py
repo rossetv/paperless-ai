@@ -18,12 +18,7 @@ import structlog
 from common.clock import parse_paperless_timestamp, utc_now_iso
 from common.paperless import PAPERLESS_CALL_EXCEPTIONS, PaperlessDocument
 from indexer.reconciler._fanout import pop_failure_error
-from store.failures import (
-    FAILED_DOCUMENTS_META_KEY,
-    FailureRecord,
-    dump_failures,
-    parse_failures,
-)
+from store.failures import FailureRecord, load_failures, store_failures
 
 if TYPE_CHECKING:
     from common.paperless import PaperlessClient
@@ -39,6 +34,8 @@ MAX_CONSECUTIVE_DOCUMENT_FAILURES = 5
 # further failure up to the cap.
 _DEAD_RETRY_BASE = timedelta(hours=1)
 _DEAD_RETRY_CAP = timedelta(hours=24)
+# Enough doublings to reach the cap; more would only overflow timedelta.
+_MAX_DOUBLINGS = (_DEAD_RETRY_CAP // _DEAD_RETRY_BASE).bit_length()
 
 # Cross-process contract: search.index_sentinel writes this file beside index.db.
 RETRY_SENTINEL_NAME = "retry.request"
@@ -60,7 +57,7 @@ def read_failed_documents(store_writer: StoreWriter) -> dict[int, int]:
     cycle. A retry sentinel beside the index is consumed here: it revives every
     dead-lettered document and makes every failure due this cycle.
     """
-    records = parse_failures(store_writer.read_meta(FAILED_DOCUMENTS_META_KEY))
+    records = load_failures(store_writer.read_meta)
     failed_map = FailedMap({doc_id: r.attempts for doc_id, r in records.items()})
     if _consume_retry_sentinel(store_writer):
         records = {
@@ -119,7 +116,7 @@ def update_failed_documents(
     :data:`MAX_CONSECUTIVE_DOCUMENT_FAILURES`. Ids the cycle did not attempt
     keep their record. Returns the number newly dead-lettered.
     """
-    stored = parse_failures(store_writer.read_meta(FAILED_DOCUMENTS_META_KEY))
+    stored = load_failures(store_writer.read_meta)
     # An id missing from the map was found deleted from Paperless.
     records = {doc_id: r for doc_id, r in stored.items() if doc_id in failed_map}
     now = utc_now_iso()
@@ -163,7 +160,9 @@ def _is_due(record: FailureRecord, now: datetime) -> bool:
     """Whether *record*'s document is retried this cycle."""
     if not record.dead_lettered or record.last_attempt_at is None:
         return True
-    doublings = max(record.attempts - MAX_CONSECUTIVE_DOCUMENT_FAILURES, 0)
+    doublings = min(
+        max(record.attempts - MAX_CONSECUTIVE_DOCUMENT_FAILURES, 0), _MAX_DOUBLINGS
+    )
     delay = min(_DEAD_RETRY_BASE * 2**doublings, _DEAD_RETRY_CAP)
     last = parse_paperless_timestamp(record.last_attempt_at)
     return last is None or now >= last + delay
@@ -185,4 +184,4 @@ def _write_records(
     store_writer: StoreWriter, records: dict[int, FailureRecord]
 ) -> None:
     """Persist *records* to store meta."""
-    store_writer.write_meta(FAILED_DOCUMENTS_META_KEY, dump_failures(records))
+    store_failures(store_writer.write_meta, records)
