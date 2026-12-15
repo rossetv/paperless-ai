@@ -1,7 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '../../primitives/Icon/Icon';
 import { IconButton } from '../../primitives/IconButton/IconButton';
 import { cn } from '../../../lib/cn';
+import { canAnimate, playExit } from '../../../lib/motion';
+import glass from '../../../styles/glass.module.css';
 import styles from './Toast.module.css';
 
 /** 'info' is polite (role="status"); 'error' is assertive (role="alert"). */
@@ -20,18 +22,12 @@ export interface ToastProps {
   className?: string;
 }
 
-// Decorative: the toast's role carries the meaning, and the icons sit inside an
-// aria-hidden span, so they must not have a label.
-const VARIANT_ICON: Record<ToastVariant, React.ReactElement> = {
-  info: <Icon name="info" size="small" />,
-  error: <Icon name="warning" size="small" />,
-};
-
 /**
- * Transient notification toast, fixed at the bottom centre above the save bar,
- * and at the top on a phone so it never covers the save bar. Auto-dismisses
- * after `dismissAfterMs` when both that and `onDismiss` are provided; the
- * countdown pauses while hovered or focused.
+ * A transient notice on glass, fixed at the top centre under the nav (under
+ * the status bar on a phone), so it never covers a bar at the bottom.
+ * Auto-dismisses after `dismissAfterMs` when both that and `onDismiss` are
+ * provided; the countdown pauses while hovered or focused. A dismissal plays
+ * a short exit, then calls `onDismiss`.
  */
 export function Toast({
   message,
@@ -44,6 +40,20 @@ export function Toast({
   useEffect(() => {
     onDismissRef.current = onDismiss;
   }, [onDismiss]);
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [leaving, setLeaving] = useState(false);
+  const dismiss = useCallback(() => {
+    if (!canAnimate()) {
+      onDismissRef.current?.();
+      return;
+    }
+    setLeaving(true);
+    void playExit(rootRef.current, [
+      { opacity: 1, transform: 'none' },
+      { opacity: 0, transform: 'translateY(-8px)' },
+    ]).then(() => onDismissRef.current?.());
+  }, []);
 
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -61,25 +71,23 @@ export function Toast({
     if (!canAutoDismiss || paused) return undefined;
 
     const startedAt = Date.now();
-    const timer = window.setTimeout(() => onDismissRef.current?.(), remainingRef.current);
+    const timer = window.setTimeout(dismiss, remainingRef.current);
     return () => {
       window.clearTimeout(timer);
       remainingRef.current = Math.max(0, remainingRef.current - (Date.now() - startedAt));
     };
-  }, [canAutoDismiss, paused, dismissAfterMs]);
+  }, [canAutoDismiss, paused, dismissAfterMs, dismiss]);
 
   const role = variant === 'error' ? 'alert' : 'status';
 
-  const rootClasses = cn(
-    styles['toast'],
-    styles[variant],
-    className,
-  );
+  const rootClasses = cn(styles['toast'], glass['glass'], glass['solid'], styles[variant], className);
 
   return (
     <div
+      ref={rootRef}
       role={role}
       className={rootClasses}
+      inert={leaving}
       onPointerEnter={(event) => {
         if (event.pointerType === 'mouse') setHovered(true);
       }}
@@ -91,16 +99,15 @@ export function Toast({
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
       }}
     >
-      <span className={styles['icon']} aria-hidden="true">
-        {VARIANT_ICON[variant]}
-      </span>
+      <span className={styles['dot']} aria-hidden="true" />
 
       <span className={styles['message']}>{message}</span>
 
       {onDismiss !== undefined && (
         <IconButton
           label="Dismiss notification"
-          onClick={onDismiss}
+          size="small"
+          onClick={dismiss}
           {...(styles['dismiss-button'] !== undefined
             ? { className: styles['dismiss-button'] }
             : {})}

@@ -251,7 +251,8 @@ export function Select<T extends string = string>({
                   setHighlightedIndex(index);
                 }}
               >
-                {option.label}
+                <Icon name="check" size="small" className={styles['check']} />
+                <span className={styles['option-label']}>{option.label}</span>
               </li>
             );
           })}

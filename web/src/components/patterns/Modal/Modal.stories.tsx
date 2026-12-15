@@ -45,7 +45,7 @@ export const WithTrigger: Story = {
             style={{
               display: 'flex',
               justifyContent: 'flex-end',
-              marginTop: 'var(--spacing-14)',
+              marginTop: 'var(--space-24)',
             }}
           >
             <Button onClick={() => setOpen(false)}>Close</Button>

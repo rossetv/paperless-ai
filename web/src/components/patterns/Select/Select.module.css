@@ -1,80 +1,143 @@
-/* The label is a <span>, not a <label>, because the ARIA combobox trigger is a <button>. */
-
-/* Positioning context for the absolutely positioned listbox. */
 .select {
-  composes: field from '../../primitives/FormField/FormField.module.css';
   position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-width: 0;
 }
 
 .label {
-  composes: label from '../../primitives/FormField/FormField.module.css';
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-secondary);
 }
 
-/* Focus ring and disabled styling come with the composed input shell. */
 .trigger {
-  composes: control from '../../primitives/FormField/FormField.module.css';
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-6);
-  padding: var(--spacing-6) var(--spacing-10);
-  cursor: pointer;
+  gap: var(--space-8);
+  width: 100%;
+  height: var(--size-control-large);
+  padding: 0 var(--space-10) 0 var(--space-12);
+  border-radius: var(--radius-field);
+  background-color: var(--colour-field-bg);
+  box-shadow: var(--edge-field);
+  font-size: var(--font-size-body);
+  color: var(--colour-text-primary);
   text-align: left;
+  transition: box-shadow var(--duration-quick) var(--easing-out);
+}
+
+.trigger:disabled {
+  opacity: var(--opacity-disabled);
+}
+
+.trigger:focus-visible,
+.open {
+  box-shadow: var(--edge-field-focus);
+  outline: none;
+}
+
+.trigger:hover:not(:disabled, :focus-visible) {
+  box-shadow: var(--edge-field-hover);
 }
 
 .trigger-label {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .trigger-icon {
-  display: flex;
-  align-items: center;
-  color: var(--colour-text-tertiary);
-  transition: transform var(--duration-standard) var(--easing-standard);
-  flex-shrink: 0;
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--colour-text-secondary);
+  transition: transform var(--duration-standard) var(--easing-spring);
 }
 
-.trigger.open .trigger-icon {
+.open .trigger-icon {
   transform: rotate(180deg);
 }
 
 .listbox {
   position: absolute;
-  top: calc(100% + var(--spacing-2));
-  left: 0;
+  top: calc(100% + var(--space-6));
   right: 0;
+  left: 0;
   z-index: var(--z-dropdown);
-  list-style: none;
-  margin: 0;
-  padding: var(--spacing-2) 0;
-  background-color: var(--colour-surface);
-  border-radius: var(--radius-standard);
-  box-shadow: var(--shadow-card);
   max-height: var(--height-listbox);
+  margin: 0;
+  padding: var(--space-6);
   overflow-y: auto;
+  border-radius: var(--radius-menu);
+  background-color: var(--glass-tint-solid);
+  box-shadow: var(--glass-edge), var(--elevation-float);
+  backdrop-filter: var(--glass-filter);
+  list-style: none;
+  overscroll-behavior: contain;
+  outline: none;
+  transform-origin: 50% 0;
+  animation:
+    listbox-fade var(--duration-quick) var(--easing-out) both,
+    listbox-pop var(--duration-standard) var(--easing-spring) both;
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .listbox {
+    background-color: var(--glass-tint-fallback);
+  }
 }
 
 .option {
-  font-family: var(--font-text);
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  min-height: var(--size-menu-item);
+  padding: var(--space-8) var(--space-12) var(--space-8) var(--space-8);
+  border-radius: var(--radius-item);
   font-size: var(--font-size-body);
-  font-weight: var(--font-weight-body);
-  line-height: var(--line-height-body);
-  letter-spacing: var(--letter-spacing-body);
   color: var(--colour-text-primary);
-  padding: var(--spacing-7) var(--spacing-10);
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--easing-standard);
 }
 
-.option.highlighted,
-.option:hover {
-  background-color: var(--colour-bg);
+.highlighted {
+  background-color: var(--colour-fill-strong);
 }
 
-.option.selected {
+.check {
   color: var(--colour-accent);
-  font-weight: var(--font-weight-body-emphasis);
+  stroke-width: 2;
+  opacity: 0;
+}
+
+.selected .check {
+  opacity: 1;
+}
+
+.option-label {
+  min-width: 0;
+}
+
+@media (pointer: coarse) {
+  .trigger {
+    height: var(--size-touch);
+  }
+
+  .option {
+    min-height: var(--size-touch);
+  }
+}
+
+@keyframes listbox-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes listbox-pop {
+  from {
+    transform: scale(var(--motion-pop-scale));
+  }
 }

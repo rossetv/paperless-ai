@@ -21,10 +21,11 @@ describe('EmptyState', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'No documents found' })).toBeInTheDocument();
   });
 
-  it('renders the icon', () => {
-    render(<EmptyState icon="search" message="Nothing to show" />);
-    // The Icon renders a Font Awesome <i class="fa-solid fa-magnifying-glass">.
-    expect(document.querySelector('i.fa-magnifying-glass')).toBeInTheDocument();
+  it('draws the icon only when one is given', () => {
+    const { rerender } = render(<EmptyState icon="search" message="Nothing to show" />);
+    expect(document.querySelector('svg[data-icon="search"]')).toBeInTheDocument();
+    rerender(<EmptyState message="Nothing to show" />);
+    expect(document.querySelector('svg')).not.toBeInTheDocument();
   });
 
   it('renders the action element when action prop is provided', () => {
