@@ -17,6 +17,7 @@ from ocr.daemon import (
     main,
 )
 from common.circuit_breaker import WriteBackCircuitBreaker
+from common.daemon_loop import CycleOutcome
 from common.per_document import WriteBackOutcome
 from tests.helpers.factories import make_document, make_settings_obj
 from tests.helpers.mocks import make_mock_paperless
@@ -532,3 +533,32 @@ def test_reload_if_changed_swaps_state_on_a_config_change(tmp_path) -> None:
     # The previous list_client was closed and replaced by the rebuilt one.
     assert list_client.closed is True
     assert state.list_client is rebuilt_client
+
+
+@pytest.mark.parametrize(
+    ("paused", "outcome", "detail"),
+    [
+        (True, CycleOutcome(processed=2, idle=False), "paused"),
+        (False, CycleOutcome(processed=2, idle=False), "processing 2"),
+    ],
+    ids=["paused", "working"],
+)
+def test_the_cycle_status_says_when_ocr_is_paused_for_a_provider_outage(
+    paused, outcome, detail
+) -> None:
+    def run_one_cycle(**kwargs):
+        kwargs["on_cycle"](outcome)
+
+    with (
+        patch("ocr.daemon.bootstrap_daemon", return_value=(_settings(), MagicMock())),
+        patch("ocr.daemon.connect_app_db"),
+        patch("ocr.daemon.ensure_schema"),
+        patch("ocr.daemon.run_stall_ticker"),
+        patch("ocr.daemon.Heartbeat") as heartbeat_cls,
+        patch("ocr.daemon.outage_active", return_value=paused),
+        patch("ocr.daemon.run_polling_threadpool", side_effect=run_one_cycle),
+    ):
+        main()
+
+    beat = heartbeat_cls.return_value.beat
+    assert detail in beat.call_args.kwargs["detail"]
