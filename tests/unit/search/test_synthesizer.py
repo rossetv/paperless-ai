@@ -448,3 +448,61 @@ class TestLogsKeepQueryAndModelTextOut:
             e for e in logs if e["event"] == "synthesiser.degraded_to_fallback"
         )
         assert event["reason"] == "LLM response had unknown outcome type"
+
+
+class TestAnswerStatus:
+    """The model's ``answer_status`` rides on the Answered outcome."""
+
+    def _synthesise(self, payload: dict[str, object], mode: str = "exploratory"):
+        import json
+
+        synthesiser = build_synthesizer(make_search_settings(), json.dumps(payload))
+        return synthesiser.synthesise(
+            "What did the plumber charge?",
+            [_chunk(4, "Invoice for a new tap.")],
+            mode=mode,  # type: ignore[arg-type]
+        )
+
+    def test_a_partial_answer_keeps_its_status(self) -> None:
+        outcome = self._synthesise(
+            {
+                "outcome": "answered",
+                "answer": "Only the tap is listed [4].",
+                "citations": [4],
+                "answer_status": "partial",
+            }
+        )
+        assert isinstance(outcome, Answered)
+        assert outcome.answer_status == "partial"
+
+    def test_a_not_found_answer_keeps_its_status(self) -> None:
+        outcome = self._synthesise(
+            {
+                "outcome": "answered",
+                "answer": "I don't have that invoice.",
+                "citations": [],
+                "answer_status": "not_found",
+            }
+        )
+        assert isinstance(outcome, Answered)
+        assert outcome.answer_status == "not_found"
+
+    def test_a_missing_or_unknown_status_reads_as_direct(self) -> None:
+        for status in (None, "maybe", 3):
+            payload: dict[str, object] = {
+                "outcome": "answered",
+                "answer": "£40 [4].",
+                "citations": [4],
+            }
+            if status is not None:
+                payload["answer_status"] = status
+            outcome = self._synthesise(payload)
+            assert isinstance(outcome, Answered)
+            assert outcome.answer_status == "direct"
+
+    def test_needs_more_in_final_mode_is_not_found(self) -> None:
+        outcome = self._synthesise(
+            {"outcome": "needs_more", "adjustment": "look for receipts"}, mode="final"
+        )
+        assert isinstance(outcome, Answered)
+        assert outcome.answer_status == "not_found"

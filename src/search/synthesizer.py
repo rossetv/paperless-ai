@@ -18,7 +18,8 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from datetime import date
+from typing import TYPE_CHECKING, get_args
 
 import structlog
 
@@ -26,6 +27,7 @@ from common.llm import CALL_REFUSED, OpenAIChatMixin, extract_json_object
 from search.models import (
     Answered,
     AnswerOutcome,
+    AnswerStatus,
     NeedsMore,
     RetrievedChunk,
     SearchMode,
@@ -59,6 +61,17 @@ _REFUSED_FINAL_ANSWER = (
 _FALLBACK_EXPLORATORY_ADJUSTMENT = (
     "LLM response was unparseable; broadening the query may help."
 )
+
+
+def _parse_answer_status(raw: object) -> AnswerStatus:
+    """Return *raw* as an answer status; a missing or unknown one is ``"direct"``.
+
+    Providers without a strict JSON schema may leave the field out.
+    """
+    for status in get_args(AnswerStatus):
+        if raw == status:
+            return status
+    return "direct"
 
 
 def _parse_citation(raw: object) -> int | None:
@@ -108,6 +121,8 @@ class Synthesizer(OpenAIChatMixin):
         asker: str | None = None,
         usage_sink: list[LlmCallUsage] | None = None,
         documents_by_id: dict[int, tuple[str | None, str | None]] | None = None,
+        doc_labels: dict[int, tuple[str | None, str | None]] | None = None,
+        history: tuple[tuple[str, str], ...] = (),
     ) -> AnswerOutcome:
         """Synthesise an answer for *query* from *chunks*. Never raises.
 
@@ -118,6 +133,9 @@ class Synthesizer(OpenAIChatMixin):
             documents_by_id: Optional ``{document_id: (title, created)}`` from
                 the index (not chunk text), used to label each chunk with its
                 document's title and date. Missing documents get a bare ``[id]``.
+            doc_labels: Optional ``{document_id: (correspondent, document_type)}``
+                added to each chunk's label.
+            history: Earlier ``(question, answer)`` turns of a follow-up.
         """
         labelled_chunks = [(chunk.document_id, chunk.text) for chunk in chunks]
         is_final = mode == "final"
@@ -129,6 +147,9 @@ class Synthesizer(OpenAIChatMixin):
             final=is_final,
             asker=asker,
             documents_by_id=documents_by_id,
+            today=date.today().isoformat(),
+            doc_labels=doc_labels,
+            history=history,
         )
         messages = [
             {"role": "system", "content": system_prompt},
@@ -222,7 +243,11 @@ class Synthesizer(OpenAIChatMixin):
             citations = tuple(
                 n for n in (_parse_citation(c) for c in cit_list) if n is not None
             )
-            return Answered(answer=answer, citations=citations)
+            return Answered(
+                answer=answer,
+                citations=citations,
+                answer_status=_parse_answer_status(data.get("answer_status")),
+            )
 
         if outcome_type == "needs_more":
             raw_adjustment = data.get("adjustment")
@@ -244,6 +269,7 @@ class Synthesizer(OpenAIChatMixin):
                         "to answer this question."
                     ),
                     citations=(),
+                    answer_status="not_found",
                 )
             return NeedsMore(adjustment=adjustment)
 

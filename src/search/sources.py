@@ -6,9 +6,11 @@ names are resolved in one store look-up, and each gets a Paperless link.
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from typing import TYPE_CHECKING
 
-from search.models import RetrievedChunk, SourceDocument
+from search.models import RetrievedChunk, SourceDocument, SourcePassage
 from search.relevance import RelevanceThresholds, RelevanceTier, relevance_tier
 
 if TYPE_CHECKING:
@@ -17,6 +19,46 @@ if TYPE_CHECKING:
 
 # About three lines of text: enough to judge relevance.
 _SNIPPET_MAX_CHARS = 280
+
+# Quotes per source for the viewer to highlight.
+_MAX_PASSAGES = 3
+
+_WORD = re.compile(r"\w{3,}")
+
+# Question words that match almost any text and would steer the window wrong.
+_STOP_WORDS = frozenset(
+    {
+        "about",
+        "and",
+        "are",
+        "did",
+        "does",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "how",
+        "many",
+        "much",
+        "our",
+        "that",
+        "the",
+        "their",
+        "this",
+        "was",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "why",
+        "with",
+        "you",
+        "your",
+    }
+)
 
 
 def assemble_sources(
@@ -44,6 +86,7 @@ def assemble_sources(
         return ()
 
     best_score, snippet, best_similarity = _best_chunk_per_document(chunks)
+    passages = _passages_per_document(chunks)
     document_ids = list(best_score.keys())
     indexed = store_reader.get_documents(document_ids)
     indexed_by_id = {document.id: document for document in indexed}
@@ -57,6 +100,7 @@ def assemble_sources(
             tier=relevance_tier(best_similarity.get(document_id), thresholds),
             indexed=indexed_by_id.get(document_id),
             paperless_public_url=paperless_public_url,
+            passages=passages[document_id],
         )
         for document_id in document_ids
     ]
@@ -75,6 +119,7 @@ def _build_source(
     tier: RelevanceTier,
     indexed: IndexedDocument | None,
     paperless_public_url: str,
+    passages: tuple[SourcePassage, ...] = (),
 ) -> SourceDocument:
     """Build one SourceDocument, tolerating an absent index row.
 
@@ -91,7 +136,22 @@ def _build_source(
         paperless_url=_paperless_url(paperless_public_url, document_id),
         score=score,
         relevance_tier=tier,
+        passages=passages,
     )
+
+
+def _passages_per_document(
+    chunks: list[RetrievedChunk],
+) -> dict[int, tuple[SourcePassage, ...]]:
+    """Return each document's best chunks, whitespace-normalised, best first."""
+    ranked = sorted(chunks, key=lambda chunk: chunk.rrf_score, reverse=True)
+    passages: dict[int, list[SourcePassage]] = {}
+    for chunk in ranked:
+        kept = passages.setdefault(chunk.document_id, [])
+        text = " ".join(chunk.text.split())
+        if len(kept) < _MAX_PASSAGES and text:
+            kept.append(SourcePassage(text=text, page_hint=chunk.page_hint))
+    return {document_id: tuple(kept) for document_id, kept in passages.items()}
 
 
 def _paperless_url(paperless_public_url: str, document_id: int) -> str:
@@ -145,3 +205,52 @@ def _snippet(text: str) -> str:
     if len(collapsed) <= _SNIPPET_MAX_CHARS:
         return collapsed
     return collapsed[:_SNIPPET_MAX_CHARS].rstrip() + "…"
+
+
+def snippet_for(text: str, query: str) -> str:
+    """Return the part of *text* that best matches *query*, whitespace collapsed.
+
+    The window of :data:`_SNIPPET_MAX_CHARS` holding the most distinct query
+    words wins (the earliest on a tie); with no query word in the text it is the
+    start, as :func:`_snippet` gives.
+    """
+    collapsed = " ".join(text.split())
+    if len(collapsed) <= _SNIPPET_MAX_CHARS:
+        return collapsed
+    terms = {
+        word
+        for word in (match.casefold() for match in _WORD.findall(query))
+        if word not in _STOP_WORDS
+    }
+    folded = collapsed.casefold()
+    hits = sorted(
+        (match.start(), word)
+        for word in terms
+        for match in re.finditer(re.escape(word), folded)
+    )
+    best_start, best_count = -1, 0
+    in_window: Counter[str] = Counter()
+    right = 0
+    for start, word in hits:
+        while right < len(hits) and hits[right][0] < start + _SNIPPET_MAX_CHARS:
+            in_window[hits[right][1]] += 1
+            right += 1
+        if len(in_window) > best_count:
+            best_start, best_count = start, len(in_window)
+        in_window[word] -= 1
+        if not in_window[word]:
+            del in_window[word]
+    if best_start < 0:
+        return _snippet(text)
+    # Lead in a little so the match is not the very first word.
+    start = max(0, min(best_start - 40, len(collapsed) - _SNIPPET_MAX_CHARS))
+    if start > 0:
+        space = collapsed.find(" ", start)
+        start = space + 1 if 0 <= space < best_start else start
+    window = collapsed[start : start + _SNIPPET_MAX_CHARS]
+    end = start + len(window)
+    if end < len(collapsed) and " " in window:
+        window = window[: window.rfind(" ")]
+    prefix = "…" if start > 0 else ""
+    suffix = "…" if start + len(window) < len(collapsed) else ""
+    return f"{prefix}{window.rstrip()}{suffix}"

@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from search.sources import _best_chunk_per_document, _snippet, assemble_sources
+from search.sources import (
+    _best_chunk_per_document,
+    _snippet,
+    assemble_sources,
+    snippet_for,
+)
 from tests.helpers.factories import (
     make_indexed_document,
     make_relevance_thresholds,
@@ -141,3 +146,70 @@ class TestSnippet:
         snippet = _snippet(long_text)
         assert snippet.endswith("…")
         assert len(snippet) <= 281  # 280 chars + the ellipsis
+
+
+class TestSnippetFor:
+    """The judge's snippet is the part of the chunk that matches the question."""
+
+    def test_a_match_deep_in_a_long_text_is_shown(self) -> None:
+        text = "Terms and conditions apply. " * 40 + "Council tax band D for 2024."
+        snippet = snippet_for(text, "what is my council tax band")
+        assert "Council tax band D" in snippet
+        assert len(snippet) <= 282  # 280 chars + an ellipsis at each end
+
+    def test_the_window_with_most_query_words_wins(self) -> None:
+        text = (
+            "Band practice on Monday. "
+            + "filler words here. " * 30
+            + "Your council tax band is C. "
+            + "more filler. " * 30
+        )
+        assert "council tax band is C" in snippet_for(text, "council tax band")
+
+    def test_no_match_falls_back_to_the_start(self) -> None:
+        text = "Opening words. " + "x " * 300
+        assert snippet_for(text, "boiler warranty") == _snippet(text)
+
+    def test_a_short_text_is_returned_whole(self) -> None:
+        assert snippet_for("Boiler   warranty to 2028.", "boiler") == (
+            "Boiler warranty to 2028."
+        )
+
+
+class TestPassages:
+    """Each source carries the chunks it was given, as quotes for highlighting."""
+
+    def test_passages_are_the_documents_best_chunks_normalised(self) -> None:
+        chunks = [
+            make_retrieved_chunk(
+                chunk_id=n,
+                document_id=7,
+                text=f"Line  {n}\n\twith gaps",
+                page_hint=n,
+                rrf_score=n / 10,
+            )
+            for n in range(1, 5)
+        ]
+        sources = _assemble(chunks, _reader(make_indexed_document(document_id=7)))
+        passages = sources[0].passages
+        assert [p.text for p in passages] == [
+            "Line 4 with gaps",
+            "Line 3 with gaps",
+            "Line 2 with gaps",
+        ]
+        assert [p.page_hint for p in passages] == [4, 3, 2]
+
+    def test_passages_belong_to_their_own_document(self) -> None:
+        chunks = [
+            make_retrieved_chunk(chunk_id=1, document_id=7, text="seven"),
+            make_retrieved_chunk(chunk_id=2, document_id=8, text="eight"),
+        ]
+        sources = _assemble(
+            chunks,
+            _reader(
+                make_indexed_document(document_id=7),
+                make_indexed_document(document_id=8),
+            ),
+        )
+        by_id = {s.document_id: [p.text for p in s.passages] for s in sources}
+        assert by_id == {7: ["seven"], 8: ["eight"]}
