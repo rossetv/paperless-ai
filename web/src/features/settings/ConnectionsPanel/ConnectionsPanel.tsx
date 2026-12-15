@@ -17,6 +17,7 @@ import { AiProviderCard } from '../AiProviderCard/AiProviderCard';
 import { StatusRow } from '../StatusRow/StatusRow';
 import type { StatusTone } from '../StatusRow/StatusRow';
 import { FieldRow, SectionFrame } from '../SettingsSection/SettingsSection';
+import { describeSetup } from '../providerSwitch';
 import { SettingsGroup } from '../SettingsGroup/SettingsGroup';
 import { errorDetail } from '../../../api/client';
 import { useProviderCatalogue, useSettings, useTestConnection } from '../../../api/hooks/settings';
@@ -74,6 +75,7 @@ const CARD_DEFS: readonly CardDef[] = [
 
 const UNTESTED: ServiceStatus = { tone: 'untested', label: 'Not tested yet' };
 const NOT_CONFIGURED: ServiceStatus = { tone: 'off', label: 'Not configured' };
+const NOT_USED: ServiceStatus = { tone: 'off', label: 'Not used' };
 
 /**
  * Each set of field values keeps its own verdict, so an edit reads untested until it is tested,
@@ -86,8 +88,24 @@ function shownStatus(
   fields: string,
   values: SettingsDraft,
 ): ServiceStatus {
-  const status = verdicts?.[fields]?.status ?? UNTESTED;
-  return status === UNTESTED && !isConfigured(service, values) ? NOT_CONFIGURED : status;
+  if (!isConfigured(service, values)) return unusedStatus(service, values);
+  const status = verdicts?.[fields]?.status;
+  // A mount-time "off" verdict is stale once the form makes the service live.
+  return status === undefined || status === NOT_USED || status === NOT_CONFIGURED ? UNTESTED : status;
+}
+
+/** Ollama's address always has a default, so it matters only while some step runs on it. */
+function ollamaUsed(values: SettingsDraft): boolean {
+  const setup = describeSetup(toStrings(values));
+  const steps = setup.kind === 'single' ? [setup.provider] : Object.values(setup.byStep);
+  return setup.embeddings === 'ollama' || steps.includes('ollama');
+}
+
+/** Why an unconfigured service is off: no step uses it, or it lacks what it needs. */
+function unusedStatus(service: ServiceName, values: SettingsDraft): ServiceStatus {
+  return service === 'ollama' && stringValue(values, 'OLLAMA_BASE_URL').trim().length > 0
+    ? NOT_USED
+    : NOT_CONFIGURED;
 }
 
 function isMasked(v: string): boolean {
@@ -129,8 +147,7 @@ function isConfigured(service: ServiceName, values: SettingsDraft): boolean {
     case 'anthropic':
       return stringValue(values, 'ANTHROPIC_API_KEY').trim().length > 0;
     case 'ollama': {
-      const url = values['OLLAMA_BASE_URL'];
-      return typeof url === 'string' && url.trim().length > 0;
+      return stringValue(values, 'OLLAMA_BASE_URL').trim().length > 0 && ollamaUsed(values);
     }
   }
 }
@@ -252,7 +269,7 @@ export function ConnectionsPanel({
   const probeService = React.useCallback(async (service: ServiceName): Promise<void> => {
     const fields = cardFields(service);
     if (!isConfigured(service, values)) {
-      setStatus(service, NOT_CONFIGURED, fields);
+      setStatus(service, unusedStatus(service, values), fields);
       return;
     }
     const run = ++probeRuns.current[service];
@@ -284,7 +301,7 @@ export function ConnectionsPanel({
 
     SERVICES.forEach((service, index) => {
       if (!isConfigured(service, values)) {
-        setStatus(service, NOT_CONFIGURED, cardFields(service));
+        setStatus(service, unusedStatus(service, values), cardFields(service));
         return;
       }
       const timer = setTimeout(() => {

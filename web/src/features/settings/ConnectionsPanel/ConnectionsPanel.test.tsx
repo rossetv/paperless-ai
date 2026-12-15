@@ -322,6 +322,38 @@ describe('ConnectionsPanel', () => {
     });
   });
 
+  it('shows Ollama as not used, and never probes it, when no step uses it', async () => {
+    const withDefaultAddress = { ...DRAFT_OPENAI, OLLAMA_BASE_URL: 'http://localhost:11434/v1/' };
+    renderPanel(withDefaultAddress);
+
+    await waitFor(() => expect(probesOf('openai')).toHaveLength(1));
+    expect(probesOf('ollama')).toHaveLength(0);
+    const row = screen.getByRole('button', { name: 'Test Ollama' }).closest('div')!;
+    expect(within(row).getByRole('status')).toHaveTextContent('Not used');
+  });
+
+  it('probes Ollama when only embeddings use it', async () => {
+    renderPanel({ ...DRAFT_OPENAI, OLLAMA_BASE_URL: 'http://ollama.lan:11434/v1/', EMBEDDING_PROVIDER: 'ollama' });
+    await waitFor(() => expect(probesOf('ollama')).toHaveLength(1));
+  });
+
+  it('turns Ollama live as soon as a step is switched to it in the form', () => {
+    const base = { ...DRAFT_OPENAI, OLLAMA_BASE_URL: 'http://ollama.lan:11434/v1/' };
+    const props = {
+      section: CONNECTIONS_SECTION,
+      onChange: () => undefined,
+      onChangeMany: () => undefined,
+      reindexKeys: new Set<string>(),
+      defaultKeys: new Set<string>(),
+    };
+    const { rerender } = render(<ConnectionsPanel {...props} values={base} />, { wrapper: makeWrapper() });
+    const status = () =>
+      within(screen.getByRole('button', { name: 'Test Ollama' }).closest('div')!).getByRole('status');
+    expect(status()).toHaveTextContent('Not used');
+    rerender(<ConnectionsPanel {...props} values={{ ...base, OCR_PROVIDER: 'ollama' }} />);
+    expect(status()).toHaveTextContent('Not tested yet');
+  });
+
   it('does NOT probe Ollama when its base URL is empty, even though the card is shown', async () => {
     mockMutateAsync.mockClear();
     mockMutateAsync.mockResolvedValue({ ok: true, document_count: 0, detail: 'ok' });
