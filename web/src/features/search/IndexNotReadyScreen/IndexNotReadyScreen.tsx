@@ -12,8 +12,8 @@ export interface IndexNotReadyScreenProps {
   onRetry: () => void;
   /** `h1` where the page has no heading of its own (a bare document page). */
   messageAs?: 'p' | 'h1';
-  /** What waits for the index: a search, or one document. */
-  subject?: 'search' | 'document';
+  /** What waits for the index: a search, the library, or one document. */
+  subject?: 'search' | 'library' | 'document';
   /** True while the request is being made again. */
   retrying?: boolean;
   className?: string | undefined;
@@ -69,7 +69,12 @@ export function IndexNotReadyScreen({
     );
   }
 
-  const ready = subject === 'document' ? 'Documents open once that finishes' : 'Search is ready once that finishes';
+  const READY = {
+    search: 'Search is ready once that finishes',
+    library: 'They appear here once that finishes',
+    document: 'Documents open once that finishes',
+  };
+  const ready = READY[subject];
   return (
     <EmptyState
       message="The index is initialising."

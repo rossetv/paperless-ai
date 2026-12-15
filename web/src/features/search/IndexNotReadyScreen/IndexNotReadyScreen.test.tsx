@@ -31,13 +31,13 @@ const NOTHING_CONNECTED: Readiness = {
   items: [{ key: 'paperless_token', ok: false, message: '' }],
 };
 
-function renderScreen(onRetry: () => void = () => {}): void {
+function renderScreen(onRetry: () => void = () => {}, subject?: 'library'): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <Routes>
-          <Route path="/" element={<IndexNotReadyScreen onRetry={onRetry} />} />
+          <Route path="/" element={<IndexNotReadyScreen onRetry={onRetry} {...(subject && { subject })} />} />
           <Route path="/setup" element={<p>The setup wizard</p>} />
         </Routes>
       </MemoryRouter>
@@ -56,6 +56,12 @@ describe('IndexNotReadyScreen', () => {
     renderScreen();
     expect(screen.getByText(/the index is initialising/i)).toBeInTheDocument();
     expect(screen.getByText(/indexed for the first time/i)).toBeInTheDocument();
+  });
+
+  it('speaks of the library, not search, when the library is waiting', () => {
+    renderScreen(() => {}, 'library');
+    expect(screen.getByText(/they appear here once that finishes/i)).toBeInTheDocument();
+    expect(screen.queryByText(/search is ready/i)).not.toBeInTheDocument();
   });
 
   it('fires onRetry when "Retry now" is clicked', async () => {
