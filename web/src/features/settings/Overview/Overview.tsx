@@ -51,6 +51,7 @@ export function Overview(props: PageProps): React.ReactElement {
   return (
     <>
       <PageHeader title="Overview" description="How each part of Paperless AI is doing." />
+      {props.alert}
       <ReadinessChecklist />
       <SettingsGroup title="Status">
         <ul className={styles['lines']}>
@@ -122,6 +123,7 @@ export function SettingsList(props: PageProps): React.ReactElement {
   return (
     <>
       <PageHeader title="Settings" />
+      {props.alert}
       <ReadinessChecklist />
       {SETTINGS_PLACES.filter((group) => group.title !== null).map((group) => (
         <section key={group.title} className={styles['list-group']} aria-label={group.title ?? ''}>

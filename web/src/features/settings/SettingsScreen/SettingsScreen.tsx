@@ -3,6 +3,7 @@ import { useBlocker, useLocation, useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
+import { SettingsAlert } from '../SettingsAlert/SettingsAlert';
 import { Toast } from '../../../components/patterns/Toast/Toast';
 import { SettingsFrame } from '../../shell/SettingsFrame/SettingsFrame';
 import { SETTINGS_ROOT } from '../../shell/settingsNav';
@@ -118,7 +119,8 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
   // whole library is being re-embedded; a connection the save changed that does not answer is
   // added to it, so one toast never says saved beside another that says it failed.
   // `ms` is how long it stays; without one it stays until dismissed.
-  const [notice, setNotice] = React.useState<{ id: number; message: string; ms?: number } | null>(null);
+  const [notice, setNotice] = React.useState<{ id: number; message: string; ms: number } | null>(null);
+  const [connectionAlert, setConnectionAlert] = React.useState<string | null>(null);
   const noticeId = React.useRef(0);
   const [saveError, setSaveError] = React.useState<string | null>(null);
   // The server sends a saved secret back masked; the connection checks need to know what it holds.
@@ -265,6 +267,7 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
     const fromKeyboard = keyboardRef.current;
     setSaveError(null);
     setNotice(null);
+    setConnectionAlert(null);
     // The connections this save changed, tested with what was saved.
     const retest = servicesOf(Object.keys(changes), providersInUse(draft)).filter((service) => isConfigured(service, draft));
     save.mutate(
@@ -287,10 +290,9 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
                 return [status.label.includes(name) ? status.label : `${name}: ${status.label}`];
               });
               if (problems.length === 0) return;
-              // Only while no later save has spoken; a toast already dismissed comes back to say it.
+              // Only while no later save has spoken.
               if (noticeId.current !== id) return;
-              noticeId.current += 1;
-              setNotice({ id: noticeId.current, message: [message, ...problems].join(' ') });
+              setConnectionAlert(problems.join(' '));
             },
           );
         },
@@ -314,6 +316,10 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
     catalogue: catalogueQuery.data,
     catalogueFailed: catalogueQuery.isError,
     connections,
+    alert:
+      connectionAlert === null ? null : (
+        <SettingsAlert message={connectionAlert} onDismiss={() => setConnectionAlert(null)} />
+      ),
   };
 
   const page = SETTINGS_PAGES.find((candidate) => candidate.path === location.pathname);
@@ -395,10 +401,9 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
         <Toast
           key={notice.id}
           message={notice.message}
-          // A connection that does not answer stays said until it is read.
-          variant={notice.ms === undefined ? 'error' : 'info'}
+          variant="info"
           onDismiss={() => setNotice(null)}
-          {...(notice.ms === undefined ? {} : { dismissAfterMs: notice.ms })}
+          dismissAfterMs={notice.ms}
         />
       )}
     </>

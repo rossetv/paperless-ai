@@ -267,3 +267,24 @@ test('a tap on the pill above or below the digits lands in the number box', asyn
   }
   await capture(page, testInfo, 'focused');
 });
+
+test('a save that finds a connection down says so in the page, and leaves the way back clear', async ({ page }, testInfo) => {
+  await openSettings(page, 'paperless-down', '/settings/paperless');
+  await page.getByRole('button', { name: 'Replace' }).first().click();
+  await page.getByLabel('API token').fill('stage-paperless-token');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+
+  const alert = page.getByRole('alert').filter({ hasText: 'Could not reach Paperless' });
+  await expect(alert).toBeInViewport();
+  await expect(page.getByText('Settings saved.')).toBeVisible();
+  await expect(page.getByText(/Settings saved\..+Could not reach/)).toHaveCount(0);
+  if (isPhone(testInfo)) {
+    const back = page.getByRole('link', { name: 'Settings', exact: true }).first();
+    await expect(back).toBeInViewport();
+    await back.click({ trial: true });
+  }
+  await capture(page, testInfo, 'alert');
+
+  await alert.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(alert).toBeHidden();
+});
