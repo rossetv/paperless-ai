@@ -1,7 +1,7 @@
 import React, { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { useLocation, useNavigationType, type Location } from 'react-router-dom';
-import { canAnimate, prefersReducedMotion, readDurationToken } from '../../../lib/motion';
-import { screenOf, slideDirection } from '../screens';
+import { canAnimate, isPhoneViewport, prefersReducedMotion, readDurationToken } from '../../../lib/motion';
+import { screenOf, settingsPush, slideDirection } from '../screens';
 import styles from './ScreenTransition.module.css';
 
 /** How far a screen slides in when the nav switches tabs. */
@@ -98,7 +98,9 @@ export function ScreenTransition({ children, ref }: ScreenTransitionProps): Reac
   const screen = useMemo(() => children(shown), [children, shown]);
   const sameScreen = screenOf(location.pathname) === screenOf(shown.pathname);
   if (location.key !== shown.key && sameScreen) {
-    setView({ location, enter: location.pathname === shown.pathname ? null : 0 });
+    // A page pushed from the phone's settings list slides in as the list's rows promise.
+    const push = isPhoneViewport() ? settingsPush(shown.pathname, location.pathname) : 0;
+    setView({ location, enter: location.pathname === shown.pathname ? null : push });
   }
 
   const nextScreen = sameScreen ? null : location.key;

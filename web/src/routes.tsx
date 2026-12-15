@@ -46,6 +46,16 @@ const LAZY_PAGES = [
   () => import('./pages/KeysPage'),
   () => import('./pages/AccountPage'),
 ];
+/** The pages that edit settings, as SettingsScreen shows them. */
+const SETTINGS_PAGE_PATHS = [
+  '/settings',
+  '/settings/paperless',
+  '/settings/ai',
+  '/settings/reading',
+  '/settings/sorting',
+  '/settings/search',
+  '/settings/system',
+];
 // Once the first screen has settled, so a later switch finds its page ready instead of a loader.
 const PRELOAD_AFTER_MS = 1500;
 
@@ -278,22 +288,19 @@ function RoutesBody(): React.ReactElement {
                     </ProtectedRoute>
                   }
                 />
-                <Route
-                  path="/settings"
-                  element={
-                    <RequireAdmin>
-                      <SettingsPage />
-                    </RequireAdmin>
-                  }
-                />
-                <Route
-                  path="/settings/advanced"
-                  element={
-                    <RequireAdmin>
-                      <SettingsPage />
-                    </RequireAdmin>
-                  }
-                />
+                {/* Every settings page renders the one SettingsPage, so its unsaved edits carry across them. */}
+                {SETTINGS_PAGE_PATHS.map((path) => (
+                  <Route
+                    key={path}
+                    path={path}
+                    element={
+                      <RequireAdmin>
+                        <SettingsPage />
+                      </RequireAdmin>
+                    }
+                  />
+                ))}
+                <Route path="/settings/advanced" element={<Navigate to="/settings" replace />} />
                 <Route
                   path="/settings/users"
                   element={

@@ -1,4 +1,4 @@
-/** Types for the Settings screen model: controls, fields, groups, sections and the draft. */
+/** Types for the Settings model: controls, fields, groups, pages and the draft. */
 
 /**
  * A − / + numeric control. `step` defaults to 1; use a fraction like 0.01 for the [0, 1]
@@ -31,70 +31,29 @@ export interface SegmentedControl {
   options: SegmentedOptionModel[];
 }
 
-/**
- * `disabledWhenEmpty` names a config key that must be non-empty for this option to be
- * selectable; it locks "Ollama" until `OLLAMA_BASE_URL` is set.
- */
 export interface SegmentedOptionModel {
   value: string;
   label: string;
-  disabledWhenEmpty?: string;
-}
-
-/**
- * A dropdown. With `reasoningKey` set, a compact "Reasoning" `Segmented` over
- * `reasoningOptions` renders beneath it, so a model and its reasoning effort share one row.
- */
-export interface SelectControl {
-  kind: 'select';
-  options: { value: string; label: string }[];
-  reasoningKey?: string;
-  /** Required when `reasoningKey` is set. */
-  reasoningOptions?: { value: string; label: string }[];
 }
 
 /** A comma-separated text field whose value is a `string[]`. */
 export interface ListControl {
   kind: 'list';
-  /**
-   * An ordered model list: while `providerKey`'s draft is `anthropic`, the catalogue's Claude
-   * models can be picked from a dropdown (marking `step`'s default) as well as typed.
-   */
-  claudeModels?: { providerKey: string; step: 'ocr' | 'classify' };
 }
 
-/**
- * A dropdown over the provider catalogue's Claude models, plus a way to type any other model id.
- * `step` picks which default the dropdown marks. Until the catalogue loads it is a plain text box.
- */
-export interface AnthropicModelControl {
-  kind: 'anthropic-model';
-  step: 'planner' | 'judge' | 'answer';
+/** A Paperless tag, picked by name; the value is its ID, 0 for none. */
+export interface TagControl {
+  kind: 'tag';
 }
 
-/** Every control kind except the conditional wrapper. */
-export type ConcreteControl =
+export type FieldControl =
+  | TagControl
   | NumberControl
   | TextControl
   | SecretControl
   | ToggleControl
   | SegmentedControl
-  | SelectControl
-  | ListControl
-  | AnthropicModelControl;
-
-/**
- * A control whose concrete kind depends on another field's draft value: the `variants` entry for
- * the `on` key's value, else `fallback`.
- */
-export interface ConditionalControl {
-  kind: 'conditional';
-  on: string;
-  variants: Record<string, ConcreteControl>;
-  fallback: ConcreteControl;
-}
-
-export type FieldControl = ConcreteControl | ConditionalControl;
+  | ListControl;
 
 /** One editable configuration field. */
 export interface SettingsField {
@@ -108,33 +67,37 @@ export interface SettingsField {
    * always also has `secret: true`.
    */
   secret?: boolean;
-  /**
-   * Render only when another field's draft value matches (or is one of the listed values), e.g.
-   * reasoning effort is hidden on Ollama: `{ key: 'OCR_PROVIDER', equals: ['openai', 'anthropic'] }`.
-   */
-  visibleWhen?: { key: string; equals: string | readonly string[] };
 }
 
-/** A titled card of fields within a section. */
+/** A titled card of fields within a page. */
 export interface SettingsGroup {
   /** Used as a React key. */
   id: string;
-  title: string;
+  /** Without one, the card holds only its "More" fields. */
+  title?: string;
   subtitle?: string;
   /** A warning shown at the top of the card, for a consequence that applies to all of it. */
   note?: string;
   fields: SettingsField[];
-  /** Fields in a collapsed "Advanced" disclosure beneath the primary fields. */
+  /** Fields in a collapsed "More" disclosure beneath the primary fields. */
   advanced?: SettingsField[];
 }
 
-/** One section of the Settings screen: a heading, a line under it, and its group cards. */
-export interface SettingsSection {
-  /** The section's anchor: `/settings#<id>` lands on it. */
-  id: string;
+/** A job the AI does; each has its own provider and model, chosen on the AI page. */
+export type Job = 'ocr' | 'classify' | 'planner' | 'judge' | 'answer' | 'index';
+
+/** The pages that edit settings, and share one set of unsaved edits. */
+export type FieldPageId = 'paperless' | 'ai' | 'reading' | 'sorting' | 'search' | 'system';
+
+/** One settings page: its route, its heading and the cards of fields it holds. */
+export interface SettingsPageModel {
+  id: FieldPageId;
+  path: string;
   title: string;
   /** The line under the heading. */
-  subtitle: string;
+  lede: string;
+  /** The jobs whose models the page names at its top, each changed on the AI page. */
+  jobs?: readonly Job[];
   groups: SettingsGroup[];
 }
 

@@ -142,7 +142,7 @@ describe('IndexScreen', () => {
     expect(screen.getByText('OCR timed out after 120 s')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry all' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Rebuild the index/ })).toBeInTheDocument();
-    expect(screen.getByRole('navigation', { name: 'Admin sections' })).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Settings sections' })).toBeInTheDocument();
   });
 
   it('opens a failed document\'s PDF through the API base URL', () => {
@@ -162,7 +162,7 @@ describe('IndexScreen', () => {
     expect(screen.queryByText('No reason recorded.')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retry all' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Rebuild the index/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('navigation', { name: 'Admin sections' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Settings sections' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Check Paperless now' })).toBeInTheDocument();
   });
 

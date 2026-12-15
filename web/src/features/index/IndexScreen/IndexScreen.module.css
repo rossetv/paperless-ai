@@ -1,4 +1,4 @@
-/* The admin column: the width the Settings and Users screens use, so AdminNav stands in the same place. */
+/* The column the Settings pages use, so the Index page sits beside the same sidebar. */
 .column {
   width: min(100% - var(--space-40), var(--width-column));
   margin-inline: auto;

@@ -94,15 +94,15 @@ describe('SaveBar', () => {
     expect(screen.getByRole('button', { name: 'Save and re-index' })).toBeInTheDocument();
   });
 
-  it('names a missing key, leads to it, and will not save until it is there', async () => {
+  it('names a missing key or address, leads to it, and will not save until it is there', async () => {
     const onSave = vi.fn();
     const onFix = vi.fn();
-    renderBar({ dirtyCount: 1, onSave, missingKey: { provider: 'OpenAI', onFix } });
+    renderBar({ dirtyCount: 1, onSave, missingKey: { message: 'Ollama needs an address', onFix } });
     const save = screen.getByRole('button', { name: 'Save' });
     expect(save).toHaveAttribute('aria-disabled', 'true');
     await userEvent.click(save);
     expect(onSave).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole('button', { name: 'OpenAI needs an API key' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Ollama needs an address' }));
     expect(onFix).toHaveBeenCalledOnce();
   });
 

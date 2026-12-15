@@ -18,16 +18,16 @@ function renderAt(path: string, isAdmin: boolean): void {
 }
 
 describe('NavPill', () => {
-  it('offers an admin Ask, Library and Admin', () => {
+  it('offers an admin Ask, Library and Settings', () => {
     renderAt('/', true);
     const nav = screen.getByRole('navigation', { name: 'Main' });
-    expect(nav).toHaveTextContent('AskLibraryAdmin');
-    expect(screen.getByRole('link', { name: 'Admin' })).toHaveAttribute('href', '/settings');
+    expect(nav).toHaveTextContent('AskLibrarySettings');
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings');
   });
 
-  it('offers anyone else the index in place of Admin', () => {
+  it('offers anyone else the index in place of Settings', () => {
     renderAt('/', false);
-    expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Index' })).toHaveAttribute('href', '/index');
   });
 
@@ -37,9 +37,9 @@ describe('NavPill', () => {
     expect(screen.getByRole('link', { name: 'Library' })).not.toHaveAttribute('aria-current');
   });
 
-  it('marks Admin as current on the index page for an admin', () => {
+  it('marks Settings as current on the index page for an admin', () => {
     renderAt('/index', true);
-    expect(screen.getByRole('link', { name: 'Admin' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('takes Ask back to an empty question from an answer', async () => {

@@ -1,0 +1,118 @@
+/* The models a page's jobs use: quiet rows, each leading to the AI page. */
+.jobs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jobs > li {
+  position: relative;
+}
+
+.jobs > li + li::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--space-16);
+  border-top: var(--space-1) solid var(--colour-line);
+}
+
+.job {
+  display: flex;
+  align-items: center;
+  gap: var(--space-16);
+  min-height: var(--size-touch);
+  padding: var(--space-10) var(--space-16);
+  border-radius: var(--radius-card);
+  color: var(--colour-text-primary);
+  text-decoration: none;
+  transition: background-color var(--duration-quick) var(--easing-out);
+}
+
+.job:hover {
+  background-color: var(--colour-fill-hover);
+  text-decoration: none;
+}
+
+.job:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+.job-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.job-name {
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-snug);
+}
+
+.job-summary {
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.change {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-callout);
+  color: var(--colour-accent);
+}
+
+/* The "More" fields fold at the card's foot, the summary lined up with the rows' labels. */
+.more,
+.more-alone {
+  position: relative;
+}
+
+.more::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--space-16);
+  border-top: var(--space-1) solid var(--colour-line);
+}
+
+.more > summary,
+.more-alone > summary {
+  padding: 0 var(--space-16);
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+  font-size: var(--font-size-callout);
+  color: var(--colour-text-secondary);
+}
+
+.more-alone > summary {
+  border-radius: var(--radius-card);
+}
+
+.more[open] > summary,
+.more-alone[open] > summary {
+  border-radius: 0;
+}
+
+.more > summary + div,
+.more-alone > summary + div {
+  position: relative;
+  padding: 0;
+}
+
+.more > summary + div::before,
+.more-alone > summary + div::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--space-16);
+  border-top: var(--space-1) solid var(--colour-line);
+}
