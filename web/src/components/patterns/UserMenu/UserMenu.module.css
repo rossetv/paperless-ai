@@ -13,10 +13,15 @@
   transition: transform var(--duration-quick) var(--easing-out);
 }
 
+/* A 44px target however small a screen draws the button. */
 .trigger::after {
   content: '';
   position: absolute;
-  inset: calc((var(--size-touch) - var(--size-control-large)) / -2);
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--size-touch));
+  height: max(100%, var(--size-touch));
+  transform: translate(-50%, -50%);
 }
 
 .trigger:active {

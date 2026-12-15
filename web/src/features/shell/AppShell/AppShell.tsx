@@ -7,6 +7,7 @@ import { deriveInitials } from '../../../lib/deriveInitials';
 import { Background } from '../../../components/layout/Background/Background';
 import { Brand } from '../../../components/primitives/Brand/Brand';
 import { UserMenu } from '../../../components/patterns/UserMenu/UserMenu';
+import { requestSignOut } from '../../settings/signOutGuard';
 import { IndexNotice } from '../IndexNotice/IndexNotice';
 import { NavPill } from '../NavPill/NavPill';
 import { glowFor, isDocumentPath } from '../screens';
@@ -14,6 +15,15 @@ import { useNavAway } from './useNavAway';
 import styles from './AppShell.module.css';
 
 const ENTRY_PATHS = new Set(['/login', '/setup']);
+
+/** Moves focus past the chrome to the screen: its heading, or its main landmark. */
+function skipToContent(event: React.MouseEvent): void {
+  event.preventDefault();
+  const target = document.querySelector<HTMLElement>('main h1') ?? document.querySelector<HTMLElement>('main');
+  if (target === null) return;
+  if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+  target.focus();
+}
 
 function Chrome({ user, onDocument }: { user: User; onDocument: boolean }): React.ReactElement {
   const logout = useLogout();
@@ -31,6 +41,9 @@ function Chrome({ user, onDocument }: { user: User; onDocument: boolean }): Reac
 
   return (
     <div className={cn(styles['chrome'], onDocument && styles['on-document'], away && styles['away'])}>
+      <a href="#main" className={styles['skip']} onClick={skipToContent}>
+        Skip to content
+      </a>
       <div className={styles['fade-top']} aria-hidden="true" />
       <div className={styles['fade-bottom']} aria-hidden="true" />
       <header className={styles['top']}>
@@ -44,7 +57,8 @@ function Chrome({ user, onDocument }: { user: User; onDocument: boolean }): Reac
             displayName={user.display_name}
             username={user.username}
             email={user.email}
-            onSignOut={() => void signOut()}
+            actions={[{ id: 'account', label: 'Account', onSelect: () => navigate('/settings/account') }]}
+            onSignOut={() => requestSignOut(() => void signOut())}
             className={styles['account']}
           />
         </div>

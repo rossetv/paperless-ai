@@ -13,6 +13,7 @@ export function pageName(pathname: string): string | undefined {
   if (pathname === '/settings') return 'Settings';
   if (pathname === '/settings/users') return 'Users';
   if (pathname === '/settings/keys') return 'API Keys';
+  if (pathname === '/settings/account') return 'Account';
   if (/^\/(library\/)?document\/[^/]+$/.test(pathname)) return 'Document';
   return undefined;
 }
