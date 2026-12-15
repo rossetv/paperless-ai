@@ -1,56 +1,13 @@
-.card {
-  background-color: var(--colour-surface);
-  border: var(--spacing-1) solid var(--colour-accent);
-  border-radius: var(--radius-large);
-  overflow: hidden;
-}
-
-.head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--spacing-14);
-  padding: var(--spacing-13) var(--spacing-14);
-  border-bottom: var(--spacing-1) solid var(--colour-border);
-}
-
-.intro {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-  min-width: 0;
-  max-width: 60ch;
-}
-
-.title {
-  margin: 0;
-  font-family: var(--font-text);
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-caption-bold);
-  letter-spacing: var(--letter-spacing-caption);
-  color: var(--colour-text-primary);
-}
-
-.hint {
-  margin: 0;
-  font-family: var(--font-text);
-  font-size: var(--font-size-micro);
-  line-height: var(--line-height-micro);
-  color: var(--colour-text-tertiary);
-}
-
 .switch {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--spacing-8);
-  flex-shrink: 0;
+  gap: var(--space-8) var(--space-12);
 }
 
 .mixed {
-  font-family: var(--font-text);
-  font-size: var(--font-size-micro);
-  font-weight: var(--font-weight-micro-bold);
-  color: var(--colour-status-warn-fg);
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
 }
 
 .notice-slot:empty {
@@ -59,204 +16,160 @@
 
 .notice {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: var(--spacing-6) var(--spacing-10);
-  padding: var(--spacing-10) var(--spacing-14);
-  border-bottom: var(--spacing-1) solid var(--colour-border);
+  align-items: center;
+  gap: var(--space-8) var(--space-12);
+  margin: 0 var(--space-6) var(--space-6);
+  padding: var(--space-10) var(--space-12);
+  border-radius: var(--radius-item);
+  background-color: var(--colour-accent-wash);
+  font-size: var(--font-size-callout);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-primary);
 }
 
-.notice-dot {
-  flex-shrink: 0;
-  width: var(--size-conn-dot);
-  height: var(--size-conn-dot);
-  border-radius: var(--radius-circle);
-  background: var(--colour-status-warn-fg);
-}
-
-.notice-text {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  font-family: var(--font-text);
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
-  color: var(--colour-text-secondary);
+.notice > p {
+  flex: 1 1 0;
+  min-width: var(--width-label);
 }
 
 .notice-button {
-  padding: var(--spacing-4) var(--spacing-10);
-  border: var(--spacing-1) solid var(--colour-hairline-strong);
+  position: relative;
+  flex: none;
+  height: var(--size-control-small);
+  padding: 0 var(--space-14);
   border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--colour-text-primary);
-  font-family: var(--font-text);
-  font-size: var(--font-size-micro);
-  font-weight: var(--font-weight-caption-bold);
-  white-space: nowrap;
-  cursor: pointer;
+  background-color: var(--colour-accent);
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-semibold);
+  color: var(--colour-on-accent);
+  transition: background-color var(--duration-quick) var(--easing-out);
+}
+
+.notice-button::after {
+  content: '';
+  position: absolute;
+  inset: min(0%, calc((100% - var(--size-touch)) / 2)) 0;
 }
 
 .notice-button:hover {
-  background: var(--colour-button-light-bg);
+  background-color: var(--colour-accent-hover);
 }
 
 .notice-button:focus-visible {
-  outline: var(--spacing-1) solid var(--colour-focus-ring);
-  outline-offset: var(--spacing-1);
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
 }
 
+/* Where each step runs: a compact two-column list. */
 .summary {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--spacing-8) var(--spacing-10);
-  margin: 0;
-  padding: var(--spacing-10) var(--spacing-14) var(--spacing-13);
-}
-
-.summary-item {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-4);
-  min-width: 0;
-  font-family: var(--font-text);
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
+  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+  gap: var(--space-8) var(--space-16);
+  width: 100%;
+  padding: var(--space-8) 0;
 }
 
 .summary-item dt {
-  color: var(--colour-text-secondary);
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
 }
 
 .summary-item dd {
-  margin: 0;
-  font-weight: var(--font-weight-caption-bold);
+  font-size: var(--font-size-body);
   color: var(--colour-text-primary);
 }
 
 .preview {
-  padding: var(--spacing-6) var(--spacing-10) var(--spacing-13);
-}
-
-/* On a wide screen the table's rules and text line up with the header's content on both
-   sides: the outer cells drop their side padding so the text starts where the rules do. */
-@media (width >= 700px) {
-  .preview {
-    padding-inline: var(--spacing-14);
-  }
-
-  .table tr > :first-child {
-    padding-left: 0;
-  }
-
-  .table tr > :last-child {
-    padding-right: 0;
-  }
-
-  .preview .footnote {
-    padding-inline: 0;
-  }
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  width: 100%;
+  padding: var(--space-6) 0;
 }
 
 .table {
   width: 100%;
   border-collapse: collapse;
-  font-family: var(--font-text);
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
-  color: var(--colour-text-primary);
+  font-size: var(--font-size-callout);
+  font-variant-numeric: tabular-nums;
 }
 
 .table th,
 .table td {
-  padding: var(--spacing-8) var(--spacing-6);
+  padding: var(--space-6) var(--space-8) var(--space-6) 0;
   text-align: left;
   vertical-align: top;
-  border-bottom: var(--spacing-1) solid var(--colour-border);
-  overflow-wrap: anywhere;
 }
 
 .table thead th {
-  font-size: var(--font-size-micro);
-  font-weight: var(--font-weight-micro-bold);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
   color: var(--colour-text-tertiary);
 }
 
 .table tbody th {
-  font-weight: var(--font-weight-caption-bold);
-  white-space: nowrap;
-}
-
-.table tbody tr:last-child > * {
-  border-bottom: none;
-}
-
-.muted {
+  font-weight: var(--font-weight-regular);
   color: var(--colour-text-secondary);
 }
 
-.strong {
-  font-weight: var(--font-weight-caption-bold);
+.table tbody tr + tr > * {
+  border-top: var(--space-1) solid var(--colour-line);
 }
 
-.footnote {
-  margin: 0;
-  padding: var(--spacing-8) var(--spacing-6) 0;
-  font-family: var(--font-text);
-  font-size: var(--font-size-micro);
-  line-height: var(--line-height-micro);
+.muted {
   color: var(--colour-text-tertiary);
 }
 
-/* On a phone the switch drops under the description, and each table row becomes a small
-   stack of labelled lines instead of scrolling sideways. */
-@media (width <= 699.98px) {
-  .head {
-    flex-direction: column;
-    gap: var(--spacing-10);
-  }
+.strong {
+  color: var(--colour-text-primary);
+}
 
-  .summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.price {
+  color: var(--colour-text-secondary);
+  white-space: nowrap;
+}
 
-  .summary-item {
-    flex-direction: column;
-    gap: 0;
-  }
+.footnote {
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-tertiary);
+}
 
+/* On a phone each step is a small block: its name, then each cell labelled. */
+@media (width < 700px) {
   .table thead {
-    position: absolute;
-    width: var(--spacing-1);
-    height: var(--spacing-1);
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+    display: none;
   }
 
   .table tr {
     display: block;
-    padding: var(--spacing-6) 0;
-    border-bottom: var(--spacing-1) solid var(--colour-border);
+    padding: var(--space-8) 0;
   }
 
-  .table tbody tr:last-child {
-    border-bottom: none;
+  .table tbody tr + tr {
+    border-top: var(--space-1) solid var(--colour-line);
   }
 
-  .table tbody th,
+  .table tbody tr + tr > * {
+    border-top: 0;
+  }
+
+  .table th,
   .table td {
     display: flex;
-    gap: var(--spacing-8);
-    padding: var(--spacing-2) var(--spacing-6);
-    border-bottom: none;
+    gap: var(--space-8);
+    padding: var(--space-2) 0;
+  }
+
+  .table tbody th {
+    color: var(--colour-text-primary);
   }
 
   .table td::before {
     content: attr(data-label);
-    flex: 0 0 12ch;
-    white-space: nowrap;
-    font-weight: var(--font-weight-caption);
+    flex: none;
+    width: calc(var(--space-96) + var(--space-8));
     color: var(--colour-text-tertiary);
   }
 }

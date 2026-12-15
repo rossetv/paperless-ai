@@ -27,7 +27,7 @@ describe('SecretField', () => {
     render(
       <SecretField id="tok" label="API token" maskedValue={MASK} onChange={() => {}} />,
     );
-    expect(screen.queryByRole('button', { name: /reveal|hide/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show' })).not.toBeInTheDocument();
   });
 
   it('clicking Replace clears the field and makes it editable', async () => {
@@ -57,12 +57,12 @@ describe('SecretField', () => {
     expect(screen.getByLabelText('API token')).toHaveAttribute('type', 'password');
   });
 
-  it('the reveal toggle flips the field to type=text', async () => {
+  it('the Show toggle flips the field to type=text', async () => {
     render(
       <SecretField id="tok" label="API token" maskedValue={MASK} onChange={() => {}} />,
     );
     await userEvent.click(screen.getByRole('button', { name: /replace/i }));
-    await userEvent.click(screen.getByRole('button', { name: /reveal/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Show' }));
     expect(screen.getByLabelText('API token')).toHaveAttribute('type', 'text');
   });
 

@@ -1,0 +1,101 @@
+.row {
+  position: relative;
+  display: grid;
+  grid-template-areas:
+    'head control'
+    '. hint';
+  grid-template-columns: minmax(var(--width-label), 32%) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-6) var(--space-16);
+  padding: var(--space-10) var(--space-16);
+}
+
+/* A hairline between rows, inset from the card's left edge as in a grouped list. */
+.row + .row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--space-16);
+  border-top: var(--space-1) solid var(--colour-line);
+}
+
+.head {
+  display: flex;
+  grid-area: head;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: var(--size-control);
+}
+
+.label {
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-snug);
+  color: var(--colour-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-8);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-snug);
+}
+
+.reindex {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--colour-accent);
+}
+
+.default {
+  color: var(--colour-text-tertiary);
+}
+
+.control {
+  display: flex;
+  grid-area: control;
+  align-items: center;
+  min-width: 0;
+  min-height: var(--size-control);
+}
+
+.hint {
+  grid-area: hint;
+  max-width: 60ch;
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-tertiary);
+}
+
+@media (width < 700px) {
+  .row {
+    grid-template-areas:
+      'head'
+      'control'
+      'hint';
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-8);
+    padding: var(--space-12) var(--space-16);
+  }
+
+  .head {
+    min-height: 0;
+  }
+
+  /* A switch stays at the end of its label's line, as in the phone's own settings. */
+  .inline {
+    grid-template-areas:
+      'head control'
+      'hint hint';
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .inline .head {
+    min-height: var(--size-control);
+  }
+}

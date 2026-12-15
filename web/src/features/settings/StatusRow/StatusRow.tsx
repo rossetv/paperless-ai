@@ -1,0 +1,34 @@
+import React from 'react';
+import { cn } from '../../../lib/cn';
+import { Button } from '../../../components/primitives/Button/Button';
+import { SettingRow } from '../SettingRow/SettingRow';
+import styles from './StatusRow.module.css';
+
+export type StatusTone = 'ok' | 'err' | 'off' | 'untested' | 'testing';
+
+export interface StatusRowProps {
+  /** The service, as its card names it; the Test button says which it tests. */
+  name: string;
+  status: { tone: StatusTone; label: string };
+  onTest: () => void;
+}
+
+/** A connection's last line: whether it answers, in words, and a Test that checks it now. */
+export function StatusRow({ name, status, onTest }: StatusRowProps): React.ReactElement {
+  return (
+    <SettingRow label="Status">
+      <div className={styles['status-line']}>
+        <p role="status" className={cn(styles['status'], styles[status.tone])}>
+          <span className={styles['dot']} aria-hidden="true" />
+          {/* Keyed so a new verdict fades in rather than swapping in place. */}
+          <span key={status.label} className={styles['label']}>
+            {status.label}
+          </span>
+        </p>
+        <Button size="small" variant="secondary" aria-label={`Test ${name}`} onClick={onTest}>
+          Test
+        </Button>
+      </div>
+    </SettingRow>
+  );
+}

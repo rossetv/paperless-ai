@@ -1,11 +1,11 @@
 import React from 'react';
-import { SettingsListField } from '../../../components/primitives/SettingsListField/SettingsListField';
-import { SettingsSelectField } from '../../../components/primitives/SettingsSelectField/SettingsSelectField';
+import { ListField } from '../controls/ListField';
+import { SelectField } from '../controls/SelectField';
 import type { ProviderModel } from '../../../api/types';
 import { claudeModelOptions } from './AnthropicModelField';
 import styles from './AnthropicModelField.module.css';
 // The list's own Add style, so the two Add buttons of this field look alike.
-import listStyles from '../../../components/primitives/SettingsListField/SettingsListField.module.css';
+import listStyles from '../controls/controls.module.css';
 
 const ADD = '';
 
@@ -45,7 +45,7 @@ export function AnthropicModelListField({
     <div className={styles['field']}>
       {options.length > 0 && (
         <div className={styles['pick']}>
-          <SettingsSelectField
+          <SelectField
             id={`${id}-pick`}
             label={`${label}: add a Claude model`}
             options={[{ value: ADD, label: 'Add a Claude model…' }, ...options]}
@@ -54,7 +54,7 @@ export function AnthropicModelListField({
           />
           <button
             type="button"
-            className={listStyles['add-button']}
+            className={listStyles['add']}
             disabled={pending === ADD}
             aria-label={`${label}: add the chosen Claude model`}
             onClick={() => {
@@ -70,12 +70,12 @@ export function AnthropicModelListField({
           </button>
         </div>
       )}
-      <SettingsListField
+      <ListField
         id={id}
         label={label}
         value={value}
         itemLabel={(item) => models.find((m) => m.id === item)?.label ?? item}
-        placeholder="Or type any model ID…"
+        placeholder="Or type any model ID"
         onChange={onChange}
       />
     </div>

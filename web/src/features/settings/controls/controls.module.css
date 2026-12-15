@@ -1,0 +1,268 @@
+/* The settings controls. Text and select use the app's field look (Input's field.module.css). */
+
+.text {
+  flex: 1;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-callout);
+  letter-spacing: var(--letter-spacing-body);
+}
+
+/* A prompt is words, not a value. */
+.mono::placeholder {
+  font-family: var(--font-text);
+}
+
+/* ---------- select ---------- */
+
+.select {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+
+.select-control {
+  padding-right: var(--space-40);
+  text-overflow: ellipsis;
+  cursor: pointer;
+  appearance: none;
+}
+
+.select-control option {
+  background-color: var(--colour-option-bg);
+  color: var(--colour-text-strong);
+}
+
+.select-chevron {
+  position: absolute;
+  top: 50%;
+  right: var(--space-12);
+  translate: 0 -50%;
+  color: var(--colour-text-secondary);
+  pointer-events: none;
+}
+
+/* ---------- number ---------- */
+
+.number {
+  display: inline-flex;
+  align-items: center;
+  height: var(--size-control);
+  padding: var(--space-2);
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-field-bg);
+  box-shadow: var(--edge-field);
+  transition: box-shadow var(--duration-quick) var(--easing-out);
+}
+
+.number:has(input:focus) {
+  box-shadow: var(--edge-field-focus);
+}
+
+.step {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--size-control-small);
+  height: 100%;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-headline);
+  line-height: var(--line-height-none);
+  color: var(--colour-text-secondary);
+  transition:
+    background-color var(--duration-quick) var(--easing-out),
+    color var(--duration-quick) var(--easing-out);
+}
+
+.step::after {
+  content: '';
+  position: absolute;
+  inset: min(0%, calc((100% - var(--size-touch)) / 2)) min(0%, calc((100% - var(--size-touch)) / 4));
+}
+
+.step:disabled {
+  opacity: var(--opacity-disabled);
+}
+
+.step:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+.step:hover:not(:disabled) {
+  background-color: var(--colour-fill-strong);
+  color: var(--colour-text-primary);
+}
+
+.step:active:not(:disabled) {
+  background-color: var(--colour-fill-pressed);
+}
+
+.number-value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  padding: 0 var(--space-4);
+}
+
+.number-input {
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--colour-text-primary);
+  font-size: var(--font-size-body);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: 0;
+  appearance: textfield;
+}
+
+.number-input::-webkit-inner-spin-button,
+.number-input::-webkit-outer-spin-button {
+  margin: 0;
+  appearance: none;
+}
+
+.suffix {
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
+}
+
+/* ---------- list ---------- */
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  width: 100%;
+  min-width: 0;
+}
+
+.list-items {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-2);
+  border-radius: var(--radius-field);
+  background-color: var(--colour-field-bg);
+  box-shadow: var(--edge-field);
+  list-style: none;
+}
+
+.list-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--size-control);
+  padding-left: var(--space-10);
+}
+
+.list-item + .list-item {
+  box-shadow: inset 0 var(--space-1) 0 var(--colour-line);
+}
+
+.list-number {
+  flex: none;
+  width: var(--space-16);
+  font-size: var(--font-size-footnote);
+  font-variant-numeric: tabular-nums;
+  color: var(--colour-text-tertiary);
+}
+
+.list-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-callout);
+  color: var(--colour-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.icon-button {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--size-control-small);
+  height: var(--size-control-small);
+  border-radius: var(--radius-small);
+  color: var(--colour-text-secondary);
+  transition:
+    background-color var(--duration-quick) var(--easing-out),
+    color var(--duration-quick) var(--easing-out);
+}
+
+.icon-button:disabled {
+  opacity: var(--opacity-disabled);
+}
+
+.icon-button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+.icon-button:hover:not(:disabled) {
+  background-color: var(--colour-fill-strong);
+  color: var(--colour-text-primary);
+}
+
+@media (pointer: coarse) {
+  .icon-button {
+    width: var(--size-touch);
+    height: var(--size-touch);
+  }
+}
+
+.list-add {
+  display: flex;
+  gap: var(--space-8);
+}
+
+.list-input {
+  flex: 1;
+}
+
+.add {
+  position: relative;
+  flex: none;
+  height: var(--size-control);
+  padding: 0 var(--space-14);
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-fill);
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-primary);
+  transition:
+    background-color var(--duration-quick) var(--easing-out),
+    opacity var(--duration-quick) var(--easing-out);
+}
+
+.add::after {
+  content: '';
+  position: absolute;
+  inset: min(0%, calc((100% - var(--size-touch)) / 2)) 0;
+}
+
+.add:disabled {
+  opacity: var(--opacity-disabled);
+}
+
+.add:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.add:hover:not(:disabled) {
+  background-color: var(--colour-fill-pressed);
+}
+
+@media (pointer: coarse) {
+  .add {
+    height: var(--size-touch);
+  }
+}

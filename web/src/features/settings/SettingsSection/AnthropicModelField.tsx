@@ -1,6 +1,6 @@
 import React from 'react';
-import { SettingsSelectField } from '../../../components/primitives/SettingsSelectField/SettingsSelectField';
-import { SettingsTextField } from '../../../components/primitives/SettingsTextField/SettingsTextField';
+import { SelectField } from '../controls/SelectField';
+import { TextField } from '../controls/TextField';
 import type { ProviderModel } from '../../../api/types';
 import styles from './AnthropicModelField.module.css';
 
@@ -60,7 +60,7 @@ export function AnthropicModelField({
   const [otherChosen, setOtherChosen] = React.useState(false);
 
   if (models.length === 0) {
-    return <SettingsTextField id={id} label={label} mono value={value} onChange={onChange} />;
+    return <TextField id={id} label={label} mono value={value} onChange={onChange} />;
   }
 
   const custom = otherChosen || (value !== '' && !models.some((m) => m.id === value));
@@ -71,7 +71,7 @@ export function AnthropicModelField({
 
   return (
     <div className={styles['field']}>
-      <SettingsSelectField
+      <SelectField
         id={id}
         label={label}
         options={options}
@@ -86,7 +86,7 @@ export function AnthropicModelField({
         }}
       />
       {custom && (
-        <SettingsTextField
+        <TextField
           id={`${id}-other`}
           label={`${label} ID`}
           mono

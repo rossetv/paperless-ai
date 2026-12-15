@@ -1,15 +1,13 @@
 import React from 'react';
-import { SettingsBlock } from '../../../components/primitives/SettingsBlock/SettingsBlock';
-import { SettingsCard } from '../../../components/primitives/SettingsCard/SettingsCard';
-import { Row } from '../../../components/primitives/Row/Row';
 import { Disclosure } from '../../../components/primitives/Disclosure/Disclosure';
+import { SettingRow } from '../SettingRow/SettingRow';
+import { SettingsGroup } from '../SettingsGroup/SettingsGroup';
 import { FieldControl } from '../FieldControl/FieldControl';
 import { AnthropicModelField } from './AnthropicModelField';
 import { AnthropicModelListField } from './AnthropicModelListField';
 import type { ProviderCatalogue } from '../../../api/types';
 import { MODEL_KEY_BY_EFFORT_KEY, STEP_BY_PROVIDER_KEY } from '../providerSwitch';
 import { claudeEffortOptions } from '../fieldModel';
-import { cn } from '../../../lib/cn';
 import styles from './SettingsSection.module.css';
 import type {
   ConcreteControl,
@@ -109,9 +107,9 @@ function isFieldVisible(field: SettingsField, values: SettingsDraft): boolean {
 export interface SettingsSectionProps {
   section: SectionModel;
   values: SettingsDraft;
-  /** The server's `requires_reindex` keys; each gets an amber "Rebuilds the index on save" pill. */
+  /** The server's `requires_reindex` keys; each is marked as re-indexing on save. */
   reindexKeys?: ReadonlySet<string>;
-  /** Keys on their coded default; each gets a "default" badge to tell it from an override. */
+  /** Keys on their coded default; each is marked so, to tell it from an override. */
   defaultKeys?: ReadonlySet<string>;
   /** For a secret key the value is the new secret, or `null` when the user is not replacing it. */
   onChange: (key: string, value: ConfigValue | null) => void;
@@ -119,15 +117,11 @@ export interface SettingsSectionProps {
   catalogue?: ProviderCatalogue;
   /** The catalogue request failed; the step provider controls stay locked and say why. */
   catalogueFailed?: boolean | undefined;
-  /** Group id to a node rendered in that group's card-header actions slot. */
-  groupActions?: Record<string, React.ReactNode>;
 }
 
 /**
- * Render one field as a `Row` with the matching `FieldControl` inside.
- *
- * Exported so other settings panels (e.g. `ConnectionsPanel`) share the same label association
- * and control-column layout.
+ * Render one field as a `SettingRow` with the matching control inside. Exported so the
+ * connections share the same label association and layout.
  */
 export function FieldRow({
   field,
@@ -137,7 +131,6 @@ export function FieldRow({
   onChange,
   catalogue,
   catalogueFailed = false,
-  last,
 }: {
   field: SettingsField;
   values: SettingsDraft;
@@ -146,7 +139,6 @@ export function FieldRow({
   onChange: (key: string, value: ConfigValue | null) => void;
   catalogue?: ProviderCatalogue | undefined;
   catalogueFailed?: boolean | undefined;
-  last: boolean;
 }): React.ReactElement {
   const effort = claudeEffort(
     field,
@@ -183,15 +175,13 @@ export function FieldRow({
       : undefined;
 
   return (
-    <Row
+    <SettingRow
       label={field.label}
       hint={providerLocked && catalogueFailed ? `${field.hint} ${CATALOGUE_FAILED_HINT}` : field.hint}
-      env={field.key}
-      {...(controlId !== undefined ? { controlId } : {})}
-      className={cn(styles['field'])}
-      last={last}
+      controlId={controlId}
       isDefault={isDefault}
       requiresReindex={requiresReindex}
+      inline={control.kind === 'toggle'}
     >
       {control.kind === 'anthropic-model' ? (
         <AnthropicModelField
@@ -222,13 +212,13 @@ export function FieldRow({
           {...(reasoningValue !== undefined ? { reasoningValue } : {})}
         />
       )}
-    </Row>
+    </SettingRow>
   );
 }
 
 /**
- * One settings section: a `SettingsBlock` with a `SettingsCard` per group. A group's `advanced`
- * fields go in a collapsed "Advanced · {n}" `Disclosure` below the primary fields.
+ * One settings section: a heading and the line under it, then a card per group. A group's
+ * `advanced` fields sit in a collapsed "Advanced · {n}" disclosure at the foot of its card.
  */
 export function SettingsSection({
   section,
@@ -238,65 +228,58 @@ export function SettingsSection({
   onChange,
   catalogue,
   catalogueFailed,
-  groupActions,
 }: SettingsSectionProps): React.ReactElement {
+  const rowProps = {
+    values,
+    ...(reindexKeys !== undefined ? { reindexKeys } : {}),
+    ...(defaultKeys !== undefined ? { defaultKeys } : {}),
+    onChange,
+    catalogue,
+    catalogueFailed,
+  };
   return (
-    <SettingsBlock
-      id={section.id}
-      title={section.title}
-      subtitle={section.subtitle}
-    >
+    <SectionFrame id={section.id} title={section.title} subtitle={section.subtitle}>
       {section.groups.map((group) => {
-        // Filter hidden rows before the "last row" divider maths so the divider lands on the last
-        // visible row.
-        const advancedFields = (group.advanced ?? []).filter((field) =>
-          isFieldVisible(field, values),
-        );
-        const hasAdvanced = advancedFields.length > 0;
-        // When advanced fields follow, the last primary row keeps its divider: the disclosure is
-        // below it.
-        const primaryFields = group.fields.filter((field) =>
-          isFieldVisible(field, values),
-        );
-
+        const primary = group.fields.filter((field) => isFieldVisible(field, values));
+        const advanced = (group.advanced ?? []).filter((field) => isFieldVisible(field, values));
         return (
-          <SettingsCard
-            key={group.id}
-            title={group.title}
-            {...(group.subtitle !== undefined ? { subtitle: group.subtitle } : {})}
-            {...(groupActions?.[group.id] !== undefined ? { headerActions: groupActions[group.id] } : {})}
-          >
-            {primaryFields.map((field, index) => (
-              <FieldRow
-                key={field.key}
-                field={field}
-                values={values}
-                {...(reindexKeys !== undefined ? { reindexKeys } : {})}
-                {...(defaultKeys !== undefined ? { defaultKeys } : {})}
-                onChange={onChange}
-                catalogue={catalogue}
-                catalogueFailed={catalogueFailed}
-                last={index === primaryFields.length - 1 && !hasAdvanced}
-              />
+          <SettingsGroup key={group.id} title={group.title} subtitle={group.subtitle} note={group.note}>
+            {primary.map((field) => (
+              <FieldRow key={field.key} field={field} {...rowProps} />
             ))}
-            {hasAdvanced && (
-              <Disclosure summary={`Advanced · ${advancedFields.length}`}>
-                {advancedFields.map((field, index) => (
-                  <FieldRow
-                    key={field.key}
-                    field={field}
-                    values={values}
-                    {...(reindexKeys !== undefined ? { reindexKeys } : {})}
-                    {...(defaultKeys !== undefined ? { defaultKeys } : {})}
-                    onChange={onChange}
-                    last={index === advancedFields.length - 1}
-                  />
+            {advanced.length > 0 && (
+              <Disclosure summary={`Advanced · ${advanced.length}`} className={styles['advanced'] ?? ''}>
+                {advanced.map((field) => (
+                  <FieldRow key={field.key} field={field} {...rowProps} />
                 ))}
               </Disclosure>
             )}
-          </SettingsCard>
+          </SettingsGroup>
         );
       })}
-    </SettingsBlock>
+    </SectionFrame>
+  );
+}
+
+/** A section of the screen: its anchor, its heading and the line under it. */
+export function SectionFrame({
+  id,
+  title,
+  subtitle,
+  children,
+}: {
+  id: string;
+  title: string;
+  subtitle: string;
+  children: React.ReactNode;
+}): React.ReactElement {
+  return (
+    <section id={id} aria-labelledby={`${id}-title`} className={styles['section']}>
+      <h2 id={`${id}-title`} className={styles['title']}>
+        {title}
+      </h2>
+      <p className={styles['subtitle']}>{subtitle}</p>
+      {children}
+    </section>
   );
 }

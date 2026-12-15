@@ -233,23 +233,14 @@ describe('SettingsSection', () => {
     expect(onChange).toHaveBeenCalledWith('SECRET_KEY', 'z');
   });
 
-  it('shows the reindex pill for a key in reindexKeys', () => {
+  it('marks a key in reindexKeys as re-indexing on save', () => {
     renderSection({ reindexKeys: new Set(['NUM_KEY']) });
-    expect(screen.getByText(/rebuilds the index on save/i)).toBeInTheDocument();
+    expect(screen.getByText(/re-indexes on save/i)).toBeInTheDocument();
   });
 
-  it('shows no reindex pill when no key needs one', () => {
+  it('marks nothing as re-indexing when no key needs it', () => {
     renderSection();
-    expect(screen.queryByText(/rebuilds the index on save/i)).not.toBeInTheDocument();
-  });
-
-  it('renders groupActions in the matching card header', () => {
-    renderSection({
-      groupActions: {
-        'group-a': <button type="button">Test connection</button>,
-      },
-    });
-    expect(screen.getByRole('button', { name: 'Test connection' })).toBeInTheDocument();
+    expect(screen.queryByText(/re-indexes on save/i)).not.toBeInTheDocument();
   });
 
   describe('advanced disclosure', () => {
@@ -287,7 +278,7 @@ describe('SettingsSection', () => {
 
     it('passes requiresReindex to advanced field rows too', () => {
       renderAdvanced({ reindexKeys: new Set(['ADV_FIELD']) });
-      expect(screen.getByText(/rebuilds the index on save/i)).toBeInTheDocument();
+      expect(screen.getByText(/re-indexes on save/i)).toBeInTheDocument();
     });
   });
 

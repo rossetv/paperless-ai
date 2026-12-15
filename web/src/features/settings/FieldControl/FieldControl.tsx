@@ -1,12 +1,12 @@
 /**
- * The right-column control for one settings field, shared by SettingsSection and ConnectionsPanel.
+ * The control for one settings field, shared by SettingsSection and ConnectionsPanel.
  */
 
 import React from 'react';
-import { SettingsTextField } from '../../../components/primitives/SettingsTextField/SettingsTextField';
-import { SettingsListField } from '../../../components/primitives/SettingsListField/SettingsListField';
-import { SettingsSelectField } from '../../../components/primitives/SettingsSelectField/SettingsSelectField';
-import { NumberStepper } from '../../../components/primitives/NumberStepper/NumberStepper';
+import { TextField } from '../controls/TextField';
+import { ListField } from '../controls/ListField';
+import { SelectField } from '../controls/SelectField';
+import { NumberField } from '../controls/NumberField';
 import { Toggle } from '../../../components/primitives/Toggle/Toggle';
 import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { SecretField } from '../SecretField/SecretField';
@@ -46,13 +46,13 @@ export function FieldControl({
   switch (control.kind) {
     case 'number':
       return (
-        <NumberStepper
+        <NumberField
           label={field.label}
           value={typeof value === 'number' ? value : 0}
           min={control.min}
           {...(control.max !== undefined ? { max: control.max } : {})}
           {...(control.step !== undefined ? { step: control.step } : {})}
-          {...(control.suffix !== undefined ? { suffix: control.suffix } : {})}
+          suffix={control.suffix}
           onChange={(next) => onChange(field.key, next)}
         />
       );
@@ -91,7 +91,7 @@ export function FieldControl({
 
       return (
         <div className={styles['composite']}>
-          <SettingsSelectField
+          <SelectField
             id={controlId ?? `setting-${field.key}`}
             label={field.label}
             options={control.options}
@@ -122,7 +122,7 @@ export function FieldControl({
 
     case 'list':
       return (
-        <SettingsListField
+        <ListField
           id={controlId ?? `setting-${field.key}`}
           label={field.label}
           value={Array.isArray(value) ? value : []}
@@ -135,11 +135,11 @@ export function FieldControl({
       const textMono = control.kind === 'text' ? (control.mono ?? false) : false;
       const textPlaceholder = control.kind === 'text' ? control.placeholder : undefined;
       return (
-        <SettingsTextField
+        <TextField
           id={controlId ?? `setting-${field.key}`}
           label={field.label}
-          {...(textMono ? { mono: true } : {})}
-          {...(textPlaceholder !== undefined ? { placeholder: textPlaceholder } : {})}
+          mono={textMono}
+          placeholder={textPlaceholder}
           value={typeof value === 'string' ? value : ''}
           onChange={(next) => onChange(field.key, next)}
         />
