@@ -41,7 +41,11 @@ def _order_by(sort: str, descending: bool) -> str:
     if sort in _TEXT_SORTS:
         # Missing and empty values sort last in both directions.
         missing = f"({column} IS NULL OR {column} = '')"
-        return f"{missing}, fold({column}) {direction}, d.id {direction}"
+        order = f"{missing}, fold({column}) {direction}"
+        if sort != "title":
+            # A sender's or type's documents read newest first, whichever way the names run.
+            order += ", d.created IS NULL, d.created DESC"
+        return f"{order}, d.id {direction}"
     # The tiebreak follows the primary direction so paging stays monotonic.
     return f"{column} {direction}, d.id {direction}"
 

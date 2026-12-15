@@ -14,9 +14,12 @@
   transition: background-color var(--duration-quick) var(--easing-out);
 }
 
-.entry:hover {
-  background-color: var(--colour-fill-hover);
-  text-decoration: none;
+/* Hover only where a pointer can hover: on a phone it would stay on the row last tapped. */
+@media (hover: hover) {
+  .entry:hover {
+    background-color: var(--colour-fill-hover);
+    text-decoration: none;
+  }
 }
 
 .entry:focus-visible {
@@ -35,9 +38,11 @@
   background-color: var(--colour-line);
 }
 
-.entry:hover::before,
-.entry:hover + .entry::before {
-  opacity: 0;
+@media (hover: hover) {
+  .entry:hover::before,
+  .entry:hover + .entry::before {
+    opacity: 0;
+  }
 }
 
 .thumb {

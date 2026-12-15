@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import { MemoryRouter, Routes, Route, useLocation, useNavigationType } from 'react-router-dom';
@@ -324,6 +324,11 @@ describe('LibraryScreen', () => {
       expect(await screen.findByRole('menuitemradio', { name: /^Tax\s*0$/ })).toBeInTheDocument();
     });
 
+    it('counts the chosen kind, not the whole library, in the search field', () => {
+      renderScreen('/library?type=1');
+      expect(screen.getByRole('searchbox')).toHaveAttribute('placeholder', 'Search 4 documents');
+    });
+
     it('filters by the chosen kind from the first page, and All kinds lifts it', async () => {
       renderScreen('/library?page=2');
       await userEvent.click(screen.getByRole('button', { name: 'All kinds' }));
@@ -371,6 +376,41 @@ describe('LibraryScreen', () => {
       await userEvent.type(screen.getByRole('searchbox', { name: 'Search the library' }), 'energy{Enter}');
       expect(lastQuery()).toMatchObject({ query: 'energy', page: 1 });
       expect(url()).toBe('/library?q=energy');
+    });
+
+    it('searches as you type once typing pauses, and Enter does not wait', () => {
+      vi.useFakeTimers();
+      try {
+        renderScreen();
+        const box = screen.getByRole('searchbox', { name: 'Search the library' });
+        fireEvent.change(box, { target: { value: 'boil' } });
+        act(() => void vi.advanceTimersByTime(100));
+        fireEvent.change(box, { target: { value: 'boiler' } });
+        act(() => void vi.advanceTimersByTime(200));
+        expect(url()).toBe('/library');
+        act(() => void vi.advanceTimersByTime(150));
+        expect(url()).toBe('/library?q=boiler');
+        fireEvent.change(box, { target: { value: 'boiler gas' } });
+        fireEvent.submit(box.closest('form')!);
+        expect(url()).toBe('/library?q=boiler+gas');
+        act(() => void vi.advanceTimersByTime(1000));
+        expect(url()).toBe('/library?q=boiler+gas');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not bring back a search chip that was removed while typing waited', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        renderScreen('/library?q=energy');
+        fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'energy bill' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Remove “energy”' }));
+        act(() => void vi.advanceTimersByTime(1000));
+        expect(url()).toBe('/library');
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('shows the URL\'s search in the field and as a chip that clears both', async () => {

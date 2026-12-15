@@ -549,6 +549,26 @@ describe('useDocuments', () => {
   });
 });
 
+describe('useDocuments cancelling', () => {
+  it('aborts the request of a query that has been replaced', async () => {
+    const signals: AbortSignal[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => {
+      signals.push(init!.signal!);
+      return new Promise(() => undefined);
+    });
+    const base = { page: 1, page_size: 24, sort: 'created' as const, descending: true, tag_ids: [] };
+    const { rerender } = renderHook(({ q }) => useDocuments({ ...base, query: q }), {
+      wrapper: makeWrapper(),
+      initialProps: { q: 'boil' },
+    });
+    await waitFor(() => expect(signals).toHaveLength(1));
+    rerender({ q: 'boiler' });
+    await waitFor(() => expect(signals).toHaveLength(2));
+    expect(signals[0]!.aborted).toBe(true);
+    expect(signals[1]!.aborted).toBe(false);
+  });
+});
+
 describe('index-operations hooks', () => {
   /** Mirrors the backend `IndexStatusResponse`; `health` is a string verdict. */
   const STATUS_BODY = {

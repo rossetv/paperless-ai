@@ -74,9 +74,14 @@
   transition: background-color var(--duration-quick) var(--easing-out);
 }
 
-.tool:hover,
 .tool[aria-expanded='true'] {
   background-color: var(--colour-fill-strong);
+}
+
+@media (hover: hover) {
+  .tool:hover {
+    background-color: var(--colour-fill-strong);
+  }
 }
 
 .tool:focus-visible {
