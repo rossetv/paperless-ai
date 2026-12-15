@@ -1,0 +1,46 @@
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+.heading {
+  font-size: var(--font-size-title-3);
+  letter-spacing: var(--letter-spacing-headline);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-16);
+}
+
+.text {
+  font-size: var(--font-size-callout);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-secondary);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+}
+
+.costs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-callout);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-secondary);
+}
+
+.error {
+  font-size: var(--font-size-callout);
+  color: var(--colour-bad);
+}
