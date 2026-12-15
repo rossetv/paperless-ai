@@ -64,16 +64,26 @@ def build_index_router(settings: Settings, store_reader: StoreReader) -> APIRout
     @router.get("/api/index/status", dependencies=[read_access])
     def index_status(
         app_db: sqlite3.Connection = Depends(get_app_db),
+        caller: Caller = Depends(resolve_caller),
     ) -> IndexStatusResponse:
-        """Return every daemon's status and the overall health verdict."""
-        return _index_status(app_db, store_reader)
+        """Return every daemon's status and the overall health verdict.
+
+        A daemon's detail can carry a URL or an error from a provider, so only
+        an admin (with the ``admin`` scope, for a key) is shown it.
+        """
+        return _index_status(app_db, store_reader, show_detail=_sees_errors(caller))
 
     @router.get("/api/index/activity", dependencies=[read_access])
     def index_activity(
         app_db: sqlite3.Connection = Depends(get_app_db),
+        caller: Caller = Depends(resolve_caller),
     ) -> IndexActivityResponse:
-        """Return the most recent reconcile/sweep cycles."""
-        return _index_activity(app_db)
+        """Return the most recent reconcile/sweep cycles.
+
+        A failed cycle's detail can name an internal path, so only an admin
+        (with the ``admin`` scope, for a key) is shown it.
+        """
+        return _index_activity(app_db, show_errors=_sees_errors(caller))
 
     @router.get("/api/index/failed", dependencies=[read_access])
     def index_failed(
@@ -84,10 +94,7 @@ def build_index_router(settings: Settings, store_reader: StoreReader) -> APIRout
         The error text can carry internal URLs or a provider's reply, so only
         an admin (with the ``admin`` scope, for a key) is shown it.
         """
-        show_errors = authorise_role(caller.user.role, "admin") and (
-            caller.scopes is None or SCOPE_ADMIN in caller.scopes
-        )
-        return _index_failed(store_reader, show_errors=show_errors)
+        return _index_failed(store_reader, show_errors=_sees_errors(caller))
 
     @router.post("/api/index/retry", dependencies=[Depends(require_admin)])
     def index_retry() -> RetryResponse:
@@ -102,10 +109,20 @@ def build_index_router(settings: Settings, store_reader: StoreReader) -> APIRout
     return router
 
 
+def _sees_errors(caller: Caller) -> bool:
+    """Whether *caller* may see failure text: an admin, with admin scope for a key."""
+    return authorise_role(caller.user.role, "admin") and (
+        caller.scopes is None or SCOPE_ADMIN in caller.scopes
+    )
+
+
 def _index_status(
-    app_db: sqlite3.Connection, store_reader: StoreReader
+    app_db: sqlite3.Connection, store_reader: StoreReader, *, show_detail: bool = True
 ) -> IndexStatusResponse:
-    """Build the GET /api/index/status payload."""
+    """Build the GET /api/index/status payload.
+
+    Without *show_detail* a daemon's detail is limited to known-safe lines.
+    """
     rows = daemon_status.read_statuses(app_db)
     resolved = resolve_daemon_statuses(rows)
     rebuilding, progress = read_sync_state(store_reader)
@@ -121,17 +138,20 @@ def _index_status(
             DaemonStatusResponse(
                 name=s.name,
                 state=s.state,
-                detail=s.detail,
+                detail=s.detail if show_detail else s.public_detail(),
                 processed_count=s.processed_count,
                 last_heartbeat=s.last_heartbeat,
+                waiting=s.waiting,
             )
             for s in resolved
         ],
     )
 
 
-def _index_activity(app_db: sqlite3.Connection) -> IndexActivityResponse:
-    """Build the GET /api/index/activity payload."""
+def _index_activity(
+    app_db: sqlite3.Connection, *, show_errors: bool
+) -> IndexActivityResponse:
+    """Build the GET /api/index/activity payload; a failed row's detail only if *show_errors*."""
     cycles = reconcile_activity.read_recent(app_db, limit=_ACTIVITY_LIMIT)
     return IndexActivityResponse(
         cycles=[
@@ -142,7 +162,7 @@ def _index_activity(app_db: sqlite3.Connection) -> IndexActivityResponse:
                 finished_at=c.finished_at,
                 ok=c.ok,
                 summary=c.summary,
-                detail=c.detail,
+                detail=c.detail if c.ok or show_errors else "Index cycle failed",
             )
             for c in cycles
         ]

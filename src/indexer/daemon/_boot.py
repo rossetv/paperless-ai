@@ -16,24 +16,20 @@ from common.config import (
     app_db_path_from_env,
     current_settings_or_placeholder,
 )
-from common.embeddings import EMBEDDING_FAILURE_EXCEPTIONS, EmbeddingClient
+from common.embeddings import EmbeddingClient
 from common.library_setup import setup_libraries
 from common.logging_config import configure_logging
-from common.paperless import PAPERLESS_CALL_EXCEPTIONS, PaperlessClient
-from common.redaction import describe_error
+from common.paperless import PaperlessClient
 from common.shutdown import register_signal_handlers
 from common.tls import log_openssl_version
 from indexer.activity import IndexerActivityRecorder
 from indexer.daemon._loop import _run_loop
 from indexer.lock import IndexerLockError, acquire_writer_lock
-from indexer.reconciler import Reconciler
+from indexer.reconciler import Reconciler, embedding_failure, paperless_failure
 from store import StoreError
 from store.writer import StoreWriter
 
 log = structlog.get_logger(__name__)
-
-# Embedded once at preflight to verify the embedding model responds.
-_PREFLIGHT_EMBED_TEXT = "ping"
 
 
 def main() -> None:
@@ -210,15 +206,13 @@ def _preflight_failure(
     """
     log.info("indexer.preflight_started")
 
-    try:
-        paperless.ping()
-    except PAPERLESS_CALL_EXCEPTIONS as exc:
-        return f"Paperless-ngx did not answer ({describe_error(exc)})"
+    reason = paperless_failure(paperless)
+    if reason is not None:
+        return reason
     log.info("indexer.preflight_paperless_ok")
 
-    try:
-        embedding_client.embed([_PREFLIGHT_EMBED_TEXT])
-    except EMBEDDING_FAILURE_EXCEPTIONS as exc:
-        return f"the embedding model did not answer ({describe_error(exc)})"
+    reason = embedding_failure(embedding_client)
+    if reason is not None:
+        return reason
     log.info("indexer.preflight_embedding_ok")
     return None

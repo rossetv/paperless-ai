@@ -55,6 +55,9 @@ def make_reconciler_store_writer(
     store_writer.write_meta.side_effect = lambda key, value: meta.__setitem__(
         key, value
     )
+    store_writer.delete_meta.side_effect = lambda *keys: [
+        meta.pop(key, None) for key in keys
+    ]
     store_writer._meta = meta  # exposed for assertions
     store_writer.get_index_state.return_value = index_state or {}
     store_writer.get_all_document_ids.return_value = store_ids or set()

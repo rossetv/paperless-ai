@@ -130,3 +130,89 @@ def test_touch_heartbeat_seeds_a_new_row_at_zero(conn) -> None:
     rows = daemon_status.read_statuses(conn)
     assert rows[0].name == "classifier"
     assert rows[0].processed_count == 0
+
+
+@pytest.mark.parametrize(
+    ("detail", "state", "expected"),
+    [
+        (
+            "retrying after error: down at http://x:1",
+            "stopped",
+            "Retrying after an error",
+        ),
+        (
+            "paused: key sk-123 rejected",
+            "running",
+            "Paused: the AI provider is unavailable",
+        ),
+        ("indexing 3 of 10", "running", "indexing 3 of 10"),
+        ("who knows http://x", "stopped", "Not running"),
+        ("who knows http://x", "running", "Working"),
+    ],
+)
+def test_public_detail_passes_only_known_safe_lines(detail, state, expected) -> None:
+    status = daemon_status.DaemonStatus("ocr", state, detail, 0, "t")
+    assert status.public_detail() == expected
+
+
+def _real_daemon_details() -> list[tuple[str, str]]:
+    """Every detail the daemons write, with what a non-admin should see."""
+    from unittest.mock import patch
+
+    from classifier.daemon import PAUSED_DETAIL
+    from common.circuit_breaker import HALTED_DETAIL
+    from indexer.activity import CYCLE_IN_FLIGHT_DETAIL
+    from search.api import _search_heartbeat_detail
+
+    with patch("search.api.current_settings_or_placeholder") as placeholder:
+        placeholder.return_value = (None, [])
+        serving = _search_heartbeat_detail("unused")
+        placeholder.return_value = (None, ["settings"])
+        unconfigured = _search_heartbeat_detail("unused")
+    halted = "Halted: Paperless is rejecting changes"
+    return [
+        ("idle", "idle"),
+        ("no heartbeat recorded", "no heartbeat recorded"),
+        (serving, serving),
+        (unconfigured, unconfigured),
+        ("classifying 3 document(s)", "classifying 3 document(s)"),
+        ("classifying — waiting on a slow upstream call",) * 2,
+        ("processing 1 document(s)", "processing 1 document(s)"),
+        ("processing — waiting on a slow upstream call",) * 2,
+        ("working — waiting on a slow upstream call",) * 2,
+        (HALTED_DETAIL, halted),
+        (PAUSED_DETAIL, "Paused: the AI provider is unavailable"),
+        (
+            "paused: OCR provider unavailable, retrying next poll",
+            "paused: OCR provider unavailable, retrying next poll",
+        ),
+        ("retrying after error: boom at /data/x", "Retrying after an error"),
+        (
+            "waiting for configuration: PAPERLESS_URL",
+            "Waiting for configuration",
+        ),
+        (CYCLE_IN_FLIGHT_DETAIL, CYCLE_IN_FLIGHT_DETAIL),
+        ("indexing 3 of 10", "indexing 3 of 10"),
+        ("rebuilding index: 1,200 documents", "rebuilding index: 1,200 documents"),
+        ("indexed 4 document(s)", "indexed 4 document(s)"),
+        ("indexed 4, 2 failed", "indexed 4, 2 failed"),
+        ("pruned 2 deleted document(s)", "pruned 2 deleted document(s)"),
+        (
+            "sweep aborted: Paperless enumeration failed",
+            "sweep aborted: Paperless enumeration failed",
+        ),
+        (
+            "index rebuilt — re-indexing the whole archive",
+            "index rebuilt — re-indexing the whole archive",
+        ),
+        ("index rebuild failed: StoreError at /data/store.db", "Index rebuild failed"),
+    ]
+
+
+@pytest.mark.parametrize(("detail", "expected"), _real_daemon_details())
+def test_every_line_a_daemon_writes_keeps_its_meaning_for_a_non_admin(
+    detail, expected
+) -> None:
+    shown = daemon_status.DaemonStatus("x", "running", detail, 0, "t").public_detail()
+    assert shown == expected
+    assert shown != "Working"
