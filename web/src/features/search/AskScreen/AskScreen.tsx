@@ -14,7 +14,7 @@
 import React from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { ME_QUERY_KEY, useDocument, useFacets, useStats } from '../../../api/hooks';
+import { ME_QUERY_KEY, useDocument, useFacets, useMe, useStats } from '../../../api/hooks';
 import type { FacetsResponse, FilterRequest } from '../../../api/types';
 import { matchesMedia } from '../../../lib/motion';
 import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
@@ -100,6 +100,7 @@ export function AskScreen(): React.ReactElement {
 
   const phone = usePhoneViewport();
   const documentCount = useStats().data?.document_count ?? null;
+  const admin = useMe().data?.user?.role === 'admin';
   const facets = useFacets().data;
 
   const [draft, setDraft] = React.useState('');
@@ -294,6 +295,7 @@ export function AskScreen(): React.ReactElement {
                   live={isLast && liveQuery === turn.question}
                   documentCount={documentCount}
                   narrowed={scoped || hasActiveFilters(turn.filters)}
+                  admin={admin}
                   onOpenSource={openSource}
                   onOpenDocument={(id) => openDocument(id)}
                   onRetry={retry}

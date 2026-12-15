@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, within, fireEvent, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import type { PhaseRecord } from '../../../api/types';
 import type { AskResponse, AskSource } from '../../../api/ask';
 import { Turn, type TurnProps, type TurnState } from './Turn';
@@ -51,6 +52,7 @@ function renderTurn(props: Partial<TurnProps> = {}) {
     onAskEverything: vi.fn(),
   };
   render(
+    <MemoryRouter>
     <Turn
       question="What is the deposit?"
       context={null}
@@ -61,7 +63,8 @@ function renderTurn(props: Partial<TurnProps> = {}) {
       narrowed={false}
       {...handlers}
       {...props}
-    />,
+    />
+    </MemoryRouter>,
   );
   return handlers;
 }
@@ -133,6 +136,33 @@ describe('Turn', () => {
       state: done({ outcome_kind: 'no_match', no_match_reason: 'judge_rejected', candidate_count: 4, answer: '', sources: [] }),
     });
     expect(screen.getByText(/I read 4 documents that looked close/)).toBeInTheDocument();
+  });
+
+  it('says a search that ran while the index was filling is not a verdict on the documents', () => {
+    renderTurn({
+      state: done({ outcome_kind: 'no_match', no_match_reason: 'index_building', answer: '', sources: [] }),
+    });
+    expect(screen.getByText(/index is being rebuilt, so what you asked about may not be searchable yet/)).toBeInTheDocument();
+    expect(screen.queryByText('Not found in your documents')).toBeNull();
+    expect(screen.queryByText(/Nothing in your documents matched/)).toBeNull();
+  });
+
+  it('points an admin whose provider is out of credit to Connections, and nobody else', () => {
+    const state: TurnState = {
+      status: 'error',
+      error: { kind: 'provider', message: 'The AI provider refused the request: your account is out of credit.' },
+      phaseRecords: [],
+    };
+    renderTurn({ state, admin: true });
+    expect(screen.getByRole('link', { name: 'Open Connections' })).toHaveAttribute('href', '/settings');
+  });
+
+  it('shows a member no link to Connections when the provider is out of credit', () => {
+    renderTurn({
+      state: { status: 'error', error: { kind: 'provider', message: 'out of credit' }, phaseRecords: [] },
+      admin: false,
+    });
+    expect(screen.queryByRole('link', { name: 'Open Connections' })).toBeNull();
   });
 
   it('says a scoped search found nothing within its limits', () => {

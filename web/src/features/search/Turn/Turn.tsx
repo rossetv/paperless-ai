@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { Button } from '../../../components/primitives/Button/Button';
 import { Icon, type IconName } from '../../../components/primitives/Icon/Icon';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
@@ -40,6 +41,8 @@ export interface TurnProps {
   documentCount: number | null;
   /** Whether the question was limited to some documents, so asking every one could find more. */
   narrowed: boolean;
+  /** An admin can open Connections when the AI account is out of credit. */
+  admin?: boolean;
   onOpenSource: (source: AskSource, n: number) => void;
   onOpenDocument: (documentId: number) => void;
   onRetry: () => void;
@@ -66,7 +69,7 @@ function statusLine(outcome: TurnOutcome, result: AskResponse, sourceCount: numb
     case 'partial':
       return `Partly answered from ${plural(sourceCount, 'document')}${took}`;
     case 'not_found':
-      return 'Not found in your documents';
+      return result.no_match_reason === 'index_building' ? 'Not searchable yet' : 'Not found in your documents';
     case 'clarify':
       return 'Needs a little more detail';
   }
@@ -75,6 +78,8 @@ function statusLine(outcome: TurnOutcome, result: AskResponse, sourceCount: numb
 /** Why nothing came back, in the person's terms, for a search that found no match. */
 function noMatchLine(result: AskResponse, narrowed: boolean): string {
   switch (result.no_match_reason) {
+    case 'index_building':
+      return 'The index is being rebuilt, so what you asked about may not be searchable yet. Try again when it finishes.';
     case 'judge_rejected': {
       const n = result.candidate_count;
       return n != null
@@ -122,6 +127,7 @@ export function Turn({
   live,
   documentCount,
   narrowed,
+  admin = false,
   onOpenSource,
   onOpenDocument,
   onRetry,
@@ -188,10 +194,16 @@ export function Turn({
           />
         );
       }
-      return state.error.status === 503 ? (
-        <IndexNotReadyScreen onRetry={onRetry} className={styles['error']} />
-      ) : (
-        <ErrorState message="The search did not finish." detail={state.error.message} onRetry={onRetry} className={styles['error']} />
+      if (state.error.status === 503) return <IndexNotReadyScreen onRetry={onRetry} className={styles['error']} />;
+      return (
+        <>
+          <ErrorState message="The search did not finish." detail={state.error.message} onRetry={onRetry} className={styles['error']} />
+          {admin && state.error.kind === 'provider' && (
+            <p className={styles['note']}>
+              <Link to="/settings">Open Connections</Link>
+            </p>
+          )}
+        </>
       );
     }
 
