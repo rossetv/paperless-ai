@@ -287,7 +287,7 @@ class TestSuggestionsIntegration:
             response = client.get("/api/suggestions", headers=_bearer(raw_key))
             assert response.status_code == 200
             questions = [s["question"] for s in response.json()["suggestions"]]
-            assert "What did BritishGas send me?" in questions
+            assert "What was the last thing BritishGas sent me?" in questions
         finally:
             store_reader.close()
 
