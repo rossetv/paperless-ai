@@ -5,16 +5,15 @@ written against the built ``web/dist/index.html`` so it never blanks the app:
 
 - ``default-src 'self'`` — same-origin by default; the app fetches only its own
   ``/api`` and ``/assets`` paths.
-- ``script-src 'self' 'unsafe-inline'`` — the hashed bundle is same-origin, and
-  ``index.html`` carries one inline ``<script>`` (the pre-paint theme bootstrap)
-  and a static mount cannot stamp a per-request nonce. The bundle has no
-  ``eval``, so ``'unsafe-eval'`` is withheld.
+- ``script-src 'self'`` — the hashed bundle is same-origin and ``index.html``
+  carries no inline script, so injected markup cannot run script. The bundle
+  has no ``eval``, so ``'unsafe-eval'`` is withheld.
 - ``style-src 'self' 'unsafe-inline'`` — the runtime injects ``<style>``
-  elements, so the app renders unstyled without it.
+  elements and sets ``style`` attributes, so the app renders unstyled without it.
 - ``img-src 'self' data:`` — same-origin images plus ``data:`` URIs for any
   runtime-generated/inlined icons.
-- ``font-src 'self'`` — the FontAwesome ``woff2`` files are served from
-  ``/assets`` (same origin); no external font CDN is used.
+- ``font-src 'self'`` — any font files are served from ``/assets`` (same
+  origin); no external font CDN is used.
 - ``connect-src 'self'`` — ``fetch`` / NDJSON streams target same-origin
   ``/api`` only.
 - ``frame-ancestors 'none'`` — the app is never framed (``X-Frame-Options:
@@ -31,7 +30,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 _CONTENT_SECURITY_POLICY = "; ".join(
     (
         "default-src 'self'",
-        "script-src 'self' 'unsafe-inline'",
+        "script-src 'self'",
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data:",
         "font-src 'self'",
