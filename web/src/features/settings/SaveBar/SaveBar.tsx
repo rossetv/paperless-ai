@@ -88,10 +88,10 @@ export function SaveBar({
             {missingKey.provider} needs an API key
           </button>
         ) : (
-          <>
+          <span className={styles['summary']}>
             <span className={styles['count']}>{plural(dirtyCount, 'unsaved change')}</span>
             {detail !== '' && <span className={styles['breakdown']}> · {detail}</span>}
-          </>
+          </span>
         )}
         {reindexPending && !blocked && (
           <span className={styles['reindex']}>Saving re-indexes every document</span>

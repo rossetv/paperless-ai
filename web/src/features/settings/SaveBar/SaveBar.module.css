@@ -31,9 +31,11 @@
     visibility var(--duration-exit) var(--easing-linear);
 }
 
+/* One line on a wide screen; the re-index warning takes a second line only on a phone. */
 .message {
   display: flex;
-  flex-direction: column;
+  align-items: baseline;
+  gap: var(--space-8);
   min-width: 0;
   margin-right: var(--space-10);
   font-size: var(--font-size-body);
@@ -61,6 +63,12 @@
   font-size: var(--font-size-footnote);
   font-weight: var(--font-weight-regular);
   color: var(--colour-accent);
+}
+
+.reindex::before {
+  content: '·';
+  margin-right: var(--space-8);
+  color: var(--colour-text-tertiary);
 }
 
 .fix {
@@ -106,8 +114,14 @@
 
   .message {
     flex: 1;
+    flex-direction: column;
+    gap: 0;
     margin-right: 0;
     font-size: var(--font-size-callout);
+  }
+
+  .reindex::before {
+    content: none;
   }
 
   /* No room for the itemised changes beside the buttons; the count says enough. */
