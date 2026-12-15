@@ -6,7 +6,11 @@ import time
 
 from PIL import Image
 
-from common.content_checks import contains_redacted_marker, is_error_content
+from common.content_checks import (
+    contains_redacted_marker,
+    is_error_content,
+    is_redaction_dominant,
+)
 from ocr.provider import is_blank
 
 
@@ -125,3 +129,20 @@ class TestIsErrorContent:
     def test_multiple_phrases_any_match(self):
         phrases = ("phrase one", "phrase two")
         assert is_error_content("This has phrase two in it.", phrases) is True
+
+
+class TestIsRedactionDominant:
+    def test_whole_text_is_the_marker(self):
+        assert is_redaction_dominant("[REDACTED]") is True
+        assert is_redaction_dominant("  \n[Name Redacted]\n ") is True
+
+    def test_marker_quoted_inside_real_text_passes(self):
+        assert is_redaction_dominant("Dear customer, name is [REDACTED] here.") is False
+        assert is_redaction_dominant("[REDACTED] is the account holder") is False
+
+    def test_several_markers_are_not_one_marker(self):
+        assert is_redaction_dominant("[REDACTED] [REDACTED]") is False
+
+    def test_empty_and_plain_text(self):
+        assert is_redaction_dominant("") is False
+        assert is_redaction_dominant("[page one]") is False
