@@ -43,7 +43,8 @@ function workerDetail(daemon: DaemonStatus, badge: string, now: Date): string {
 /** The one-word verdict of the index and the tone it is shown in. */
 function verdict(status: IndexStatusResponse): { tone: StatusTone; text: string } {
   if (status.rebuilding != null) return { tone: 'warn', text: 'Rebuilding' };
-  if (!status.daemons.some(hasReported)) return { tone: 'neutral', text: 'Starting' };
+  // The search server reports from the first second, so only the pipeline workers say whether indexing began.
+  if (!status.daemons.some((d) => d.name !== 'search' && hasReported(d))) return { tone: 'neutral', text: 'Starting' };
   const health = indexHealth(status);
   if (health === 'down') return { tone: 'danger', text: 'Offline' };
   if (health === 'degraded') return { tone: 'warn', text: 'Some workers have stopped' };
