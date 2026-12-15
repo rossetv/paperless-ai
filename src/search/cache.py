@@ -18,7 +18,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import structlog
 
@@ -60,9 +60,14 @@ def build_cache_key(
 
     *today* keeps an answer to a relative-date question ("last month") from
     being served across midnight; *history* keeps a follow-up apart from the
-    same words asked fresh.
+    same words asked fresh. Scoped document ids are sorted, so the same
+    documents chosen in another order share an entry.
     """
     normalised_query = " ".join(query.split()).casefold()
+    if filters is not None and filters.document_ids:
+        filters = replace(
+            filters, document_ids=tuple(sorted(set(filters.document_ids)))
+        )
     return _CacheKey(
         normalised_query=normalised_query,
         filters=filters,
@@ -76,7 +81,8 @@ def build_cache_key(
 def is_cacheable(result: SearchResult) -> bool:
     """Return whether *result* should be written to the cache.
 
-    An answered result needs a real answer and a source; the synthesiser's
+    An answered result needs a real answer and a source, or a real answer
+    saying it was not found (which carries no sources); the synthesiser's
     degraded answers (the fallback and the refusal) are never cached, so a
     model recovery shows on the next query. Clarify and no-match results are
     cached too: a no-match is dropped when indexing moves the index version.
@@ -88,7 +94,9 @@ def is_cacheable(result: SearchResult) -> bool:
         return False
     if result.outcome_kind in ("no_match", "clarify"):
         return True
-    return bool(result.answer) and bool(result.sources)
+    if not result.answer:
+        return False
+    return bool(result.sources) or result.answer_status == "not_found"
 
 
 class SearchResultCache:
