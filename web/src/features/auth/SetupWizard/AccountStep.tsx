@@ -111,7 +111,7 @@ export function AccountStep({
       <h1 className={entry['title']} tabIndex={-1}>
         Create your admin account
       </h1>
-      <p className={entry['lede']}>You sign in with this. You can add other people later, in Admin.</p>
+      <p className={entry['lede']}>You sign in with this. You can add other people later, in Settings.</p>
       <form onSubmit={(e) => void handleSubmit(e)} noValidate className={entry['form']}>
         <div className={entry['group']}>
           <Input

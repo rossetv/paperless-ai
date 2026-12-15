@@ -2,6 +2,8 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { queryKeys } from '../../../api/hooks';
 import { ADMIN, FRESH_SETTINGS, bodiesOf, fakeServer, readiness, renderWizard } from './testServer';
+import { CATALOGUE } from '../../settings/AiPage/__fixtures__/catalogue';
+import { applyGlobalProvider } from '../../settings/providerSwitch';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -247,6 +249,29 @@ describe('SetupWizard: connections', () => {
         ANTHROPIC_API_KEY: 'sk-ant-sample',
         OPENAI_API_KEY: 'sk-sample',
       },
+    });
+  });
+
+  it('puts every job on the chosen provider, as the AI settings switch does', async () => {
+    const calls = connectionsServer({ 'GET /api/settings/providers': { json: CATALOGUE } });
+    renderWizard({ needed: false, me: ADMIN });
+    await userEvent.type(await screen.findByLabelText('Access token'), 'pl-token');
+    await userEvent.click(screen.getByRole('radio', { name: 'Anthropic' }));
+    await userEvent.type(screen.getByLabelText('Anthropic API key'), 'sk-ant-sample');
+    await userEvent.type(screen.getByLabelText('OpenAI API key, for embeddings'), 'sk-sample');
+    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    expect(await screen.findByRole('heading', { name: 'Choose your tags' })).toBeInTheDocument();
+    expect(bodiesOf(calls, 'PUT /api/settings')[0]).toEqual({
+      changes: {
+        PAPERLESS_TOKEN: 'pl-token',
+        LLM_PROVIDER: 'anthropic',
+        ANTHROPIC_API_KEY: 'sk-ant-sample',
+        OPENAI_API_KEY: 'sk-sample',
+        ...applyGlobalProvider({}, 'anthropic', CATALOGUE),
+      },
+    });
+    expect(bodiesOf(calls, 'PUT /api/settings')[0]).toMatchObject({
+      changes: { OCR_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5', SEARCH_JUDGE_PROVIDER: 'anthropic' },
     });
   });
 
