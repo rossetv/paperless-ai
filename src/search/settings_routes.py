@@ -219,7 +219,7 @@ def _read_settings(
     revealed_keys: list[str] = []
     for view in view_settings(config_table=config_table, environ=os.environ):
         value = view.effective_value
-        if view.is_secret and value == "":
+        if view.is_secret and isinstance(value, str) and not value.strip():
             # A cleared secret is not set; masking it would show a key that is gone.
             value = None
         elif view.is_secret and value is not None:
@@ -532,7 +532,7 @@ def _test_connection(
             document_count=0,
             detail="Could not reach Paperless. Check the address and your network.",
         )
-    except Exception:
+    except (ValueError, KeyError, TypeError):
         # A 200 that is not Paperless's JSON (a login page, a proxy) lands here.
         return TestConnectionResponse(
             ok=False,
