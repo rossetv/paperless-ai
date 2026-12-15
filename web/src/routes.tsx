@@ -23,6 +23,7 @@ const loadSettingsPage = () => import('./pages/SettingsPage');
 const loadLibraryPage = () => import('./pages/LibraryPage');
 const loadLibraryDocumentPage = () => import('./pages/LibraryDocumentPage');
 const loadDocumentPage = () => import('./pages/DocumentPage');
+const loadAccountPage = () => import('./pages/AccountPage');
 const IndexPage = React.lazy(() => loadIndexPage().then((m) => ({ default: m.IndexPage })));
 const UsersPage = React.lazy(() => loadUsersPage().then((m) => ({ default: m.UsersPage })));
 const KeysPage = React.lazy(() => loadKeysPage().then((m) => ({ default: m.KeysPage })));
@@ -32,6 +33,7 @@ const LibraryDocumentPage = React.lazy(() =>
   loadLibraryDocumentPage().then((m) => ({ default: m.LibraryDocumentPage })),
 );
 const DocumentPage = React.lazy(() => loadDocumentPage().then((m) => ({ default: m.DocumentPage })));
+const AccountPage = React.lazy(() => loadAccountPage().then((m) => ({ default: m.AccountPage })));
 const LAZY_PAGES = [
   loadLibraryPage,
   loadDocumentPage,
@@ -40,12 +42,16 @@ const LAZY_PAGES = [
   loadSettingsPage,
   loadUsersPage,
   loadKeysPage,
+  loadAccountPage,
 ];
 // Once the first screen has settled, so a later switch finds its page ready instead of a loader.
 const PRELOAD_AFTER_MS = 1500;
 
 import { FullPageLoading } from './components/layout/FullPageLoading/FullPageLoading';
+import { useQuery } from '@tanstack/react-query';
 import { useSetupStatus, useMe } from './api/hooks';
+import { queryKeys } from './api/hooks/keys';
+import { getReadiness } from './api/readiness';
 import { ApiError, Unauthenticated } from './api/client';
 import { useRouteAnnounce } from './hooks/useRouteAnnounce';
 import { AppShell } from './features/shell/AppShell/AppShell';
@@ -87,14 +93,16 @@ function isSignedIn(meQuery: ReturnType<typeof useMe>): boolean {
 function ProtectedRoute({ children }: { children: React.ReactElement }): React.ReactElement {
   const meQuery = useMe();
   const location = useLocation();
+  const from = location.pathname + location.search + location.hash;
+  // One state object per path: a fresh one each render would make `Navigate` navigate again.
+  const state = React.useMemo(() => ({ from }), [from]);
 
   if (meQuery.isLoading) {
     return <FullPageLoading />;
   }
   // A user-less or 401'd `me` never renders protected UI.
   if (!isSignedIn(meQuery)) {
-    const from = location.pathname + location.search + location.hash;
-    return <Navigate to="/login" replace state={{ from }} />;
+    return <Navigate to="/login" replace state={state} />;
   }
   return children;
 }
@@ -155,6 +163,8 @@ function AdminGate({ children }: { children: React.ReactElement }): React.ReactE
  *
  * Redirect precedence (both routes): setup-needed wins over everything; then
  * an authenticated user is bounced to the app; otherwise the page renders.
+ * One exception: a signed-in admin may come back to `/setup` while the setup
+ * checklist still has open steps, to finish them in the wizard.
  */
 function BootstrapGate({
   intent,
@@ -170,24 +180,45 @@ function BootstrapGate({
   // The me query stays disabled while setup state is unknown or setup is needed.
   const setupNeeded = setupQuery.data?.needed === true;
   const meQuery = useMe({ enabled: !setupNeeded });
+  const signedIn = isSignedIn(meQuery);
+  const resumable = intent === 'setup' && !setupNeeded && signedIn && meQuery.data?.user.role === 'admin';
+  const readiness = useQuery({
+    queryKey: [...queryKeys.settings(), 'readiness'],
+    queryFn: () => getReadiness(),
+    staleTime: 0,
+    enabled: resumable,
+  });
+  // Once the wizard is on view it stays until left: the account it makes and the settings it
+  // saves flip setup-status and the checklist under it.
+  const wizardShown = React.useRef(false);
 
   // Wait for setup-status; me may still be loading and that is fine for /setup.
-  if (setupQuery.isLoading) {
+  if (setupQuery.isLoading && !wizardShown.current) {
     return <FullPageLoading />;
   }
 
-  if (setupNeeded) {
-    return intent === 'setup' ? children : <Navigate to="/setup" replace />;
+  if (setupNeeded || (intent === 'setup' && wizardShown.current)) {
+    if (intent === 'setup') {
+      wizardShown.current = true;
+      return children;
+    }
+    return <Navigate to="/setup" replace />;
   }
 
   if (intent === 'setup') {
-    return <Navigate to="/login" replace />;
+    if (!signedIn) return meQuery.isLoading ? <FullPageLoading /> : <Navigate to="/login" replace />;
+    if (resumable && readiness.isPending) return <FullPageLoading />;
+    if (resumable && readiness.data?.ready === false) {
+      wizardShown.current = true;
+      return children;
+    }
+    return <Navigate to="/" replace />;
   }
 
   // intent === 'login'. Render the form without waiting for `me`: after a
   // logout redirect the query is mid-refetch, and a loader would flash a blank
   // frame between sign-out and the form.
-  if (isSignedIn(meQuery)) {
+  if (signedIn) {
     return <Navigate to={returnTarget(location.state)} replace />;
   }
   return children;
@@ -274,6 +305,14 @@ function RoutesBody(): React.ReactElement {
                     <RequireAdmin>
                       <KeysPage />
                     </RequireAdmin>
+                  }
+                />
+                <Route
+                  path="/settings/account"
+                  element={
+                    <ProtectedRoute>
+                      <AccountPage />
+                    </ProtectedRoute>
                   }
                 />
                 {/* Unknown /settings/* sub-paths stay within Settings rather than

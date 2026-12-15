@@ -42,6 +42,11 @@ vi.mock('./pages/DocumentPage', () => ({
     React.createElement('div', { 'data-testid': 'document-page' }, 'Document'),
 }));
 
+vi.mock('./pages/AccountPage', () => ({
+  AccountPage: () => React.createElement('div', { 'data-testid': 'account-page' }, 'Account'),
+}));
+vi.mock('./api/readiness', () => ({ getReadiness: vi.fn() }));
+
 vi.mock('./api/hooks', () => ({
   useSetupStatus: vi.fn(),
   useMe: vi.fn(),
@@ -51,6 +56,8 @@ vi.mock('./api/hooks', () => ({
 }));
 
 import { useSetupStatus, useMe } from './api/hooks';
+import { getReadiness } from './api/readiness';
+const mockGetReadiness = getReadiness as ReturnType<typeof vi.fn>;
 const mockUseSetupStatus = useSetupStatus as ReturnType<typeof vi.fn>;
 const mockUseMe = useMe as ReturnType<typeof vi.fn>;
 
@@ -265,6 +272,52 @@ describe('AppRoutes', () => {
     mockUseMe.mockReturnValue(meResult({ isError: true, error: new Error('Unauthenticated') }));
     renderAt('/setup');
     await waitFor(() => expect(screen.getByTestId('login-page')).toBeInTheDocument());
+  });
+
+  describe('coming back to /setup once signed in', () => {
+    beforeEach(() => {
+      queryClient.clear();
+      mockGetReadiness.mockClear();
+      mockUseSetupStatus.mockReturnValue(setupStatusResult({ isSuccess: true, data: { needed: false } }));
+    });
+
+    it('resumes the wizard for an admin while the checklist has open steps', async () => {
+      mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
+      mockGetReadiness.mockResolvedValue({ ready: false, missing: ['openai_api_key'], items: [] });
+      renderAt('/setup');
+      await waitFor(() => expect(screen.getByTestId('setup-page')).toBeInTheDocument());
+    });
+
+    it('keeps the wizard on view when the checklist closes under it', async () => {
+      mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
+      mockGetReadiness.mockResolvedValue({ ready: false, missing: [], items: [] });
+      renderAt('/setup');
+      await waitFor(() => expect(screen.getByTestId('setup-page')).toBeInTheDocument());
+      mockGetReadiness.mockResolvedValue({ ready: true, missing: [], items: [] });
+      await queryClient.refetchQueries();
+      expect(screen.getByTestId('setup-page')).toBeInTheDocument();
+    });
+
+    it('sends an admin to the app once the checklist is complete', async () => {
+      mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
+      mockGetReadiness.mockResolvedValue({ ready: true, missing: [], items: [] });
+      renderAt('/setup');
+      await waitFor(() => expect(screen.getByTestId('search-page')).toBeInTheDocument());
+    });
+
+    it('sends a member to the app without asking for the checklist', async () => {
+      mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: { ...SAMPLE_USER, role: 'member' } } }));
+      renderAt('/setup');
+      await waitFor(() => expect(screen.getByTestId('search-page')).toBeInTheDocument());
+      expect(mockGetReadiness).not.toHaveBeenCalled();
+    });
+  });
+
+  it('renders the account page for a signed-in member at /settings/account', async () => {
+    mockUseSetupStatus.mockReturnValue(setupStatusResult({ isSuccess: true, data: { needed: false } }));
+    mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: { ...SAMPLE_USER, role: 'member' } } }));
+    renderAt('/settings/account');
+    await waitFor(() => expect(screen.getByTestId('account-page')).toBeInTheDocument());
   });
 
   it('renders the users page for an admin at /settings/users', async () => {

@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+import { SIGN_OUT_REQUEST } from '../../settings/signOutGuard';
 import { AppShell } from './AppShell';
 
 vi.mock('../../../api/hooks', () => ({
@@ -63,6 +64,26 @@ describe('AppShell', () => {
     expect(menu.compareDocumentPosition(page) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it('lets a keyboard user skip past the nav to the screen\'s heading', async () => {
+    (useSetupStatus as ReturnType<typeof vi.fn>).mockReturnValue({ data: { needed: false } });
+    (useMe as ReturnType<typeof vi.fn>).mockReturnValue({ data: { user: USER } });
+    (useLogout as ReturnType<typeof vi.fn>).mockReturnValue({ mutateAsync });
+    render(
+      <MemoryRouter initialEntries={['/library']}>
+        <AppShell>
+          <main>
+            <h1>Library</h1>
+          </main>
+        </AppShell>
+      </MemoryRouter>,
+    );
+    await userEvent.tab();
+    const skip = screen.getByRole('link', { name: 'Skip to content' });
+    expect(skip).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('heading', { name: 'Library' })).toHaveFocus();
+  });
+
   it('gives sign-in only the background', () => {
     renderAt('/login');
     expect(screen.getByTestId('background')).toBeInTheDocument();
@@ -83,4 +104,32 @@ describe('AppShell', () => {
     expect(await screen.findByText('/login')).toBeInTheDocument();
   });
 
+  it('lets a screen holding unsaved work stop a sign-out', async () => {
+    let proceed: (() => void) | undefined;
+    const hold = (event: Event): void => {
+      event.preventDefault();
+      proceed = (event as CustomEvent<{ proceed: () => void }>).detail.proceed;
+    };
+    window.addEventListener(SIGN_OUT_REQUEST, hold);
+    try {
+      renderAt('/settings');
+      await userEvent.click(screen.getByRole('button', { name: /account menu/ }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+      expect(mutateAsync).not.toHaveBeenCalled();
+      expect(screen.getByText('/settings')).toBeInTheDocument();
+
+      proceed?.();
+      expect(await screen.findByText('/login')).toBeInTheDocument();
+      expect(mutateAsync).toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(SIGN_OUT_REQUEST, hold);
+    }
+  });
+
+  it('opens the person\'s own account from the account menu', async () => {
+    renderAt('/library');
+    await userEvent.click(screen.getByRole('button', { name: /account menu/ }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Account' }));
+    expect(screen.getByText('/settings/account')).toBeInTheDocument();
+  });
 });
