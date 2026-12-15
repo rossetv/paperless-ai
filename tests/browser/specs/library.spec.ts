@@ -148,6 +148,21 @@ test('the grid and the list are two views of the same page, and the choice survi
   await expect(page).not.toHaveURL(/view=grid/);
 });
 
+test('the grid flows cards on across months, so a month of a few documents leaves no row half empty', async ({ page }, testInfo) => {
+  // Bills come a few a month, so the months on this page end part-way along a row.
+  await page.goto(`${stage('populated').url}/library?view=grid&q=bill`);
+  await expect(page.getByText('483 matching documents')).toBeVisible();
+  await expect(rows(page)).toHaveCount(24);
+  expect(await page.getByRole('heading', { level: 2 }).count()).toBeGreaterThan(3);
+
+  const tops = await rows(page).evaluateAll((links) => links.map((a) => Math.round(a.getBoundingClientRect().top)));
+  const perRow = tops.filter((top) => top === tops[0]).length;
+  expect(perRow).toBeGreaterThanOrEqual(2);
+  expect(new Set(tops).size).toBe(Math.ceil(tops.length / perRow));
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'grid across months');
+});
+
 test('the pager moves between pages and keeps the end buttons honest', async ({ page }) => {
   const pager = page.getByRole('navigation', { name: 'Pages' });
   await expect(pager).toContainText('Page 1 of 101');
