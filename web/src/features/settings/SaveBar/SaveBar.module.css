@@ -31,7 +31,7 @@
     visibility var(--duration-exit) var(--easing-linear);
 }
 
-/* One line on a wide screen; the re-index warning takes a second line only on a phone. */
+/* One line: the count, what kind of change, and whether saving re-indexes. */
 .message {
   display: flex;
   align-items: baseline;
@@ -114,18 +114,28 @@
 
   .message {
     flex: 1;
-    flex-direction: column;
-    gap: 0;
     margin-right: 0;
     font-size: var(--font-size-callout);
   }
 
-  .reindex::before {
-    content: none;
+  /* The full count stays for screen readers; the short one fits beside the buttons. */
+  .count {
+    position: absolute;
+    overflow: hidden;
+    clip-path: inset(50%);
+    width: var(--space-1);
+    height: var(--space-1);
+    white-space: nowrap;
   }
 
-  /* No room for the itemised changes beside the buttons; the count says enough. */
-  .breakdown {
+  /* Drawn, not in the text: the full count above is what is read out. */
+  .summary::before {
+    content: attr(data-short) / '';
+  }
+
+  /* No room beside the buttons: the count says enough, and Save already says it re-indexes. */
+  .breakdown,
+  .reindex {
     display: none;
   }
 }

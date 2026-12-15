@@ -130,3 +130,19 @@
     opacity: 0;
   }
 }
+
+/* On a phone the actions go under the message, lined up with its text. */
+@media (width < 700px) {
+  .line {
+    flex-wrap: wrap;
+    row-gap: var(--space-8);
+  }
+
+  .message {
+    flex-basis: calc(100% - var(--size-status-dot) - var(--space-10));
+  }
+
+  .message + .action {
+    margin-left: calc(var(--size-status-dot) + var(--space-10));
+  }
+}
