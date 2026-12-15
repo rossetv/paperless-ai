@@ -122,6 +122,7 @@ def test_rebuild_index_clears_the_sync_state_of_the_wiped_index(db_path: str) ->
     try:
         writer.write_meta("last_reconcile_at", "2026-05-22T00:00:00+00:00")
         writer.write_meta("failed_documents", '{"7": 2}')
+        writer.write_meta("failure_records", '{"7": {"attempts": 2}}')
         writer.write_meta("backfill_checkpoint", "2026-05-21T00:00:00+00:00")
         writer.write_meta("sync_progress", '{"done": 300, "total": 2100}')
         writer.rebuild_index(
@@ -130,6 +131,7 @@ def test_rebuild_index_clears_the_sync_state_of_the_wiped_index(db_path: str) ->
         assert writer.read_meta("last_reconcile_at") == "2026-05-22T00:00:00+00:00"
         for key in (
             "failed_documents",
+            "failure_records",
             "backfill_checkpoint",
             "sync_progress",
         ):

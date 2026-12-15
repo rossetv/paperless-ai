@@ -36,6 +36,7 @@ _WIPED_META_KEYS: tuple[str, ...] = (
     "modified_watermark",
     "backfill_checkpoint",
     "failed_documents",
+    "failure_records",
     "sync_progress",
 )
 
@@ -334,6 +335,8 @@ class StoreWriter:
                 embedding_provider=configured_provider,
                 embedding_model=configured_model,
                 embedding_dimensions=self._settings.EMBEDDING_DIMENSIONS,
+                # A first run builds the index rather than rebuilding one.
+                rebuilding_since=None if stored_model is None else utc_now_iso(),
             )
         except sqlite3.Error as exc:
             raise StoreError("failed to apply embedding model change") from exc

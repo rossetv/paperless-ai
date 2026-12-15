@@ -30,7 +30,7 @@ from tests.unit.indexer.conftest import (
 
 def _attempts(store_writer) -> dict[str, int]:
     """The persisted ``id -> attempts`` view of the failed-documents meta."""
-    raw = json.loads(store_writer._meta["failed_documents"])
+    raw = json.loads(store_writer._meta["failure_records"])
     return {key: value["attempts"] for key, value in raw.items()}
 
 
@@ -148,7 +148,7 @@ class TestIncrementalSyncFailedDocumentRetry:
             else:
                 assert report.failed == 1
                 assert report.given_up == 1
-                kept = json.loads(store_writer._meta["failed_documents"])
+                kept = json.loads(store_writer._meta["failure_records"])
                 assert kept[str(poison_id)]["dead_lettered"] is True
                 assert kept[str(poison_id)]["attempts"] == (
                     MAX_CONSECUTIVE_DOCUMENT_FAILURES
