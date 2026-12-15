@@ -155,3 +155,11 @@
     transform: translateY(var(--motion-rise));
   }
 }
+
+/* Under reduced motion the notes only fade. */
+@media (prefers-reduced-motion: reduce) {
+  .reveal {
+    animation: note-fade var(--duration-standard) var(--easing-out) both;
+    animation-delay: calc(var(--i, 0) * var(--duration-quick) / 2);
+  }
+}

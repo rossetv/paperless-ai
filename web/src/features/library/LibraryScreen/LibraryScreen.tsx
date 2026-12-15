@@ -19,7 +19,7 @@ import { offered } from '../LibraryFilters/facets';
 import { LibraryFilters, datesReversed, type ExtraFilters } from '../LibraryFilters/LibraryFilters';
 import { SORT_CHOICES, choiceFor, groupDocuments } from './librarySort';
 import { useLibraryUrlState, type LibraryQuery, type LibraryView } from './useLibraryUrlState';
-import { usePhoneViewport } from '../usePhoneViewport';
+import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
 import styles from './LibraryScreen.module.css';
 
 const VIEW_OPTIONS = [

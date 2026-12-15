@@ -5,7 +5,7 @@ import { Paper } from '../../../components/primitives/Paper/Paper';
 import { PdfFrame } from '../../../components/primitives/PdfFrame/PdfFrame';
 import type { CitedPassage } from '../../../api/ask';
 import { pdfViewerFragment } from '../citation';
-import { usePhoneViewport } from '../usePhoneViewport';
+import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
 import styles from './DocumentPaper.module.css';
 
 export interface DocumentPaperProps {

@@ -17,7 +17,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ME_QUERY_KEY, useDocument, useFacets, useStats } from '../../../api/hooks';
 import type { FacetsResponse, FilterRequest } from '../../../api/types';
 import { matchesMedia } from '../../../lib/motion';
-import { usePhoneViewport } from '../../document/usePhoneViewport';
+import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
 import { AskBar } from '../AskBar/AskBar';
 import { IdleView } from '../IdleView/IdleView';
 import { Turn, type TurnState } from '../Turn/Turn';
