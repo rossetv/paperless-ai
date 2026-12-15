@@ -56,7 +56,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
   render(): React.ReactNode {
     if (this.state.hasError) {
       return (
-        <main className={styles['boundary']}>
+        <main id="main" className={styles['boundary']}>
           <div role="alert" aria-live="assertive">
             <h1 className={styles['heading']}>This page could not be shown</h1>
             <p className={styles['detail']}>Reloading it usually brings it back.</p>

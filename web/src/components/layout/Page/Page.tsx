@@ -19,7 +19,7 @@ export function Page({ nav, children, className }: PageProps): React.ReactElemen
   return (
     <div className={classes}>
       {nav}
-      <main>{children}</main>
+      <main id="main">{children}</main>
     </div>
   );
 }
