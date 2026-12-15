@@ -1,13 +1,17 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { useDocumentText } from '../../../api/hooks';
 import { errorDetail } from '../../../api/client';
 import { cn } from '../../../lib/cn';
+import { COPY_FAILED, copyText } from '../../../lib/copyText';
 import { prefersReducedMotion } from '../../../lib/motion';
 import { Paper } from '../../../components/primitives/Paper/Paper';
 import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { IconButton } from '../../../components/primitives/IconButton/IconButton';
 import { Icon } from '../../../components/primitives/Icon/Icon';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
+import { Toast } from '../../../components/patterns/Toast/Toast';
+import { Button } from '../../../components/primitives/Button/Button';
 import glass from '../../../styles/glass.module.css';
 import motion from '../../../styles/motion.module.css';
 import { DocumentPaper } from '../DocumentPaper/DocumentPaper';
@@ -28,9 +32,28 @@ export interface DocumentViewProps {
 type View = 'text' | 'page';
 
 const VIEW_OPTIONS = [
-  { value: 'text', label: 'Text' },
   { value: 'page', label: 'Page' },
+  { value: 'text', label: 'Text' },
 ];
+
+const VIEW_KEY = 'paperless-ai.document-view';
+
+/** The view the person chose last; storage can be blocked (private browsing), which leaves the page. */
+function lastView(): View {
+  try {
+    return window.localStorage.getItem(VIEW_KEY) === 'text' ? 'text' : 'page';
+  } catch {
+    return 'page';
+  }
+}
+
+function keepView(view: View): void {
+  try {
+    window.localStorage.setItem(VIEW_KEY, view);
+  } catch {
+    // Not remembered; the switch still works.
+  }
+}
 
 type Piece =
   | { kind: 'text'; text: string }
@@ -69,24 +92,55 @@ export function textPieces(text: string, marks: MarkRange[]): Piece[] {
   return pieces;
 }
 
+/** The text as it reads on the sheet: page markers gone, no run of blank lines left where one stood. */
+export function readableText(text: string): string {
+  return textPieces(text, [])
+    .map((piece) => (piece.kind === 'page' ? '' : piece.text))
+    .join('')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function CopyTextButton({ text, onFailed }: { text: string; onFailed: () => void }): React.ReactElement {
+  const [copied, setCopied] = React.useState(false);
+  React.useEffect(() => {
+    if (!copied) return undefined;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  return (
+    <Button
+      variant="ghost"
+      icon={copied ? 'check' : 'copy'}
+      onClick={() => {
+        void copyText(text).then((done) => (done ? setCopied(true) : onFailed()));
+      }}
+    >
+      <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+    </Button>
+  );
+}
+
 /**
- * The document's page: opened from a citation, its text on the sheet with the
- * cited passages marked and a control to step between them, the PDF a tap
- * away; otherwise the PDF alone.
+ * The document on its sheet, as the page (the PDF) or as its text, with a
+ * switch between them that remembers the last choice. Opened from a
+ * citation, it starts on the text with the cited passages marked and a
+ * control to step between them.
  */
 export function DocumentView({ documentId, title, passages, cited, onUnmarked }: DocumentViewProps): React.ReactElement {
   const reading = cited && passages.length > 0;
-  const [view, setView] = React.useState<View>(reading ? 'text' : 'page');
-  // Without a citation the text is offered only when the page cannot be shown.
-  const [textAsked, setTextAsked] = React.useState(false);
-  const withText = reading || textAsked;
-  const textQuery = useDocumentText(withText ? documentId : null);
+  const [view, setView] = React.useState<View>(() => (reading ? 'text' : lastView()));
+  // The text is fetched once it is first shown, and kept for switching back.
+  const [textAsked, setTextAsked] = React.useState(view === 'text');
+  const textQuery = useDocumentText(textAsked ? documentId : null);
   const doc = textQuery.data;
   const { marks } = React.useMemo(
     () => (doc === undefined ? { marks: [] } : findPassageMarks(doc.text, passages)),
     [doc, passages],
   );
   const [current, setCurrent] = React.useState(0);
+  // The notice goes to the body: the bar's glass and the sheet's rise-in animation would each make a fixed notice sit against them, not the screen.
+  const [copyFailed, setCopyFailed] = React.useState(0);
   const markRefs = React.useRef<Array<HTMLElement | null>>([]);
 
   const unmarked = reading && (textQuery.isError || (doc !== undefined && marks.length === 0));
@@ -118,19 +172,13 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
     scrollToMark(next);
   }
 
-  if (!withText) {
-    return (
-      <DocumentPaper
-        documentId={documentId}
-        title={title}
-        passages={passages}
-        onShowText={() => {
-          setTextAsked(true);
-          setView('text');
-        }}
-      />
-    );
+  function choose(next: View): void {
+    if (next === 'text') setTextAsked(true);
+    setView(next);
+    keepView(next);
   }
+
+  const copyText = view === 'text' && doc !== undefined ? readableText(doc.text) : '';
 
   return (
     <div className={styles['view']}>
@@ -139,8 +187,9 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
           label="Show the document as"
           options={VIEW_OPTIONS}
           value={view}
-          onChange={(v) => setView(v as View)}
+          onChange={(v) => choose(v as View)}
         />
+        {copyText !== '' && <CopyTextButton text={copyText} onFailed={() => setCopyFailed((n) => n + 1)} />}
         {view === 'text' && marks.length > 1 && (
           <div className={styles['stepper']}>
             <IconButton label="Previous passage" onClick={() => step(-1)} disabled={current === 0}>
@@ -156,9 +205,21 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
           </div>
         )}
       </div>
+      {copyFailed > 0 &&
+        createPortal(
+          <Toast
+            key={copyFailed}
+            variant="error"
+            className={cn(styles['notice'])}
+            message={COPY_FAILED}
+            onDismiss={() => setCopyFailed(0)}
+            dismissAfterMs={6000}
+          />,
+          document.body,
+        )}
 
       {view === 'page' ? (
-        <DocumentPaper documentId={documentId} title={title} passages={passages} />
+        <DocumentPaper documentId={documentId} title={title} passages={passages} onShowText={() => choose('text')} />
       ) : textQuery.isError ? (
         <ErrorState
           message="Couldn't load the document's text."

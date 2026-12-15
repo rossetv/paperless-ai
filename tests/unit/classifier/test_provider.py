@@ -390,6 +390,12 @@ class TestUserMessageOrdering:
         assert TAXONOMY_DATA_NOTE in CLASSIFICATION_PROMPT
 
 
+def test_system_prompt_rules_out_expiry_and_due_dates_as_document_date():
+    date_rules = CLASSIFICATION_PROMPT.split("## document_date", 1)[1].split("##", 1)[0]
+    for word in ("expiry", "valid-until", "renewal", "due"):
+        assert word in date_rules.lower()
+
+
 class TestPromptInjectionGuard:
     """Untrusted document text is fenced with a fresh nonce on every call.
 

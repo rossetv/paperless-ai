@@ -105,7 +105,7 @@ def extract_model_tags(text: str) -> list[str]:
 def enrich_tags(
     tags: list[str],
     text: str,
-    document_date: str,
+    document_date: str | None,
     default_country_tag: str,
     tag_limit: int,
     *,
@@ -135,8 +135,9 @@ def enrich_tags(
         )
     required_tags.extend(model_tags)
 
-    year_tag = _extract_year(document_date) or today().strftime("%Y")
-    required_tags.append(year_tag)
+    # None means the date is known to be unreliable: no year beats a wrong one.
+    if document_date is not None:
+        required_tags.append(_extract_year(document_date) or today().strftime("%Y"))
 
     if default_country_tag:
         required_tags.append(default_country_tag)

@@ -10,6 +10,7 @@ admin asks for a retry through the retry sentinel.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -75,7 +76,7 @@ def read_failed_documents(store_writer: StoreWriter) -> dict[int, int]:
     failed_map = FailedMap({doc_id: r.attempts for doc_id, r in records.items()})
     if _consume_retry_sentinel(store_writer):
         records = {
-            doc_id: FailureRecord(0, r.last_error, r.last_attempt_at)
+            doc_id: replace(r, attempts=0, dead_lettered=False)
             for doc_id, r in records.items()
         }
         failed_map = FailedMap({doc_id: 0 for doc_id in records})
@@ -178,6 +179,9 @@ def update_failed_documents(
             else (previous.last_error if previous else None),
             last_attempt_at=now,
             dead_lettered=dead,
+            title=failure.title
+            if failure and failure.title
+            else (previous.title if previous else None),
         )
 
     _write_records(store_writer, records)

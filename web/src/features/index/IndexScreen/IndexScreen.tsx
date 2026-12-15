@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { errorDetail } from '../../../api/client';
 import { useFailedDocuments, useIndexActivity, useReconcile, useStats } from '../../../api/hooks';
 import { useIndexLive, useRetryFailed } from '../../../api/indexStatus';
+import { useReadiness } from '../../../api/readiness';
 import type { ReconcileCycle } from '../../../api/types';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
@@ -41,6 +43,7 @@ function lastRebuildId(cycles: ReconcileCycle[] | undefined): number {
  */
 export function IndexScreen(): React.ReactElement {
   const { role } = useAuth();
+  const navigate = useNavigate();
   const isAdmin = role === 'admin';
   // Set while a rebuild is asked for; `after` is the newest rebuild in the history then, or
   // null when the history had not loaded, so an older rebuild cannot pass for this one.
@@ -52,7 +55,32 @@ export function IndexScreen(): React.ReactElement {
   const stats = useStats();
   const reconcile = useReconcile();
   const retry = useRetryFailed();
+  // Before the secrets are saved there is nothing to read, so the actions that need it wait.
+  const setupUnfinished = (useReadiness({ enabled: isAdmin }).data?.missing.length ?? 0) > 0;
   const [notice, setNotice] = useState<Notice | null>(null);
+
+  // The stats carry the time of the last sync and are not polled, so they are read again
+  // whenever the history shows a cycle they have not seen.
+  const refetchStats = stats.refetch;
+  const newestCycle = Math.max(0, ...(activity.data?.cycles ?? []).map((cycle) => cycle.id));
+  const historyLoaded = activity.data !== undefined;
+  const seenCycle = useRef<number | null>(null);
+  useEffect(() => {
+    if (!historyLoaded) return;
+    if (seenCycle.current !== null && newestCycle !== seenCycle.current) void refetchStats();
+    seenCycle.current = newestCycle;
+  }, [historyLoaded, newestCycle, refetchStats]);
+
+  // The status is polled faster than the history, so a sync it sees end reads the stats at once.
+  // The indexer's own state reads "running" between cycles too, so only the progress tells.
+  const working =
+    status.data === undefined ? null : status.data.sync_progress != null || status.data.rebuilding != null;
+  const wasWorking = useRef(false);
+  useEffect(() => {
+    if (working === null) return;
+    if (wasWorking.current && !working) void refetchStats();
+    wasWorking.current = working;
+  }, [working, refetchStats]);
 
   const rebuilding = status.data?.rebuilding != null;
   const newestRebuild = lastRebuildId(activity.data?.cycles);
@@ -99,7 +127,9 @@ export function IndexScreen(): React.ReactElement {
           title="Index"
           description="How documents are picked up and made searchable."
           actions={
-            role !== null && role !== 'readonly' ? (
+            setupUnfinished ? (
+              <Button onClick={() => void navigate('/setup')}>Finish setup</Button>
+            ) : role !== null && role !== 'readonly' ? (
               <Button variant="secondary" disabled={reconcile.isPending} onClick={reconcileNow}>
                 {reconcile.isPending ? 'Checking…' : 'Check Paperless now'}
               </Button>
@@ -162,7 +192,7 @@ export function IndexScreen(): React.ReactElement {
               )
             )}
 
-            {isAdmin && (
+            {isAdmin && !setupUnfinished && (
               <RebuildControl
                 documentCount={stats.data?.document_count}
                 busy={rebuilding || (rebuildRequested && !rebuildSeen)}

@@ -5,6 +5,7 @@ import type { DaemonStatus, FailedDocument, IndexStatusResponse, StatsResponse }
 import { IndexScreen } from './IndexScreen';
 
 const mocks = vi.hoisted(() => ({
+  missing: [] as string[],
   role: 'admin' as string | null,
   status: {} as Record<string, unknown>,
   failed: {} as Record<string, unknown>,
@@ -29,6 +30,9 @@ vi.mock('../../../api/hooks', () => ({
     reset: vi.fn(),
     mutateAsync: mocks.rebuild,
   }),
+}));
+vi.mock('../../../api/readiness', () => ({
+  useReadiness: () => ({ data: { ready: mocks.missing.length === 0, missing: mocks.missing, items: [] } }),
 }));
 vi.mock('../../../api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../api/client')>()),
@@ -97,7 +101,8 @@ function load(
     refetch: vi.fn(),
   };
   mocks.activity = { isError: false, data: { cycles: overrides.cycles ?? [] }, refetch: vi.fn() };
-  mocks.stats = { data: STATS };
+  mocks.stats = { data: STATS, refetch: vi.fn() };
+  mocks.missing = [];
 }
 
 /** Renders the page; the returned function renders it again, as a fresh poll would. */
@@ -143,6 +148,46 @@ describe('IndexScreen', () => {
     expect(screen.getByRole('button', { name: 'Retry all' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Rebuild the index/ })).toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: 'Settings sections' })).toBeInTheDocument();
+  });
+
+  it('offers Finish setup, and not the check or the rebuild, until setup is saved', async () => {
+    load();
+    mocks.missing = ['PAPERLESS_TOKEN'];
+    view();
+    expect(screen.queryByRole('button', { name: 'Check Paperless now' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Rebuild the index/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Finish setup' })).toBeInTheDocument();
+  });
+
+  it('says plainly why a document could not be indexed, keeping the recorded text below', () => {
+    load({
+      failed: [{ ...FAILED[0]!, last_error: 'EmbeddingError: Non-retryable embedding failure on batch 0 (1 texts)' }],
+    });
+    view();
+    expect(screen.getByText("Couldn't be prepared for search")).toBeInTheDocument();
+    expect(screen.getByText(/Non-retryable embedding failure/)).toBeInTheDocument();
+  });
+
+  it('reads the stats again when the history shows a new cycle, so Last sync follows it', () => {
+    load({ cycles: [{ ...REBUILD_CYCLE, id: 4 }] });
+    const rerender = view();
+    expect(mocks.stats['refetch']).not.toHaveBeenCalled();
+    mocks.activity = { isError: false, data: { cycles: [{ ...REBUILD_CYCLE, id: 5 }] }, refetch: vi.fn() };
+    rerender();
+    expect(mocks.stats['refetch']).toHaveBeenCalledTimes(1);
+    rerender();
+    expect(mocks.stats['refetch']).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the stats again as soon as the status shows a sync has ended, before the history does', () => {
+    load({ status: { sync_progress: { done: 3, total: 9 } } });
+    const rerender = view();
+    expect(mocks.stats['refetch']).not.toHaveBeenCalled();
+    mocks.status = { ...mocks.status, data: { ...STATUS, sync_progress: null } };
+    rerender();
+    expect(mocks.stats['refetch']).toHaveBeenCalledTimes(1);
+    rerender();
+    expect(mocks.stats['refetch']).toHaveBeenCalledTimes(1);
   });
 
   it('opens a failed document\'s PDF through the API base URL', () => {

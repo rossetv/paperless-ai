@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from unittest.mock import patch
 
 import pytest
@@ -364,3 +365,49 @@ class TestPipelineTagsNeverAdded:
         ]
         assert 1080 not in final_tags
         assert 301 in final_tags
+
+
+_FUTURE_CREATED = (dt.date.today() + dt.timedelta(days=400)).isoformat()
+
+
+class TestFutureCreatedDate:
+    """Paperless can take an expiry date as the created date at upload."""
+
+    @patch("classifier.worker.claim_processing_tag", return_value=True)
+    @patch("classifier.worker.release_processing_tag")
+    def test_classifier_date_replaces_a_future_created_date(
+        self, mock_release, mock_claim
+    ):
+        doc = make_doc_with_content("Membership card. Expiry Date: 15/06/2031")
+        doc["created"] = _FUTURE_CREATED
+        proc = make_processor(doc=doc)
+        proc.paperless_client.get_document.return_value = doc
+        proc.classifier.classify_text.return_value = (
+            make_classification_result(document_date="2025-06-15"),
+            "model",
+        )
+
+        proc.process()
+
+        update_call = proc.paperless_client.update_document_metadata.call_args
+        assert update_call.kwargs["document_date"] == "2025-06-15"
+
+    @patch("classifier.worker.claim_processing_tag", return_value=True)
+    @patch("classifier.worker.release_processing_tag")
+    def test_future_created_date_gives_no_year_tag(self, mock_release, mock_claim):
+        doc = make_doc_with_content("Membership card. Expiry Date: 15/06/2031")
+        doc["created"] = _FUTURE_CREATED
+        proc = make_processor(doc=doc)
+        proc.paperless_client.get_document.return_value = doc
+        proc.classifier.classify_text.return_value = (
+            make_classification_result(document_date="", tags=()),
+            "model",
+        )
+
+        proc.process()
+
+        tag_names = proc.taxonomy_cache.get_or_create_tag_ids.call_args.args[0]
+        year = _FUTURE_CREATED[:4]
+        today_year = str(dt.date.today().year)
+        assert year not in tag_names
+        assert today_year not in tag_names

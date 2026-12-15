@@ -80,11 +80,64 @@ export function progressText(done: number, total: number | null): string {
   return total !== null ? `${done.toLocaleString('en-GB')} of ${documentCount(total)}` : `${documentCount(done)} so far`;
 }
 
-/** A worker's own line with its "document(s)" read by the count before it: "indexed 1 document". */
+/** The count with its noun read from the number: "1 document", "3 documents". */
+function counted(count: string): string {
+  return documentCount(Number(count.replace(/,/g, '')));
+}
+
+/** A worker's own line in plain words: no zero counts, no "document(s)", no "index:" prefixes. */
 export function plainDetail(text: string): string {
-  return text.replace(/(\d[\d,]*)(\s+(?:[a-z]+\s+)?)document\(s\)/gi, (_, count: string, between: string) =>
+  const line = text.trim();
+  if (/^pruned 0 deleted document\(?s?\)?$/i.test(line)) return 'Nothing to remove';
+  if (/^indexed 0 document\(s\)$/i.test(line)) return 'Nothing new to index';
+  const pruned = /^pruned ([\d,]+) deleted document\(s\)$/i.exec(line);
+  if (pruned !== null) return `Removed ${counted(pruned[1] ?? '0')}`;
+  const running = /^(rebuilding index: |indexing )([\d,]+)(?: of ([\d,]+)| documents)$/i.exec(line);
+  if (running !== null) {
+    const rebuilding = running[1]?.startsWith('rebuilding') === true;
+    const done = running[2] ?? '0';
+    const total = running[3];
+    const lead = rebuilding ? 'Rebuilding the index: ' : 'Indexing ';
+    if (total === undefined) {
+      if (done === '0') return rebuilding ? 'Rebuilding the index' : 'Checking for changes';
+      return `${lead}${counted(done)}`;
+    }
+    if (done === '0') return rebuilding ? `${lead}${counted(total)} to read` : `Indexing ${counted(total)}`;
+    return `${lead}${done} of ${counted(total)}`;
+  }
+  return line.replace(/(\d[\d,]*)(\s+(?:[a-z]+\s+)?)document\(s\)/gi, (_, count: string, between: string) =>
     `${count}${between}${count === '1' ? 'document' : 'documents'}`,
   );
+}
+
+/** "14 s", "3 min", "1 h 5 min", "4 h": the two largest units that are not zero. */
+export function durationText(seconds: number): string {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = seconds % 60;
+  return [
+    hours > 0 ? `${hours} h` : '',
+    minutes > 0 ? `${minutes} min` : '',
+    hours === 0 && rest > 0 ? `${rest} s` : '',
+  ]
+    .filter((part) => part !== '')
+    .join(' ');
+}
+
+/** Plain reasons for the failures the indexer records ("Type: message"), first match wins. */
+const FAILURE_REASONS: ReadonlyArray<[RegExp, string]> = [
+  [/embedding/i, "Couldn't be prepared for search"],
+  [/timeout|timed out/i, 'Took too long and was stopped'],
+  [/rate ?limit|\b429\b|quota|insufficient/i, 'The AI provider is limiting requests'],
+  [/authentication|permission|\b40[13]\b/i, 'A service turned down the saved credentials'],
+  [/connect|unreachable|network|transport|remoteprotocol/i, "A service it needs couldn't be reached"],
+  [/\b5\d\d\b|server error|internalservererror/i, 'A service it needs returned an error'],
+  [/\b404\b|not found/i, "Paperless couldn't find it"],
+];
+
+/** A plain reason for a recorded failure; the recorded text stays the detail behind it. */
+export function failureReason(raw: string): string {
+  return FAILURE_REASONS.find(([pattern]) => pattern.test(raw))?.[1] ?? "Couldn't be indexed";
 }
 
 /**

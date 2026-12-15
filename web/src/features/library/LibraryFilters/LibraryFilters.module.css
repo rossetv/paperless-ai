@@ -36,3 +36,11 @@
   gap: var(--space-12);
   align-items: start;
 }
+
+/* A tag's tap reaches past it into the gaps, so rows stand apart and the scroll edge leaves room for it. */
+@media (pointer: coarse) {
+  .tag-list {
+    row-gap: calc(var(--size-touch) - var(--size-control));
+    padding-block: calc((var(--size-touch) - var(--size-control)) / 2);
+  }
+}

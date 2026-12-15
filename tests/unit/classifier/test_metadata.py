@@ -91,6 +91,19 @@ class TestParseDocumentDate:
             mock_log.warning.assert_called_once()
 
 
+class TestFutureDateGuard:
+    def test_date_a_month_and_a_half_ahead_is_rejected(self):
+        # An expiry or renewal date read as the document date sits months out.
+        ahead = _FIXED_TODAY + dt.timedelta(days=45)
+        assert (
+            parse_document_date(ahead.isoformat(), today=lambda: _FIXED_TODAY) is None
+        )
+
+    def test_post_dated_letter_within_thirty_days_is_kept(self):
+        ahead = (_FIXED_TODAY + dt.timedelta(days=30)).isoformat()
+        assert parse_document_date(ahead, today=lambda: _FIXED_TODAY) == ahead
+
+
 class TestResolveDateForTags:
     def test_prefers_result_date_when_valid(self):
         result = resolve_date_for_tags("2024-03-01", "2023-12-01")
@@ -113,6 +126,12 @@ class TestResolveDateForTags:
     def test_falls_back_to_today_when_both_empty(self):
         result = resolve_date_for_tags("", "", today=lambda: _FIXED_TODAY)
         assert result == _FIXED_TODAY.isoformat()
+
+    def test_future_existing_date_gives_no_date_for_tags(self):
+        # Paperless can take an expiry date as the created date at upload; the
+        # current year would be a guess, so no year is better.
+        result = resolve_date_for_tags(None, "2031-06-15", today=lambda: _FIXED_TODAY)
+        assert result is None
 
     def test_falls_back_to_today_when_both_none(self):
         result = resolve_date_for_tags(None, None, today=lambda: _FIXED_TODAY)
