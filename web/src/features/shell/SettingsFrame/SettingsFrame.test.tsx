@@ -27,6 +27,7 @@ describe('SettingsFrame', () => {
       '/settings/reading',
       '/settings/sorting',
       '/settings/search',
+      '/settings/account',
       '/settings/users',
       '/settings/keys',
       '/index',
@@ -34,6 +35,12 @@ describe('SettingsFrame', () => {
     ]);
     expect(within(places).getByRole('link', { name: 'Users' })).toHaveAttribute('aria-current', 'page');
     expect(within(places).getByRole('link', { name: 'Overview' })).not.toHaveAttribute('aria-current');
+  });
+
+  it("marks the admin's own account page in the list", () => {
+    renderAt('/settings/account', 'admin');
+    const places = screen.getByRole('navigation', { name: 'Settings sections' });
+    expect(within(places).getByRole('link', { name: 'Your account' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('leads back to the list of places from a page, and not from the list itself', () => {

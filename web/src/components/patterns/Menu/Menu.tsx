@@ -105,10 +105,11 @@ export function Menu({
 
   const place = useCallback(() => {
     const trigger = triggerRef.current;
-    const menu = menuRef.current;
-    if (!trigger || !menu) return;
+    // The popover, not the list inside it: its padding counts towards the edge clearance.
+    const popover = layerRef.current;
+    if (!trigger || !popover) return;
     const anchor = trigger.getBoundingClientRect();
-    const width = menu.offsetWidth;
+    const width = popover.offsetWidth;
     const centre = anchor.left + anchor.width / 2;
     const left = Math.max(EDGE, Math.min(window.innerWidth - width - EDGE, centre - width / 2));
     const originX = `${Math.round(centre - left)}px`;
@@ -117,7 +118,7 @@ export function Menu({
         ? { left, bottom: window.innerHeight - anchor.top + GAP, origin: `${originX} 100%` }
         : { left, top: anchor.bottom + GAP, origin: `${originX} 0%` },
     );
-  }, [placement]);
+  }, [placement, layerRef]);
 
   useLayoutEffect(() => {
     if (!open || asSheet) return undefined;

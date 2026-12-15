@@ -23,8 +23,9 @@ export interface ToastProps {
 }
 
 /**
- * A transient notice on glass, fixed at the top centre under the nav (under
- * the status bar on a phone), so it never covers a bar at the bottom.
+ * A transient notice on glass, fixed at the top right under the top bar (in the
+ * top bar's row on a phone, where the nav is at the bottom), so it never covers
+ * the nav, the account button or a bar at the bottom.
  * Auto-dismisses after `dismissAfterMs` when both that and `onDismiss` are
  * provided; the countdown pauses while hovered or focused. A dismissal plays
  * a short exit, then calls `onDismiss`.
