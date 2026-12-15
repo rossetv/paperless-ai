@@ -23,6 +23,9 @@ _SNIPPET_MAX_CHARS = 280
 # Quotes per source for the viewer to highlight.
 _MAX_PASSAGES = 3
 
+# A few sentences around the part the answer drew on.
+_PASSAGE_MAX_CHARS = 600
+
 _WORD = re.compile(r"\w{3,}")
 
 # Question words that match almost any text and would steer the window wrong.
@@ -67,6 +70,7 @@ def assemble_sources(
     paperless_public_url: str,
     thresholds: RelevanceThresholds,
     judge_scores: dict[int, float] | None = None,
+    answer: str = "",
 ) -> tuple[SourceDocument, ...]:
     """Build ranked source documents from the retrieved chunks.
 
@@ -81,12 +85,14 @@ def assemble_sources(
         thresholds: Relevance-badge cut-points, applied to each document's
             best vector similarity.
         judge_scores: ``{document_id: judge_score}``; ``None`` when no judge ran.
+        answer: The answer drawn from *chunks*; each source's passages are the
+            chunks holding most of its words, trimmed around them.
     """
     if not chunks:
         return ()
 
     best_score, snippet, best_similarity = _best_chunk_per_document(chunks)
-    passages = _passages_per_document(chunks)
+    passages = _passages_per_document(chunks, answer)
     document_ids = list(best_score.keys())
     indexed = store_reader.get_documents(document_ids)
     indexed_by_id = {document.id: document for document in indexed}
@@ -141,17 +147,48 @@ def _build_source(
 
 
 def _passages_per_document(
-    chunks: list[RetrievedChunk],
+    chunks: list[RetrievedChunk], answer: str
 ) -> dict[int, tuple[SourcePassage, ...]]:
-    """Return each document's best chunks, whitespace-normalised, best first."""
-    ranked = sorted(chunks, key=lambda chunk: chunk.rrf_score, reverse=True)
-    passages: dict[int, list[SourcePassage]] = {}
-    for chunk in ranked:
-        kept = passages.setdefault(chunk.document_id, [])
-        text = " ".join(chunk.text.split())
-        if len(kept) < _MAX_PASSAGES and text:
-            kept.append(SourcePassage(text=text, page_hint=chunk.page_hint))
-    return {document_id: tuple(kept) for document_id, kept in passages.items()}
+    """Return each document's quotes of the chunks the answer drew on, best first.
+
+    A chunk ranks by how many of the answer's words it holds, then by fused
+    score. Where some of a document's chunks hold answer words, those without
+    any are left out. Each quote is whitespace-normalised and trimmed to
+    :data:`_PASSAGE_MAX_CHARS` around the answer's words, with no ellipses.
+    """
+    terms = _terms(answer)
+    by_document: dict[int, list[tuple[int, RetrievedChunk]]] = {}
+    for chunk in chunks:
+        folded = chunk.text.casefold()
+        matched = sum(1 for term in terms if term in folded)
+        by_document.setdefault(chunk.document_id, []).append((matched, chunk))
+    passages: dict[int, tuple[SourcePassage, ...]] = {}
+    for document_id, ranked in by_document.items():
+        ranked.sort(key=lambda pair: (pair[0], pair[1].rrf_score), reverse=True)
+        best_matched = ranked[0][0]
+        kept: list[SourcePassage] = []
+        for matched, chunk in ranked:
+            if len(kept) == _MAX_PASSAGES or (best_matched and not matched):
+                break
+            # A quote is matched against the document text, so no added ellipses.
+            text = (
+                snippet_for(chunk.text, answer, max_chars=_PASSAGE_MAX_CHARS)
+                .removeprefix("…")
+                .removesuffix("…")
+            )
+            if text:
+                kept.append(SourcePassage(text=text, page_hint=chunk.page_hint))
+        passages[document_id] = tuple(kept)
+    return passages
+
+
+def _terms(query: str) -> set[str]:
+    """Return the distinct casefolded words of *query* worth matching on."""
+    return {
+        word
+        for word in (match.casefold() for match in _WORD.findall(query))
+        if word not in _STOP_WORDS
+    }
 
 
 def _paperless_url(paperless_public_url: str, document_id: int) -> str:
@@ -196,32 +233,28 @@ def _best_chunk_per_document(
     return best_score, snippet, best_similarity
 
 
-def _snippet(text: str) -> str:
+def _snippet(text: str, max_chars: int = _SNIPPET_MAX_CHARS) -> str:
     """Return the chunk text as a preview, whitespace collapsed and capped.
 
     OCR text is often ragged, hence the whitespace collapse.
     """
     collapsed = " ".join(text.split())
-    if len(collapsed) <= _SNIPPET_MAX_CHARS:
+    if len(collapsed) <= max_chars:
         return collapsed
-    return collapsed[:_SNIPPET_MAX_CHARS].rstrip() + "…"
+    return collapsed[:max_chars].rstrip() + "…"
 
 
-def snippet_for(text: str, query: str) -> str:
+def snippet_for(text: str, query: str, *, max_chars: int = _SNIPPET_MAX_CHARS) -> str:
     """Return the part of *text* that best matches *query*, whitespace collapsed.
 
-    The window of :data:`_SNIPPET_MAX_CHARS` holding the most distinct query
-    words wins (the earliest on a tie); with no query word in the text it is the
-    start, as :func:`_snippet` gives.
+    The window of *max_chars* holding the most distinct query words wins (the
+    earliest on a tie); with no query word in the text it is the start, as
+    :func:`_snippet` gives.
     """
     collapsed = " ".join(text.split())
-    if len(collapsed) <= _SNIPPET_MAX_CHARS:
+    if len(collapsed) <= max_chars:
         return collapsed
-    terms = {
-        word
-        for word in (match.casefold() for match in _WORD.findall(query))
-        if word not in _STOP_WORDS
-    }
+    terms = _terms(query)
     folded = collapsed.casefold()
     hits = sorted(
         (match.start(), word)
@@ -232,7 +265,7 @@ def snippet_for(text: str, query: str) -> str:
     in_window: Counter[str] = Counter()
     right = 0
     for start, word in hits:
-        while right < len(hits) and hits[right][0] < start + _SNIPPET_MAX_CHARS:
+        while right < len(hits) and hits[right][0] < start + max_chars:
             in_window[hits[right][1]] += 1
             right += 1
         if len(in_window) > best_count:
@@ -241,13 +274,13 @@ def snippet_for(text: str, query: str) -> str:
         if not in_window[word]:
             del in_window[word]
     if best_start < 0:
-        return _snippet(text)
+        return _snippet(text, max_chars)
     # Lead in a little so the match is not the very first word.
-    start = max(0, min(best_start - 40, len(collapsed) - _SNIPPET_MAX_CHARS))
+    start = max(0, min(best_start - 40, len(collapsed) - max_chars))
     if start > 0:
         space = collapsed.find(" ", start)
         start = space + 1 if 0 <= space < best_start else start
-    window = collapsed[start : start + _SNIPPET_MAX_CHARS]
+    window = collapsed[start : start + max_chars]
     end = start + len(window)
     if end < len(collapsed) and " " in window:
         window = window[: window.rfind(" ")]

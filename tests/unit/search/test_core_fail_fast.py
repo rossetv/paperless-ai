@@ -10,6 +10,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from search.cache import reset_search_result_cache
+from store.models import SearchFilters
 from tests.helpers.factories import (
     make_chunk_hit,
     make_facet_set,
@@ -491,6 +492,27 @@ class TestLayer2RelevanceGate:
         )
         result = core.answer("house deeds in Spain")
         assert result.no_match_reason == "weak_relevance"
+
+    def test_a_search_of_chosen_documents_is_answered_however_weak(self) -> None:
+        weak_hits = [make_chunk_hit(chunk_id=1, document_id=1, score=5.0)]
+        llm_client = _answered_llm()
+        core = _core(
+            llm_client,
+            _store_reader_with_hits(vector_hits=weak_hits, keyword_hits=[]),
+            SEARCH_GATE_RELEVANCE=True,
+            SEARCH_RELEVANCE_MIN_SIMILARITY=self._MIN_SIM,
+        )
+        scope = SearchFilters(
+            date_from=None,
+            date_to=None,
+            correspondent_id=None,
+            document_type_id=None,
+            tag_ids=(),
+            document_ids=(1,),
+        )
+        result = core.answer("what does it say about the deposit?", ui_filters=scope)
+        assert result.outcome_kind == "answered"
+        assert llm_client.synthesiser_calls == 1
 
     def test_layer2_candidate_count_is_distinct_document_count(self) -> None:
         """Layer 2 rejection sets candidate_count to the number of distinct retrieved documents."""
