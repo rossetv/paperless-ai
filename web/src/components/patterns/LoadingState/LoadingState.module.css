@@ -1,0 +1,18 @@
+.loading {
+  color: var(--colour-text-secondary);
+  font-size: var(--font-size-body);
+}
+
+.block {
+  padding: var(--space-56) 0;
+}
+
+.inline {
+  display: inline-flex;
+}
+
+.visible {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-10);
+}

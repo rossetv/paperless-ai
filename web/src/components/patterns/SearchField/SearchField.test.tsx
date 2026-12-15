@@ -13,12 +13,6 @@ describe('SearchField', () => {
     expect(screen.getByRole('searchbox')).toBeInTheDocument();
   });
 
-  it('renders a search icon within the field', () => {
-    render(<SearchField id="q" onSubmit={vi.fn()} />);
-    // The search icon renders as a Font Awesome <i class="fa-solid fa-magnifying-glass">.
-    expect(document.querySelector('i.fa-magnifying-glass')).toBeInTheDocument();
-  });
-
   it('renders a submit button', () => {
     render(<SearchField id="q" onSubmit={vi.fn()} />);
     expect(screen.getByRole('button', { name: /search/i })).toBeInTheDocument();

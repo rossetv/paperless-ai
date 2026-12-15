@@ -1,53 +1,41 @@
 .toast {
-  /* Clears the save bar (about 74px) on wider screens. */
   position: fixed;
-  bottom: calc(var(--height-mobile-tab-bar) + var(--spacing-16) + env(safe-area-inset-bottom, 0%));
+  top: calc(var(--safe-top) + var(--space-16) + var(--size-touch) + var(--space-16));
   left: 50%;
-  transform: translateX(-50%);
   z-index: var(--z-toast);
   display: flex;
-  align-items: flex-start;
-  gap: var(--spacing-6);
-  padding: var(--spacing-11) var(--spacing-13);
-  background-color: var(--colour-surface);
-  border-radius: var(--radius-standard);
-  box-shadow: var(--shadow-card);
-  border-left: var(--spacing-2) solid transparent;
-  font-family: var(--font-text);
-  font-size: var(--font-size-body);
-  font-weight: var(--font-weight-body);
-  line-height: var(--line-height-body);
-  letter-spacing: var(--letter-spacing-body);
-  color: var(--colour-text-primary);
-  max-width: min(var(--width-toast-max), calc(100vw - 2 * var(--spacing-14)));
-  min-width: var(--width-toast-min);
-
-  /* left: 50% would otherwise cap shrink-to-fit at half the viewport. */
-  width: max-content;
-  box-sizing: border-box;
-}
-
-.info {
-  border-left-color: var(--colour-accent);
-}
-
-.error {
-  border-left-color: var(--colour-text-primary);
-}
-
-.icon {
-  flex-shrink: 0;
-  display: flex;
   align-items: center;
-  padding-top: var(--spacing-1);
-}
-
-.info .icon {
-  color: var(--colour-accent);
-}
-
-.error .icon {
+  gap: var(--space-10);
+  width: max-content;
+  max-width: min(var(--width-toast-max), calc(100vw - var(--space-24)));
+  min-height: var(--size-bar-phone);
+  padding: var(--space-8) var(--space-8) var(--space-8) var(--space-20);
+  border-radius: var(--radius-toast);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-snug);
   color: var(--colour-text-primary);
+  translate: -50% 0;
+  animation:
+    toast-fade var(--duration-standard) var(--easing-out) both,
+    toast-drop var(--duration-standard) var(--easing-spring) both;
+}
+
+/* No dismiss button: the text keeps the same room on both sides. */
+.toast:not(:has(button)) {
+  padding-right: var(--space-20);
+}
+
+.dot {
+  flex: none;
+  width: var(--size-status-dot);
+  height: var(--size-status-dot);
+  border-radius: var(--radius-circle);
+  background-color: var(--colour-accent);
+}
+
+.error .dot {
+  background-color: var(--colour-bad);
 }
 
 .message {
@@ -57,18 +45,23 @@
 }
 
 .dismiss-button {
-  flex-shrink: 0;
-  color: var(--colour-text-tertiary);
-  align-self: flex-start;
+  flex: none;
 }
 
-/*
- * On a phone the save bar sits over the tab bar and a long toast would cover both and the
- * controls above them, so the toast drops in under the top bar and the settings section strip.
- */
-@media (width <= 699.98px) {
+@media (width < 700px) {
   .toast {
-    top: calc(var(--height-nav) + var(--height-settings-strip) + var(--spacing-8));
-    bottom: auto;
+    top: calc(var(--safe-top) + var(--space-12));
+  }
+}
+
+@keyframes toast-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes toast-drop {
+  from {
+    transform: translateY(calc(var(--motion-rise) * -1));
   }
 }

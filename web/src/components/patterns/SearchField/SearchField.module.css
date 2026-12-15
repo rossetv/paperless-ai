@@ -1,6 +1,5 @@
 .search-field {
-  composes: field from '../../primitives/FormField/FormField.module.css';
-  width: 100%;
+  min-width: 0;
 }
 
 .input-wrapper {
@@ -11,26 +10,27 @@
 
 .leading-icon {
   position: absolute;
-  left: var(--spacing-10);
-  display: flex;
-  align-items: center;
+  left: var(--space-14);
+  display: grid;
+  place-items: center;
   color: var(--colour-text-tertiary);
   pointer-events: none;
 }
 
 .input {
-  composes: control from '../../primitives/FormField/FormField.module.css';
-
-  /* Pad left for the leading icon, right for the trailing button.
-     --padding-search-input-leading (40 px) clears the 16 px icon at left:14 px.
-     --padding-search-input-trailing (52 px) clears the 44 px button at right:4 px. */
-  padding: var(--spacing-6) var(--padding-search-input-trailing) var(--spacing-6) var(--padding-search-input-leading);
-
-  /* Hide the browser's own search-cancel button; a second affordance clutters the field. */
-  appearance: none;
+  width: 100%;
+  height: var(--size-touch);
+  padding: 0 var(--space-44) 0 var(--space-40);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-field-bg);
+  box-shadow: var(--edge-field);
+  font-size: var(--font-size-body);
+  color: var(--colour-text-primary);
+  outline: none;
+  transition: box-shadow var(--duration-quick) var(--easing-out);
 }
 
-/* The browser's default placeholder grey misses AA contrast in both themes. */
 .input::placeholder {
   color: var(--colour-text-tertiary);
 }
@@ -39,19 +39,27 @@
   appearance: none;
 }
 
-.trailing-button {
-  position: absolute;
-
-  /* Inset from the field's trailing edge so the submit icon isn't glued to it.
-     Input padding-trailing (52px) still clears the button's inner edge. */
-  right: var(--spacing-8);
-  display: flex;
-  align-items: center;
+.input:focus {
+  box-shadow: var(--edge-field-focus);
 }
 
-/* Only the visible circle shrinks to --size-icon-xl (28 px); the tap target
-   stays 44 px via the .trailing-button wrapper. */
-.submit-button {
-  width: var(--size-icon-xl);
-  height: var(--size-icon-xl);
+.input:hover:not(:focus) {
+  box-shadow: var(--edge-field-hover);
+}
+
+.trailing-button {
+  position: absolute;
+  right: var(--space-4);
+}
+
+/* The send button turns amber once there is something to send. */
+.input:not(:placeholder-shown) + .trailing-button .submit-button {
+  background-color: var(--colour-accent);
+  color: var(--colour-on-accent);
+}
+
+@media (pointer: coarse) {
+  .input {
+    font-size: var(--font-size-field-touch);
+  }
 }
