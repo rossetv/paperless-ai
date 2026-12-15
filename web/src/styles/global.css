@@ -10,6 +10,9 @@
 
 html {
   height: 100%;
+
+  /* Keeps the content edge still between a short page and a long one when scrollbars take space. */
+  scrollbar-gutter: stable;
   background-color: var(--colour-canvas);
   text-size-adjust: 100%;
 }

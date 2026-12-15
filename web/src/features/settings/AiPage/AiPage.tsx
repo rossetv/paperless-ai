@@ -81,6 +81,7 @@ export function AiPage(props: PageProps): React.ReactElement {
   return (
     <>
       <PageHeader title={PAGE.title} description={PAGE.lede} />
+      {props.alert}
       <ProviderSwitch {...props} onChoseOllama={choseOllama} />
       <Keys {...props} opened={openKeys} onOpen={(provider) => openProvider(provider, true)} />
       <Jobs

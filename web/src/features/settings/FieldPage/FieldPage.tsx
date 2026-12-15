@@ -95,6 +95,7 @@ export function FieldPage({
   defaultKeys,
   catalogue,
   connections,
+  alert,
 }: { page: SettingsPageModel } & PageProps): React.ReactElement {
   const rowProps = { values, reindexKeys, defaultKeys, onChange, rejected, onReject };
   const location = useLocation();
@@ -106,6 +107,7 @@ export function FieldPage({
   return (
     <>
       <PageHeader title={page.title} description={page.lede} />
+      {alert}
       <JobLinks page={page} values={values} catalogue={catalogue} />
       {page.groups.map((group) => (
         <SettingsGroup
@@ -124,7 +126,7 @@ export function FieldPage({
                   name="Paperless"
                   label="Status"
                   status={connections.status('paperless')}
-                  onTest={() => connections.test('paperless')}
+                  onTest={() => void connections.test('paperless')}
                 />
               )}
             </React.Fragment>

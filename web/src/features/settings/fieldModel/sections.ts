@@ -139,9 +139,9 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
         title: 'Tags in Paperless',
         subtitle: 'The tags that queue a document and say how it went.',
         fields: [
-          tag('PRE_TAG_ID', 'To be read', 'Documents with this tag are read next.'),
+          tag('PRE_TAG_ID', 'To read', 'Documents with this tag are read next.'),
           tag('POST_TAG_ID', 'Read', 'Added once a document has been read. Unless set, the same as To be sorted.'),
-          tag('ERROR_TAG_ID', 'Failed', 'Added when reading or sorting fails, in place of the tags above.'),
+          tag('ERROR_TAG_ID', 'Could not read', 'Added when reading or sorting fails, in place of the tags above.'),
           tag(
             'OCR_BORN_DIGITAL_TAG_ID',
             'Already had text',
@@ -260,13 +260,13 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
           {
             key: 'OCR_MAX_PAGES',
             label: 'Page limit',
-            hint: 'Longer documents are not read and get the Failed tag. 0 means no limit.',
+            hint: 'Longer documents are not read and get the Could not read tag. 0 means no limit.',
             control: { kind: 'number', min: 0 },
           },
           {
             key: 'MAX_DOCUMENT_MB',
             label: 'Size limit',
-            hint: 'Larger files are not read and get the Failed tag. 0 means no limit.',
+            hint: 'Larger files are not read and get the Could not read tag. 0 means no limit.',
             control: { kind: 'number', min: 0, suffix: 'MB' },
           },
           {

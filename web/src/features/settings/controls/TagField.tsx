@@ -20,7 +20,12 @@ export interface TagFieldProps {
  */
 export function TagField({ id, label, value, onChange, rejected, onReject }: TagFieldProps): React.ReactElement {
   const tags = useTags();
-  if (tags.isError) {
+  const typed = tags.isError;
+  // A number refused while the list was down would block Save from a box no longer shown.
+  React.useEffect(() => {
+    if (!typed && rejected !== undefined) onReject(null);
+  }, [typed, rejected, onReject]);
+  if (typed) {
     return <NumberField id={id} label={label} value={value} min={0} onChange={onChange} rejected={rejected} onReject={onReject} />;
   }
   const known = tags.data ?? [];

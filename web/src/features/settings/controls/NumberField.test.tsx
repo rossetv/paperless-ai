@@ -1,0 +1,38 @@
+import React from 'react';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { NumberField } from './NumberField';
+
+function Harness({ onValue }: { onValue: (n: number) => void }): React.ReactElement {
+  const [value, setValue] = React.useState(5);
+  const [rejected, setRejected] = React.useState<string | undefined>(undefined);
+  return (
+    <NumberField
+      label="Limit"
+      value={value}
+      min={1}
+      max={100}
+      rejected={rejected}
+      onReject={(text) => setRejected(text ?? undefined)}
+      onChange={(n) => {
+        setValue(n);
+        onValue(n);
+      }}
+    />
+  );
+}
+
+describe('NumberField', () => {
+  it('puts the value from before the typing back when the box is emptied and left', async () => {
+    const onValue = vi.fn();
+    render(<Harness onValue={onValue} />);
+    const box = screen.getByRole('spinbutton', { name: 'Limit' });
+    await userEvent.clear(box);
+    await userEvent.type(box, '20');
+    await userEvent.clear(box);
+    await userEvent.tab();
+    expect(onValue).toHaveBeenLastCalledWith(5);
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Limit' }));
+    expect(onValue).toHaveBeenLastCalledWith(6);
+  });
+});

@@ -1,0 +1,27 @@
+.alert {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-10);
+  margin: var(--space-16) 0 var(--space-24);
+  padding: var(--space-12) var(--space-16);
+  border-radius: var(--radius-card);
+  background-color: var(--colour-field-bg);
+  box-shadow: var(--edge-field-invalid);
+}
+
+.dot {
+  flex: none;
+  width: var(--size-status-dot);
+  height: var(--size-status-dot);
+  margin-top: var(--space-8);
+  border-radius: var(--radius-circle);
+  background-color: var(--colour-bad);
+}
+
+.message {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--colour-text-primary);
+  font-size: var(--font-size-body);
+}
