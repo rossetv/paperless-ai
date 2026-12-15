@@ -111,6 +111,61 @@ def test_status_reflects_a_recorded_heartbeat(index_env) -> None:
     assert body["health"] == "degraded"
 
 
+_RETRY_DETAIL = (
+    "retrying after error: Paperless-ngx API is not reachable at "
+    "http://127.0.0.1:8863: [Errno 61] Connection refused"
+)
+
+
+def test_status_gives_an_admin_the_full_retry_detail_and_flags_waiting(
+    index_env,
+) -> None:
+    _settings, app_db, _reader = index_env
+    daemon_status.record_heartbeat(
+        app_db, name="ocr", detail=_RETRY_DETAIL, processed_count=0
+    )
+    tile = {
+        d["name"]: d
+        for d in _admin_client(index_env).get("/api/index/status").json()["daemons"]
+    }["ocr"]
+    assert tile["detail"] == _RETRY_DETAIL
+    assert tile["state"] == "running"
+    assert tile["waiting"] == "retrying"
+
+
+def test_status_hides_the_retry_detail_from_a_non_admin(index_env) -> None:
+    _settings, app_db, _reader = index_env
+    daemon_status.record_heartbeat(
+        app_db, name="ocr", detail=_RETRY_DETAIL, processed_count=0
+    )
+    daemon_status.record_heartbeat(
+        app_db, name="classifier", detail="processing 1 document", processed_count=0
+    )
+    response = _viewer_client(index_env).get("/api/index/status")
+    tiles = {d["name"]: d for d in response.json()["daemons"]}
+    assert "127.0.0.1" not in response.text
+    assert "Errno" not in response.text
+    assert tiles["ocr"]["detail"] == "Retrying after an error"
+    assert tiles["ocr"]["waiting"] == "retrying"
+    assert tiles["classifier"]["detail"] == "processing 1 document"
+    assert tiles["classifier"]["waiting"] is None
+
+
+def test_status_marks_a_provider_pause_as_waiting(index_env) -> None:
+    from classifier.daemon import PAUSED_DETAIL
+
+    _settings, app_db, _reader = index_env
+    daemon_status.record_heartbeat(
+        app_db, name="classifier", detail=PAUSED_DETAIL, processed_count=0
+    )
+    tile = {
+        d["name"]: d
+        for d in _viewer_client(index_env).get("/api/index/status").json()["daemons"]
+    }["classifier"]
+    assert tile["waiting"] == "paused"
+    assert tile["detail"] == "Paused: the AI provider is unavailable"
+
+
 # --- GET /api/index/activity ----------------------------------------------
 
 

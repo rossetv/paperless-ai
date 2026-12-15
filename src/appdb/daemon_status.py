@@ -29,7 +29,13 @@ DEFAULT_STALE_AFTER_SECONDS: int = 90
 # The detail a daemon writes when it has no work.
 IDLE_DETAIL: str = "idle"
 
+# Daemons write these leads on their detail while they wait out a failure; the
+# state stays "running", so :attr:`DaemonStatus.waiting` reads them back.
+RETRYING_PREFIX: str = "retrying after error"
+PAUSED_PREFIX: str = "paused:"
+
 DaemonState = Literal["running", "idle", "stopped"]
+WaitingReason = Literal["retrying", "paused"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +50,18 @@ class DaemonStatus:
     detail: str
     processed_count: int
     last_heartbeat: str
+
+    @property
+    def waiting(self) -> WaitingReason | None:
+        """Why a running daemon is waiting out a failure, or ``None``."""
+        if self.state != "running":
+            return None
+        lead = self.detail.strip().lower()
+        if lead.startswith(RETRYING_PREFIX):
+            return "retrying"
+        if lead.startswith(PAUSED_PREFIX):
+            return "paused"
+        return None
 
 
 def record_heartbeat(
