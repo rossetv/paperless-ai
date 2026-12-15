@@ -143,3 +143,24 @@ def test_ensuring_a_new_tag_name_creates_it(
     response = client.post("/api/setup/tags", json={"name": "OCR error"})
 
     assert response.json() == {"id": 600, "name": "OCR error", "created": True}
+    admin_with_paperless.create_tag.assert_called_once_with("OCR error")
+
+
+def test_an_unreadable_settings_store_is_a_failing_item_not_a_500(
+    client: TestClient, app_db: sqlite3.Connection
+) -> None:
+    seed_admin(app_db)
+    login(client, username="admin", password="admin-password")
+
+    with patch(
+        "search.readiness_routes.current_settings_or_placeholder",
+        side_effect=ValueError("cannot decrypt"),
+    ):
+        response = client.get("/api/setup/readiness")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ready"] is False
+    config = next(i for i in body["items"] if i["key"] == "configuration")
+    assert config["ok"] is False
+    assert "cannot decrypt" not in config["message"]

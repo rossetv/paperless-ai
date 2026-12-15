@@ -161,7 +161,6 @@ def collect_readiness(
     app_db_path: str, app_db: sqlite3.Connection, store_reader: StoreReader
 ) -> ReadinessResponse:
     """Check every setup step against the live settings, Paperless and the index."""
-    settings, missing = current_settings_or_placeholder(app_db_path)
     items = [
         _item(
             "admin",
@@ -170,6 +169,22 @@ def collect_readiness(
             "Create the first admin account.",
         ),
     ]
+    try:
+        settings, missing = current_settings_or_placeholder(app_db_path)
+    except ValueError as exc:
+        # e.g. a stored secret that no longer decrypts: say so, not a bare 500.
+        log.warning("setup.settings_unreadable", error=type(exc).__name__)
+        items.append(
+            ReadinessItem(
+                key="configuration",
+                ok=False,
+                message=(
+                    "The saved settings cannot be read. Re-enter the secrets "
+                    "in Settings, or check the secret key the server runs with."
+                ),
+            )
+        )
+        return ReadinessResponse(ready=False, missing=[], items=items)
     token_set = "PAPERLESS_TOKEN" not in missing
     items.append(
         _item(
