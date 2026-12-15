@@ -4,7 +4,3 @@
   outline: none;
 }
 
-/* A screen on its way out takes no more input. */
-.screen[data-leaving] {
-  pointer-events: none;
-}
