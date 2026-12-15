@@ -342,3 +342,100 @@ def test_resolve_tag_names_omits_unknown_ids(populated_db: str) -> None:
         conn.close()
 
     assert resolved == {101: "important"}
+
+
+def _seed(
+    db_path: str, rows: list[tuple[int, str | None, int | None, int | None]]
+) -> None:
+    """Index one single-chunk document per (id, title, correspondent, type)."""
+    from store.models import ChunkInput, DocumentMeta, TaxonomyEntry
+
+    writer = open_writer(db_path, dimensions=4)
+    writer.refresh_taxonomy(
+        [
+            TaxonomyEntry(kind="correspondent", id=1, name="zebra Ltd"),
+            TaxonomyEntry(kind="correspondent", id=2, name="Émile SA"),
+            TaxonomyEntry(kind="correspondent", id=3, name="apple Co"),
+            TaxonomyEntry(kind="document_type", id=1, name="Letter"),
+            TaxonomyEntry(kind="document_type", id=2, name="bill"),
+        ]
+    )
+    for doc_id, title, corr, dtype in rows:
+        writer.upsert_document(
+            DocumentMeta(
+                id=doc_id,
+                title=title,
+                correspondent_id=corr,
+                document_type_id=dtype,
+                tag_ids=(),
+                created="2024-01-01T00:00:00+00:00",
+                modified="2024-01-01T00:00:00+00:00",
+                content_hash=f"h{doc_id}",
+                page_count=1,
+            ),
+            [
+                ChunkInput(
+                    chunk_index=0, text="x", page_hint=1, embedding=(1.0, 0, 0, 0)
+                )
+            ],
+        )
+    writer.close()
+
+
+def _titles_in_order(db_path: str, descending: bool) -> list[int]:
+    reader = open_reader(db_path, dimensions=4)
+    page = reader.list_documents(_query(sort="title", descending=descending))
+    reader.close()
+    return [d.id for d in page.documents]
+
+
+def test_title_sort_ignores_case_and_accents_with_missing_titles_last(
+    db_path: str,
+) -> None:
+    _seed(
+        db_path,
+        [
+            (1, "beta", None, None),
+            (2, "Alpha", None, None),
+            (3, None, None, None),
+            (4, "école", None, None),
+            (5, "", None, None),
+            (6, "Zeta", None, None),
+        ],
+    )
+    ascending = _titles_in_order(db_path, False)
+    descending = _titles_in_order(db_path, True)
+    assert ascending[:4] == [2, 1, 4, 6]
+    assert descending[:4] == [6, 4, 1, 2]
+    assert set(ascending[4:]) == set(descending[4:]) == {3, 5}
+
+
+def test_sort_by_sender_and_type_puts_missing_last(db_path: str) -> None:
+    _seed(
+        db_path,
+        [
+            (1, "a", 1, 1),
+            (2, "b", 2, 2),
+            (3, "c", None, None),
+            (4, "d", 3, 1),
+        ],
+    )
+    reader = open_reader(db_path, dimensions=4)
+    sender_asc = reader.list_documents(_query(sort="correspondent", descending=False))
+    sender_desc = reader.list_documents(_query(sort="correspondent", descending=True))
+    type_asc = reader.list_documents(_query(sort="document_type", descending=False))
+    reader.close()
+    assert [d.id for d in sender_asc.documents] == [4, 2, 1, 3]
+    assert [d.id for d in sender_desc.documents] == [1, 2, 4, 3]
+    assert [d.id for d in type_asc.documents][:1] == [2]
+    assert [d.id for d in type_asc.documents][-1] == 3
+
+
+def test_text_search_folds_non_ascii_case(db_path: str) -> None:
+    _seed(db_path, [(1, "Rapport de l'école", None, None), (2, "Other", 2, None)])
+    reader = open_reader(db_path, dimensions=4)
+    school = reader.list_documents(_query(text="ÉCOLE"))
+    sender = reader.list_documents(_query(text="émile"))
+    reader.close()
+    assert [d.id for d in school.documents] == [1]
+    assert [d.id for d in sender.documents] == [2]

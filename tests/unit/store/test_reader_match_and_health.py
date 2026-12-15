@@ -149,3 +149,7 @@ def test_quick_check_error_is_not_cached(populated_db: str, monkeypatch) -> None
     assert reader.quick_check() is True
     assert len(calls) == 2
     reader.close()
+
+
+def test_match_any_joins_terms_with_or() -> None:
+    assert build_match_expr(["a", "b"], match_any=True) == '"a" OR "b"'
