@@ -192,7 +192,7 @@ describe('SetupWizard: connections', () => {
 
     expect(await screen.findByRole('heading', { level: 1 })).not.toHaveTextContent(/ready|done/i);
     const todo = await screen.findByRole('list', { name: 'Still to do' });
-    expect(within(todo).getByText(/Paperless/)).toBeInTheDocument();
+    expect(within(todo).getByText(/Paperless did not connect/)).toBeInTheDocument();
     const done = screen.getByRole('list', { name: 'Done' });
     expect(within(done).queryByText('paperless_token message')).not.toBeInTheDocument();
     expect(within(done).queryByText('paperless_reachable message')).not.toBeInTheDocument();
@@ -288,6 +288,19 @@ describe('SetupWizard: connections', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
     expect(await screen.findByRole('heading', { name: 'Choose your tags' })).toBeInTheDocument();
     expect(bodiesOf(calls, 'PUT /api/settings')).toEqual([{ changes: { PAPERLESS_URL: 'http://paperless.lan:8000' } }]);
+  });
+
+  it('asks about http:// in the Paperless card, under its address, and points Ollama to it', async () => {
+    connectionsServer({ 'GET /api/settings/providers': { json: CATALOGUE } });
+    renderWizard({ needed: false, me: ADMIN });
+    const paperless = within(await screen.findByRole('region', { name: 'Paperless' }));
+    const allow = paperless.getByRole('checkbox', { name: /Allow http:\/\/ addresses/ });
+    const follows = (a: Element, b: Element): boolean => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(follows(paperless.getByLabelText('Address'), allow)).toBe(true);
+    expect(follows(allow, paperless.getByLabelText('Access token'))).toBe(true);
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Ollama' }));
+    expect(screen.getByLabelText('Ollama address')).toHaveAccessibleDescription(/Allow http:\/\/ addresses/);
   });
 
   it('shows the provider every job already runs on', async () => {
@@ -417,10 +430,10 @@ describe('SetupWizard: tags', () => {
 
 describe('SetupWizard: done', () => {
   it('lists what is still open and opens the app on finish', async () => {
-    fakeServer({ 'GET /api/setup/readiness': { json: readiness(['index_built']) } });
+    fakeServer({ 'GET /api/setup/readiness': { json: readiness(['admin']) } });
     const client = renderWizard({ needed: false, me: ADMIN });
     const list = await screen.findByRole('list', { name: 'Still to do' });
-    expect(within(list).getByText('index_built message')).toBeInTheDocument();
+    expect(within(list).getByText('admin message')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Start using Paperless AI' }));
     expect(await screen.findByText('Home')).toBeInTheDocument();
     expect(client.getQueryData(queryKeys.me())).toEqual({ user: ADMIN });
@@ -445,5 +458,36 @@ describe('SetupWizard: done', () => {
     // The gate reads both: setup no longer needed, and this admin signed in.
     expect(client.getQueryData(queryKeys.setupStatus())).toEqual({ needed: false });
     expect(client.getQueryData(queryKeys.me())).toEqual({ user: ADMIN });
+  });
+
+  it('counts the documents read so far instead of listing the index checks, and opens the index to watch', async () => {
+    fakeServer({
+      'GET /api/setup/readiness': { json: readiness(['index_built', 'embeddings_ready']) },
+      'GET /api/index/status': { json: { health: 'ok', daemons: [], sync_progress: { done: 120, total: 2400 } } },
+    });
+    const client = renderWizard({ needed: false, me: ADMIN });
+    expect(await screen.findByText('120 of 2,400 documents read')).toBeInTheDocument();
+    expect(screen.queryByText('index_built message')).not.toBeInTheDocument();
+    expect(screen.queryByText('embeddings_ready message')).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Still to do' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('link', { name: 'Watch progress' }));
+    expect(await screen.findByText('Index page')).toBeInTheDocument();
+    expect(client.getQueryData(queryKeys.me())).toEqual({ user: ADMIN });
+  });
+});
+
+describe('SetupWizard: done after skipping the tags', () => {
+  it('does not say the tags exist, and says they are still to choose', async () => {
+    fakeServer({
+      'GET /api/setup/readiness': { json: readiness(['pipeline_tags']) },
+      'GET /api/setup/pipeline-tags': { json: { tags: [] } },
+    });
+    renderWizard({ needed: false, me: ADMIN });
+    // The checklist then says the tags exist, as Paperless happens to have the default ones.
+    fakeServer({ 'GET /api/setup/readiness': { json: readiness(['index_built']) } });
+    await userEvent.click(await screen.findByRole('button', { name: 'Skip for now' }));
+    const todo = await screen.findByRole('list', { name: 'Still to do' });
+    expect(within(todo).getByText(/skipped/i)).toBeInTheDocument();
+    expect(screen.queryByText('pipeline_tags message')).not.toBeInTheDocument();
   });
 });
