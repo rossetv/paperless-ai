@@ -596,6 +596,8 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
                 last = calendar.monthrange(first.year, first.month)[1]
                 no_filter["date_from"] = first.strftime("%Y-%m-01")
                 no_filter["date_to"] = first.strftime(f"%Y-%m-{last}")
+                # The month is carried by the filter, so the search text drops it.
+                question = _MONTH_FROM.sub("", question).strip()
         return {
             "specs": [
                 {
