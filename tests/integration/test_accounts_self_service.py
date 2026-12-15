@@ -269,10 +269,48 @@ def test_an_admin_clears_a_users_email_with_an_empty_string(world: _World) -> No
     assert get_by_id(world.app_db, user.id).email is None
 
 
+@pytest.mark.parametrize("path", ["/api/users/{id}", "/api/auth/me"])
+def test_a_whitespace_email_clears_it_like_an_empty_one(
+    world: _World, path: str
+) -> None:
+    seed_admin(world.app_db, username="boss", password=_PASSWORD)
+    user = seed_user(world.app_db, username="reader", password=_PASSWORD)
+    update_user(world.app_db, user.id, email="reader@example.com")
+    client = _signed_in(world, "boss" if "{id}" in path else "reader")
+
+    response = client.patch(path.format(id=user.id), json={"email": "   "})
+
+    assert response.status_code == 200, response.text
+    assert get_by_id(world.app_db, user.id).email is None
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_creating_a_user_with_a_blank_email_stores_none(
+    world: _World, blank: str
+) -> None:
+    seed_admin(world.app_db, username="boss", password=_PASSWORD)
+    client = _signed_in(world, "boss")
+
+    response = client.post(
+        "/api/users",
+        json={
+            "username": "newbie",
+            "password": _PASSWORD,
+            "role": "member",
+            "email": blank,
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["user"]["email"] is None
+
+
 def test_an_email_that_is_not_empty_must_still_look_like_one(world: _World) -> None:
     seed_admin(world.app_db, username="boss", password=_PASSWORD)
     user = seed_user(world.app_db, username="reader", password=_PASSWORD)
     client = _signed_in(world, "boss")
 
-    assert client.patch(f"/api/users/{user.id}", json={"email": " "}).status_code == 422
+    assert (
+        client.patch(f"/api/users/{user.id}", json={"email": "nope"}).status_code == 422
+    )
     assert client.patch("/api/auth/me", json={"email": "nope"}).status_code == 422

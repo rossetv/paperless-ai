@@ -48,12 +48,14 @@ def _validate_optional_password(value: str | None) -> str | None:
 
 
 def _validate_clearable_email(value: str | None) -> str | None:
-    return value if value == "" else validate_email(value)
+    if value is not None and not value.strip():
+        return ""
+    return validate_email(value)
 
 
 _OptionalRole = Annotated[str | None, AfterValidator(_validate_optional_role)]
 _OptionalPassword = Annotated[str | None, AfterValidator(_validate_optional_password)]
-# In an update ``null`` leaves the email as it is, so ``""`` is the way to clear it.
+# In an update ``null`` leaves the email as it is, so a blank string clears it.
 _ClearableEmail = Annotated[str | None, AfterValidator(_validate_clearable_email)]
 
 
