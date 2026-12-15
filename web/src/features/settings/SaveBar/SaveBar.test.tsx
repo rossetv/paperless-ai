@@ -94,16 +94,15 @@ describe('SaveBar', () => {
     expect(screen.getByRole('button', { name: 'Save and re-index' })).toBeInTheDocument();
   });
 
-  it('names a missing key or address, leads to it, and will not save until it is there', async () => {
+  it('names a missing key or address and offers to add it in place of Save', async () => {
     const onSave = vi.fn();
     const onFix = vi.fn();
-    renderBar({ dirtyCount: 1, onSave, missingKey: { message: 'Ollama needs an address', onFix } });
-    const save = screen.getByRole('button', { name: 'Save' });
-    expect(save).toHaveAttribute('aria-disabled', 'true');
-    await userEvent.click(save);
-    expect(onSave).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole('button', { name: 'Ollama needs an address' }));
+    renderBar({ dirtyCount: 1, onSave, missingKey: { message: 'Ollama needs an address', action: 'Add address', onFix } });
+    expect(screen.getByText('Ollama needs an address')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Save/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Add address' }));
     expect(onFix).toHaveBeenCalledOnce();
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   /** Matches the one element reading exactly `text`, though the count and breakdown are separate spans. */

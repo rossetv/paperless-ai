@@ -75,10 +75,11 @@ function ProviderKeys({ provider, opened, onOpen, values, onChange, connections 
 
 /**
  * One row per provider, always all three: the ones something runs on first and open, the rest a
- * line with a way to add a key or an address.
+ * line with a way to add a key or an address. The order follows what is saved, so a row does not
+ * jump while a job is being moved.
  */
 export function Keys(props: KeysProps): React.ReactElement {
-  const inUse = PROVIDERS.filter((provider) => usedFor(props.values, provider).length > 0);
+  const inUse = PROVIDERS.filter((provider) => usedFor(props.saved, provider).length > 0);
   const order = [...inUse, ...PROVIDERS.filter((provider) => !inUse.includes(provider))];
   return (
     <SettingsGroup title="Keys and addresses">

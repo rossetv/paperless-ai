@@ -227,6 +227,17 @@
   min-width: 0;
 }
 
+/* In a column a growing field would shrink to nothing: the typed id keeps its own height. */
+.picker > input {
+  flex: none;
+}
+
+/* Thinking is a short dropdown, not a full-width one. */
+.thinking {
+  display: flex;
+  width: min(100%, var(--width-menu-min));
+}
+
 .backups {
   display: flex;
   flex: 1;

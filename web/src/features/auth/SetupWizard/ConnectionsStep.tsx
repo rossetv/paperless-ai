@@ -144,7 +144,7 @@ function ConnectionsForm({
     if (focusTarget !== null) document.getElementById(`setup-${focusTarget.field}`)?.focus();
   }, [focusTarget]);
 
-  // Search embeddings run on OpenAI unless Settings moved them to Ollama.
+  // The search index runs on OpenAI unless Settings moved it to Ollama.
   const needsOpenai = provider === 'openai' || initial.embedding === 'openai';
   const showInsecure = isPlainHttp(url) || (provider === 'ollama' && isPlainHttp(ollamaUrl)) || initial.insecure;
 
@@ -356,8 +356,8 @@ function ConnectionsForm({
         {provider !== 'openai' &&
           needsOpenai &&
           openaiField(
-            'OpenAI API key, for embeddings',
-            'Embeddings use OpenAI, so it needs a key even when answers use another provider. Settings can move embeddings to Ollama.',
+            'OpenAI API key, for the search index',
+            'The search index runs on OpenAI, so it needs a key even when answers use another provider. Settings › AI can move the search index to Ollama.',
           )}
       </section>
 

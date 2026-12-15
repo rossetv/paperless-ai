@@ -71,25 +71,6 @@
   color: var(--colour-text-tertiary);
 }
 
-.fix {
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  text-decoration: underline;
-  text-decoration-color: var(--colour-line-strong);
-  text-underline-offset: var(--space-4);
-}
-
-.fix:hover {
-  text-decoration-color: currentcolor;
-}
-
-.fix:focus-visible {
-  border-radius: var(--radius-small);
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
-}
-
 .discard,
 .save {
   flex: none;

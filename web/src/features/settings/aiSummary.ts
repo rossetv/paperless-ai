@@ -75,10 +75,21 @@ export function firstModel(values: SettingsDraft, job: Job, catalogue: ProviderC
   return first === undefined ? 'No model' : modelLabel(catalogue, first);
 }
 
-/** What a provider is used for, in job names, each once and in job order. */
+const QUESTION_JOBS: ReadonlySet<Job> = new Set(['planner', 'judge', 'answer']);
+
+/**
+ * What a provider is used for, in job names and job order. The three question jobs are "answers"
+ * when the provider runs all of them, and named one by one when it runs only some.
+ */
 export function usedFor(values: SettingsDraft, provider: LlmProvider): string[] {
   const byJob = providersByJob(toStrings(values));
-  return [...new Set(JOBS.filter((def) => byJob[def.job] === provider).map((def) => def.short))];
+  const mine = JOBS.filter((def) => byJob[def.job] === provider);
+  const questions = mine.filter((def) => QUESTION_JOBS.has(def.job));
+  return mine.flatMap((def) => {
+    if (!QUESTION_JOBS.has(def.job)) return [def.short];
+    if (questions.length < QUESTION_JOBS.size) return [def.label.toLowerCase()];
+    return def === questions[0] ? ['answers'] : [];
+  });
 }
 
 /** The providers something runs on, in a stable order. */
@@ -97,10 +108,10 @@ export function aiSummary(values: SettingsDraft): string {
 }
 
 /** What each provider needs before anything can run on it. */
-export const CREDENTIALS: readonly { provider: LlmProvider; key: string; need: string }[] = [
-  { provider: 'openai', key: 'OPENAI_API_KEY', need: 'needs an API key' },
-  { provider: 'anthropic', key: 'ANTHROPIC_API_KEY', need: 'needs an API key' },
-  { provider: 'ollama', key: 'OLLAMA_BASE_URL', need: 'needs an address' },
+export const CREDENTIALS: readonly { provider: LlmProvider; key: string; need: string; action: string }[] = [
+  { provider: 'openai', key: 'OPENAI_API_KEY', need: 'needs a key', action: 'Add key' },
+  { provider: 'anthropic', key: 'ANTHROPIC_API_KEY', need: 'needs a key', action: 'Add key' },
+  { provider: 'ollama', key: 'OLLAMA_BASE_URL', need: 'needs an address', action: 'Add address' },
 ];
 
 /**

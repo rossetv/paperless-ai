@@ -305,6 +305,7 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
               ? undefined
               : {
                   message: `${PROVIDER_NAMES[missing.provider]} ${missing.need}`,
+                  action: missing.action,
                   onFix: () =>
                     navigate(`/settings/ai#key-${missing.provider}`, {
                       replace: location.pathname === '/settings/ai',

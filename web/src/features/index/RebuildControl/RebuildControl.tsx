@@ -59,8 +59,8 @@ export function RebuildControl({
       </h2>
       <Card className={styles['card']}>
         <p className={styles['text']}>
-          Wipe the index and read every document again. Use it after changing the embedding model,
-          or if search results look wrong.
+          Wipe the index and read every document again. Use it after changing the search index
+          model, or if search results look wrong.
         </p>
         <Button variant="destructive" disabled={busy} onClick={() => setOpen(true)}>
           {busy ? 'Rebuild running' : 'Rebuild the index…'}
@@ -90,7 +90,7 @@ export function RebuildControl({
         <div className={styles['body']}>
           <ul className={styles['costs']}>
             <li>
-              The index is wiped and {what} are read and embedded again. Your embedding provider
+              The index is wiped and {what} are read and indexed again. A paid search index provider
               charges for that.
             </li>
             <li>It takes about as long as the first sync did: hours for a large library.</li>

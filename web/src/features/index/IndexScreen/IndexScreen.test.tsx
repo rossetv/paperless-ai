@@ -379,7 +379,7 @@ describe('IndexScreen', () => {
     await userEvent.click(screen.getByRole('button', { name: /Rebuild the index/ }));
     const dialog = await screen.findByRole('dialog');
     expect(
-      within(dialog).getByText(/all 2,412 documents are read and embedded again/),
+      within(dialog).getByText(/all 2,412 documents are read and indexed again/),
     ).toBeInTheDocument();
     const go = within(dialog).getByRole('button', { name: 'Rebuild now' });
     expect(go).toBeDisabled();
