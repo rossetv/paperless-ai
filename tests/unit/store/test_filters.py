@@ -79,3 +79,15 @@ def test_lower_bound_timestamp_keeps_midnight_document() -> None:
 def test_invalid_lower_bound_is_dropped_not_matching_nothing() -> None:
     assert _match("2025-04-25T00:00:00+00:00", _make_filters(date_from="April 2025"))
     assert _match("2025-04-25T00:00:00+00:00", _make_filters(date_from="2025-4-01"))
+
+
+def test_document_ids_bind_as_params_and_cap_at_fifty() -> None:
+    from dataclasses import replace
+
+    from store.reader._filters import build_filters
+
+    where, params = build_filters(replace(_make_filters(), document_ids=(7, 9)))
+    assert "d.id IN (?,?)" in where
+    assert params == [7, 9]
+    _, many = build_filters(replace(_make_filters(), document_ids=tuple(range(80))))
+    assert many == list(range(50))

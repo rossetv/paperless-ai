@@ -122,7 +122,8 @@ class SearchFilters:
 
     None (or an empty ``tag_ids``) means no restriction. ``date_from`` and
     ``date_to`` are inclusive ``YYYY-MM-DD`` bounds on ``documents.created``;
-    every id in ``tag_ids`` must be present.
+    every id in ``tag_ids`` must be present. A non-empty ``document_ids``
+    restricts the search to those documents (at most the first 50 are used).
     """
 
     date_from: str | None
@@ -130,6 +131,7 @@ class SearchFilters:
     correspondent_id: int | None
     document_type_id: int | None
     tag_ids: tuple[int, ...]
+    document_ids: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,7 +176,8 @@ class DocumentBrowseQuery:
 
     Filter fields mean the same as in :class:`SearchFilters`; ``text`` is a
     case-insensitive substring of the title, correspondent or document type.
-    ``sort`` is ``'created'``, ``'title'`` or ``'indexed_at'`` (date added) and
+    ``sort`` is ``'created'``, ``'title'``, ``'correspondent'``,
+    ``'document_type'`` or ``'indexed_at'`` (date added) and
     is validated by the reader; the caller supplies sane pagination.
     """
 
