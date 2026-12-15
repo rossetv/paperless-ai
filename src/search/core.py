@@ -1863,9 +1863,9 @@ def _cited_sources(
     "[11][12]"); a marker naming only ids that are not given is removed, so
     every ``[n]`` the client sees resolves. A bracketed number that cannot be
     a document id (see :func:`_could_be_document_id`) is prose and left as
-    written. With no usable citation every given source is returned, unless
-    the answer is ``not_found``: that shows no unrelated documents, only any
-    it cites.
+    written, as is a range with no end that is a given id. With no usable
+    citation every given source is returned, unless the answer is
+    ``not_found``: that shows no unrelated documents, only any it cites.
     """
     if not isinstance(outcome, Answered):
         return "", sources
@@ -1882,6 +1882,8 @@ def _cited_sources(
                 n in given or _could_be_document_id(n, longest_id) for n in ends
             ):
                 return match.group(0)
+            if len(ends) > 1 and not any(n in given for n in ends):
+                return match.group(0)
             low, high = min(ends), max(ends)
             ids.extend(n for n in sorted(given) if low <= n <= high)
         kept = list(dict.fromkeys(ids))
@@ -1889,7 +1891,10 @@ def _cited_sources(
         if kept:
             return match.group(1) + "".join(f"[{n}]" for n in kept) + match.group(3)
         at_line_start = match.start() == 0 or text[match.start() - 1] == "\n"
-        return " " if match.group(3) and not at_line_start else ""
+        if match.group(3) and not at_line_start:
+            return " "
+        # Keeps the gap before a marker that follows directly and may stay.
+        return match.group(1) if text.startswith("[", match.end()) else ""
 
     answer = _CITATION_MARKER.sub(_rewrite, outcome.answer).strip()
     cited_ids = marked | (set(outcome.citations) & given)

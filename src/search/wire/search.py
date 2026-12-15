@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Annotated, Literal
 from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
 from search.dates import normalise_iso_date
-from search.models import NoMatchReason
+from search.models import MAX_HISTORY_TURNS, NoMatchReason
 from store import SearchFilters
 from store.reader._filters import MAX_DOCUMENT_IDS
 
@@ -27,7 +27,6 @@ FILTER_ID_MIN = -(2**63)
 FILTER_ID_MAX = 2**63 - 1
 FilterId = Annotated[int, Field(ge=FILTER_ID_MIN, le=FILTER_ID_MAX)]
 
-MAX_HISTORY_TURNS = 3
 # A turn is context for the planner, not a transcript; bounds the prompt size.
 MAX_HISTORY_QUESTION_LENGTH = MAX_QUERY_LENGTH
 MAX_HISTORY_ANSWER_LENGTH = 8000

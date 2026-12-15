@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from search.models import SearchResult
+from search.core import _cited_sources
+from search.models import Answered, SearchResult, SourceDocument
 from tests.helpers.factories import (
     make_chunk_hit,
     make_facet_set,
@@ -113,3 +114,48 @@ def test_passages_quote_the_chunk_the_answer_drew_on() -> None:
     assert [p.text for p in result.sources[0].passages] == [
         "A bonus of 500 pounds is paid in March."
     ]
+
+
+def _cite(text: str, *document_ids: int) -> tuple[str, set[int]]:
+    sources = tuple(
+        SourceDocument(
+            document_id=i,
+            title=None,
+            correspondent=None,
+            document_type=None,
+            created=None,
+            snippet="",
+            paperless_url="",
+            score=0.0,
+        )
+        for i in document_ids
+    )
+    answer, cited = _cited_sources(sources, Answered(answer=text, citations=()))
+    return answer, {source.document_id for source in cited}
+
+
+def test_a_year_is_kept_beside_document_ids_as_long_as_a_year() -> None:
+    answer, cited = _cite("Paid in [2023] [1500].", 1500, 1501)
+
+    assert answer == "Paid in [2023] [1500]."
+    assert cited == {1500}
+
+
+def test_a_range_with_neither_end_a_given_document_stays_prose() -> None:
+    answer, cited = _cite("Pages [5-50] list it [11].", 11, 12)
+
+    assert answer == "Pages [5-50] list it [11]."
+    assert cited == {11}
+
+
+def test_a_range_fills_in_the_given_documents_between_its_ends() -> None:
+    answer, cited = _cite("All three agree [11-13].", 11, 12, 13)
+
+    assert answer == "All three agree [11][12][13]."
+    assert cited == {11, 12, 13}
+
+
+def test_removing_a_marker_before_a_kept_one_keeps_the_space() -> None:
+    answer, _ = _cite("A [5][12] b", 11, 12)
+
+    assert answer == "A [12] b"
