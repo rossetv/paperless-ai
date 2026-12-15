@@ -59,6 +59,15 @@ class TestContentErrorReason:
 
         assert content_error_reason(letter) is None
 
+    def test_a_page_that_is_only_a_soft_refusal_in_a_long_document_is_flagged(self):
+        letter = "Dear Mr Smith, please find the details of your account below. " * 5
+        content = (
+            f"--- Page 1 ---\n{letter}\n\n--- Page 2 ---\n"
+            "I'm sorry, I can't assist with that.\n\nTranscribed by model: m"
+        )
+
+        assert content_error_reason(content) == "refusal"
+
     def test_hard_markers_flag_a_long_document(self):
         letter = "Dear Mr Smith, please find the details of your account below. " * 5
 
