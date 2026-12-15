@@ -98,7 +98,16 @@
 .step::after {
   content: '';
   position: absolute;
-  inset: min(0%, calc((100% - var(--size-touch)) / 2)) min(0%, calc((100% - var(--size-touch)) / 4));
+  inset: min(0%, calc((100% - var(--size-touch)) / 2)) 0;
+}
+
+/* A full touch width, grown outwards only, so the tap area never covers the number between. */
+.step:first-child::after {
+  left: min(0%, calc(100% - var(--size-touch)));
+}
+
+.step:last-child::after {
+  right: min(0%, calc(100% - var(--size-touch)));
 }
 
 .step:disabled {

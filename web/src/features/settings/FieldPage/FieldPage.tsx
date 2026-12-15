@@ -124,7 +124,7 @@ export function FieldPage({
                   name="Paperless"
                   label="Status"
                   status={connections.status('paperless')}
-                  onTest={() => connections.test('paperless')}
+                  onTest={() => void connections.test('paperless')}
                 />
               )}
             </React.Fragment>

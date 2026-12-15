@@ -1198,7 +1198,7 @@ describe('SettingsScreen', () => {
 
     it('says the jobs are mixed and selects no provider when they differ', async () => {
       await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' });
-      const all = screen.getByRole('radiogroup', { name: /^Provider for every job, mixed/ });
+      const all = await screen.findByRole('radiogroup', { name: /^Provider for every job, mixed/ });
       expect(within(all).getAllByRole('radio').filter((r) => r.getAttribute('aria-checked') === 'true')).toHaveLength(0);
       expect(screen.getByText('Mixed: each job is set below.')).toBeInTheDocument();
     });
@@ -1305,6 +1305,40 @@ describe('SettingsScreen', () => {
       await userEvent.click(screen.getByRole('button', { name: /^save/i }));
       await waitFor(() => expect(within(anthropic).getByRole('button', { name: 'Replace' })).toBeInTheDocument());
       expect(within(anthropic).getByRole('status')).toHaveTextContent('Connected');
+    });
+
+    it('says in one toast that the settings saved and that a changed address could not be reached', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string, init?: RequestInit) => {
+          if (url.endsWith('/api/settings/test-connection')) {
+            const body = JSON.parse(String(init?.body)) as { service: string };
+            return Promise.resolve(
+              mockResponse({
+                status: 200,
+                body:
+                  body.service === 'ollama'
+                    ? { ok: false, document_count: 0, detail: 'Could not reach Ollama. Check the address and your network.' }
+                    : { ok: true, document_count: 0, detail: 'Connected.' },
+              }),
+            );
+          }
+          const side = sideResponse(url);
+          if (side !== undefined) return Promise.resolve(side);
+          return Promise.resolve(mockResponse({ status: 200, body: toSettingsBody(SETTINGS) }));
+        }),
+      );
+      renderScreen('/settings/ai');
+      const ollama = await screen.findByRole('region', { name: 'Ollama' });
+      const change = within(ollama).queryByRole('button', { name: 'Change address for Ollama' });
+      if (change !== null) await userEvent.click(change);
+      const address = within(ollama).getByLabelText('Address');
+      await userEvent.clear(address);
+      await userEvent.type(address, 'http://nowhere.lan:11434/v1/');
+      await userEvent.click(screen.getByRole('button', { name: /^save/i }));
+      expect(await screen.findByText('Settings saved. Could not reach Ollama. Check the address and your network.')).toBeInTheDocument();
+      expect(screen.queryByText('Settings saved.')).not.toBeInTheDocument();
+      expect(within(ollama).getByRole('status')).toHaveTextContent('Ollama: Could not reach Ollama');
     });
 
     it('saves a replaced key', async () => {

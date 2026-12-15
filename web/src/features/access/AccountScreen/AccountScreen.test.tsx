@@ -12,6 +12,20 @@ function setup(extra: Parameters<typeof fakeApi>[0] = {}, me = ADMIN): FakeApi {
 
 afterEach(() => vi.unstubAllGlobals());
 
+describe('Where it sits', () => {
+  it('gives an admin the Settings places beside it and a way back to Settings', async () => {
+    setup();
+    expect(await screen.findByRole('navigation', { name: 'Settings sections' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings');
+  });
+
+  it('gives anyone else the page alone', async () => {
+    setup({}, user({ role: 'member' }));
+    expect(await screen.findByLabelText('Name')).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Settings sections' })).not.toBeInTheDocument();
+  });
+});
+
 describe('Your details', () => {
   it('shows who you are and cannot save until something changes', async () => {
     setup();

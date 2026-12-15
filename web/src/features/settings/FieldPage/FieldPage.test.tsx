@@ -73,12 +73,12 @@ describe('FieldPage', () => {
   it('picks a tag by its name, with None for no tag and an unknown id said as such', async () => {
     serveTags(200);
     const { onChange } = renderPage('paperless');
-    const toRead = await screen.findByRole('combobox', { name: 'To be read' });
+    const toRead = await screen.findByRole('combobox', { name: 'To read' });
     await within(toRead).findByRole('option', { name: 'ai-ocr' });
     expect(toRead).toHaveValue('443');
     expect(within(toRead).getAllByRole('option').map((o) => o.textContent)).toEqual(['None', 'ai-error', 'ai-ocr']);
     expect(screen.getByRole('combobox', { name: 'Read' })).toHaveValue('0');
-    expect(within(screen.getByRole('combobox', { name: 'Failed' })).getByRole('option', { name: 'Tag 999, not in Paperless' })).toBeInTheDocument();
+    expect(within(screen.getByRole('combobox', { name: 'Could not read' })).getByRole('option', { name: 'Tag 999, not in Paperless' })).toBeInTheDocument();
     await userEvent.selectOptions(toRead, 'None');
     expect(onChange).toHaveBeenCalledWith('PRE_TAG_ID', 0);
   });
@@ -86,7 +86,15 @@ describe('FieldPage', () => {
   it('takes a tag as a number when Paperless cannot list its tags', async () => {
     serveTags(502);
     renderPage('paperless');
-    expect(await screen.findByRole('spinbutton', { name: 'To be read' })).toHaveValue(443);
+    expect(await screen.findByRole('spinbutton', { name: 'To read' })).toHaveValue(443);
+  });
+
+  it('drops a tag number refused while the list was down, once the list is back and the picker stands in its place', async () => {
+    serveTags(200);
+    const onReject = vi.fn();
+    renderPage('paperless', { rejected: { PRE_TAG_ID: '-4' }, onReject });
+    await within(await screen.findByRole('combobox', { name: 'To read' })).findByRole('option', { name: 'ai-ocr' });
+    expect(onReject).toHaveBeenCalledWith('PRE_TAG_ID', null);
   });
 
   it('shows whether Paperless answers beside its token, and words, not an address, in the empty links field', () => {

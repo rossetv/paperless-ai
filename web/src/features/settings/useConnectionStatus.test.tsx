@@ -52,8 +52,8 @@ describe('useConnectionStatus', () => {
   it('counts Paperless documents and says Connected for a provider', async () => {
     fakeProbe((body) => (body['service'] === 'paperless' ? { ok: true, document_count: 1204 } : { ok: true }));
     const { result } = renderStatus(SAVED);
-    act(() => result.current.test('paperless'));
-    act(() => result.current.test('openai'));
+    act(() => void result.current.test('paperless'));
+    act(() => void result.current.test('openai'));
     await waitFor(() => expect(result.current.status('paperless').label).toBe('Connected · 1,204 documents'));
     expect(result.current.status('openai')).toEqual({ tone: 'ok', label: 'Connected' });
   });
@@ -65,8 +65,8 @@ describe('useConnectionStatus', () => {
         : { status: 502, detail: 'The provider did not answer.' },
     );
     const { result } = renderStatus(SAVED);
-    act(() => result.current.test('paperless'));
-    act(() => result.current.test('openai'));
+    act(() => void result.current.test('paperless'));
+    act(() => void result.current.test('openai'));
     await waitFor(() => expect(result.current.status('paperless').label).toMatch(/rejected the access token/));
     await waitFor(() => expect(result.current.status('openai')).toEqual({ tone: 'err', label: 'The provider did not answer.' }));
   });
@@ -74,25 +74,25 @@ describe('useConnectionStatus', () => {
   it('tests a saved secret without sending it, and a typed one by sending it', async () => {
     const bodies = fakeProbe(() => ({ ok: true }));
     const { result, rerender } = renderStatus(SAVED);
-    act(() => result.current.test('paperless'));
-    act(() => result.current.test('openai'));
+    act(() => void result.current.test('paperless'));
+    act(() => void result.current.test('openai'));
     await waitFor(() => expect(bodies).toHaveLength(2));
     expect(bodies[0]).toMatchObject({ service: 'paperless', paperless_token: '' });
     expect(bodies[1]).not.toHaveProperty('openai_api_key');
     rerender({ draft: { ...SAVED, OPENAI_API_KEY: 'sk-sample' } });
-    act(() => result.current.test('openai'));
+    act(() => void result.current.test('openai'));
     await waitFor(() => expect(bodies[2]).toMatchObject({ service: 'openai', openai_api_key: 'sk-sample' }));
   });
 
   it('sends the unsaved plain-HTTP choice with Paperless and Ollama, and nothing when it is not in the draft', async () => {
     const bodies = fakeProbe(() => ({ ok: true }));
     const { result, rerender } = renderStatus(SAVED);
-    act(() => result.current.test('ollama'));
+    act(() => void result.current.test('ollama'));
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).not.toHaveProperty('allow_insecure_http');
     rerender({ draft: { ...SAVED, ALLOW_INSECURE_HTTP: true } });
-    act(() => result.current.test('paperless'));
-    act(() => result.current.test('ollama'));
+    act(() => void result.current.test('paperless'));
+    act(() => void result.current.test('ollama'));
     await waitFor(() => expect(bodies).toHaveLength(3));
     expect(bodies.slice(1).map((body) => body['allow_insecure_http'])).toEqual([true, true]);
   });
@@ -114,7 +114,7 @@ describe('useConnectionStatus', () => {
   it('says a key or address is missing, and never tests without one', () => {
     const bodies = fakeProbe(() => ({ ok: true }));
     const { result } = renderStatus({ ...SAVED, OLLAMA_BASE_URL: '' });
-    act(() => result.current.test('anthropic'));
+    act(() => void result.current.test('anthropic'));
     expect(result.current.status('anthropic')).toEqual({ tone: 'off', label: 'No API key yet' });
     expect(result.current.status('ollama')).toEqual({ tone: 'off', label: 'No address yet' });
     expect(bodies).toHaveLength(0);
@@ -123,7 +123,7 @@ describe('useConnectionStatus', () => {
   it('reads an edit as untested, and brings the stored verdict back when it is undone', async () => {
     fakeProbe(() => ({ ok: true }));
     const { result, rerender } = renderStatus(SAVED);
-    act(() => result.current.test('openai'));
+    act(() => void result.current.test('openai'));
     await waitFor(() => expect(result.current.status('openai').tone).toBe('ok'));
     rerender({ draft: { ...SAVED, OPENAI_API_KEY: 'sk-other' } });
     expect(result.current.status('openai').label).toBe('Not tested yet');
@@ -135,8 +135,8 @@ describe('useConnectionStatus', () => {
     const answers: ((reply: Reply) => void)[] = [];
     fakeProbe(() => new Promise<Reply>((resolve) => answers.push(resolve)));
     const { result } = renderStatus(SAVED);
-    act(() => result.current.test('openai'));
-    act(() => result.current.test('openai'));
+    act(() => void result.current.test('openai'));
+    act(() => void result.current.test('openai'));
     await waitFor(() => expect(answers).toHaveLength(2));
     await act(async () => answers[1]?.({ ok: true }));
     await waitFor(() => expect(result.current.status('openai').tone).toBe('ok'));
@@ -155,7 +155,7 @@ describe('useConnectionStatus', () => {
       ({ draft, secrets }: { draft: SettingsDraft; secrets: Record<string, string> }) => useConnectionStatus(draft, secrets, []),
       { wrapper, initialProps: { draft: typed, secrets: {} } },
     );
-    act(() => result.current.test('anthropic'));
+    act(() => void result.current.test('anthropic'));
     await waitFor(() => expect(result.current.status('anthropic').tone).toBe('ok'));
     rerender({ draft: { ...SAVED, ANTHROPIC_API_KEY: MASK }, secrets: { ANTHROPIC_API_KEY: 'sk-ant-new' } });
     expect(result.current.status('anthropic').tone).toBe('ok');

@@ -93,11 +93,11 @@ test('on a phone, Settings is a list that opens each page and changes a model th
 test('Test on a connection reports what it found', async ({ page }, testInfo) => {
   await openSettings(page, 'populated', '/settings/paperless');
   await page.getByRole('button', { name: 'Test Paperless' }).click();
-  await expect(status(page, 'Paperless')).toHaveText(/^Connected · [\d,]+ documents$/);
+  await expect(status(page, 'Paperless')).toHaveText(/^Paperless: Connected · [\d,]+ documents$/);
 
   await page.goto(`${stage('populated').url}/settings/ai`);
   await page.getByRole('button', { name: 'Test OpenAI' }).click();
-  await expect(status(page, 'OpenAI')).toHaveText('Connected');
+  await expect(status(page, 'OpenAI')).toHaveText('OpenAI: Connected');
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'tested');
 });

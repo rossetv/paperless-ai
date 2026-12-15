@@ -3,6 +3,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { SettingsFrame } from '../../shell/SettingsFrame/SettingsFrame';
 import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader';
 import { Avatar } from '../../../components/primitives/Avatar/Avatar';
+import { Icon } from '../../../components/primitives/Icon/Icon';
 import { Button } from '../../../components/primitives/Button/Button';
 import { Skeleton } from '../../../components/primitives/Skeleton/Skeleton';
 import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
@@ -111,6 +112,7 @@ export function UsersScreen(): React.ReactElement {
                     </span>
                     <span className={styles['role']}>{ROLE_LABELS[user.role]}</span>
                     <span className={styles['last']}>{lastSignIn(user)}</span>
+                    <Icon name="chevron-right" size="small" className={styles['chevron']} />
                   </>
                 );
                 return (

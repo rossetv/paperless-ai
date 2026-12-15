@@ -67,7 +67,7 @@ function ProviderKeys({ provider, opened, onOpen, values, onChange, rejected, on
             name={name}
             label="Status"
             status={connections.status(provider)}
-            onTest={() => connections.test(provider)}
+            onTest={() => void connections.test(provider)}
           />
         </div>
       )}
