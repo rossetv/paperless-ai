@@ -38,8 +38,14 @@ def _validate_optional_password(value: str | None) -> str | None:
     return None if value is None else validate_password(value)
 
 
+def _validate_clearable_email(value: str | None) -> str | None:
+    return value if value == "" else validate_email(value)
+
+
 _OptionalRole = Annotated[str | None, AfterValidator(_validate_optional_role)]
 _OptionalPassword = Annotated[str | None, AfterValidator(_validate_optional_password)]
+# In an update ``null`` leaves the email as it is, so ``""`` is the way to clear it.
+_ClearableEmail = Annotated[str | None, AfterValidator(_validate_clearable_email)]
 
 
 class LoginRequest(BaseModel):
@@ -59,6 +65,8 @@ class SetupRequest(BaseModel):
     token: str
     username: _Username
     password: _Password
+    display_name: _DisplayName = None
+    email: _Email = None
 
 
 class CreateUserRequest(BaseModel):
@@ -74,14 +82,14 @@ class CreateUserRequest(BaseModel):
 class UpdateUserRequest(BaseModel):
     """Body for ``PATCH /api/users/{id}`` — a partial account update.
 
-    Every field is optional; only those present are applied. ``status``
-    accepts ``active`` or ``suspended``; ``password`` triggers a reset, and
-    ``revoke_api_keys`` makes that reset also revoke the user's API keys (it
-    has no effect without a ``password``).
+    Every field is optional; only those present are applied. ``email: ""``
+    clears the email. ``status`` accepts ``active`` or ``suspended``;
+    ``password`` triggers a reset, and ``revoke_api_keys`` makes that reset
+    also revoke the user's API keys (it has no effect without a ``password``).
     """
 
     display_name: _DisplayName = None
-    email: _Email = None
+    email: _ClearableEmail = None
     role: _OptionalRole = None
     status: str | None = None
     password: _OptionalPassword = None
@@ -100,6 +108,27 @@ class UpdateUserRequest(BaseModel):
         if value is not None and value not in ("active", "suspended"):
             raise ValueError("status must be 'active' or 'suspended'")
         return value
+
+
+class UpdateOwnAccountRequest(BaseModel):
+    """Body for ``PATCH /api/auth/me`` — the caller's own profile.
+
+    Only the fields present are applied; ``email: ""`` clears the email.
+    """
+
+    display_name: _DisplayName = None
+    email: _ClearableEmail = None
+
+
+class ChangeOwnPasswordRequest(BaseModel):
+    """Body for ``POST /api/auth/me/password``.
+
+    ``current_password`` has no minimum, like a login: the creation minimum is
+    newer than some existing accounts' passwords.
+    """
+
+    current_password: _LoginPassword
+    new_password: _Password
 
 
 class UserResponse(BaseModel):
