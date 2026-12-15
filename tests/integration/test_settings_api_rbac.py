@@ -78,6 +78,25 @@ def test_test_connection_reports_a_bad_token(tmp_path) -> None:
         app_db.close()
 
 
+def test_test_connection_reports_a_redirect_loop_without_a_500(tmp_path) -> None:
+    """A redirect loop is a request failure, so a plain ok=False answer."""
+    client, app_db, store_reader = _admin_client(tmp_path)
+    try:
+        with patch(
+            "search.settings_routes.PaperlessClient.count_documents",
+            side_effect=httpx.TooManyRedirects("loop"),
+        ):
+            response = client.post(
+                "/api/settings/test-connection",
+                json={"paperless_url": "http://x", "paperless_token": "tok"},
+            )
+        assert response.status_code == 200
+        assert response.json()["ok"] is False
+    finally:
+        store_reader.close()
+        app_db.close()
+
+
 def test_test_connection_reports_an_unreachable_host(tmp_path) -> None:
     """A connection error yields ok=False with a reachability message."""
     client, app_db, store_reader = _admin_client(tmp_path)
@@ -130,7 +149,7 @@ def test_test_connection_does_not_hide_a_programming_error_as_a_bad_answer(
     try:
         with patch(
             "search.settings_routes.PaperlessClient.count_documents",
-            side_effect=AttributeError("oops"),
+            side_effect=RuntimeError("oops"),
         ):
             response = client.post(
                 "/api/settings/test-connection",

@@ -526,7 +526,7 @@ def _test_connection(
                 "Check the address and that Paperless is running."
             )
         return TestConnectionResponse(ok=False, document_count=0, detail=detail)
-    except (httpx.TransportError, OSError):
+    except (httpx.RequestError, OSError):
         return TestConnectionResponse(
             ok=False,
             document_count=0,
