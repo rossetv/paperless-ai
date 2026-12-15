@@ -51,7 +51,7 @@ test('a document shows its text in one tap, copies it, and opens the next on the
 
   if (testInfo.project.name.startsWith('chromium')) {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-    await page.getByRole('button', { name: 'Copy the text' }).click();
+    await page.getByRole('button', { name: 'Copy' }).click();
     await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^Clearview Opticians\. Eye test on/);
   }
