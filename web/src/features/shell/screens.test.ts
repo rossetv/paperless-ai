@@ -1,0 +1,43 @@
+import { glowFor, screenOf, slideDirection, tabFor, tabLinks } from './screens';
+
+describe('tabFor', () => {
+  it('keeps a document opened from an answer under Ask, and one from the library under Library', () => {
+    expect(tabFor('/document/7', false)).toBe('ask');
+    expect(tabFor('/library/document/7', false)).toBe('library');
+  });
+
+  it('puts the index under Admin for an admin and on its own tab for anyone else', () => {
+    expect(tabFor('/index', true)).toBe('admin');
+    expect(tabFor('/index', false)).toBe('index');
+    expect(tabLinks(false).map((link) => link.tab)).toEqual(['ask', 'library', 'index']);
+  });
+
+  it('marks every admin section as Admin', () => {
+    expect(tabFor('/settings/keys', true)).toBe('admin');
+  });
+});
+
+describe('screenOf', () => {
+  it('treats the admin sections as one screen and each document as a screen of its own', () => {
+    expect(screenOf('/settings/users')).toBe(screenOf('/index'));
+    expect(screenOf('/library/document/1')).not.toBe(screenOf('/library'));
+  });
+});
+
+describe('slideDirection', () => {
+  it('slides the way the nav moves between tabs, and not at all to or from a document', () => {
+    expect(slideDirection('/', '/library')).toBe(1);
+    expect(slideDirection('/settings', '/library')).toBe(-1);
+    expect(slideDirection('/library', '/library/document/3')).toBe(0);
+  });
+});
+
+describe('glowFor', () => {
+  it('glows most on the empty Ask screen, less behind an answer, least behind a document', () => {
+    const idle = glowFor('/', '');
+    const answer = glowFor('/', '?q=rent');
+    const document = glowFor('/document/2', '');
+    expect(idle).toBeGreaterThan(answer);
+    expect(answer).toBeGreaterThan(document);
+  });
+});

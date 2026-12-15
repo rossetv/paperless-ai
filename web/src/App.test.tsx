@@ -17,6 +17,9 @@ vi.mock('./pages/SetupPage', () => ({
 vi.mock('./api/hooks', () => ({
   useSetupStatus: vi.fn(),
   useMe: vi.fn(),
+  // The shell's own queries, quiet here so routing is tested alone.
+  useLogout: () => ({ mutateAsync: vi.fn() }),
+  useIndexStatus: () => ({ data: { health: 'ok', daemons: [] }, isError: false }),
 }));
 
 import { useSetupStatus, useMe } from './api/hooks';

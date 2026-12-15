@@ -1,0 +1,33 @@
+.notice {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  height: var(--size-control);
+  padding: 0 var(--space-14);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-primary);
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.notice:hover {
+  text-decoration: none;
+}
+
+/* A 36px pill is still a 44px target. */
+.notice::after {
+  content: '';
+  position: absolute;
+  inset: calc((var(--size-touch) - var(--size-control)) / -2) 0;
+}
+
+.dot {
+  flex: none;
+  width: var(--size-status-dot);
+  height: var(--size-status-dot);
+  border-radius: var(--radius-circle);
+  background-color: var(--colour-bad);
+}

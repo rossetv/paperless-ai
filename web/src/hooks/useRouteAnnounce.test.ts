@@ -2,7 +2,7 @@ import { pageName } from './useRouteAnnounce';
 
 describe('pageName', () => {
   it.each([
-    ['/', 'Search'],
+    ['/', 'Ask'],
     ['/library', 'Library'],
     ['/library/document/12', 'Document'],
     ['/document/12', 'Document'],

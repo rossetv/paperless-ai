@@ -1,0 +1,10 @@
+/* Positioned so it paints over the background and can slide by `left`. */
+.screen {
+  position: relative;
+  outline: none;
+}
+
+/* A screen on its way out takes no more input. */
+.screen[data-leaving] {
+  pointer-events: none;
+}
