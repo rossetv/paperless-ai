@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { errorDetail } from '../../../api/client';
-import { useIndexActivity, useReconcile, useStats } from '../../../api/hooks';
+import { useFailedDocuments, useIndexActivity, useReconcile, useStats } from '../../../api/hooks';
+import { useIndexLive, useRetryFailed } from '../../../api/indexStatus';
 import type { ReconcileCycle } from '../../../api/types';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
@@ -10,7 +11,6 @@ import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader
 import { useAuth } from '../../../hooks/useAuth';
 import { AdminNav } from '../../shell/AdminNav/AdminNav';
 import { FailedDocuments } from '../FailedDocuments/FailedDocuments';
-import { useFailedItems, useIndexLive, useRetryFailed } from '../indexApi';
 import { IndexOverview } from '../IndexOverview/IndexOverview';
 import { RebuildControl } from '../RebuildControl/RebuildControl';
 import { SyncHistory } from '../SyncHistory/SyncHistory';
@@ -42,12 +42,13 @@ function lastRebuildId(cycles: ReconcileCycle[] | undefined): number {
 export function IndexScreen(): React.ReactElement {
   const { role } = useAuth();
   const isAdmin = role === 'admin';
-  // The newest rebuild in the history when one was asked for; null while none is.
-  const [rebuildAskedAfter, setRebuildAskedAfter] = useState<number | null>(null);
-  const rebuildRequested = rebuildAskedAfter !== null;
+  // Set while a rebuild is asked for; `after` is the newest rebuild in the history then, or
+  // null when the history had not loaded, so an older rebuild cannot pass for this one.
+  const [rebuildAsked, setRebuildAsked] = useState<{ after: number | null } | null>(null);
+  const rebuildRequested = rebuildAsked !== null;
   const status = useIndexLive(rebuildRequested);
   const activity = useIndexActivity();
-  const failed = useFailedItems();
+  const failed = useFailedDocuments();
   const stats = useStats();
   const reconcile = useReconcile();
   const retry = useRetryFailed();
@@ -57,14 +58,15 @@ export function IndexScreen(): React.ReactElement {
   const newestRebuild = lastRebuildId(activity.data?.cycles);
   // The request is over once the indexer has picked the rebuild up, or once the
   // history shows it done, as a short one can finish between two polls.
-  const rebuildSeen = rebuilding || (rebuildAskedAfter !== null && newestRebuild > rebuildAskedAfter);
+  const rebuildSeen =
+    rebuilding || (rebuildAsked?.after != null && newestRebuild > rebuildAsked.after);
   useEffect(() => {
-    if (rebuildSeen) setRebuildAskedAfter(null);
+    if (rebuildSeen) setRebuildAsked(null);
   }, [rebuildSeen]);
   // Last resort, so the button never stays disabled until a reload.
   useEffect(() => {
     if (!rebuildRequested) return undefined;
-    const timer = setTimeout(() => setRebuildAskedAfter(null), REBUILD_WAIT_MS);
+    const timer = setTimeout(() => setRebuildAsked(null), REBUILD_WAIT_MS);
     return () => clearTimeout(timer);
   }, [rebuildRequested]);
 
@@ -157,7 +159,9 @@ export function IndexScreen(): React.ReactElement {
             <RebuildControl
               documentCount={stats.data?.document_count}
               busy={rebuilding || (rebuildRequested && !rebuildSeen)}
-              onRequested={() => setRebuildAskedAfter(newestRebuild)}
+              onRequested={() =>
+                setRebuildAsked({ after: activity.data === undefined ? null : newestRebuild })
+              }
             />
           )}
         </div>

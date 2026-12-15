@@ -2,7 +2,7 @@ import React from 'react';
 import { cn } from '../../../lib/cn';
 import { Card } from '../../../components/primitives/Card/Card';
 import motion from '../../../styles/motion.module.css';
-import type { IndexStatus } from '../indexApi';
+import type { IndexStatusResponse } from '../../../api/types';
 import { formatWhen, heartbeatAge } from '../format';
 import { useNow } from '../useNow';
 import styles from './SyncProgress.module.css';
@@ -11,7 +11,7 @@ import styles from './SyncProgress.module.css';
 const QUIET_AFTER_SECONDS = 120;
 
 export interface SyncProgressProps {
-  status: IndexStatus;
+  status: IndexStatusResponse;
   /** A rebuild was asked for and the indexer has not started it yet. */
   rebuildRequested?: boolean;
   className?: string | undefined;

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../../../api/client';
 import { useDocuments, useFacets, useStats } from '../../../api/hooks';
-import type { DocumentsQuery, FacetsResponse } from '../../../api/types';
+import type { FacetsResponse, TaxonomyEntry } from '../../../api/types';
 import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
@@ -15,12 +15,11 @@ import { cn } from '../../../lib/cn';
 import { formatShortDate } from '../../../lib/formatDate';
 import { LibraryBar } from '../LibraryBar/LibraryBar';
 import { LibraryEntry } from '../LibraryEntry/LibraryEntry';
-import { offered, type FacetEntry } from '../LibraryFilters/facets';
+import { offered } from '../LibraryFilters/facets';
 import { LibraryFilters, datesReversed, type ExtraFilters } from '../LibraryFilters/LibraryFilters';
 import { SORT_CHOICES, choiceFor, groupDocuments } from './librarySort';
 import { useLibraryUrlState, type LibraryQuery, type LibraryView } from './useLibraryUrlState';
 import { usePhoneViewport } from '../usePhoneViewport';
-import { useScrollRestore } from './useScrollRestore';
 import styles from './LibraryScreen.module.css';
 
 const VIEW_OPTIONS = [
@@ -30,7 +29,7 @@ const VIEW_OPTIONS = [
 
 const SKELETON_ROWS = 8;
 
-function nameFor(entries: ReadonlyArray<FacetEntry>, id: number): string {
+function nameFor(entries: ReadonlyArray<TaxonomyEntry>, id: number): string {
   return entries.find((e) => e.id === id)?.name ?? `#${id}`;
 }
 
@@ -106,11 +105,9 @@ export function LibraryScreen(): React.ReactElement {
   const phone = usePhoneViewport();
   const [filtersOpen, setFiltersOpen] = useState(false);
 
-  // The shared query type has not yet learned the sender and type sorts the API now accepts.
-  const documents = useDocuments(query as DocumentsQuery);
+  const documents = useDocuments(query);
   const facets = useFacets().data;
   const totalIndexed = useStats().data?.document_count;
-  const saveScroll = useScrollRestore(documents.data !== undefined);
 
   const urlText = query.query ?? '';
   const [searchText, setSearchText] = useState(urlText);
@@ -141,7 +138,7 @@ export function LibraryScreen(): React.ReactElement {
     if (pastEnd) setQuery({ ...query, page: pageCount }, { replace: true });
   }, [pastEnd, pageCount, query, setQuery]);
 
-  const kinds: FacetEntry[] = useMemo(
+  const kinds: TaxonomyEntry[] = useMemo(
     () => (facets === undefined ? [] : offered(facets.document_types, query.document_type_id == null ? [] : [query.document_type_id])),
     [facets, query.document_type_id],
   );
@@ -256,7 +253,6 @@ export function LibraryScreen(): React.ReactElement {
                     to={`/library/document/${doc.id}${searchString}`}
                     view={view}
                     sort={query.sort}
-                    onOpen={saveScroll}
                   />
                 ))}
               </div>

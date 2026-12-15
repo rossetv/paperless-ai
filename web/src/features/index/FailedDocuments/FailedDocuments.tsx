@@ -3,7 +3,7 @@ import { documentPdfUrl } from '../../../api/client';
 import { Button } from '../../../components/primitives/Button/Button';
 import { Card } from '../../../components/primitives/Card/Card';
 import { relativeTime } from '../../../lib/relativeTime';
-import type { FailedItem } from '../indexApi';
+import type { FailedDocument } from '../../../api/types';
 import { formatWhen } from '../format';
 import styles from './FailedDocuments.module.css';
 
@@ -34,7 +34,7 @@ function Reason({ text }: { text: string }): React.ReactElement {
   );
 }
 
-function FailedRow({ doc, isAdmin }: { doc: FailedItem; isAdmin: boolean }): React.ReactElement {
+function FailedRow({ doc, isAdmin }: { doc: FailedDocument; isAdmin: boolean }): React.ReactElement {
   const name = doc.title ?? `Document ${doc.document_id}`;
   const attempted = doc.last_attempt_at ?? null;
   return (
@@ -77,7 +77,7 @@ function FailedRow({ doc, isAdmin }: { doc: FailedItem; isAdmin: boolean }): Rea
 }
 
 export interface FailedDocumentsProps {
-  documents: FailedItem[];
+  documents: FailedDocument[];
   /** Admins see the reason and can retry. */
   isAdmin: boolean;
   retrying: boolean;

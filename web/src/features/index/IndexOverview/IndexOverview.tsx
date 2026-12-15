@@ -4,8 +4,8 @@ import {
   StatusBadge,
   type StatusTone,
 } from '../../../components/primitives/StatusBadge/StatusBadge';
-import type { DaemonStatus, StatsResponse } from '../../../api/types';
-import type { IndexStatus } from '../indexApi';
+import type { DaemonStatus, DaemonWaiting, StatsResponse } from '../../../api/types';
+import type { IndexStatusResponse } from '../../../api/types';
 import { formatWhen, heartbeatAge } from '../format';
 import { useNow } from '../useNow';
 import styles from './IndexOverview.module.css';
@@ -23,8 +23,20 @@ const WORKER_TONES: Record<DaemonStatus['state'], StatusTone> = {
   stopped: 'danger',
 };
 
+const WAITING_TEXT: Record<DaemonWaiting, string> = {
+  retrying: 'Retrying',
+  paused: 'Paused',
+};
+
+/** A running daemon that is held up says so; older servers send no `waiting`. */
+function workerBadge(daemon: DaemonStatus): { tone: StatusTone; text: string } {
+  if (daemon.state === 'stopped') return { tone: 'danger', text: 'Stopped' };
+  if (daemon.waiting != null) return { tone: 'warn', text: WAITING_TEXT[daemon.waiting] };
+  return { tone: WORKER_TONES[daemon.state], text: daemon.detail || 'Working' };
+}
+
 /** The one-word verdict of the index and the tone it is shown in. */
-function verdict(status: IndexStatus): { tone: StatusTone; text: string } {
+function verdict(status: IndexStatusResponse): { tone: StatusTone; text: string } {
   if (status.rebuilding != null) return { tone: 'warn', text: 'Rebuilding' };
   if (status.health === 'down') return { tone: 'danger', text: 'Offline' };
   if (status.health === 'degraded') return { tone: 'warn', text: 'Some workers have stopped' };
@@ -47,7 +59,7 @@ function Row({
 }
 
 export interface IndexOverviewProps {
-  status: IndexStatus;
+  status: IndexStatusResponse;
   /** From the stats endpoint; the rows that need it are left out until it arrives. */
   stats: StatsResponse | undefined;
 }
@@ -96,19 +108,22 @@ export function IndexOverview({ status, stats }: IndexOverviewProps): React.Reac
         </h2>
         <Card padding="none">
           <ul className={styles['rows']}>
-            {status.daemons.map((daemon) => (
-              <li key={daemon.name} className={styles['row']}>
-                <span className={styles['label']}>{WORKER_NAMES[daemon.name] ?? daemon.name}</span>
-                <span className={styles['value']}>
-                  <StatusBadge tone={WORKER_TONES[daemon.state]}>
-                    {daemon.state === 'stopped' ? 'Stopped' : daemon.detail || 'Working'}
-                  </StatusBadge>
-                  <span className={styles['quiet']}>
-                    Heartbeat {heartbeatAge(daemon.last_heartbeat, now)}
+            {status.daemons.map((daemon) => {
+              const badge = workerBadge(daemon);
+              const held = daemon.state !== 'stopped' && daemon.waiting != null;
+              return (
+                <li key={daemon.name} className={styles['row']}>
+                  <span className={styles['label']}>{WORKER_NAMES[daemon.name] ?? daemon.name}</span>
+                  <span className={styles['value']}>
+                    <StatusBadge tone={badge.tone}>{badge.text}</StatusBadge>
+                    <span className={styles['quiet']}>
+                      {held && daemon.detail ? `${daemon.detail} · ` : ''}
+                      Heartbeat {heartbeatAge(daemon.last_heartbeat, now)}
+                    </span>
                   </span>
-                </span>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         </Card>
       </section>

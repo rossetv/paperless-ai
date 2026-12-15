@@ -1,8 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import type { StatsResponse } from '../../../api/types';
-import type { FailedItem, IndexStatus } from '../indexApi';
+import type { FailedDocument, IndexStatusResponse, StatsResponse } from '../../../api/types';
 import { IndexScreen } from './IndexScreen';
 
 const mocks = vi.hoisted(() => ({
@@ -19,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../../hooks/useAuth', () => ({ useAuth: () => ({ role: mocks.role }) }));
 vi.mock('../../../api/hooks', () => ({
+  useFailedDocuments: () => mocks.failed,
   useIndexActivity: () => mocks.activity,
   useStats: () => mocks.stats,
   useReconcile: () => ({ isPending: false, mutate: mocks.reconcile }),
@@ -34,18 +34,18 @@ vi.mock('../../../api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../api/client')>()),
   documentPdfUrl: (id: number) => `https://paperless-ai.example/base/api/documents/${id}/pdf`,
 }));
-vi.mock('../indexApi', () => ({
+vi.mock('../../../api/indexStatus', () => ({
   useIndexLive: (busy?: boolean) => {
     mocks.pollingBusy = busy;
     return mocks.status;
   },
-  useFailedItems: () => mocks.failed,
+  useFailedDocuments: () => mocks.failed,
   useRetryFailed: () => ({ isPending: false, mutate: mocks.retry }),
 }));
 
 const NOW = new Date().toISOString();
 
-const STATUS: IndexStatus = {
+const STATUS: IndexStatusResponse = {
   health: 'ok',
   daemons: [
     {
@@ -66,7 +66,7 @@ const STATS: StatsResponse = {
   embedding_model: 'text-embedding-3-small',
 };
 
-const FAILED: FailedItem[] = [
+const FAILED: FailedDocument[] = [
   {
     document_id: 7,
     title: 'Scanned receipt',
@@ -78,8 +78,8 @@ const FAILED: FailedItem[] = [
 
 function load(
   overrides: {
-    status?: Partial<IndexStatus>;
-    failed?: FailedItem[];
+    status?: Partial<IndexStatusResponse>;
+    failed?: FailedDocument[];
     role?: string | null;
     cycles?: unknown[];
   } = {},
@@ -244,6 +244,18 @@ describe('IndexScreen', () => {
     expect(screen.getByRole('button', { name: /Rebuild the index/ })).toBeEnabled();
   });
 
+  it('does not free the rebuild on an older rebuild when the history had not loaded at the request', async () => {
+    load();
+    mocks.activity = { isError: true, data: undefined, refetch: vi.fn() };
+    const refresh = view();
+    await requestRebuild();
+
+    // The history loads late, holding a rebuild from before the request.
+    mocks.activity = { isError: false, data: { cycles: [{ ...REBUILD_CYCLE, id: 4 }] } };
+    refresh();
+    expect(screen.getByRole('button', { name: 'Rebuild running' })).toBeDisabled();
+  });
+
   it('frees the rebuild after a while even when no poll ever saw it', async () => {
     // Testing Library's waits never fire under Vitest's fake timers, so this one drives events by hand.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -262,6 +274,28 @@ describe('IndexScreen', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('says in words that a worker is retrying or paused, and keeps the server\'s detail line', () => {
+    load({
+      status: {
+        daemons: [
+          { name: 'ocr', state: 'running', detail: 'Provider unavailable', processed_count: 1, last_heartbeat: NOW, waiting: 'retrying' },
+          { name: 'classifier', state: 'idle', detail: 'Waiting for setup', processed_count: 0, last_heartbeat: NOW, waiting: 'paused' },
+        ],
+      },
+    });
+    view();
+    expect(screen.getByText('Retrying')).toBeInTheDocument();
+    expect(screen.getByText('Paused')).toBeInTheDocument();
+    expect(screen.getByText(/Provider unavailable/)).toBeInTheDocument();
+  });
+
+  it('reads a status with no waiting field as before', () => {
+    load();
+    view();
+    expect(screen.queryByText('Retrying')).not.toBeInTheDocument();
+    expect(screen.getByText('syncing')).toBeInTheDocument();
   });
 
   it('shows nothing about progress when nothing is running', () => {
