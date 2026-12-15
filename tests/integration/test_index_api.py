@@ -139,7 +139,7 @@ def test_status_hides_the_retry_detail_from_a_non_admin(index_env) -> None:
         app_db, name="ocr", detail=_RETRY_DETAIL, processed_count=0
     )
     daemon_status.record_heartbeat(
-        app_db, name="classifier", detail="processing 1 document", processed_count=0
+        app_db, name="classifier", detail="processing 1 document(s)", processed_count=0
     )
     response = _viewer_client(index_env).get("/api/index/status")
     tiles = {d["name"]: d for d in response.json()["daemons"]}
@@ -147,7 +147,7 @@ def test_status_hides_the_retry_detail_from_a_non_admin(index_env) -> None:
     assert "Errno" not in response.text
     assert tiles["ocr"]["detail"] == "Retrying after an error"
     assert tiles["ocr"]["waiting"] == "retrying"
-    assert tiles["classifier"]["detail"] == "processing 1 document"
+    assert tiles["classifier"]["detail"] == "processing 1 document(s)"
     assert tiles["classifier"]["waiting"] is None
 
 
@@ -200,6 +200,51 @@ def test_activity_returns_recorded_cycles_newest_first(index_env) -> None:
     cycles = client.get("/api/index/activity").json()["cycles"]
     assert [c["kind"] for c in cycles] == ["sweep", "sync"]
     assert cycles[0]["summary"] == {"pruned": 1}
+
+
+_REBUILD_FAILED = "index rebuild failed: StoreError: cannot open /data/store.db"
+
+
+def _record_failed_rebuild(app_db) -> None:
+    reconcile_activity.record_cycle(
+        app_db,
+        kind="sync",
+        started_at="2026-05-22T12:00:00+00:00",
+        finished_at="2026-05-22T12:00:05+00:00",
+        ok=False,
+        summary={"rebuilt": 0},
+        detail=_REBUILD_FAILED,
+    )
+
+
+def test_activity_hides_a_failed_cycle_detail_from_a_non_admin(index_env) -> None:
+    _settings, app_db, _reader = index_env
+    _record_failed_rebuild(app_db)
+    response = _viewer_client(index_env).get("/api/index/activity")
+    assert "/data/store.db" not in response.text
+    assert response.json()["cycles"][0]["detail"] == "Index cycle failed"
+
+
+def test_activity_keeps_an_ok_cycle_detail_for_a_non_admin(index_env) -> None:
+    _settings, app_db, _reader = index_env
+    reconcile_activity.record_cycle(
+        app_db,
+        kind="sync",
+        started_at="2026-05-22T12:00:00+00:00",
+        finished_at="2026-05-22T12:00:05+00:00",
+        ok=True,
+        summary={"indexed": 2},
+        detail="indexed 2 document(s)",
+    )
+    cycles = _viewer_client(index_env).get("/api/index/activity").json()["cycles"]
+    assert cycles[0]["detail"] == "indexed 2 document(s)"
+
+
+def test_activity_shows_an_admin_the_full_failed_detail(index_env) -> None:
+    _settings, app_db, _reader = index_env
+    _record_failed_rebuild(app_db)
+    cycles = _admin_client(index_env).get("/api/index/activity").json()["cycles"]
+    assert cycles[0]["detail"] == _REBUILD_FAILED
 
 
 # --- GET /api/index/failed -------------------------------------------------

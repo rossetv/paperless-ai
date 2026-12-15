@@ -76,9 +76,14 @@ def build_index_router(settings: Settings, store_reader: StoreReader) -> APIRout
     @router.get("/api/index/activity", dependencies=[read_access])
     def index_activity(
         app_db: sqlite3.Connection = Depends(get_app_db),
+        caller: Caller = Depends(resolve_caller),
     ) -> IndexActivityResponse:
-        """Return the most recent reconcile/sweep cycles."""
-        return _index_activity(app_db)
+        """Return the most recent reconcile/sweep cycles.
+
+        A failed cycle's detail can name an internal path, so only an admin
+        (with the ``admin`` scope, for a key) is shown it.
+        """
+        return _index_activity(app_db, show_errors=_sees_errors(caller))
 
     @router.get("/api/index/failed", dependencies=[read_access])
     def index_failed(
@@ -143,8 +148,10 @@ def _index_status(
     )
 
 
-def _index_activity(app_db: sqlite3.Connection) -> IndexActivityResponse:
-    """Build the GET /api/index/activity payload."""
+def _index_activity(
+    app_db: sqlite3.Connection, *, show_errors: bool
+) -> IndexActivityResponse:
+    """Build the GET /api/index/activity payload; a failed row's detail only if *show_errors*."""
     cycles = reconcile_activity.read_recent(app_db, limit=_ACTIVITY_LIMIT)
     return IndexActivityResponse(
         cycles=[
@@ -155,7 +162,7 @@ def _index_activity(app_db: sqlite3.Connection) -> IndexActivityResponse:
                 finished_at=c.finished_at,
                 ok=c.ok,
                 summary=c.summary,
-                detail=c.detail,
+                detail=c.detail if c.ok or show_errors else "Index cycle failed",
             )
             for c in cycles
         ]

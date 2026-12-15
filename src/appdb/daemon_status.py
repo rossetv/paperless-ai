@@ -39,8 +39,10 @@ PAUSED_PREFIX: str = "paused:"
 # non-admin sees a detail only if it fully matches one of these.
 _SAFE_DETAILS = re.compile(
     r"idle|alive|no heartbeat recorded|reconciling with Paperless"
-    r"|(processing|working) — waiting on a slow upstream call"
-    r"|processing \d+ document\(s\)"
+    r"|(processing|working|classifying) — waiting on a slow upstream call"
+    r"|(processing|classifying) \d+ document\(s\)"
+    r"|serving search requests"
+    r"|waiting for configuration; search answers 503 until it is saved"
     r"|indexed \d+( document\(s\)|, \d+ failed)"
     r"|pruned \d+ deleted document\(s\)"
     r"|sweep aborted: Paperless enumeration failed"
@@ -93,6 +95,12 @@ class DaemonStatus:
             return "Retrying after an error"
         if lead.startswith(PAUSED_PREFIX):
             return "Paused: the AI provider is unavailable"
+        if lead.startswith("halted:"):
+            return "Halted: Paperless is rejecting changes"
+        if lead.startswith("index rebuild failed"):
+            return "Index rebuild failed"
+        if lead.startswith("waiting for configuration"):
+            return "Waiting for configuration"
         return "Not running" if self.state == "stopped" else "Working"
 
 
