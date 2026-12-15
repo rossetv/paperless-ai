@@ -4,8 +4,8 @@ import { Chip } from '../../../components/primitives/Chip/Chip';
 import { Input } from '../../../components/primitives/Input/Input';
 import { Modal } from '../../../components/patterns/Modal/Modal';
 import { Select } from '../../../components/patterns/Select/Select';
-import type { FacetsResponse } from '../../../api/types';
-import { offered, withCount, type FacetEntry } from './facets';
+import type { FacetsResponse, TaxonomyEntry } from '../../../api/types';
+import { offered, withCount } from './facets';
 import styles from './LibraryFilters.module.css';
 
 export interface ExtraFilters {
@@ -45,8 +45,8 @@ export function LibraryFilters({ isOpen, onClose, facets, filters, onApply }: Li
   }, [isOpen]);
 
   const reversed = datesReversed(draft.date_from, draft.date_to);
-  const senders: FacetEntry[] = facets === undefined ? [] : offered(facets.correspondents, draft.correspondent_id === null ? [] : [draft.correspondent_id]);
-  const tags: FacetEntry[] = facets === undefined ? [] : offered(facets.tags, draft.tag_ids);
+  const senders: TaxonomyEntry[] = facets === undefined ? [] : offered(facets.correspondents, draft.correspondent_id === null ? [] : [draft.correspondent_id]);
+  const tags: TaxonomyEntry[] = facets === undefined ? [] : offered(facets.tags, draft.tag_ids);
 
   function toggleTag(id: number): void {
     setDraft((d) => ({ ...d, tag_ids: d.tag_ids.includes(id) ? d.tag_ids.filter((t) => t !== id) : [...d.tag_ids, id] }));

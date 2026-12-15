@@ -23,6 +23,8 @@ export interface TaxonomyEntry {
   kind: string;
   id: number;
   name: string;
+  /** Documents carrying it, on the facets endpoint. */
+  count?: number;
 }
 
 /**

@@ -16,7 +16,6 @@ export interface LibraryEntryProps {
   /** What the list is ordered by. What the group heading already says is left out of the row. */
   sort: SortKey;
   /** Called as the entry is opened, before the route changes. */
-  onOpen: () => void;
 }
 
 function pagesLabel(count: number | null): string | null {
@@ -24,7 +23,7 @@ function pagesLabel(count: number | null): string | null {
   return count === 1 ? '1 page' : `${count} pages`;
 }
 
-function LibraryEntryInner({ document, to, view, sort, onOpen }: LibraryEntryProps): React.ReactElement {
+function LibraryEntryInner({ document, to, view, sort }: LibraryEntryProps): React.ReactElement {
   const [imageFailed, setImageFailed] = useState(false);
   const title = document.title ?? 'Untitled document';
   const sender = document.correspondent ?? 'Unknown sender';
@@ -35,7 +34,7 @@ function LibraryEntryInner({ document, to, view, sort, onOpen }: LibraryEntryPro
   const sub = inGutter ? pagesLabel(document.page_count) : sender;
 
   return (
-    <Link to={to} onClick={onOpen} className={cn(styles['entry'], view === 'grid' && styles['grid'])}>
+    <Link to={to} className={cn(styles['entry'], view === 'grid' && styles['grid'])}>
       <span className={styles['thumb']}>
         {!imageFailed && (
           <img

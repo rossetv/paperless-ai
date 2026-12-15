@@ -21,7 +21,14 @@ export interface DaemonStatus {
   detail: string;
   processed_count: number;
   last_heartbeat: string;
+  /**
+   * Why a daemon that is up is not working: `retrying` after a failed call,
+   * `paused` while waiting on a budget or on setup. Absent from an older server.
+   */
+  waiting?: DaemonWaiting | null;
 }
+
+export type DaemonWaiting = 'retrying' | 'paused';
 
 /**
  * The overall index health verdict: `"ok"` all daemons healthy, `"degraded"` some
@@ -33,6 +40,15 @@ export type IndexHealthStatus = 'ok' | 'degraded' | 'down';
 export interface IndexStatusResponse {
   health: IndexHealthStatus;
   daemons: DaemonStatus[];
+  /** ISO-8601 start of a running rebuild. */
+  rebuilding?: string | null;
+  sync_progress?: SyncProgress | null;
+}
+
+export interface SyncProgress {
+  done: number;
+  /** `null` while the run has not counted what is left. */
+  total: number | null;
 }
 
 /**
@@ -66,6 +82,11 @@ export interface FailedDocument {
   document_id: number;
   title: string | null;
   failure_count: number;
+  /** Admins only; `null` for anyone else and for a failure recorded before reasons were kept. */
+  last_error?: string | null;
+  last_attempt_at?: string | null;
+  /** No longer retried on every cycle. */
+  dead_lettered?: boolean;
 }
 
 /** Response body for GET /api/index/failed. */

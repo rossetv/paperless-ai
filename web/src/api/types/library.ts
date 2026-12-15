@@ -4,7 +4,7 @@
  * Sort field for GET /api/documents. `added` is when the document was indexed
  * (`indexed_at`); `created` is the document's own creation date.
  */
-export type DocumentSortField = 'created' | 'title' | 'added';
+export type DocumentSortField = 'created' | 'title' | 'added' | 'sender' | 'type';
 
 /** Query parameters for GET /api/documents; nullish filters are left out of the URL. */
 export interface DocumentsQuery {
