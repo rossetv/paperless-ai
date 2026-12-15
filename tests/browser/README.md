@@ -34,7 +34,7 @@ It prints each state's URL, the sign-in details and the fake services' URLs and 
 
 | State | What you get |
 |---|---|
-| `fresh`, `fresh-1`, `fresh-2` ... | Never set up: the setup page, with the setup token printed; each name is a separate install |
+| `fresh`, `fresh-1`, `fresh-2` ... | Never set up: the setup page, with the setup token printed; the workers run from the start and wait for setup, as in compose, so the first sync finishes and a first question gets an answer; each name is a separate install |
 | `populated` | Users `admin`, `maria` (member), `tom` (read-only); about 2,400 documents indexed |
 | `paperless-down` | Populated, then Paperless refuses connections |
 | `ai-quota` | Populated, then OpenAI and Anthropic answer with their out-of-credit errors |
