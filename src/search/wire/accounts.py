@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Annotated, TYPE_CHECKING
 
-from pydantic import AfterValidator, BaseModel, Field, field_validator
+from pydantic import AfterValidator, BeforeValidator, BaseModel, Field, field_validator
 
 from search.validation import (
     validate_display_name,
@@ -27,7 +27,16 @@ _Password = Annotated[str, AfterValidator(validate_password)]
 _LoginPassword = Annotated[str, Field(min_length=1)]
 _Role = Annotated[str, AfterValidator(validate_role)]
 _DisplayName = Annotated[str | None, AfterValidator(validate_display_name)]
-_Email = Annotated[str | None, AfterValidator(validate_email)]
+
+
+def _blank_to_none(value: object) -> object:
+    return None if isinstance(value, str) and not value.strip() else value
+
+
+# A blank email on a new account counts as absent.
+_Email = Annotated[
+    str | None, BeforeValidator(_blank_to_none), AfterValidator(validate_email)
+]
 
 
 def _validate_optional_role(value: str | None) -> str | None:

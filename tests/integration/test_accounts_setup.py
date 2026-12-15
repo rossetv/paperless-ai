@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from store.reader import StoreReader
 
 from tests.integration.accounts_helpers import (
@@ -302,6 +304,30 @@ def test_a_rejected_setup_signs_nobody_in(tmp_path: Path) -> None:
         assert rejected.status_code == 403
         assert "set-cookie" not in rejected.headers
         assert client.get("/api/auth/me").status_code == 401
+    finally:
+        store_reader.close()
+        app_db.close()
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_setup_treats_a_blank_email_as_absent(tmp_path: Path, blank: str) -> None:
+    settings = make_settings(tmp_path)
+    seed_store(settings)
+    app_db = open_app_db(tmp_path)
+    store_reader = StoreReader(settings)
+    try:
+        client = build_account_client(settings, app_db, store_reader)
+        created = client.post(
+            "/api/setup",
+            json={
+                "token": _setup_token(client),
+                "username": "founder",
+                "password": "founder-password",
+                "email": blank,
+            },
+        )
+        assert created.status_code == 201, created.text
+        assert created.json()["user"]["email"] is None
     finally:
         store_reader.close()
         app_db.close()
