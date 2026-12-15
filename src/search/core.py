@@ -1873,28 +1873,42 @@ def _cited_sources(
     longest_id = len(str(max(given))) if given else 0
     marked: set[int] = set()
 
-    def _rewrite(match: re.Match[str]) -> str:
-        text = match.string
+    def _kept_ids(match: re.Match[str]) -> list[int] | None:
+        """The given ids a marker names, or None when it is prose."""
         ids: list[int] = []
         for part in re.split(r"[,;]", match.group(2)):
             ends = [int(number) for number in re.findall(r"\d+", part)]
             if not all(
                 n in given or _could_be_document_id(n, longest_id) for n in ends
             ):
-                return match.group(0)
+                return None
             if len(ends) > 1 and not any(n in given for n in ends):
-                return match.group(0)
+                return None
             low, high = min(ends), max(ends)
             ids.extend(n for n in sorted(given) if low <= n <= high)
-        kept = list(dict.fromkeys(ids))
+        return list(dict.fromkeys(ids))
+
+    def _rewrite(match: re.Match[str]) -> str:
+        text = match.string
+        kept = _kept_ids(match)
+        if kept is None:
+            return match.group(0)
         marked.update(kept)
         if kept:
             return match.group(1) + "".join(f"[{n}]" for n in kept) + match.group(3)
         at_line_start = match.start() == 0 or text[match.start() - 1] == "\n"
         if match.group(3) and not at_line_start:
             return " "
-        # Keeps the gap before a marker that follows directly and may stay.
-        return match.group(1) if text.startswith("[", match.end()) else ""
+        # The gap stays only when a marker that stays follows the removed run.
+        end = match.end()
+        while (following := _CITATION_MARKER.match(text, end)) is not None:
+            ids = _kept_ids(following)
+            if ids is None or ids:
+                return match.group(1)
+            if following.group(3):
+                break
+            end = following.end()
+        return ""
 
     answer = _CITATION_MARKER.sub(_rewrite, outcome.answer).strip()
     cited_ids = marked | (set(outcome.citations) & given)

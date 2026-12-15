@@ -159,3 +159,9 @@ def test_removing_a_marker_before_a_kept_one_keeps_the_space() -> None:
     answer, _ = _cite("A [5][12] b", 11, 12)
 
     assert answer == "A [12] b"
+
+
+def test_removing_a_run_of_markers_takes_the_space_before_it() -> None:
+    answer, _ = _cite("A [5][6].", 11, 12)
+
+    assert answer == "A."
