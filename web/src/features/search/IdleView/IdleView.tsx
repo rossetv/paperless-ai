@@ -4,7 +4,7 @@ import { useRecentSearches, useStats } from '../../../api/hooks';
 import { cn } from '../../../lib/cn';
 import { relativeTime } from '../../../lib/relativeTime';
 import { plural } from '../ask';
-import { useSuggestions } from '../useSuggestions';
+import { useSuggestions } from '../../../api/ask';
 import styles from './IdleView.module.css';
 
 export interface IdleViewProps {

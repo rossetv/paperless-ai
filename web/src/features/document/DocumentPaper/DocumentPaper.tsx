@@ -3,7 +3,8 @@ import { documentPdfUrl, documentThumbUrl } from '../../../api/client';
 import { cn } from '../../../lib/cn';
 import { Paper } from '../../../components/primitives/Paper/Paper';
 import { PdfFrame } from '../../../components/primitives/PdfFrame/PdfFrame';
-import { pdfViewerFragment, type CitedPassage } from '../citation';
+import type { CitedPassage } from '../../../api/ask';
+import { pdfViewerFragment } from '../citation';
 import { usePhoneViewport } from '../usePhoneViewport';
 import styles from './DocumentPaper.module.css';
 

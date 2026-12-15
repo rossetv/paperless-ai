@@ -1,6 +1,6 @@
 import React from 'react';
 import { prefersReducedMotion } from '../../../lib/motion';
-import type { CitedPassage } from '../citation';
+import type { CitedPassage } from '../../../api/ask';
 import styles from './CitedPassages.module.css';
 
 export interface CitedPassagesProps {

@@ -8,10 +8,9 @@ import {
   readAnswer,
   scopeIds,
   shownSources,
-  type AskResponse,
-  type AskSource,
   type AskTurn,
 } from './ask';
+import type { AskResponse, AskSource } from '../../api/ask';
 
 const FILTERS = { tag_ids: [], correspondent_id: null, document_type_id: null, date_from: null, date_to: null };
 

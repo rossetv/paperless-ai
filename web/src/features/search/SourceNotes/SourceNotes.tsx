@@ -3,7 +3,7 @@ import { PaperThumb } from '../../../components/primitives/Paper/Paper';
 import { documentThumbUrl } from '../../../api/client';
 import { formatShortDate } from '../../../lib/formatDate';
 import { cn } from '../../../lib/cn';
-import type { AskSource } from '../ask';
+import type { AskSource } from '../../../api/ask';
 import styles from './SourceNotes.module.css';
 
 export interface SourceNotesProps {

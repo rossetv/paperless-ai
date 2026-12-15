@@ -4,11 +4,7 @@
  * location state carries the passages the answer quoted from this document.
  */
 
-/** One passage the answer quoted, with the page it came from when known. */
-export interface CitedPassage {
-  text: string;
-  page_hint?: number | null;
-}
+import type { CitedPassage } from '../../api/ask';
 
 /** Location state for a link from an answer to one of its sources. */
 export interface DocumentLinkState {
