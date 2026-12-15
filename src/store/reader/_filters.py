@@ -184,8 +184,8 @@ def _token_key(term: str) -> tuple[str, ...]:
     every character that is not a letter or number. The tokenizer folds
     diacritics (``café`` is indexed as ``cafe``), but this key does not, so terms
     that differ only by an accent keep separate keys. Combining marks stay inside
-    a token. The porter stemmer that wraps it is not applied here either, so
-    ``band`` and ``bands`` stay two terms that match the same rows.
+    a token. The stemmed index's porter stemmer is not applied here either, so
+    ``band`` and ``bands`` stay two terms.
     """
     tokens: list[str] = []
     current: list[str] = []
@@ -218,3 +218,20 @@ def build_match_expr(terms: Sequence[str], *, match_any: bool = False) -> str:
         return '""'
     joiner = " OR " if match_any else " AND "
     return joiner.join(f'"{escape_fts_term(term)}"' for term in kept)
+
+
+def split_stemmable(terms: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Split *terms* into words a stemmer may vary and terms that stay exact.
+
+    A term holding a digit is a reference such as ``ABC-12``: stemming its
+    letters would let ``ABCS-12`` find ``ABC-12``, so it only ever matches as
+    written. Terms with no letter or digit are left out.
+    """
+    words: list[str] = []
+    exact: list[str] = []
+    for term in terms:
+        if any(char.isdigit() for char in term):
+            exact.append(term)
+        elif any(char.isalnum() for char in term):
+            words.append(term)
+    return words, exact

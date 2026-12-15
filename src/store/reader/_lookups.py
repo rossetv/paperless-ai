@@ -6,6 +6,7 @@ import json
 import sqlite3
 import threading
 from collections.abc import Iterable
+from pathlib import Path
 
 import structlog
 
@@ -340,10 +341,13 @@ def quick_check(db_path: str) -> bool:
 
     Runs on its own short-lived connection: a long-held connection can report
     an FTS5 checksum mismatch after another connection rewrites much of
-    ``chunks_fts``, though a fresh one sees the index intact.
+    ``chunks_fts``, though a fresh one sees the index intact. Opened read-only,
+    so a missing file raises instead of being created empty.
     """
     try:
-        conn = sqlite3.connect(db_path, timeout=5.0)
+        conn = sqlite3.connect(
+            f"{Path(db_path).absolute().as_uri()}?mode=ro", uri=True, timeout=5.0
+        )
     except sqlite3.Error as exc:
         raise StoreError("quick_check failed") from exc
     try:

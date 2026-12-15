@@ -7,7 +7,7 @@ import sqlite3
 # sqlite_vec ships no type stubs.
 import sqlite_vec  # type: ignore[import-untyped]
 
-from store.migrations import ensure_stemmed_fts, run_migrations
+from store.migrations import run_migrations
 
 # Must equal the highest version in store.migrations.MIGRATIONS.
 SCHEMA_VERSION: int = 2
@@ -122,10 +122,9 @@ def connect(db_path: str) -> sqlite3.Connection:
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
-    """Apply any pending migrations and stem the keyword index; a no-op when current.
+    """Apply any pending migrations; a no-op when the schema is current.
 
     Raises:
         store.migrations.StoreError: The database was written by a newer version.
     """
     run_migrations(conn)
-    ensure_stemmed_fts(conn)
