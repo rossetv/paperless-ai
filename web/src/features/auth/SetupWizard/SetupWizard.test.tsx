@@ -544,6 +544,23 @@ describe('SetupWizard: the first read ending on the last step', () => {
     expect(await screen.findByText('All 5 documents read')).toBeInTheDocument();
   });
 
+  it('counts the documents read from the stats after the read ended, not from those fetched part-way', async () => {
+    let read = false;
+    fakeServer({
+      'GET /api/setup/readiness': () => ({ json: read ? readiness() : readiness(['index_built', 'embeddings_ready']) }),
+      'GET /api/index/status': () => ({ json: read ? IDLE : { ...IDLE, sync_progress: { done: 120, total: 321 } } }),
+      'GET /api/stats': () => ({ json: { ...STATS, document_count: read ? 321 : 120, last_reconcile_at: read ? STATS.last_reconcile_at : null } }),
+    });
+    const client = renderWizard({ needed: false, me: ADMIN });
+    // As in the app, where data a minute old is not fetched again on mount.
+    client.setDefaultOptions({ queries: { retry: false, staleTime: 60_000 } });
+    expect(await screen.findByText('120 of 321 documents read')).toBeInTheDocument();
+    await waitFor(() => expect(client.getQueryData(queryKeys.stats())).toMatchObject({ document_count: 120 }));
+    read = true;
+    await client.refetchQueries({ queryKey: queryKeys.indexStatus() });
+    expect(await screen.findByText('All 321 documents read')).toBeInTheDocument();
+  });
+
   it('says how many could not be read instead of that all were', async () => {
     const server = serve(9, { health: 'ok', daemons: [], sync_progress: null }, {
       'GET /api/index/failed': { json: { documents: [{ document_id: 7, title: 'Scan', failure_count: 3 }] } },
