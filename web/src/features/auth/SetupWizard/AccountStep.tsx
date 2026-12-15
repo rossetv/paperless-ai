@@ -2,10 +2,10 @@ import React from 'react';
 import { Input } from '../../../components/primitives/Input/Input';
 import { Button } from '../../../components/primitives/Button/Button';
 import { ApiError } from '../../../api/client';
-import type { User } from '../../../api/types';
+import type { SetupRequest, User } from '../../../api/types';
 import { validateUsername, validatePassword } from '../../../lib/credentials';
 import { PasswordInput } from '../PasswordInput/PasswordInput';
-import { useCreateAdmin, type CreateAdminRequest } from '../../../api/setup';
+import { useCreateAdmin } from '../../../api/setup';
 import entry from '../entry.module.css';
 
 export interface AccountStepProps {
@@ -76,7 +76,7 @@ export function AccountStep({
       return;
     }
 
-    const body: CreateAdminRequest = { token, username: values.username, password: values.password };
+    const body: SetupRequest = { token, username: values.username, password: values.password };
     const name = values.name.trim();
     const email = values.email.trim();
     if (name !== '') body.display_name = name;
