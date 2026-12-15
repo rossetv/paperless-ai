@@ -9,6 +9,7 @@ admin asks for a retry through the retry sentinel.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -17,7 +18,13 @@ import structlog
 
 from common.clock import parse_paperless_timestamp, utc_now_iso
 from common.paperless import PAPERLESS_CALL_EXCEPTIONS, PaperlessDocument
-from indexer.reconciler._fanout import outage_seen, pop_failure, record_failure
+from indexer.reconciler._fanout import (
+    is_suspect,
+    outage_seen,
+    pop_failure,
+    probe_before_suspect,
+    record_failure,
+)
 from store.failures import FailureRecord, load_failures, store_failures
 
 if TYPE_CHECKING:
@@ -36,6 +43,13 @@ _DEAD_RETRY_BASE = timedelta(hours=1)
 _DEAD_RETRY_CAP = timedelta(hours=24)
 # Enough doublings to reach the cap; more would only overflow timedelta.
 _MAX_DOUBLINGS = (_DEAD_RETRY_CAP // _DEAD_RETRY_BASE).bit_length()
+
+# After the same document sets off a confirmed outage this many cycles in a
+# row, the outage is counted against it: it is taking its own service down.
+OUTAGE_STREAK_LIMIT = 3
+# JSON ``{"document_id": int, "cycles": int}``: who set off the last cycles'
+# outages, and for how many cycles in a row.
+_OUTAGE_STREAK_META_KEY = "outage_streak"
 
 # Cross-process contract: search.index_sentinel writes this file beside index.db.
 RETRY_SENTINEL_NAME = "retry.request"
@@ -89,9 +103,13 @@ def fetch_retry_documents(
     due = getattr(failed_map, "due", None)
     candidates = set(failed_map) if due is None else set(failed_map) & due
     retry_documents: list[PaperlessDocument] = []
-    for document_id in sorted(candidates - page_ids):
+    # The suspect is fetched last, so a Paperless worker it kills stops nothing.
+    for document_id in sorted(
+        candidates - page_ids, key=lambda doc_id: (is_suspect(doc_id), doc_id)
+    ):
         if outage_seen():
             break
+        probe_before_suspect(document_id, "paperless")
         try:
             if not paperless.document_exists(document_id):
                 del failed_map[document_id]
@@ -164,6 +182,36 @@ def update_failed_documents(
 
     _write_records(store_writer, records)
     return given_up
+
+
+def read_outage_streak(store_writer: StoreWriter) -> tuple[int, int] | None:
+    """Return ``(document_id, cycles)`` of the outage streak, or ``None``."""
+    try:
+        streak = json.loads(store_writer.read_meta(_OUTAGE_STREAK_META_KEY) or "")
+        return int(streak["document_id"]), int(streak["cycles"])
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
+def update_outage_streak(
+    store_writer: StoreWriter,
+    streak: tuple[int, int] | None,
+    first_outage: int | None,
+) -> None:
+    """Extend *streak* when *first_outage* set it off again, else start or end it.
+
+    A cycle with no outage ends it, and so does one the document indexed in,
+    as it then set off nothing.
+    """
+    if first_outage is None:
+        if streak is not None:
+            store_writer.delete_meta(_OUTAGE_STREAK_META_KEY)
+        return
+    cycles = streak[1] + 1 if streak is not None and streak[0] == first_outage else 1
+    store_writer.write_meta(
+        _OUTAGE_STREAK_META_KEY,
+        json.dumps({"document_id": first_outage, "cycles": cycles}),
+    )
 
 
 def _is_due(record: FailureRecord, now: datetime) -> bool:

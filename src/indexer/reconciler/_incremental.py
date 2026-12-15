@@ -37,6 +37,8 @@ from indexer.reconciler import _failed_documents
 from indexer.reconciler._fanout import (
     _WORKER_THREAD_PREFIX,
     _index_documents,
+    first_outage_document,
+    index_deferred,
     outage_seen,
     start_cycle,
 )
@@ -138,11 +140,15 @@ def _run_cycle(
 ) -> SyncReport:
     watermark = store_writer.read_meta(_WATERMARK_META_KEY)
     log.info("reconcile.incremental_started", watermark=watermark)
+    streak = _failed_documents.read_outage_streak(store_writer)
     start_cycle(
         {
             "paperless": lambda: paperless_failure(paperless) is None,
             "provider": lambda: embedding_failure(embedding_client) is None,
-        }
+        },
+        suspect=None if streak is None else streak[0],
+        blame_suspect=streak is not None
+        and streak[1] >= _failed_documents.OUTAGE_STREAK_LIMIT - 1,
     )
 
     # Before document work, so a rename lands even on a cycle that indexes
@@ -213,6 +219,11 @@ def _run_cycle(
         )
         for batch in _batched(retry_documents, _WATERMARK_PAGE_BATCH_SIZE):
             outcomes.update(_index_documents(pool, indexer, list(batch), index_state))
+    outcomes.update(index_deferred(indexer, index_state))
+    outage = outage_seen()
+    _failed_documents.update_outage_streak(
+        store_writer, streak, first_outage_document()
+    )
 
     given_up = _failed_documents.update_failed_documents(
         store_writer, failed_map, outcomes
