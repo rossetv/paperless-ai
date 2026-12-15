@@ -222,6 +222,52 @@ describe('IndexScreen', () => {
     expect(screen.getByRole('button', { name: 'Rebuild running' })).toBeDisabled();
   });
 
+  it('shows the rebuild button calm, not as a danger, while a rebuild runs', () => {
+    load({ status: { rebuilding: '2026-12-15T09:00:00Z' } });
+    view();
+    expect(screen.getByRole('button', { name: 'Rebuild running' }).className).not.toMatch(/destructive/);
+  });
+
+  it('lists the running rebuild at the top of the history, with how far it has got', () => {
+    load({
+      status: { rebuilding: '2026-12-15T09:00:00Z', sync_progress: { done: 1, total: null } },
+      cycles: [{ id: 3, ...REBUILD_CYCLE, kind: 'rebuild' }],
+    });
+    view();
+    const rows = within(screen.getByRole('region', { name: 'Sync history' })).getAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent('Rebuild running');
+    expect(rows[0]).toHaveTextContent('1 document so far');
+    expect(rows[1]).toHaveTextContent('Rebuild started');
+  });
+
+  it('says why the failed list is empty while a rebuild runs, when the history still counts failures', () => {
+    load({
+      status: { rebuilding: '2026-12-15T09:00:00Z' },
+      failed: [],
+      cycles: [{ id: 2, kind: 'sync', started_at: '2026-12-15T08:00:00Z', finished_at: '2026-12-15T08:00:01Z', ok: true, summary: { indexed: 3, failed: 1 }, detail: '' }],
+    });
+    view();
+    expect(within(screen.getByRole('region', { name: /^Failed documents/ })).getByText(/starts again with the rebuild/)).toBeInTheDocument();
+  });
+
+  it('shows workers waiting for setup as waiting, without the names of the settings they lack', () => {
+    const detail = 'waiting for configuration: PAPERLESS_TOKEN, OPENAI_API_KEY';
+    load({
+      status: {
+        daemons: [
+          { name: 'indexer', state: 'running', detail, processed_count: 0, last_heartbeat: NOW },
+          { name: 'search', state: 'running', detail: 'waiting for configuration; search answers 503 until it is saved', processed_count: 0, last_heartbeat: NOW },
+        ],
+      },
+    });
+    view();
+    const workers = within(screen.getByRole('region', { name: 'Workers' }));
+    expect(workers.getAllByText('Waiting for setup')).toHaveLength(2);
+    expect(workers.queryByText('Working')).not.toBeInTheDocument();
+    expect(screen.queryByText(/PAPERLESS_TOKEN|503/)).not.toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Index' })).getByText('Waiting for setup')).toBeInTheDocument();
+  });
+
   it('polls quickly once a rebuild is asked for, so a short one is not missed', async () => {
     load();
     view();
@@ -325,7 +371,7 @@ describe('IndexScreen', () => {
     expect(workers.getByText('Idle')).toBeInTheDocument();
     expect(workers.getByText('Working')).toBeInTheDocument();
     expect(workers.queryByText('idle')).not.toBeInTheDocument();
-    expect(workers.getByText(/^indexed 3 document\(s\) · Heartbeat/)).toBeInTheDocument();
+    expect(workers.getByText(/^indexed 3 documents · Heartbeat/)).toBeInTheDocument();
   });
 
   it('shows a worker that has never reported as not started, not stopped, and keeps the index working', () => {

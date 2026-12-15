@@ -12,6 +12,8 @@ test('an index rebuild in progress shows how far it has got and cannot be starte
   await expect(progress).toContainText(/\d[\d,]* documents so far/);
   await expect(page.getByRole('region', { name: 'Index', exact: true })).toContainText('Rebuilding');
   await expect(page.getByRole('button', { name: 'Rebuild running' })).toBeDisabled();
+  await expect(page.getByRole('region', { name: 'Sync history' }).getByRole('listitem').first()).toContainText('Rebuild running');
+  await expect(page.getByText(/document\(s\)/)).toHaveCount(0);
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'rebuilding');
 });
