@@ -1,104 +1,25 @@
-.page {
-  max-width: var(--width-app-content);
-  margin: 0 auto;
-  padding: var(--spacing-14) var(--spacing-14) var(--spacing-section);
-}
-
-.crumb {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  margin-bottom: var(--spacing-14);
-  padding: var(--spacing-2) var(--spacing-6);
-  border-radius: var(--radius-micro);
-  font-size: var(--font-size-caption);
-  color: var(--colour-text-secondary);
-  text-decoration: none;
-}
-
-.crumb:hover {
-  background-color: var(--colour-button-active-bg);
-  color: var(--colour-text-primary);
-}
-
-.title-row {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--spacing-14);
-  margin-bottom: var(--spacing-2);
-}
-
-.submeta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-10);
-  margin-bottom: var(--spacing-14);
-  font-size: var(--font-size-caption);
-  color: var(--colour-text-tertiary);
-}
-
-.sep {
-  color: var(--colour-border-button);
-}
-
-.actions {
-  margin-bottom: var(--spacing-14);
-}
-
-.grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(var(--width-doc-sidebar-min), var(--width-doc-sidebar-max));
-  gap: var(--spacing-14);
-  align-items: start;
-}
-
-@media (width <= 900px) {
-  .grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.side {
+.head {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-14);
+  gap: var(--space-6);
 }
 
-.card-h {
-  margin: 0;
-  margin-bottom: var(--spacing-10);
-  font-family: var(--font-display);
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-caption-bold);
-  line-height: var(--line-height-tight);
-  letter-spacing: var(--letter-spacing-label);
-  text-transform: uppercase;
-  color: var(--colour-text-tertiary);
+/* The sender under the title, and the save state at the end of the same line. */
+.byline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  min-height: var(--size-control-small);
 }
 
-.field {
-  display: grid;
-  grid-template-columns: var(--width-doc-field-label) 1fr;
-  gap: var(--spacing-10);
-  padding: var(--spacing-6) 0;
-  border-bottom: var(--spacing-1) solid var(--colour-border);
+.sender {
+  min-width: 0;
+  font-size: var(--font-size-body);
+  color: var(--colour-text-secondary);
+  overflow-wrap: anywhere;
 }
 
-.field:last-child {
-  border-bottom: none;
-}
-
-.label {
-  font-size: var(--font-size-caption);
-  color: var(--colour-text-tertiary);
-  padding-top: var(--spacing-4);
-}
-
-.value {
-  font-size: var(--font-size-caption);
-  color: var(--colour-text-primary);
-  padding: var(--spacing-2) var(--spacing-6);
-  margin: calc(-1 * var(--spacing-2)) calc(-1 * var(--spacing-6));
-  border-radius: var(--radius-micro);
+.byline > :last-child {
+  margin-left: auto;
 }
