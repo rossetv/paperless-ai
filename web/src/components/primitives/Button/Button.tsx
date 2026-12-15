@@ -1,68 +1,47 @@
 import { cn } from '../../../lib/cn';
+import { Icon, type IconName } from '../Icon/Icon';
 import styles from './Button.module.css';
 
 /**
- * Visual variant.
- * - primary: accent-filled CTA.
- * - secondary: outlined.
- * - destructive: danger-red fill for irreversible actions (delete, rebuild).
- * - ghost: no border or background — low-prominence action (e.g. modal cancel).
+ * - primary: the one amber action of a view (Save, Add user).
+ * - secondary: a quiet filled pill, the default for everything else.
+ * - ghost: no fill until hovered (Cancel, Discard).
+ * - destructive: red text on a red wash, for what cannot be undone.
  */
 export type ButtonVariant = 'primary' | 'secondary' | 'destructive' | 'ghost';
 
-export type ButtonSize = 'default' | 'small';
+/** small = 32px, default = 36px, large = 48px (a sheet's full-width actions). */
+export type ButtonSize = 'small' | 'default' | 'large';
 
-export interface ButtonProps {
-  /** Visual treatment. Defaults to 'primary'. */
+export interface ButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'type'> {
+  /** Defaults to 'primary'. */
   variant?: ButtonVariant;
-  /** Size scale. Defaults to 'default'. */
   size?: ButtonSize;
-  disabled?: boolean;
-  /** HTML button type attribute. Defaults to 'button'. */
+  /** HTML button type attribute. Defaults to 'button', so a button never submits by accident. */
   type?: 'button' | 'submit' | 'reset';
-  onClick?: React.MouseEventHandler<HTMLButtonElement>;
+  ref?: React.Ref<HTMLButtonElement>;
+  /** A leading icon. */
+  icon?: IconName;
   children: React.ReactNode;
-  className?: string;
-  /** Accessible label override for icon-only or contextually unique buttons. */
-  'aria-label'?: string;
-  /** Id of the element that describes this button (e.g. why it is disabled). */
-  'aria-describedby'?: string | undefined;
 }
 
-/** Generic button rendered as a native `<button>`. */
+/** A pill-shaped native `<button>`; its hit area is at least 44px tall whatever its size. */
 export function Button({
   variant = 'primary',
   size = 'default',
-  disabled = false,
   type = 'button',
-  onClick,
+  icon,
   children,
   className,
-  'aria-label': ariaLabel,
-  'aria-describedby': ariaDescribedBy,
+  ...rest
 }: ButtonProps): React.ReactElement {
-  const variantClass =
-    variant === 'primary' ? styles['primary']
-    : variant === 'destructive' ? styles['destructive']
-    : variant === 'ghost' ? styles['ghost']
-    : styles['secondary'];
-
-  const classes = cn(
-    styles['button'],
-    variantClass,
-    size === 'small' ? styles['small'] : styles['default-size'],
-    className,
-  );
-
   return (
     <button
       type={type}
-      disabled={disabled}
-      onClick={onClick}
-      className={classes}
-      aria-label={ariaLabel}
-      aria-describedby={ariaDescribedBy}
+      className={cn(styles['button'], styles[variant], size !== 'default' && styles[size], className)}
+      {...rest}
     >
+      {icon !== undefined && <Icon name={icon} size={size === 'large' ? 'medium' : 'small'} />}
       {children}
     </button>
   );

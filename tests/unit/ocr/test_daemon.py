@@ -594,3 +594,37 @@ def test_an_idle_cycle_during_an_outage_reads_idle_not_paused() -> None:
 
     heartbeat.beat_idle.assert_called_once()
     heartbeat.beat.assert_not_called()
+
+
+def test_a_poll_that_cannot_reach_paperless_says_it_is_retrying() -> None:
+    import httpx
+
+    from appdb.daemon_status import PAPERLESS_DOWN_DETAIL
+
+    tickers: list[dict] = []
+
+    def run_one_poll(**kwargs):
+        kwargs["before_each_poll"]()
+        with pytest.raises(httpx.ConnectError):
+            kwargs["fetch_work"]()
+
+    with (
+        patch("ocr.daemon.bootstrap_daemon", return_value=(_settings(), MagicMock())),
+        patch("ocr.daemon.connect_app_db"),
+        patch("ocr.daemon.ensure_schema"),
+        patch("ocr.daemon._reload_if_changed"),
+        patch(
+            "ocr.daemon.run_stall_ticker",
+            side_effect=lambda _hb, **kw: tickers.append(kw),
+        ),
+        patch("ocr.daemon.Heartbeat") as heartbeat_cls,
+        patch(
+            "ocr.daemon._iter_docs_to_ocr", side_effect=httpx.ConnectError("refused")
+        ),
+        patch("ocr.daemon.run_polling_threadpool", side_effect=run_one_poll),
+    ):
+        main()
+
+    beat = heartbeat_cls.return_value.beat
+    assert beat.call_args.kwargs["detail"] == PAPERLESS_DOWN_DETAIL
+    assert not tickers[0]["in_flight"].is_set()

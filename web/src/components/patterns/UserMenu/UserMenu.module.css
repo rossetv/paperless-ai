@@ -1,92 +1,64 @@
-.root {
-  position: relative;
-  display: inline-flex;
-}
-
 .trigger {
-  display: inline-flex;
-  align-items: center;
-  padding: 0;
-  border: none;
-  background: transparent;
-  cursor: pointer;
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--size-control-large);
+  height: var(--size-control-large);
   border-radius: var(--radius-circle);
+  font-size: var(--font-size-footnote);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--letter-spacing-wide);
+  color: var(--colour-text-primary);
+  transition: transform var(--duration-quick) var(--easing-out);
 }
 
-.trigger:focus-visible {
-  outline: var(--spacing-1) solid var(--colour-focus-ring);
-  outline-offset: var(--spacing-1);
-}
-
-.dropdown {
+/* A 44px target however small a screen draws the button. */
+.trigger::after {
+  content: '';
   position: absolute;
-  top: calc(100% + var(--spacing-6));
-  right: 0;
-  z-index: var(--z-dropdown);
-  min-width: var(--width-toast-min);
-  background-color: var(--colour-surface);
-  border: var(--spacing-1) solid var(--colour-border);
-  border-radius: var(--radius-large);
-  box-shadow: var(--shadow-card);
-  padding: var(--spacing-4);
-  overflow: hidden;
-  outline: none;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--size-touch));
+  height: max(100%, var(--size-touch));
+  transform: translate(-50%, -50%);
 }
 
-.header {
+.trigger:active {
+  transform: scale(var(--motion-press-scale));
+}
+
+.who {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-1);
-  padding: var(--spacing-6) var(--spacing-8);
+  gap: var(--space-2);
+  min-width: 0;
 }
 
 .name {
-  font-family: var(--font-text);
-  font-size: var(--font-size-body-emphasis);
-  font-weight: var(--font-weight-body-emphasis);
-  line-height: var(--line-height-body-emphasis);
-  color: var(--colour-text-primary);
+  overflow: hidden;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .email {
-  font-family: var(--font-text);
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-caption);
-  line-height: var(--line-height-caption);
-  color: var(--colour-text-tertiary);
+  overflow: hidden;
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.divider {
-  height: var(--spacing-1);
-  margin: var(--spacing-4) 0;
-  background-color: var(--colour-border);
-  border: none;
-}
+/* In the phone sheet the name is the sheet's heading. */
+@media (width < 700px) {
+  .name {
+    font-size: var(--font-size-title-3);
+    letter-spacing: var(--letter-spacing-headline);
+  }
 
-.item {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  padding: var(--spacing-6) var(--spacing-8);
-  border: none;
-  background: transparent;
-  border-radius: var(--radius-standard);
-  cursor: pointer;
-  font-family: var(--font-text);
-  font-size: var(--font-size-body);
-  font-weight: var(--font-weight-body);
-  line-height: var(--line-height-body);
-  letter-spacing: var(--letter-spacing-body);
-  color: var(--colour-text-primary);
-  text-align: left;
-  transition: background-color var(--duration-standard) var(--easing-standard);
-}
-
-.item:hover {
-  background-color: var(--colour-button-active-bg);
-}
-
-.item:focus-visible {
-  outline: var(--spacing-1) solid var(--colour-focus-ring);
-  outline-offset: calc(-1 * var(--spacing-1));
+  .email {
+    font-size: var(--font-size-body);
+  }
 }

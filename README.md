@@ -28,78 +28,60 @@ OCR and the classifier on their own already file your documents in Paperless. Ad
 
 ## Get started
 
-You need Paperless-ngx, its API token (*Settings → Users & Groups → API Token*) and an OpenAI API key. To use Claude instead, see [Use Claude](#use-claude).
+You need Paperless-ngx and its API token (*Settings → Users & Groups → API Token*), plus an OpenAI or Anthropic (Claude) API key. For Ollama instead, see [Run it locally with Ollama](#run-it-locally-with-ollama).
 
-**1. Create three tags in Paperless**: *needs OCR*, *OCR done* and *failed*. Their numeric IDs are listed at `http://your-paperless:8000/api/tags/`.
-
-**2. Save this as `docker-compose.yml`**, with your Paperless address and tag IDs:
-
-```yaml
-x-paperless-ai: &paperless-ai
-  image: rossetv/paperless-ai:latest
-  restart: unless-stopped
-  volumes:
-    - paperless-ai-data:/data
-  environment:
-    PAPERLESS_URL: http://paperless:8000
-    PAPERLESS_TOKEN: ${PAPERLESS_TOKEN}
-    OPENAI_API_KEY: ${OPENAI_API_KEY}
-    # ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}   # optional, to use Claude
-    PRE_TAG_ID: "443"      # needs OCR
-    POST_TAG_ID: "444"     # OCR done
-    ERROR_TAG_ID: "552"    # failed
-
-services:
-  ocr:
-    <<: *paperless-ai
-  classifier:
-    <<: *paperless-ai
-    command: paperless-classifier-daemon
-  indexer:
-    <<: *paperless-ai
-    command: paperless-indexer-daemon
-  search:
-    <<: *paperless-ai
-    command: paperless-search-server
-    ports:
-      - "8080:8080"
-
-volumes:
-  paperless-ai-data:
-```
-
-**3. Start it**, with your secrets beside it in `.env`:
+**1. Start it.** No secrets needed:
 
 ```bash
-printf 'PAPERLESS_TOKEN=...\nOPENAI_API_KEY=sk-...\n' > .env
+curl -fsSLO https://raw.githubusercontent.com/rossetv/paperless-ai/main/docker-compose.yml
 docker compose up -d
 ```
 
-**4. Create your account.** Copy the one-time setup token from the logs, open `http://localhost:8080/setup` and paste it:
+**2. Open `http://localhost:8080`.** It asks for a setup token, which the search service prints in its log. The token changes on every restart, so copy the latest:
 
 ```bash
 docker compose logs search | grep "SETUP TOKEN"
 ```
 
-**5. Try it.** Tag a document *needs OCR*. Within a minute it has text, then a title and tags, then you can ask about it.
+**3. Set it up in the browser.** Each step is done once:
+
+1. Paste the setup token and create your admin account.
+2. Connect Paperless: its address and API token. Test the connection before you go on. The address is how the containers reach Paperless, not how your browser does:
+   - Paperless in the same compose file or network: `http://paperless:8000` (its service name and port).
+   - Paperless in another compose stack: put both on one shared external Docker network, then use its service name there.
+   - Paperless on the host or another machine: `http://host.docker.internal:8000` on Docker Desktop, or the host's IP address (on Linux, always the IP).
+
+   `localhost` inside a container is that container itself, so `http://localhost:8000` never reaches Paperless.
+3. Connect an AI provider: OpenAI, Anthropic or Ollama, with its key. Test it too.
+4. Pick the three tags the pipeline uses, *needs OCR*, *OCR done* and *failed*, or let it create them in Paperless.
+
+**4. Try it.** Tag a document *needs OCR*. Within a minute it has text, then a title and tags, then you can ask about it.
+
+The first start also builds a word-form copy of the keyword index, once, in a few seconds. It takes about as much disk again as the keyword index.
+
+The web port is bound to `127.0.0.1`, because the server speaks plain HTTP. To use it from another machine, put it [behind HTTPS](#reach-it-over-https) first.
+
+### Configure with `.env` instead
+
+Every value the steps above ask for can come from a `.env` file beside `docker-compose.yml`. Copy [`.env.example`](.env.example) to `.env` and fill in what you want; start with no `.env` and nothing is assumed. A `.env` is read on the first start only. It fills in the settings, so you skip the connection steps, but you still create your admin account with the setup token.
 
 ## Settings
 
-Everything is set in the web UI under **Settings**, and takes effect within seconds, without a restart. The values in `docker-compose.yml` only fill in the first start. Every setting is listed in [docs/configuration.md](docs/configuration.md). To keep the stored Paperless, OpenAI and Anthropic tokens encrypted in `app.db`, see [encrypting secrets at rest](docs/configuration.md#encrypting-secrets-at-rest).
+After the first start, everything is changed in the web UI under **Settings**, and takes effect within seconds, without a restart. A value saved there wins over `.env` and `docker-compose.yml`. Every setting is listed in [docs/configuration.md](docs/configuration.md). To keep the stored Paperless, OpenAI and Anthropic tokens encrypted in `app.db`, see [encrypting secrets at rest](docs/configuration.md#encrypting-secrets-at-rest).
 
 ## Reach it over HTTPS
 
-The search server speaks plain HTTP on port 8080, which is fine on `localhost`. From any other machine, passwords, API keys and answers would cross the network unencrypted, so put it behind a reverse proxy that adds HTTPS, or give it a certificate to serve HTTPS itself. [docs/tls.md](docs/tls.md) has recipes for nginx, Caddy and Traefik, with post-quantum key exchange.
+The search server speaks plain HTTP on port 8080, which `docker-compose.yml` publishes on `127.0.0.1` only. From any other machine, passwords, API keys and answers would cross the network unencrypted, so put it behind a reverse proxy that adds HTTPS, or give it a certificate to serve HTTPS itself. [docs/tls.md](docs/tls.md) has recipes for nginx, Caddy and Traefik, with post-quantum key exchange.
 
 ## Use Claude
 
-Paste your key (from the Claude Console, under *API keys*) into the Anthropic card under **Settings → Connections**, or set `ANTHROPIC_API_KEY` on the container, which fills it in on first start. Then pick **Anthropic** in **Settings → Connections → AI provider**. The switch moves OCR, classification and the three search steps together and resets their models and efforts to Claude's defaults; nothing changes until you save. Any step can still be set to another provider in its own section.
+Paste your key (from the Claude Console, under *API keys*) into **Settings → AI**, under *Keys and addresses*, or set `ANTHROPIC_API_KEY` in `.env`, which fills it in on first start. Then pick **Anthropic** in the **Provider** switch at the top of the same page. The switch moves reading scans, sorting and the three question jobs together, at Claude's recommended models and thinking; nothing changes until you save. Any job can still be set to another provider under *What each job uses*.
 
 Embeddings stay on OpenAI or Ollama, so keep an `OPENAI_API_KEY` (or point embeddings at Ollama). The container needs outbound HTTPS to `api.anthropic.com:443`. There is no automatic fallback between providers. Settings are in [docs/configuration.md](docs/configuration.md#ai-provider-and-models).
 
 ## Run it locally with Ollama
 
-Point everything at Ollama, embeddings included, and no OpenAI key is needed:
+Point everything at Ollama, embeddings included, and no OpenAI key is needed. Add these under `environment:` in `docker-compose.yml` before the first start:
 
 ```yaml
     LLM_PROVIDER: ollama
@@ -113,7 +95,7 @@ Pull `gemma3:27b` and `gemma3:12b` into Ollama first; they are the default model
 
 ## Connect an AI assistant
 
-The search server is an [MCP](https://modelcontextprotocol.io) server at `https://search.example.com/mcp`, once it is [behind HTTPS](docs/tls.md). Create a key under **Settings → API Keys** with the `mcp` scope and send it as `Authorization: Bearer sk-pls-…`. Your assistant can then search, read and filter your documents for free, or call `deep_search` to have the server write the answer. Never send the key to a plain `http://` address on another machine: anyone on the network could read it.
+The search server is an [MCP](https://modelcontextprotocol.io) server at `https://search.example.com/mcp`, once it is [behind HTTPS](docs/tls.md). Create a key under **Settings → API keys** with the `mcp` scope and send it as `Authorization: Bearer sk-pls-…`. Your assistant can then search, read and filter your documents for free, or call `deep_search` to have the server write the answer. Never send the key to a plain `http://` address on another machine: anyone on the network could read it.
 
 ## Verifying the image
 
@@ -131,7 +113,7 @@ The signatures are ECDSA today, which is not quantum-safe. The aim is to have th
 
 ## If something goes wrong
 
-`GET /api/healthz` returns `ok` when search is ready, `index-not-ready` while the first index is still being built, and `index-corrupt` if the index file is damaged.
+`GET /api/healthz` returns `ok` when search is ready, `unconfigured` until the first-run setup is done, `index-not-ready` while the first index is still being built, and `index-corrupt` if the index file is damaged. The compose file's healthcheck on `search` calls it, so `docker compose ps` shows `healthy` once search is ready, waiting for setup, or building its first index.
 
 The index can always be rebuilt from Paperless. Stop the indexer, delete `index.db` and `index.db.lock` from the `/data` volume, and start it again. Your accounts and settings, kept in `app.db`, are not touched.
 

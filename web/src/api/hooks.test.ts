@@ -9,7 +9,6 @@ import {
   useLogin,
   useLogout,
   useMe,
-  useSetup,
   useSetupStatus,
   usePublicStats,
   useRecentSearches,
@@ -299,28 +298,6 @@ describe('usePublicStats', () => {
   });
 });
 
-describe('useSetup', () => {
-  it('mutation starts idle', () => {
-    const { result } = renderHook(() => useSetup(), { wrapper: makeWrapper() });
-    expect(result.current.isIdle).toBe(true);
-  });
-
-  it('resolves with the created admin user on success', async () => {
-    mockFetch(200, { user: SAMPLE_USER });
-    const { result } = renderHook(() => useSetup(), { wrapper: makeWrapper() });
-    result.current.mutate({ token: 't', username: 'admin', password: 'longenough' });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data?.user.role).toBe('admin');
-  });
-
-  it('surfaces an ApiError on a 403 bad-token response', async () => {
-    mockFetch(403, { detail: 'Invalid setup token' });
-    const { result } = renderHook(() => useSetup(), { wrapper: makeWrapper() });
-    result.current.mutate({ token: 'bad', username: 'admin', password: 'longenough' });
-    await waitFor(() => expect(result.current.isError).toBe(true));
-  });
-});
-
 describe('useRecentSearches', () => {
   it('returns the recent searches on success', async () => {
     mockFetch(200, {
@@ -569,6 +546,26 @@ describe('useDocuments', () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toEqual(response);
+  });
+});
+
+describe('useDocuments cancelling', () => {
+  it('aborts the request of a query that has been replaced', async () => {
+    const signals: AbortSignal[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => {
+      signals.push(init!.signal!);
+      return new Promise(() => undefined);
+    });
+    const base = { page: 1, page_size: 24, sort: 'created' as const, descending: true, tag_ids: [] };
+    const { rerender } = renderHook(({ q }) => useDocuments({ ...base, query: q }), {
+      wrapper: makeWrapper(),
+      initialProps: { q: 'boil' },
+    });
+    await waitFor(() => expect(signals).toHaveLength(1));
+    rerender({ q: 'boiler' });
+    await waitFor(() => expect(signals).toHaveLength(2));
+    expect(signals[0]!.aborted).toBe(true);
+    expect(signals[1]!.aborted).toBe(false);
   });
 });
 

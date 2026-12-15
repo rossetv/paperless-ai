@@ -103,6 +103,18 @@ export interface ProviderCatalogueEntry {
     answer: SingleStepDefaults;
   };
   models: ProviderModel[];
+  /** The search index models it offers; empty for a provider that cannot build the index. */
+  embedding_models?: EmbeddingModel[];
+  /** The search index model a switch to this provider picks; null when it has none. */
+  embedding_default?: string | null;
+}
+
+/** A search index (embedding) model and the width of its vectors, null when unknown. */
+export interface EmbeddingModel {
+  id: string;
+  label: string;
+  dimensions: number | null;
+  input_per_mtok: number | null;
 }
 
 /** Response body for GET /api/settings/providers. */

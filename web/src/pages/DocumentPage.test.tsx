@@ -7,11 +7,11 @@ import { DocumentPage } from './DocumentPage';
 import { ApiError } from '../api/client';
 import * as client from '../api/client';
 
-function renderAt(path: string) {
+function renderAt(path: string, state?: unknown) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const utils = render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[path]}>
+      <MemoryRouter initialEntries={[{ pathname: new URL(path, 'http://x').pathname, search: new URL(path, 'http://x').search, state }]}>
         <Routes>
           <Route path="/document/:id" element={<DocumentPage />} />
         </Routes>
@@ -44,21 +44,33 @@ describe('DocumentPage', () => {
     expect(client.getDocument).toHaveBeenCalledWith(42);
   });
 
-  it('breadcrumb links to /library when no q param', async () => {
+  it('goes back to /library when there is no question in the URL', async () => {
     stubDoc();
     renderAt('/document/42');
     await waitFor(() => expect(screen.getByText('A doc')).toBeInTheDocument());
-    expect(screen.getByRole('link', { name: /library/i })).toHaveAttribute('href', '/library');
+    expect(screen.getByRole('link', { name: /back to the library/i })).toHaveAttribute('href', '/library');
   });
 
-  it('breadcrumb links to /?q=… when q param present', async () => {
+  it('goes back to the answer with its question and filters, leaving the citation behind', async () => {
     stubDoc();
-    renderAt('/document/42?q=invoice&tag=5');
+    renderAt('/document/42?q=invoice&tag=5&cite=2');
     await waitFor(() => expect(screen.getByText('A doc')).toBeInTheDocument());
-    expect(screen.getByRole('link', { name: /search results/i })).toHaveAttribute(
-      'href',
-      '/?q=invoice&tag=5',
-    );
+    expect(screen.getByRole('link', { name: /back to the answer/i })).toHaveAttribute('href', '/?q=invoice&tag=5');
+  });
+
+  it('shows the passages carried by the link from the answer', async () => {
+    stubDoc();
+    renderAt('/document/42?q=invoice&cite=1', { passages: [{ text: 'Total due 84.20', page_hint: 2 }] });
+    expect(await screen.findByText('Total due 84.20')).toBeInTheDocument();
+    expect(screen.getByText('Page 2')).toBeInTheDocument();
+  });
+
+  it('keeps a way back while the document loads and when it is missing', async () => {
+    vi.spyOn(client, 'getDocument').mockRejectedValue(new ApiError(404, 'not found'));
+    renderAt('/document/42?q=invoice');
+    expect(screen.getByRole('link', { name: /back to the answer/i })).toHaveAttribute('href', '/?q=invoice');
+    await screen.findByText(/document not found/i);
+    expect(screen.getByRole('link', { name: /back to the answer/i })).toHaveAttribute('href', '/?q=invoice');
   });
 
   it('shows a "not found" empty state on 404', async () => {
@@ -75,8 +87,31 @@ describe('DocumentPage', () => {
     await Promise.resolve();
     expect(stub).not.toHaveBeenCalled();
     await waitFor(() =>
-      expect(screen.getByText(/could not load document/i)).toBeInTheDocument(),
+      expect(screen.getByText(/document not found/i)).toBeInTheDocument(),
     );
+  });
+
+  it('reads an id the server cannot take as a document not found', async () => {
+    vi.spyOn(client, 'getDocument').mockRejectedValue(new ApiError(422, 'bad id'));
+    renderAt('/document/42');
+    expect(await screen.findByText(/document not found/i)).toBeInTheDocument();
+  });
+
+  it('loads the document again when asked after a failure', async () => {
+    const getDocument = vi.spyOn(client, 'getDocument').mockRejectedValueOnce(new ApiError(500, 'boom'));
+    getDocument.mockResolvedValue({
+      id: 42,
+      title: 'Back again',
+      correspondent: null,
+      document_type: null,
+      created: null,
+      tags: [],
+      page_count: null,
+      paperless_url: 'https://paperless.test/documents/42/',
+    });
+    renderAt('/document/42');
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Back again')).toBeInTheDocument();
   });
 
   it('opening another cached document does not carry over an unsaved edit', async () => {
@@ -211,7 +246,16 @@ describe('DocumentPage', () => {
       await screen.findByRole('heading', { level: 1, name: 'The index is initialising.' }),
     ).toBeInTheDocument();
     expect(screen.queryByText(/could not load document/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Search is ready/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry now' }));
     expect(await screen.findByText('Ready doc')).toBeInTheDocument();
+  });
+
+  it('shows the retry at work while the document is asked for again', async () => {
+    const getDocument = vi.spyOn(client, 'getDocument').mockRejectedValueOnce(new ApiError(503, 'not ready'));
+    getDocument.mockReturnValue(new Promise(() => {}));
+    renderAt('/document/42');
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry now' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Trying again/ })).toBeDisabled());
   });
 });

@@ -5,7 +5,14 @@ from __future__ import annotations
 import pytest
 
 from store import SchemaNotReadyError
-from store.models import ChunkHit, IndexedDocument, IndexStats, TaxonomyEntry
+from store.models import (
+    ChunkHit,
+    ChunkInput,
+    DocumentMeta,
+    IndexedDocument,
+    IndexStats,
+    TaxonomyEntry,
+)
 from tests.helpers.factories import make_search_filters
 from tests.helpers.store import open_reader, open_writer
 from tests.unit.store.conftest import unit_vec
@@ -296,3 +303,38 @@ def test_quick_check_returns_true_on_empty_db(db_path: str) -> None:
     reader.close()
 
     assert result is True
+
+
+def test_get_document_chunk_texts_reads_one_document_in_chunk_order(
+    db_path: str,
+) -> None:
+    writer = open_writer(db_path)
+    meta = DocumentMeta(
+        id=5,
+        title="Lease",
+        correspondent_id=None,
+        document_type_id=None,
+        tag_ids=(),
+        created=None,
+        modified="2024-01-01T00:00:00+00:00",
+        content_hash="h5",
+        page_count=1,
+    )
+    writer.upsert_document(
+        meta,
+        [
+            ChunkInput(
+                chunk_index=1, text="second", page_hint=1, embedding=unit_vec(4, 1)
+            ),
+            ChunkInput(
+                chunk_index=0, text="first", page_hint=1, embedding=unit_vec(4, 0)
+            ),
+        ],
+    )
+    writer.close()
+    reader = open_reader(db_path)
+    try:
+        assert reader.get_document_chunk_texts(5) == ["first", "second"]
+        assert reader.get_document_chunk_texts(6) == []
+    finally:
+        reader.close()

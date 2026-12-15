@@ -162,16 +162,14 @@ describe('verdictsOf', () => {
         keep: true,
         reason: 'yes',
         score: 0.8,
-        paperlessUrl: 'http://paperless/documents/9823/',
       },
-      // Missing score / paperless_url map to null.
+      // A missing score maps to null.
       {
         docId: 4410,
         title: null,
         keep: false,
         reason: 'no',
         score: null,
-        paperlessUrl: null,
       },
     ]);
   });
@@ -459,7 +457,6 @@ describe('phaseToStages', () => {
   it('maps completed records to done stages with cost chips', () => {
     const stages = phaseToStages([planRecord], null);
     expect(stages).toHaveLength(1);
-    expect(stages[0]?.state).toBe('done');
     expect(stages[0]?.costLabel).toBe('110 tok · $0.001');
     expect(stages[0]?.detailNode).toBeTruthy();
   });
@@ -467,13 +464,11 @@ describe('phaseToStages', () => {
   it('appends an active row for the in-flight phase', () => {
     const stages = phaseToStages([planRecord], 'retrieve');
     expect(stages).toHaveLength(2);
-    expect(stages[1]?.state).toBe('active');
     expect(stages[1]?.label).toBe('Retrieving documents');
   });
 
-  it('produces an all-done trace when activePhase is null', () => {
-    const stages = phaseToStages([planRecord], null);
-    expect(stages.every((s) => s.state === 'done')).toBe(true);
+  it('adds no in-flight row when activePhase is null', () => {
+    expect(phaseToStages([planRecord], null)).toHaveLength(1);
   });
 });
 
@@ -900,33 +895,33 @@ describe('phaseToStages summary/body split', () => {
     expect(container.textContent).toContain('0.74');
   });
 
-  it('retrieve: the chunk popover carries the full text, not the truncated snippet', () => {
+  it('retrieve: the snippet carries the full text, not only the truncated one', () => {
     const record = makeRetrieveRecord([
       {
         chunk_id: 1,
         document_id: 1,
         title: 'Deed',
         snippet: 'truncated preview…',
-        text: 'the full untruncated chunk passage that the popover must reveal',
+        text: 'the full untruncated chunk passage that hovering must reveal',
         vector_similarity: 0.7,
       },
     ]);
     const stage = phaseToStages([record], null)[0]!;
     const { container } = render(<>{stage.body}</>);
-    const snip = container.querySelector('[data-full]');
-    expect(snip?.getAttribute('data-full')).toBe(
-      'the full untruncated chunk passage that the popover must reveal',
+    const snip = container.querySelector('[title]');
+    expect(snip?.getAttribute('title')).toBe(
+      'the full untruncated chunk passage that hovering must reveal',
     );
     expect(snip?.textContent).toBe('truncated preview…');
   });
 
-  it('retrieve: popover falls back to the snippet when an old payload omits text', () => {
+  it('retrieve: the full passage falls back to the snippet when an old payload omits text', () => {
     const record = makeRetrieveRecord([
       { chunk_id: 1, document_id: 1, title: 'Deed', snippet: 'only a snippet', vector_similarity: 0.7 },
     ]);
     const stage = phaseToStages([record], null)[0]!;
     const { container } = render(<>{stage.body}</>);
-    expect(container.querySelector('[data-full]')?.getAttribute('data-full')).toBe(
+    expect(container.querySelector('[title]')?.getAttribute('title')).toBe(
       'only a snippet',
     );
   });
@@ -955,7 +950,7 @@ describe('phaseToStages summary/body split', () => {
       tokens: null, cost: null, ms: 1,
     };
     const stage = phaseToStages([record], null)[0]!;
-    // PipelineStages renders the verdict list from `verdicts`, so no body.
+    // The trace panel renders the verdict list from `verdicts`, so no body.
     expect(stage.body == null).toBe(true);
     expect(stage.verdicts).toBeDefined();
     expect(stage.verdicts!.length).toBe(1);

@@ -36,9 +36,9 @@ const Box = ({ label }: { label: string }) => (
   <div
     style={{
       background: 'var(--colour-accent)',
-      color: 'var(--colour-text-on-dark)',
-      padding: 'var(--spacing-6) var(--spacing-11)',
-      borderRadius: 'var(--radius-standard)',
+      color: 'var(--colour-on-accent)',
+      padding: 'var(--space-12) var(--space-20)',
+      borderRadius: 'var(--radius-small)',
       fontFamily: 'var(--font-text)',
       fontSize: 'var(--font-size-caption)',
     }}
@@ -87,5 +87,5 @@ export const SpaceBetween: Story = {
       </>
     ),
   },
-  decorators: [(Story) => <div style={{ width: 'var(--width-empty-state)' }}><Story /></div>],
+  decorators: [(Story) => <div style={{ width: 'var(--width-empty)' }}><Story /></div>],
 };

@@ -15,6 +15,7 @@ export const queryKeys = {
   settings: () => ['settings'] as const,
   documents: (query: DocumentsQuery) => ['documents', query] as const,
   document: (id: number) => ['document', id] as const,
+  documentText: (id: number) => ['document-text', id] as const,
   indexStatus: () => ['index', 'status'] as const,
   indexActivity: () => ['index', 'activity'] as const,
   failedDocuments: () => ['index', 'failed'] as const,

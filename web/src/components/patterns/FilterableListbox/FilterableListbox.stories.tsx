@@ -88,7 +88,7 @@ export const MultiSelect: Story = {
         {selected.map((id) => {
           const tag = ALL.find((t) => t.value === id);
           return (
-            <span key={id} style={{ background: 'var(--colour-button-active-bg)', padding: '2px 8px', borderRadius: 6 }}>
+            <span key={id} style={{ background: 'var(--colour-fill)', padding: '2px 8px', borderRadius: 6 }}>
               {tag?.label}
             </span>
           );

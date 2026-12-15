@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 import common.shutdown as shutdown_mod
 from indexer.daemon import _run_loop
 from tests.unit.indexer.conftest import make_daemon_reconciler, make_daemon_settings
@@ -349,3 +351,23 @@ def test_the_cycle_ticker_sees_a_cycle_in_flight_and_is_stopped_after(
     assert isinstance(stop, threading.Event)
     assert not in_flight.is_set()
     assert stop.is_set()
+
+
+@pytest.mark.parametrize(
+    ("paperless_answers", "recorded"), [(False, ["paperless"]), (True, [])]
+)
+def test_a_cycle_that_fails_because_paperless_is_down_is_recorded_as_an_outage(
+    tmp_path: Path, paperless_answers: bool, recorded: list[str]
+) -> None:
+    import httpx
+
+    reconciler = make_daemon_reconciler()
+    reconciler.incremental_sync.side_effect = httpx.ConnectError("refused")
+    if not paperless_answers:
+        reconciler.paperless.ping.side_effect = httpx.ConnectError("refused")
+    recorder = MagicMock()
+
+    with patch("indexer.daemon._loop.confirmed_outage", return_value=None):
+        _run_loop_once(tmp_path, reconciler, MagicMock(), recorder)
+
+    assert [c.args[0] for c in recorder.record_outage.call_args_list] == recorded

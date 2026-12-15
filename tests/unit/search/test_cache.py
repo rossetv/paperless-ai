@@ -194,6 +194,18 @@ class TestIsCacheable:
         )
         assert is_cacheable(result) is True
 
+    def test_no_match_from_a_building_index_is_not_cacheable(self) -> None:
+        # The corpus may not change the cache version while it fills.
+        from search.core import _NO_MATCHES_ANSWER
+
+        result = replace(
+            make_search_result(
+                answer=_NO_MATCHES_ANSWER, sources=(), outcome_kind="no_match"
+            ),
+            no_match_reason="index_building",
+        )
+        assert is_cacheable(result) is False
+
     def test_clarify_is_cacheable(self) -> None:
         from search.core import _CLARIFY_ANSWER
 

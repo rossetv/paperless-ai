@@ -30,6 +30,7 @@ from search.api_keys import SCOPE_MCP, resolve_api_key
 from search.auth import SESSION_COOKIE_NAME, extract_bearer
 from search.core import TokenTally
 from search.deps import refresh_last_seen, touch_api_key
+from search.errors import ProviderOutOfCreditError
 from search.identity import mcp_asker, resolve_asker
 from search.models import SearchResult
 from search.offload import LazySemaphore, run_blocking
@@ -313,6 +314,8 @@ def _run_search_tool(
             result_count=len(result.sources),
             document_ids=_logged_document_ids(result),
         )
+    except ProviderOutOfCreditError as exc:
+        raise ToolError(str(exc)) from None
     except Exception:
         log.exception(error_event)
         # The original may carry filesystem paths or internal state.

@@ -20,7 +20,9 @@ import structlog
 
 from appdb import reconcile_activity
 from appdb.connection import connect as connect_app_db
+from appdb.daemon_status import PAPERLESS_DOWN_DETAIL, PROVIDER_DOWN_DETAIL
 from common.heartbeat import DEFAULT_STALL_BEAT_INTERVAL_SECONDS, Heartbeat
+from indexer.reconciler._fanout import confirmed_outage
 from indexer.reconciler._progress import SYNC_PROGRESS_META_KEY
 from store import StoreError
 from store.writer import REBUILDING_META_KEY
@@ -30,6 +32,7 @@ if TYPE_CHECKING:
 
     from appdb.reconcile_activity import CycleKind
     from indexer.reconciler import SyncReport
+    from indexer.reconciler._fanout import Service
     from indexer.reconciler._sweep import SweepReport
     from store.writer import StoreWriter
 
@@ -44,16 +47,34 @@ _ACTIVITY_WRITE_EXCEPTIONS: tuple[type[Exception], ...] = (
     OSError,
 )
 
+_OUTAGE_DETAILS: dict[Service, str] = {
+    "paperless": PAPERLESS_DOWN_DETAIL,
+    "provider": PROVIDER_DOWN_DETAIL,
+}
+
 
 class IndexerActivityRecorder:
     """Records the indexer's reconcile cycles and beats its heartbeat.
 
-    The recorder does not own *conn*; the daemon opens and closes it.
+    After a cycle an outage stopped, every beat says which service is not
+    answering until a cycle runs without one. The recorder does not own
+    *conn*; the daemon opens and closes it.
     """
 
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
         self._heartbeat = Heartbeat(name=_DAEMON_NAME, conn=conn)
+        self._outage_detail: str | None = None
+
+    @property
+    def outage_detail(self) -> str | None:
+        """The retrying detail held since the last cycle an outage stopped."""
+        return self._outage_detail
+
+    def record_outage(self, service: Service) -> None:
+        """Hold and beat the retrying detail for a cycle *service* stopped."""
+        self._outage_detail = _OUTAGE_DETAILS[service]
+        self._heartbeat.beat(detail=self._outage_detail)
 
     def record_sync(
         self,
@@ -80,6 +101,9 @@ class IndexerActivityRecorder:
             else f"indexed {report.indexed} document(s)"
         )
         succeeded = report.indexed + report.metadata_only + report.skipped
+        self._outage_detail = (
+            None if report.outage is None else _OUTAGE_DETAILS[report.outage]
+        )
         self._record(
             kind="sync",
             started_at=started_at,
@@ -88,7 +112,7 @@ class IndexerActivityRecorder:
             summary=summary,
             detail=detail,
         )
-        self._heartbeat.beat(detail=detail)
+        self._heartbeat.beat(detail=self._outage_detail or detail)
 
     def record_sweep(
         self,
@@ -120,7 +144,7 @@ class IndexerActivityRecorder:
             summary=summary,
             detail=detail,
         )
-        self._heartbeat.beat(detail=detail)
+        self._heartbeat.beat(detail=self._outage_detail or detail)
 
     def record_rebuild(self, *, started_at: str, finished_at: str) -> None:
         """Record an index rebuild and beat the heartbeat.
@@ -155,8 +179,11 @@ class IndexerActivityRecorder:
         self._heartbeat.beat(detail=detail)
 
     def beat_idle(self) -> None:
-        """Beat an idle heartbeat while the loop is between cycles."""
-        self._heartbeat.beat_idle()
+        """Beat between cycles: idle, or still retrying an outage."""
+        if self._outage_detail is None:
+            self._heartbeat.beat_idle()
+        else:
+            self._heartbeat.beat(detail=self._outage_detail)
 
     def _record(
         self,
@@ -218,6 +245,16 @@ def cycle_detail(store_writer: StoreWriter) -> str:
         return CYCLE_IN_FLIGHT_DETAIL
     counted = f"{done:,} documents" if total is None else f"{done:,} of {total:,}"
     return f"rebuilding index: {counted}" if rebuilding else f"indexing {counted}"
+
+
+def in_flight_detail(
+    store_writer: StoreWriter, recorder: IndexerActivityRecorder
+) -> str:
+    """Describe the cycle in flight, saying so first while a service is down."""
+    service = confirmed_outage()
+    if service is not None:
+        return _OUTAGE_DETAILS[service]
+    return recorder.outage_detail or cycle_detail(store_writer)
 
 
 def run_cycle_ticker(

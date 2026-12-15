@@ -1,0 +1,88 @@
+/* One row of the document's details: a label, and its value at the far end. */
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  min-height: var(--size-touch);
+  padding: var(--space-2) 0;
+  border-bottom: var(--space-1) solid var(--colour-line);
+  font-size: var(--font-size-body);
+}
+
+.label {
+  flex: none;
+  color: var(--colour-text-secondary);
+}
+
+.value {
+  display: flex;
+  flex: 1;
+  justify-content: flex-end;
+  min-width: 0;
+  margin: 0;
+  color: var(--colour-text-primary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.empty {
+  color: var(--colour-text-tertiary);
+}
+
+/* An editable value still reads as the value; a faint fill on hover shows it can be changed. */
+.edit,
+.picker button[aria-haspopup='listbox'] {
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--size-control-small);
+  margin-right: calc(var(--space-8) * -1);
+  padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-small);
+  background: none;
+  box-shadow: none;
+  font-size: inherit;
+  color: inherit;
+  text-align: right;
+  cursor: pointer;
+  transition: background-color var(--duration-quick) var(--easing-out);
+}
+
+.edit:focus-visible,
+.picker button[aria-haspopup='listbox']:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+  box-shadow: none;
+}
+
+.edit:hover,
+.picker button[aria-haspopup='listbox']:hover:not(:focus-visible) {
+  background-color: var(--colour-fill-hover);
+  box-shadow: none;
+}
+
+.picker {
+  display: flex;
+  justify-content: flex-end;
+  width: 100%;
+}
+
+.input {
+  width: 100%;
+  max-width: calc(var(--width-gutter) + var(--space-20));
+  height: var(--size-control);
+  padding: 0 var(--space-10);
+  border: 0;
+  border-radius: var(--radius-field);
+  background-color: var(--colour-field-bg);
+  box-shadow: var(--edge-field-focus);
+  font: inherit;
+  color: var(--colour-text-primary);
+  color-scheme: dark;
+}
+
+.input:focus {
+  outline: none;
+}

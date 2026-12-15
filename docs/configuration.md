@@ -1,8 +1,8 @@
 # Configuration
 
-Every setting below can be changed in the web UI under **Settings**. A change takes effect within one poll cycle on every daemon, with no restart.
+Every setting below can be changed in the web UI under **Settings**. A change takes effect within one poll cycle on every daemon, with no restart, except the search server's address and port.
 
-Environment variables seed the settings on first start, so a new install can be configured entirely from `docker-compose.yml`. After that, the value saved in the UI wins. These stay environment-only: `APP_DB_PATH` and `INDEX_DB_PATH`, which say where the settings database lives; `SEARCH_TLS_CERT_FILE` and `SEARCH_TLS_KEY_FILE`, which are read once when the search server starts; and the key that [encrypts secrets at rest](#encrypting-secrets-at-rest).
+The web app's first-run setup asks for the connections and tags, so no environment variable is needed. Environment variables are the other way in: set in `.env` (see [`.env.example`](../.env.example)), or under `environment:` in `docker-compose.yml`, they seed the settings on the first start. Either way, once the settings are saved, the value saved in the UI wins and later changes to the environment have no effect. These stay environment-only: `APP_DB_PATH` and `INDEX_DB_PATH`, which say where the settings database lives; `SEARCH_TLS_CERT_FILE` and `SEARCH_TLS_KEY_FILE`, which are read once when the search server starts; and the key that [encrypts secrets at rest](#encrypting-secrets-at-rest).
 
 ## Paperless
 
@@ -10,7 +10,7 @@ Environment variables seed the settings on first start, so a new install can be 
 |:---|:---|:---|
 | `PAPERLESS_URL` | `http://paperless:8000` | How the daemons reach the Paperless API. |
 | `PAPERLESS_PUBLIC_URL` | `PAPERLESS_URL` | The address your browser uses, for document links in the web UI. |
-| `PAPERLESS_TOKEN` | required | Paperless API token. |
+| `PAPERLESS_TOKEN` | required | Paperless API token. Until it is set, here or in the first-run setup, the daemons wait and the search server serves only the setup. |
 | `ALLOW_INSECURE_HTTP` | `false` | Accept plaintext `http://` to a public host for `PAPERLESS_URL` and `OLLAMA_BASE_URL`. See below. |
 
 ### Plaintext HTTP
@@ -26,7 +26,7 @@ Equivalent spellings of those addresses count too: an IPv4-mapped IPv6 literal s
 
 The decision is made from the URL alone, without a DNS lookup, so a public name that happens to resolve to a private address is still refused. Documentation, benchmarking and carrier-grade NAT ranges (`192.0.2.0/24`, `198.18.0.0/15`, `100.64.0.0/10` and the like) are not treated as private.
 
-A refused URL cannot be saved in **Settings**, and **Test** refuses to probe it. A refused `PAPERLESS_URL` also stops the daemons at startup, as does a refused `OLLAMA_BASE_URL` while some step uses Ollama; an `OLLAMA_BASE_URL` that no step uses is checked only when it is saved or tested. To keep using such a URL, put it behind HTTPS, or set `ALLOW_INSECURE_HTTP=true` (the **Allow plaintext HTTP** toggle in the Paperless-ngx connection card, which covers the Ollama URL too); the URL is then accepted and a warning is logged. `PAPERLESS_PUBLIC_URL` is exempt: it is only a link for your browser, and the token is never sent to it.
+A refused URL cannot be saved in **Settings**, and **Test** refuses to probe it. A refused `PAPERLESS_URL` also stops the daemons at startup, as does a refused `OLLAMA_BASE_URL` while some step uses Ollama; an `OLLAMA_BASE_URL` that no step uses is checked only when it is saved or tested. To keep using such a URL, put it behind HTTPS, or set `ALLOW_INSECURE_HTTP=true` (the **Allow unencrypted connections** switch in **Settings → Paperless**, which covers the Ollama URL too); the URL is then accepted and a warning is logged. `PAPERLESS_PUBLIC_URL` is exempt: it is only a link for your browser, and the token is never sent to it.
 
 ## AI provider and models
 
@@ -34,12 +34,12 @@ Each step can use its own provider: `openai`, `anthropic` or `ollama`. A step's 
 
 | Variable | Default | |
 |:---|:---|:---|
-| `LLM_PROVIDER` | `openai` | `openai`, `anthropic` or `ollama`. In **Settings → Connections**, the **AI provider** switch sets this and all five step providers at once, and resets their models and efforts to that provider's defaults; nothing changes until saved. |
+| `LLM_PROVIDER` | `openai` | `openai`, `anthropic` or `ollama`. In **Settings → AI**, the **Provider** switch sets this and all five job providers at once, with that provider's recommended models and thinking; the search index stays where it is. Nothing changes until saved. |
 | `OCR_PROVIDER`, `CLASSIFY_PROVIDER` | `LLM_PROVIDER` | Override the provider for one daemon. |
 | `SEARCH_PLANNER_PROVIDER`, `SEARCH_ANSWER_PROVIDER` | `LLM_PROVIDER` | Override the provider for one search stage. |
 | `SEARCH_JUDGE_PROVIDER` | `SEARCH_PLANNER_PROVIDER` | |
-| `OPENAI_API_KEY` | | Required while any step, or embeddings, uses OpenAI. |
-| `ANTHROPIC_API_KEY` | | Required while any step uses Anthropic. Create one in the Claude Console, under *API keys*. Seeds the setting on first start only; after that, paste or change it in **Settings → Connections** (Anthropic card). Stored like `OPENAI_API_KEY`. |
+| `OPENAI_API_KEY` | | Required while any step, or embeddings, uses OpenAI. Until the provider's key is set, here or in the first-run setup, the daemons wait. |
+| `ANTHROPIC_API_KEY` | | Required while any step uses Anthropic. Create one in the Claude Console, under *API keys*. Seeds the setting on first start only; after that, paste or change it in **Settings → AI**, under *Keys and addresses*. Stored like `OPENAI_API_KEY`. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1/` | Must end in `/v1/`. |
 | `OPENAI_FLEX_TIER` | `true` | Run OCR and classification on OpenAI's Flex tier: about half price, slower. Search always uses the standard tier. Steps on Anthropic ignore it. |
 | `OCR_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain, tried in order. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b,gemma3:12b`. |
@@ -122,8 +122,8 @@ Changing the embedding provider or model, or the chunk size or overlap, needs a 
 
 | Variable | Default | |
 |:---|:---|:---|
-| `SEARCH_SERVER_HOST` | `0.0.0.0` | |
-| `SEARCH_SERVER_PORT` | `8080` | |
+| `SEARCH_SERVER_HOST` | `0.0.0.0` | Read when the search server starts, so a change needs a restart. A wrong value can leave the web UI unreachable, and as the saved value wins over the environment, it then has to be corrected in `app.db`. |
+| `SEARCH_SERVER_PORT` | `8080` | As `SEARCH_SERVER_HOST`. |
 | `SEARCH_FORWARDED_ALLOW_IPS` | `127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7` | Addresses and CIDR networks trusted to set `X-Forwarded-For` and `X-Forwarded-Proto`. The default covers a proxy on the same host or Docker network; if yours connects from anywhere else, list it here, or the session cookie loses its `Secure` flag and logins record the proxy's address. List every proxy hop, including upstream ones such as a CDN's published ranges: the client IP is the right-most `X-Forwarded-For` entry that is not trusted, so an unlisted CDN in front of your proxy is recorded instead of the real client. The default only stops spoofing by clients whose real public address reaches the container. If the port is published (Docker Desktop, rootless Docker and Podman forward it from a private address) or other machines on a private network can reach it, set this to your proxy's own address. Blank trusts no proxy. `*` trusts every peer and takes the left-most `X-Forwarded-For` entry, so anyone who can reach the port directly can fake their address; it logs a warning at startup. The sign-in limit counts failures per address as well as per username, and the per-address part only works when the app sees the real client address. Behind a reverse proxy, have the proxy pass the client address (`X-Forwarded-For` or its real-IP equivalent) and set this to the proxy's own address, for example `SEARCH_FORWARDED_ALLOW_IPS=172.18.0.5`. With `*` the header cannot be trusted, so the per-address limit is off and only the per-username limit applies. Without a proxy, leave it unset. |
 | `SEARCH_TLS_CERT_FILE` | unset | Environment only. A PEM certificate (with its chain) for the server to serve HTTPS itself, without a reverse proxy. Set it together with `SEARCH_TLS_KEY_FILE`. See [tls.md](tls.md). |
 | `SEARCH_TLS_KEY_FILE` | unset | Environment only. The unencrypted PEM private key for `SEARCH_TLS_CERT_FILE`. The server will not start if only one of the two is set, or if either file cannot be read. |
@@ -178,7 +178,7 @@ Connections to OpenAI and Anthropic always require TLS 1.3, so allow outbound HT
 |:---|:---|:---|
 | `SELF_HOSTED_TLS_MIN_VERSION` | `1.2` | `1.2` or `1.3`. Set `1.3` once every self-hosted HTTPS endpoint supports it. |
 
-In the web UI it is under **Automation & Daemons → Workers & polling → Advanced**. The price-list refresh reads it once at start-up, so a change reaches that refresh only after a restart.
+In the web UI it is under **Settings → Paperless → Connection security**. The price-list refresh reads it once at start-up, so a change reaches that refresh only after a restart.
 
 Certificates are checked against the bundled Mozilla CA list. The standard `SSL_CERT_FILE` and `SSL_CERT_DIR` environment variables replace that list rather than add to it, so a file holding only a private CA breaks every public host that reads it. To trust a private CA, point `SSL_CERT_FILE` at a bundle containing the public CAs and yours, for example certifi's `cacert.pem` with your CA appended. These clients read the variables: Paperless (including its Settings connection test), embeddings on OpenAI or Ollama, and the price list. OpenAI and Ollama chat calls, Anthropic calls (bundled CA list, TLS 1.3) and the Settings connection tests for OpenAI and Ollama ignore them and always use the bundled list.
 

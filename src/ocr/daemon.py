@@ -20,14 +20,14 @@ from common.circuit_breaker import HALTED_DETAIL, WriteBackCircuitBreaker
 from common.concurrency import llm_limiter
 from common.config import Settings, app_db_path_from_env, current_settings
 from common.daemon_loop import CycleOutcome, run_polling_threadpool
-from common.heartbeat import Heartbeat, run_stall_ticker
+from common.heartbeat import Heartbeat, fetch_failure_detail, run_stall_ticker
 from common.document_iter import iter_documents_by_pipeline_tag
 from common.library_setup import setup_libraries
 from common.logging_config import configure_logging
 from common.paperless import PaperlessClient
 from common.per_document import WriteBackOutcome, run_per_document
 from .provider import OcrProvider
-from .worker import OcrProcessor, outage_active
+from .worker import _is_outage, OcrProcessor, outage_active
 
 log = structlog.get_logger(__name__)
 
@@ -192,6 +192,16 @@ def main() -> None:
         finally:
             conn.close()
 
+    def _fetch_work() -> list:
+        # The poll ends here without reaching on_cycle, so say why and stop
+        # the stall ticker from calling it a slow upstream call.
+        try:
+            return list(_iter_docs_to_ocr(state.list_client, state.settings))
+        except Exception as exc:
+            poll_in_flight.clear()
+            heartbeat.beat(detail=fetch_failure_detail(exc, outage=_is_outage(exc)))
+            raise
+
     ticker_thread = threading.Thread(
         target=_run_stall_ticker, name="ocr-stall-ticker", daemon=True
     )
@@ -200,9 +210,7 @@ def main() -> None:
     try:
         run_polling_threadpool(
             daemon_name="ocr",
-            fetch_work=lambda: list(
-                _iter_docs_to_ocr(state.list_client, state.settings)
-            ),
+            fetch_work=_fetch_work,
             process_item=lambda doc: _process_and_record(
                 doc, state.settings, circuit_breaker
             ),

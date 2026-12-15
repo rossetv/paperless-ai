@@ -1,0 +1,93 @@
+/* Floats over the page; the page ends clear of it. */
+.bar {
+  position: fixed;
+  bottom: calc(var(--safe-bottom) + var(--space-20));
+  left: 50%;
+  z-index: var(--z-bar);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: calc(100% - var(--space-24) * 2);
+  height: var(--size-bar);
+  padding: 0 var(--space-6);
+  border-radius: var(--radius-pill);
+  translate: -50% 0;
+  animation: bar-in var(--duration-standard) var(--easing-spring) both;
+}
+
+@keyframes bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-rise));
+  }
+}
+
+.sep {
+  flex: none;
+  width: var(--space-1);
+  height: var(--size-separator);
+  margin: 0 var(--space-4);
+  background-color: var(--colour-line-strong);
+}
+
+.tool {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-8);
+  height: var(--size-touch);
+  padding: 0 var(--space-14);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-primary);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color var(--duration-quick) var(--easing-out);
+}
+
+.tool:hover,
+.tool[aria-expanded='true'] {
+  background-color: var(--colour-fill-strong);
+  text-decoration: none;
+}
+
+.tool:active {
+  background-color: var(--colour-fill-pressed);
+}
+
+.tool:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+.back {
+  padding-left: var(--space-10);
+}
+
+/* A phone has no nav on a document: the bar spans the foot of the screen and its tools are icons. */
+@media (width < 700px) {
+  .bar {
+    bottom: calc(var(--safe-bottom) + var(--space-10));
+    justify-content: space-between;
+    width: calc(100% - var(--space-24));
+    max-width: none;
+  }
+
+  .tool-label,
+  .sep {
+    display: none;
+  }
+
+  .tool {
+    padding: 0 var(--space-14);
+  }
+
+  .back {
+    padding-left: var(--space-10);
+  }
+}
+
+.ask {
+  color: var(--colour-accent);
+}

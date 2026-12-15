@@ -23,7 +23,7 @@ from appdb.connection import connect
 from search.appstate import AppState, get_app_state
 from search.core import TokenTally
 from search.deps import Caller, get_app_db, resolve_caller
-from search.errors import LlmBudgetExceededError
+from search.errors import LlmBudgetExceededError, ProviderOutOfCreditError
 from search.identity import resolve_asker
 from search.offload import LazySemaphore, run_blocking
 from search.sessions import CurrentUser
@@ -453,6 +453,8 @@ async def _search(
                 raise HTTPException(
                     status_code=503, detail="The search index is not ready"
                 ) from exc
+            if isinstance(exc, ProviderOutOfCreditError):
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
             raise
         # Recorded before the slot is freed so the next waiter's check sees it.
         await record_usage(
@@ -553,6 +555,10 @@ async def _search_stream(
                 )
         except LlmBudgetExceededError as exc:
             loop.call_soon_threadsafe(queue.put_nowait, ("error", ("budget", str(exc))))
+        except ProviderOutOfCreditError as exc:
+            loop.call_soon_threadsafe(
+                queue.put_nowait, ("error", ("provider", str(exc)))
+            )
         except SchemaNotReadyError:
             # Too late for a 503 once streaming; a distinct frame lets the SPA
             # tell a rebuild from a failure.

@@ -1,0 +1,448 @@
+/* ---------- the provider switch ---------- */
+
+.switch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+  padding: var(--space-16);
+}
+
+.switch-line {
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-secondary);
+}
+
+/* The switch spans the card on a phone, each provider a full finger's width. */
+@media (width < 700px) {
+  .switch-segments.switch-segments {
+    width: 100%;
+    height: calc(var(--size-touch) + var(--space-2) * 2);
+  }
+
+  .switch-segments > * {
+    flex: 1;
+  }
+
+  .segments.segments {
+    height: calc(var(--size-touch) + var(--space-2) * 2);
+  }
+}
+
+/* ---------- keys and addresses ---------- */
+
+.provider {
+  position: relative;
+  scroll-margin-top: calc(var(--safe-top) + var(--space-96));
+}
+
+.provider + .provider::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--space-16);
+  border-top: var(--space-1) solid var(--colour-line);
+}
+
+.provider-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: var(--size-touch);
+  padding: var(--space-12) var(--space-16);
+}
+
+.provider-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.provider-name {
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-snug);
+  color: var(--colour-text-primary);
+}
+
+.provider-use {
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-secondary);
+}
+
+.provider:not(.provider-open) .provider-use {
+  color: var(--colour-text-tertiary);
+}
+
+/* The provider's own rows sit under its name, their hairlines inset as the card's. */
+.provider-rows {
+  position: relative;
+  padding-bottom: var(--space-4);
+}
+
+.provider-rows::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--space-16);
+  border-top: var(--space-1) solid var(--colour-line);
+}
+
+/* ---------- jobs ---------- */
+
+.caption {
+  position: relative;
+  padding: var(--space-16) var(--space-16) var(--space-4);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-tertiary);
+}
+
+.caption::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--space-16);
+  border-top: var(--space-1) solid var(--colour-line);
+}
+
+.job {
+  position: relative;
+  scroll-margin-top: calc(var(--safe-top) + var(--space-96));
+}
+
+.job + .job::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--space-16);
+  border-top: var(--space-1) solid var(--colour-line);
+}
+
+.job-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  width: 100%;
+  min-height: var(--size-touch);
+  padding: var(--space-12) var(--space-16);
+  border-radius: var(--radius-card);
+  text-align: left;
+  transition: background-color var(--duration-quick) var(--easing-out);
+}
+
+.job-head:hover {
+  background-color: var(--colour-fill-hover);
+}
+
+.job-head:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+.job-open > .job-head {
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+}
+
+.job-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.job-name {
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-snug);
+  color: var(--colour-text-primary);
+}
+
+.job-summary {
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.job-note {
+  flex: none;
+  font-size: var(--font-size-caption);
+  color: var(--colour-accent);
+}
+
+.job-chevron {
+  flex: none;
+  color: var(--colour-text-tertiary);
+  transition: rotate var(--duration-standard) var(--easing-spring);
+}
+
+.job-open .job-chevron {
+  rotate: 180deg;
+}
+
+/* The open editor sits in a well under its summary, so the job it belongs to stays plain. */
+.editor {
+  margin: 0 var(--space-6) var(--space-6);
+  border-radius: var(--radius-item);
+  background-color: var(--colour-fill-card);
+  animation: editor-in var(--duration-standard) var(--easing-out) both;
+}
+
+@keyframes editor-in {
+  from {
+    opacity: 0;
+    translate: 0 calc(var(--space-6) * -1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .editor {
+    animation-name: fade-in;
+  }
+
+  .job-chevron {
+    transition: none;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.picker {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+/* In a column a growing field would shrink to nothing: the typed id keeps its own height. */
+.picker > input {
+  flex: none;
+}
+
+/* Thinking is a short dropdown, not a full-width one. */
+.thinking {
+  display: flex;
+  width: min(100%, var(--width-menu-min));
+}
+
+.backups {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.backup {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-6);
+}
+
+.remove {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--size-control);
+  height: var(--size-control);
+  border-radius: var(--radius-field);
+  color: var(--colour-text-secondary);
+  transition: background-color var(--duration-quick) var(--easing-out);
+}
+
+.remove:hover {
+  background-color: var(--colour-fill-hover);
+  color: var(--colour-text-primary);
+}
+
+.remove:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+.add {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: var(--space-6);
+  min-height: var(--size-control);
+  padding: 0 var(--space-8);
+  margin-left: calc(var(--space-8) * -1);
+  border-radius: var(--radius-field);
+  font-size: var(--font-size-callout);
+  color: var(--colour-accent);
+}
+
+.add:hover {
+  background-color: var(--colour-fill-hover);
+}
+
+.add:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+@media (pointer: coarse), (width < 700px) {
+  .remove {
+    width: var(--size-touch);
+    height: var(--size-touch);
+  }
+
+  .add {
+    min-height: var(--size-touch);
+  }
+}
+
+.fixed {
+  font-size: var(--font-size-body);
+  color: var(--colour-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- the tables: a switch's review and the prices ---------- */
+
+.review {
+  position: relative;
+}
+
+.review::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--space-16);
+  border-top: var(--space-1) solid var(--colour-line);
+}
+
+.review > summary {
+  padding: 0 var(--space-16);
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+  font-size: var(--font-size-callout);
+  color: var(--colour-text-secondary);
+}
+
+.prices {
+  margin-top: var(--space-28);
+  border-radius: var(--radius-card);
+  background-color: var(--colour-fill-card);
+  box-shadow: var(--elevation-card);
+}
+
+.prices > summary {
+  padding: 0 var(--space-16);
+  border-radius: var(--radius-card);
+  font-size: var(--font-size-callout);
+  color: var(--colour-text-secondary);
+}
+
+.prices[open] > summary {
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+}
+
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  width: 100%;
+  padding: var(--space-6) var(--space-16) var(--space-12);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-callout);
+  font-variant-numeric: tabular-nums;
+}
+
+.table th,
+.table td {
+  padding: var(--space-6) var(--space-8) var(--space-6) 0;
+  text-align: left;
+  vertical-align: top;
+}
+
+.table thead th {
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-tertiary);
+}
+
+.table tbody th {
+  font-weight: var(--font-weight-regular);
+  color: var(--colour-text-primary);
+}
+
+.table tbody tr + tr > * {
+  border-top: var(--space-1) solid var(--colour-line);
+}
+
+.muted {
+  color: var(--colour-text-tertiary);
+}
+
+.strong {
+  color: var(--colour-text-primary);
+}
+
+.price {
+  color: var(--colour-text-secondary);
+  white-space: nowrap;
+}
+
+.footnote {
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-tertiary);
+}
+
+/* On a phone each row is a small block: its name, then each cell labelled. */
+@media (width < 700px) {
+  .table thead {
+    display: none;
+  }
+
+  .table tr {
+    display: block;
+    padding: var(--space-8) 0;
+  }
+
+  .table tbody tr + tr {
+    border-top: var(--space-1) solid var(--colour-line);
+  }
+
+  .table tbody tr + tr > * {
+    border-top: 0;
+  }
+
+  .table th,
+  .table td {
+    display: flex;
+    gap: var(--space-8);
+    padding: var(--space-2) 0;
+  }
+
+  .table tbody th {
+    display: block;
+  }
+
+  .table td::before {
+    content: attr(data-label);
+    flex: none;
+    width: calc(var(--space-96) + var(--space-8));
+    color: var(--colour-text-tertiary);
+  }
+}

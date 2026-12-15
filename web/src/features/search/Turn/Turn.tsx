@@ -1,0 +1,284 @@
+import React from 'react';
+import { Link } from 'react-router-dom';
+import { Button } from '../../../components/primitives/Button/Button';
+import { Icon, type IconName } from '../../../components/primitives/Icon/Icon';
+import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
+import type { PhaseRecord, SearchPhase } from '../../../api/types';
+import { cn } from '../../../lib/cn';
+import { AnswerText, revealStep } from '../AnswerText/AnswerText';
+import { IndexNotReadyScreen } from '../IndexNotReadyScreen/IndexNotReadyScreen';
+import { SourceNotes } from '../SourceNotes/SourceNotes';
+import { TracePanel } from '../TracePanel/TracePanel';
+import {
+  plainAnswer,
+  plural,
+  progressSteps,
+  readAnswer,
+  shownSources,
+  turnOutcome,
+  type TurnOutcome,
+} from '../ask';
+import type { AskResponse, AskSource } from '../../../api/ask';
+import type { StreamFailure } from '../useStreamingSearch';
+import styles from './Turn.module.css';
+
+export type TurnState =
+  | { status: 'streaming'; phaseRecords: PhaseRecord[]; activePhase: SearchPhase | null }
+  | { status: 'done'; result: AskResponse }
+  | { status: 'error'; error: StreamFailure; phaseRecords: PhaseRecord[] }
+  | { status: 'stopped'; phaseRecords: PhaseRecord[] };
+
+export interface TurnProps {
+  question: string;
+  /** What the question was limited to ("About the lease", "Filtered by Invoice"), or null. */
+  context: string | null;
+  state: TurnState;
+  /** Whether this is the thread's newest turn, which offers a new question. */
+  last: boolean;
+  /** Reveals the answer as it arrives; a kept or older answer shows at once. */
+  live: boolean;
+  /** How many documents the archive holds, for the first progress line. */
+  documentCount: number | null;
+  /** Whether the question was limited to some documents, so asking every one could find more. */
+  narrowed: boolean;
+  /** Whether the index is still on its first read of the archive, as opposed to a rebuild. */
+  firstSync?: boolean;
+  /** An admin can open the AI settings when the AI account is out of credit. */
+  admin?: boolean;
+  onOpenSource: (source: AskSource, n: number) => void;
+  onOpenDocument: (documentId: number) => void;
+  onRetry: () => void;
+  onNewQuestion: () => void;
+  /** Keeps the next question to these documents. */
+  onAskAbout: (documentIds: number[]) => void;
+  /** Asks the same question of every document, without filters or scope. */
+  onAskEverything: () => void;
+}
+
+const STATUS_ICON: Record<TurnOutcome, IconName> = {
+  direct: 'check',
+  partial: 'info',
+  not_found: 'search',
+  clarify: 'info',
+};
+
+function statusLine(outcome: TurnOutcome, result: AskResponse, sourceCount: number): string {
+  // A remembered answer takes no time, and "in 0.0 s" would read as a fault.
+  const took = result.stats.latency_ms >= 100 ? ` in ${(result.stats.latency_ms / 1000).toFixed(1)} s` : '';
+  switch (outcome) {
+    case 'direct':
+      return sourceCount > 0 ? `Answered from ${plural(sourceCount, 'document')}${took}` : `Answered${took}`;
+    case 'partial':
+      return `Partly answered from ${plural(sourceCount, 'document')}${took}`;
+    case 'not_found':
+      return result.no_match_reason === 'index_building' ? 'Not searchable yet' : 'Not found in your documents';
+    case 'clarify':
+      return 'Needs a little more detail';
+  }
+}
+
+/** Why nothing came back, in the person's terms, for a search that found no match. */
+function noMatchLine(result: AskResponse, narrowed: boolean, firstSync: boolean): string {
+  switch (result.no_match_reason) {
+    case 'index_building':
+      return firstSync
+        ? 'Your documents are still being read for the first time, so what you asked about may not be searchable yet. Try again when it finishes.'
+        : 'The index is being rebuilt, so what you asked about may not be searchable yet. Try again when it finishes.';
+    case 'judge_rejected': {
+      const n = result.candidate_count;
+      return n != null
+        ? `I read ${plural(n, 'document')} that looked close, but none of them answers this. Try asking it another way.`
+        : 'I read the documents that looked close, but none of them answers this. Try asking it another way.';
+    }
+    case 'weak_relevance':
+      return 'The closest matches were not close enough to answer this. Try asking it another way.';
+    default:
+      return narrowed
+        ? 'Nothing matched within what this question was limited to.'
+        : 'Nothing in your documents matched this.';
+  }
+}
+
+function CopyButton({ text }: { text: string }): React.ReactElement {
+  const [copied, setCopied] = React.useState(false);
+  React.useEffect(() => {
+    if (!copied) return undefined;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  return (
+    <Button
+      variant="secondary"
+      icon={copied ? 'check' : 'copy'}
+      onClick={() => {
+        void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => undefined);
+      }}
+    >
+      <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+    </Button>
+  );
+}
+
+/** One question of the thread and everything that came of it. */
+/** The server's own clarify text already names what to add, so the screen need not say it again. */
+const ASKS_FOR_DETAIL = /\bsender\b[\s\S]*\bdate\b/i;
+
+export function Turn({
+  question,
+  context,
+  state,
+  last,
+  live,
+  documentCount,
+  narrowed,
+  firstSync = false,
+  admin = false,
+  onOpenSource,
+  onOpenDocument,
+  onRetry,
+  onNewQuestion,
+  onAskAbout,
+  onAskEverything,
+}: TurnProps): React.ReactElement {
+  const [pointed, setPointed] = React.useState<number | null>(null);
+  const headingId = React.useId();
+
+  const result = state.status === 'done' ? state.result : null;
+  const outcome = result !== null ? turnOutcome(result) : null;
+  const sources = result !== null ? shownSources(result) : [];
+
+  // The actions wait until the last word is in, so nothing moves under the reader.
+  const words = result !== null && live ? readAnswer(result.answer, sources).reduce((n, units) => n + units.length, 0) : 0;
+  const settleStyle = live ? ({ '--settle': `${Math.round(words * revealStep(words))}ms` } as React.CSSProperties) : undefined;
+
+  function body(): React.ReactNode {
+    if (state.status === 'streaming') {
+      return (
+        <ul className={styles['steps']} aria-live="polite">
+          {progressSteps(state.phaseRecords, state.activePhase, documentCount).map((step) => (
+            <li key={step.key} className={cn(styles['step'], step.done && styles['done'])}>
+              <span className={styles['icon']} aria-hidden="true">
+                {step.done ? <Icon name="check" size="small" /> : <span className={styles['spin']} />}
+              </span>
+              {step.label}
+            </li>
+          ))}
+        </ul>
+      );
+    }
+    if (state.status === 'stopped') {
+      return (
+        <>
+          <p className={styles['status']}>
+            <Icon name="close" size="small" />
+            Stopped
+          </p>
+          <div className={styles['actions']}>
+            <Button variant="secondary" icon="arrows-rotate" onClick={onRetry}>
+              Ask again
+            </Button>
+            {last && (
+              <Button variant="secondary" icon="edit" onClick={onNewQuestion}>
+                New question
+              </Button>
+            )}
+          </div>
+        </>
+      );
+    }
+    if (state.status === 'error') {
+      if (state.error.status === 422) {
+        // The server's own words name its fields; the person only needs a way on.
+        return (
+          <ErrorState
+            message="This question's filters can't be used together."
+            detail="Ask it again without them."
+            retryLabel="Ask without filters"
+            onRetry={onAskEverything}
+            className={styles['error']}
+          />
+        );
+      }
+      if (state.error.status === 503) return <IndexNotReadyScreen onRetry={onRetry} className={styles['error']} />;
+      return (
+        <>
+          <ErrorState message="The search did not finish." detail={state.error.message} onRetry={onRetry} className={styles['error']} />
+          {admin && state.error.kind === 'provider' && (
+            <p className={styles['note']}>
+              <Link to="/settings/ai">Open AI settings</Link>
+            </p>
+          )}
+        </>
+      );
+    }
+
+    const done = state.result;
+    const kind = outcome ?? 'direct';
+    return (
+      <>
+        <p className={cn(styles['status'], styles[kind])}>
+          <Icon name={STATUS_ICON[kind]} size="small" />
+          {statusLine(kind, done, sources.length)}
+        </p>
+        {done.outcome_kind === 'no_match' ? (
+          <p className={styles['note']}>{noMatchLine(done, narrowed, firstSync)}</p>
+        ) : (
+          <AnswerText
+            answer={done.answer}
+            sources={sources}
+            dropCitations={kind === 'not_found' || kind === 'clarify'}
+            reveal={live}
+            onCite={(n) => {
+              const source = sources[n - 1];
+              if (source !== undefined) onOpenSource(source, n);
+            }}
+            onPointCite={setPointed}
+          />
+        )}
+        {kind === 'clarify' && !ASKS_FOR_DETAIL.test(done.answer) && <p className={styles['hint']}>Ask again with a date, a sender or a kind of document in the question.</p>}
+        <div className={cn(styles['actions'], live && styles['settle'])}>
+          {(kind === 'direct' || kind === 'partial') && <CopyButton text={plainAnswer(done.answer, sources)} />}
+          {kind === 'not_found' && narrowed && (
+            <Button variant="secondary" icon="search" onClick={onAskEverything}>
+              Ask every document
+            </Button>
+          )}
+          {sources.length > 0 && (
+            <Button variant="secondary" icon="document" onClick={() => onAskAbout(sources.map((s) => s.document_id))}>
+              {sources.length === 1 ? 'Ask about this' : 'Ask about these'}
+            </Button>
+          )}
+          {last && (
+            <Button variant="secondary" icon="edit" onClick={onNewQuestion}>
+              New question
+            </Button>
+          )}
+        </div>
+      </>
+    );
+  }
+
+  const phases = state.status === 'done' ? state.result.trace.phases : state.status === 'streaming' ? [] : state.phaseRecords;
+
+  return (
+    <article className={styles['turn']} aria-labelledby={headingId} style={settleStyle}>
+      <div className={styles['main']}>
+        {context !== null && <p className={styles['scope']}>{context}</p>}
+        <h2 id={headingId} className={styles['question']}>
+          {question}
+        </h2>
+        {body()}
+        {phases.length > 0 && (
+          <div className={cn(styles['trace'], live && styles['settle'])}>
+            <TracePanel phases={phases} {...(result !== null ? { cost: result.cost } : {})} onOpenDocument={onOpenDocument} />
+          </div>
+        )}
+      </div>
+      {sources.length > 0 && (
+        <div className={styles['notes']}>
+          <SourceNotes sources={sources} pointed={pointed} reveal={live} onOpen={(n) => onOpenSource(sources[n - 1] as AskSource, n)} />
+        </div>
+      )}
+    </article>
+  );
+}

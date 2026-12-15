@@ -1,5 +1,4 @@
 import React from 'react';
-import { cn } from '../../../lib/cn';
 import styles from './DocumentTitle.module.css';
 
 export interface DocumentTitleProps {
@@ -10,54 +9,26 @@ export interface DocumentTitleProps {
   onChange: (next: string) => void;
 }
 
-/** Smallest font scale before a still-too-long title is left to ellipsise. */
-const MIN_TITLE_SCALE = 0.5;
-
 /**
  * Document title heading with optional inline editing. When editable, the
- * `<h1>` holds a button that swaps to an `<input>`; blur or Enter commits,
- * Escape reverts.
+ * `<h1>` holds a button that swaps to a text area; blur or Enter commits,
+ * Escape reverts. A long title wraps rather than being cut.
  */
-export function DocumentTitle({
-  title,
-  canEdit,
-  onChange,
-}: DocumentTitleProps): React.ReactElement {
+export function DocumentTitle({ title, canEdit, onChange }: DocumentTitleProps): React.ReactElement {
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(title ?? '');
-
-  // The element that clips the text: the heading, or the button inside it.
-  const headingRef = React.useRef<HTMLHeadingElement>(null);
   const buttonRef = React.useRef<HTMLButtonElement>(null);
+  const inputRef = React.useRef<HTMLTextAreaElement>(null);
 
-  // Shrink the font just enough to keep a long title on one line. Text width is
-  // proportional to font-size, so scaling by clientWidth/scrollWidth fits in a
-  // single pass; a title beyond the floor ellipsises.
-  const [scale, setScale] = React.useState(1);
-
+  // The text area grows with the title, as the heading would.
   React.useLayoutEffect(() => {
-    const el = buttonRef.current ?? headingRef.current;
-    if (el === null) return undefined;
-    const fit = (): void => {
-      el.style.setProperty('--title-scale', '1');
-      const { scrollWidth, clientWidth } = el;
-      if (clientWidth === 0 || scrollWidth <= clientWidth) {
-        setScale(1);
-        return;
-      }
-      setScale(Math.max(MIN_TITLE_SCALE, clientWidth / scrollWidth));
-    };
-    fit();
-    // Re-fit on width changes. ResizeObserver is absent in jsdom / SSR; the
-    // one-shot fit above still runs there.
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(fit);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [title, editing, canEdit]);
+    const input = inputRef.current;
+    if (input === null) return;
+    input.style.height = 'auto';
+    input.style.height = `${input.scrollHeight}px`;
+  }, [draft, editing]);
 
-  // Sync the draft when the document refreshes, but never clobber an edit in
-  // progress.
+  // Sync the draft when the document refreshes, but never clobber an edit in progress.
   React.useEffect(() => {
     if (!editing) setDraft(title ?? '');
   }, [title, editing]);
@@ -80,12 +51,16 @@ export function DocumentTitle({
   if (editing) {
     return (
       <h1 className={styles['title']}>
-        <input
-          className={styles['title-input']}
+        <textarea
+          ref={inputRef}
+          className={styles['input']}
           value={draft}
+          rows={1}
           autoFocus
           aria-label="Document title"
-          onChange={(e) => setDraft(e.target.value)}
+          // A title is one line: the text area only wraps it like the heading does.
+          onChange={(e) => setDraft(e.target.value.replace(/\n/g, ' '))}
+          onFocus={(e) => e.currentTarget.select()}
           onBlur={commit}
           onKeyDown={(e) => {
             if (e.key === 'Enter') { e.preventDefault(); restoreFocus.current = true; commit(); }
@@ -97,28 +72,15 @@ export function DocumentTitle({
   }
 
   const text = title ?? 'Untitled document';
-  const textStyle = { '--title-scale': scale } as React.CSSProperties;
 
-  if (!canEdit) {
-    return (
-      <h1
-        ref={headingRef}
-        className={cn(styles['title'], styles['title-text'])}
-        style={textStyle}
-        title={text}
-      >
-        {text}
-      </h1>
-    );
-  }
+  if (!canEdit) return <h1 className={styles['title']}>{text}</h1>;
 
   return (
-    <h1 ref={headingRef} className={styles['title']} title={text}>
+    <h1 className={styles['title']}>
       <button
         ref={buttonRef}
         type="button"
-        className={cn(styles['title-text'], styles['title-button'])}
-        style={textStyle}
+        className={styles['button']}
         aria-label={`Edit title: ${text}`}
         onClick={() => setEditing(true)}
       >

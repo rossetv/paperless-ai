@@ -29,8 +29,9 @@ describe('Avatar', () => {
     expect(container.firstElementChild?.className).toContain('extra');
   });
 
-  it('is a presentational div (not a button)', () => {
-    const { container } = render(<Avatar initials="JD" colour="#0071e3" />);
-    expect(container.firstElementChild?.tagName).toBe('DIV');
+  it('is decorative: not a control, and hidden from assistive technology', () => {
+    const { container } = render(<Avatar initials="JD" />);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(container.firstElementChild).toHaveAttribute('aria-hidden', 'true');
   });
 });

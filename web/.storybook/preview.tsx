@@ -4,8 +4,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 
 // Icon fonts, as main.tsx loads them; without them icons render blank.
-import '@fortawesome/fontawesome-free/css/fontawesome.min.css';
-import '@fortawesome/fontawesome-free/css/solid.min.css';
 // Tokens, themes and resets; without them stories using var(--…) render unstyled.
 import '../src/styles/global.css';
 

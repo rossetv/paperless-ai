@@ -1,7 +1,6 @@
-/* Global stylesheet: resets and base element styles. Pulls in tokens.css and themes.css. */
+/* Global stylesheet: resets and the few element defaults every screen shares. */
 
 @import url('./tokens.css');
-@import url('./themes.css');
 
 *,
 *::before,
@@ -10,194 +9,123 @@
 }
 
 html {
-  --height-savebar: 72px;
-
+  height: 100%;
+  background-color: var(--colour-canvas);
   text-size-adjust: 100%;
-  scroll-behavior: smooth;
-
-  /* Keep a focused control clear of the sticky bars. */
-  scroll-padding-top: calc(var(--height-nav) + var(--spacing-6));
-}
-
-@media (width <= 959.98px) {
-  html:has(nav[aria-label='Settings']) {
-    scroll-padding-top: calc(var(--height-nav) + var(--height-settings-strip) + var(--spacing-6));
-  }
-}
-
-@media (width <= 699.98px) {
-  html {
-    scroll-padding-bottom: calc(var(--height-mobile-tab-bar) + env(safe-area-inset-bottom, 0px) + var(--spacing-6));
-  }
-}
-
-/* The settings SaveBar is fixed over the page bottom while it shows; room for its tallest layout. */
-@media (width <= 600px) {
-  html {
-    --height-savebar: 104px;
-  }
-}
-
-html:has([data-save-bar='shown']) {
-  scroll-padding-bottom: calc(var(--height-savebar) + var(--spacing-6));
-}
-
-@media (width <= 699.98px) {
-  html:has([data-save-bar='shown']) {
-    scroll-padding-bottom: calc(
-      var(--height-mobile-tab-bar) + env(safe-area-inset-bottom, 0px) + var(--height-savebar) + var(--spacing-6)
-    );
-  }
 }
 
 body {
+  min-height: 100%;
   margin: 0;
-  padding: 0;
+  background-color: var(--colour-bg);
+  color: var(--colour-text-primary);
   font-family: var(--font-text);
   font-size: var(--font-size-body);
-  font-weight: var(--font-weight-body);
+  font-weight: var(--font-weight-regular);
   line-height: var(--line-height-body);
   letter-spacing: var(--letter-spacing-body);
-  color: var(--colour-text-primary);
-  background-color: var(--colour-bg);
-
-  /* Improve text rendering */
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-synthesis: none;
 }
 
-h1 {
-  font-family: var(--font-display);
-  font-size: var(--font-size-hero);
-  font-weight: var(--font-weight-hero);
-  line-height: var(--line-height-hero);
-  letter-spacing: var(--letter-spacing-hero);
-  color: var(--colour-text-primary);
-  margin: 0 0 var(--spacing-13);
-}
-
-h2 {
-  font-family: var(--font-display);
-  font-size: var(--font-size-heading);
-  font-weight: var(--font-weight-heading);
-  line-height: var(--line-height-heading);
-  letter-spacing: var(--letter-spacing-heading);
-  color: var(--colour-text-primary);
-  margin: 0 0 var(--spacing-13);
-}
-
-h3 {
-  font-family: var(--font-display);
-  font-size: var(--font-size-tile);
-  font-weight: var(--font-weight-tile);
-  line-height: var(--line-height-tile);
-  letter-spacing: var(--letter-spacing-tile);
-  color: var(--colour-text-primary);
-  margin: 0 0 var(--spacing-13);
-}
-
-h4 {
-  font-family: var(--font-display);
-  font-size: var(--font-size-subheading);
-  font-weight: var(--font-weight-subheading);
-  line-height: var(--line-height-subheading);
-  letter-spacing: var(--letter-spacing-subheading);
-  color: var(--colour-text-primary);
-  margin: 0 0 var(--spacing-14);
-}
-
+h1,
+h2,
+h3,
+h4,
 h5,
 h6 {
-  font-family: var(--font-text);
-  font-size: var(--font-size-body-emphasis);
-  font-weight: var(--font-weight-body-emphasis);
-  line-height: var(--line-height-body-emphasis);
-  letter-spacing: var(--letter-spacing-body);
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: var(--font-weight-semibold);
   color: var(--colour-text-primary);
-  margin: 0 0 var(--spacing-6);
 }
 
-p {
-  margin: 0 0 var(--spacing-14);
-  color: var(--colour-text-secondary);
-}
-
-a {
-  color: var(--colour-link);
-  text-decoration: none;
-  font-family: var(--font-text);
-  font-size: var(--font-size-link);
-  font-weight: var(--font-weight-link);
-  line-height: var(--line-height-link);
-  letter-spacing: var(--letter-spacing-link);
-}
-
-a:hover {
-  color: var(--colour-accent);
-}
-
-a:focus-visible {
-  outline: 2px solid var(--colour-focus-ring);
-  outline-offset: 2px;
-  border-radius: var(--radius-micro);
+p,
+figure,
+blockquote,
+dl,
+dd {
+  margin: 0;
 }
 
 ul,
 ol {
-  margin: 0 0 var(--spacing-14);
-  padding-left: var(--spacing-14);
-  color: var(--colour-text-secondary);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-li {
-  margin-bottom: var(--spacing-6);
+a {
+  color: var(--colour-accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
 img,
+svg,
 video,
 picture {
   display: block;
   max-width: 100%;
-  height: auto;
 }
 
 button,
 input,
 select,
 textarea {
-  font-family: inherit;
-  font-size: inherit;
-  line-height: inherit;
-  color: inherit;
   margin: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
 }
 
 button {
-  cursor: pointer;
-  border: none;
-  background: none;
   padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
-button:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible {
-  outline: 2px solid var(--colour-focus-ring);
-  outline-offset: 2px;
+button:disabled {
+  cursor: default;
+}
+
+select option {
+  background-color: var(--colour-option-bg);
+  color: var(--colour-text-strong);
+}
+
+:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+time,
+td,
+.tabular {
+  font-variant-numeric: tabular-nums;
 }
 
 table {
-  border-collapse: collapse;
   width: 100%;
+  border-collapse: collapse;
 }
 
 code,
-pre {
+pre,
+kbd {
   font-family: var(--font-mono);
-  font-size: var(--font-size-micro);
-  color: var(--colour-text-primary);
+  font-size: 0.92em;
+}
+
+::selection {
+  background-color: var(--colour-accent-wash-strong);
 }
 
 .visually-hidden {
@@ -210,4 +138,10 @@ pre {
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
 }

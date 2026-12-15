@@ -264,3 +264,71 @@ def test_cycle_ticker_without_an_app_db_returns_quietly(tmp_path) -> None:
         stop=stop,
     )
     stop.wait.assert_not_called()
+
+
+def _indexer_status(conn) -> daemon_status.DaemonStatus:
+    (status,) = daemon_status.read_statuses(conn)
+    return status
+
+
+def _report(*, outage=None) -> SyncReport:
+    return SyncReport(
+        indexed=0, metadata_only=0, skipped=0, failed=3, given_up=0, outage=outage
+    )
+
+
+def test_a_sync_stopped_by_an_outage_reads_as_retrying_until_a_good_cycle(
+    conn,
+) -> None:
+    recorder = IndexerActivityRecorder(conn)
+    times = {"started_at": "2026-05-22T12:00:00+00:00", "finished_at": "x"}
+
+    recorder.record_sync(_report(outage="provider"), **times)
+    recorder.record_sweep(SweepReport(pruned=0, aborted=False, candidates=0), **times)
+    recorder.beat_idle()
+    status = _indexer_status(conn)
+    assert status.waiting == "retrying"
+    assert status.public_detail() == "Retrying: the AI provider is not answering"
+
+    recorder.record_sync(_report(), **times)
+    recorder.beat_idle()
+    assert _indexer_status(conn).state == "idle"
+
+
+def test_a_cycle_that_could_not_reach_paperless_reads_as_retrying(conn) -> None:
+    recorder = IndexerActivityRecorder(conn)
+
+    recorder.record_outage("paperless")
+    recorder.beat_idle()
+
+    status = _indexer_status(conn)
+    assert status.waiting == "retrying"
+    assert status.public_detail() == "Retrying: Paperless is not answering"
+
+
+def test_the_in_flight_detail_says_retrying_once_an_outage_is_held(
+    conn, monkeypatch
+) -> None:
+    from indexer.activity import in_flight_detail
+
+    monkeypatch.setattr("indexer.activity.confirmed_outage", lambda: None)
+    recorder = IndexerActivityRecorder(conn)
+    store = _meta_store({"sync_progress": '{"done": 0, "total": 10}'})
+    assert in_flight_detail(store, recorder) == "indexing 0 of 10"
+
+    recorder.record_outage("paperless")
+
+    assert in_flight_detail(store, recorder).startswith("retrying after error")
+
+
+def test_the_in_flight_detail_says_retrying_as_soon_as_the_cycle_confirms_one(
+    conn, monkeypatch
+) -> None:
+    from indexer.activity import in_flight_detail
+
+    monkeypatch.setattr("indexer.activity.confirmed_outage", lambda: "provider")
+    store = _meta_store({"sync_progress": '{"done": 0, "total": 10}'})
+
+    detail = in_flight_detail(store, IndexerActivityRecorder(conn))
+
+    assert detail == daemon_status.PROVIDER_DOWN_DETAIL

@@ -15,6 +15,7 @@ from collections.abc import Callable
 import structlog
 
 from appdb import daemon_status
+from common.redaction import describe_error
 
 log = structlog.get_logger(__name__)
 
@@ -147,3 +148,17 @@ def run_stall_ticker(
         if in_flight.is_set():
             # touch, not beat: a beat would reset processed_count to zero.
             heartbeat.touch(detail=detail)
+
+
+def fetch_failure_detail(exc: Exception, *, outage: bool) -> str:
+    """The retrying detail for a poll whose document list failed.
+
+    *outage* says the failure means Paperless is unreachable or failing, which
+    gets the fixed line the status page reads back; anything else names the error.
+    """
+    if outage:
+        return daemon_status.PAPERLESS_DOWN_DETAIL
+    return (
+        f"{daemon_status.RETRYING_PREFIX}: could not list documents "
+        f"({describe_error(exc)})"
+    )

@@ -1,15 +1,14 @@
 .card {
-  background-color: var(--colour-surface);
-  border-radius: var(--radius-standard);
-  padding: var(--spacing-14);
-  border: none;
+  position: relative;
+  border-radius: var(--radius-card);
+  background-color: var(--colour-fill-card);
+  box-shadow: var(--elevation-card);
+}
+
+.padded {
+  padding: var(--space-20);
 }
 
 .elevated {
-  box-shadow: var(--shadow-card);
-}
-
-.dark {
-  background-color: var(--colour-surface-dark);
-  color: var(--colour-text-on-dark);
+  box-shadow: var(--elevation-card), var(--elevation-float);
 }

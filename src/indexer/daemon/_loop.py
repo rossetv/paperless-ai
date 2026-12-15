@@ -19,9 +19,11 @@ from common.library_setup import setup_libraries
 from common.logging_config import configure_logging
 from common.paperless import PaperlessClient
 from common.shutdown import is_shutdown_requested
-from indexer.activity import cycle_detail, run_cycle_ticker
+from indexer.activity import in_flight_detail, run_cycle_ticker
 from indexer.daemon._wait import _consume_sentinel, _interruptible_wait
 from indexer.reconciler import Reconciler
+from indexer.reconciler._fanout import confirmed_outage, is_outage
+from indexer.reconciler._health import paperless_failure
 from store import StoreError
 from store.writer import StoreWriter
 
@@ -93,11 +95,12 @@ def _run_loop(
     stop_ticker = threading.Event()
     ticker: threading.Thread | None = None
     if cycle_recorder is not None:
+        recorder = cycle_recorder
         ticker = threading.Thread(
             target=run_cycle_ticker,
             args=(app_db_path,),
             kwargs={
-                "detail_fn": lambda: cycle_detail(store_writer),
+                "detail_fn": lambda: in_flight_detail(store_writer, recorder),
                 "in_flight": in_flight,
                 "stop": stop_ticker,
             },
@@ -245,11 +248,18 @@ def _run_one_cycle(
             _report_sweep(sweep_report, cycle_recorder, started_at=sweep_started)
 
         store_writer.checkpoint()
-    except Exception:
+    except Exception as exc:
         # A transient failure anywhere in the cycle (network, a malformed
         # document, a StoreError) must not crash the daemon; the next cycle
         # retries.
         log.exception("indexer.cycle_failed")
+        if cycle_recorder is not None:
+            service = confirmed_outage()
+            if service is None and is_outage(exc):
+                if paperless_failure(reconciler.paperless) is not None:
+                    service = "paperless"
+            if service is not None:
+                cycle_recorder.record_outage(service)
 
     return _LoopState(
         reconciler=reconciler,

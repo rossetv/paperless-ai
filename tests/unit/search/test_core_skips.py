@@ -144,7 +144,8 @@ class TestAdequacyGateInCore:
         reset_search_result_cache()
         _FIXED_MSG = (
             "That search is a bit too broad for me to answer well. "
-            "Add a detail or two, or use the filters to pick a correspondent or document type."
+            "Add a detail or two to your question, such as the sender, "
+            "the document type or a date."
         )
         llm_client = ScriptedLLMClient(
             planner_response=_clarify_planner_response(),

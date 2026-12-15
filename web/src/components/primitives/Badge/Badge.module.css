@@ -1,34 +1,29 @@
 .badge {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-micro);
-  padding: var(--spacing-1) var(--spacing-6);
-  font-family: var(--font-text);
-  font-size: var(--font-size-micro);
-  font-weight: var(--font-weight-micro-bold);
-  line-height: var(--line-height-micro);
-  letter-spacing: var(--letter-spacing-micro);
-  white-space: nowrap;
-
-  /* A long label truncates inside its container instead of widening the page. */
   max-width: 100%;
+  height: var(--size-tag);
+  padding: 0 var(--space-10);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-none);
+  white-space: nowrap;
 }
 
-/* text-overflow does not apply to a flex container, so the label carries it. */
 .label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  line-height: var(--line-height-snug);
 }
 
 .neutral {
-  background-color: var(--colour-button-light-bg);
-  color: var(--colour-text-secondary);
+  background-color: var(--colour-fill);
+  color: var(--colour-text-primary);
 }
 
 .accent {
-  background-color: var(--colour-accent);
-  color: var(--colour-text-on-dark);
+  background-color: var(--colour-accent-wash);
+  color: var(--colour-accent);
 }
-

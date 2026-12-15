@@ -11,7 +11,7 @@ export interface SaveStatusPillProps {
 const LABELS: Record<Exclude<SaveStatus, 'idle'>, string> = {
   saving: 'Saving…',
   saved: 'Saved',
-  error: "Couldn't save — retry",
+  error: "Couldn't save. Retry",
   readonly: 'View only',
 };
 

@@ -21,7 +21,7 @@ export const Idle: Story = { args: { tone: 'neutral', children: 'Idle' } };
 
 export const AllTones: StoryObj = {
   render: () => (
-    <div style={{ display: 'flex', gap: 'var(--spacing-6)', alignItems: 'center', flexWrap: 'wrap' }}>
+    <div style={{ display: 'flex', gap: 'var(--space-8)', alignItems: 'center', flexWrap: 'wrap' }}>
       <StatusBadge tone="ok">Active</StatusBadge>
       <StatusBadge tone="warn">Expiring</StatusBadge>
       <StatusBadge tone="danger">Suspended</StatusBadge>

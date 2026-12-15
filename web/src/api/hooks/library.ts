@@ -4,12 +4,13 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { UseQueryResult, UseMutationResult } from '@tanstack/react-query';
 import {
   getDocument,
+  getDocumentText,
   patchDocument,
   reclassifyDocument,
   retranscribeDocument,
   deleteDocument,
 } from '../client';
-import type { LibraryDocument, DocumentPatch } from '../types';
+import type { LibraryDocument, DocumentPatch, DocumentText } from '../types';
 import { queryKeys } from './keys';
 
 /**
@@ -24,6 +25,16 @@ export function useDocument(
     queryFn: () => getDocument(documentId as number),
     enabled: documentId !== null,
     // A 404 (stale shared link) or 401 (expired session) won't change on retry.
+    retry: false,
+  });
+}
+
+/** A document's text — GET /api/documents/{id}/text. Disabled while `documentId` is `null`. */
+export function useDocumentText(documentId: number | null): UseQueryResult<DocumentText, Error> {
+  return useQuery({
+    queryKey: queryKeys.documentText(documentId ?? 0),
+    queryFn: () => getDocumentText(documentId as number),
+    enabled: documentId !== null,
     retry: false,
   });
 }

@@ -1,0 +1,6 @@
+/* Positioned so it paints over the background and can slide by `left`. */
+.screen {
+  position: relative;
+  outline: none;
+}
+

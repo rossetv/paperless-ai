@@ -9,22 +9,10 @@ function renderBar(props: Partial<Parameters<typeof SaveBar>[0]> = {}) {
 }
 
 describe('SaveBar', () => {
-  it('keeps its page spacer mounted so it can collapse with the bar instead of vanishing', () => {
-    const { container, rerender } = renderBar({ dirtyCount: 2 });
-    const spacer = container.lastElementChild as HTMLElement;
-    expect(container.children).toHaveLength(2);
-    expect(spacer).toHaveAttribute('aria-hidden', 'true');
-    expect(spacer.className).not.toMatch(/spacer-hidden/);
-
-    rerender(<SaveBar dirtyCount={0} isPending={false} onDiscard={() => {}} onSave={() => {}} />);
-    expect(container.lastElementChild).toBe(spacer);
-    expect(spacer.className).toMatch(/spacer-hidden/);
-  });
-
   it('is visually hidden when dirtyCount is zero', () => {
     const { container } = renderBar({ dirtyCount: 0 });
     const bar = container.firstElementChild as HTMLElement;
-    expect(bar.className).toMatch(/bar-hidden/);
+    expect(bar.className).toMatch(/hidden/);
     expect(bar).toHaveAttribute('inert', '');
     expect(bar).not.toHaveAttribute('data-save-bar');
   });
@@ -32,7 +20,7 @@ describe('SaveBar', () => {
   it('is visible when dirtyCount is greater than zero', () => {
     const { container } = renderBar({ dirtyCount: 1 });
     const bar = container.firstElementChild as HTMLElement;
-    expect(bar.className).not.toMatch(/bar-hidden/);
+    expect(bar.className).not.toMatch(/hidden/);
     expect(bar).not.toHaveAttribute('inert');
     expect(bar).toHaveAttribute('data-save-bar', 'shown');
   });
@@ -59,9 +47,9 @@ describe('SaveBar', () => {
     expect(screen.getByRole('button', { name: /discard/i })).toBeInTheDocument();
   });
 
-  it('renders a Save changes button', () => {
+  it('renders a Save button', () => {
     renderBar({ dirtyCount: 2 });
-    expect(screen.getByRole('button', { name: /save changes/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
   });
 
   it('keeps both buttons focusable but ignores them while pending', async () => {
@@ -77,7 +65,7 @@ describe('SaveBar', () => {
     expect(onSave).not.toHaveBeenCalled();
     expect(onDiscard).not.toHaveBeenCalled();
     expect(container.firstElementChild).toHaveAttribute('aria-busy', 'true');
-    expect(saving.className).toMatch(/pending/);
+    expect(saving.className).toMatch(/waiting/);
   });
 
   it('calls onDiscard when Discard is clicked', async () => {
@@ -90,32 +78,37 @@ describe('SaveBar', () => {
   it('calls onSave when Save is clicked', async () => {
     const onSave = vi.fn();
     renderBar({ dirtyCount: 2, onSave });
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(onSave).toHaveBeenCalledOnce();
   });
 
-  it('shows the normal "no restart" caption when reindexPending is false', () => {
-    renderBar({ dirtyCount: 1, reindexPending: false });
-    expect(screen.getByText(/no restart/i)).toBeInTheDocument();
-  });
-
-  it('shows the normal "no restart" caption when reindexPending is absent', () => {
+  it('says nothing of re-indexing when no changed key needs it', () => {
     renderBar({ dirtyCount: 1 });
-    expect(screen.getByText(/no restart/i)).toBeInTheDocument();
+    expect(screen.queryByText(/re-index/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
   });
 
-  it('shows the rebuild warning caption when reindexPending is true', () => {
+  it('warns that saving re-indexes, and Save says so, when a changed key needs it', () => {
     renderBar({ dirtyCount: 1, reindexPending: true });
-    expect(screen.getByText(/rebuild|re-embed/i)).toBeInTheDocument();
+    expect(screen.getByText('Saving re-indexes every document')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save and re-index' })).toBeInTheDocument();
   });
 
-  it('rebuild warning caption does not contain "no restart" when reindexPending is true', () => {
-    renderBar({ dirtyCount: 1, reindexPending: true });
-    expect(screen.queryByText(/no restart/i)).toBeNull();
+  it('names a missing key or address and offers to add it in place of Save', async () => {
+    const onSave = vi.fn();
+    const onFix = vi.fn();
+    renderBar({ dirtyCount: 1, onSave, missingKey: { message: 'Ollama needs an address', action: 'Add address', onFix } });
+    expect(screen.getByText('Ollama needs an address')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Save/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Add address' }));
+    expect(onFix).toHaveBeenCalledOnce();
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   /** Matches the one element reading exactly `text`, though the count and breakdown are separate spans. */
-  const wholeText = (text: string) => (_: string, el: Element | null) => el?.textContent === text;
+  // The innermost element holding the whole text, though the count and breakdown are separate spans.
+  const wholeText = (text: string) => (_: string, el: Element | null) =>
+    el?.textContent === text && !Array.from(el.children).some((child) => child.textContent === text);
 
   it('itemises provider, model and effort changes after the count', () => {
     renderBar({

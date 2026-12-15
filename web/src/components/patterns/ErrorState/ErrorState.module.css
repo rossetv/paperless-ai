@@ -1,0 +1,15 @@
+.message {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-10);
+  color: var(--colour-text-primary);
+}
+
+.dot {
+  flex: none;
+  width: var(--size-status-dot);
+  height: var(--size-status-dot);
+  border-radius: var(--radius-circle);
+  background-color: var(--colour-bad);
+  translate: 0 calc(var(--size-status-dot) / -4);
+}

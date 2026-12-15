@@ -1,0 +1,27 @@
+/*
+ * The turns of a thread, with room at the foot for the floating field. With
+ * more than one, the newest can be scrolled to the top of the screen.
+ */
+.thread,
+.thread-many {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-64);
+  padding: var(--space-32) var(--space-24) var(--space-96);
+}
+
+.thread-many > :last-child {
+  min-height: calc(100dvh - var(--safe-top) - var(--space-96) - var(--space-96) - var(--safe-bottom) - var(--space-56));
+}
+
+@media (width < 700px) {
+  .thread,
+  .thread-many {
+    gap: var(--space-44);
+    padding: var(--space-8) var(--space-20) var(--space-56);
+  }
+
+  .thread-many > :last-child {
+    min-height: calc(100dvh - var(--safe-top) - var(--space-64) - var(--space-56) - var(--safe-bottom) - var(--space-96));
+  }
+}

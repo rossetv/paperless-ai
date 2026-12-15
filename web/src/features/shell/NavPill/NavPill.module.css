@@ -1,0 +1,89 @@
+.nav {
+  position: fixed;
+  top: calc(var(--safe-top) + var(--space-16));
+  left: 50%;
+  z-index: var(--z-nav);
+  display: flex;
+  align-items: stretch;
+  height: var(--size-touch);
+  padding: var(--space-4);
+  border-radius: var(--radius-pill);
+  translate: -50% 0;
+  transition:
+    opacity var(--duration-quick) var(--easing-out),
+    transform var(--duration-standard) var(--easing-spring),
+    visibility var(--duration-quick) var(--easing-linear);
+}
+
+/* The highlight; its width and place are set as it moves. */
+.blob {
+  position: absolute;
+  top: var(--space-4);
+  bottom: var(--space-4);
+  left: 0;
+  width: var(--size-touch);
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-fill-strong);
+  box-shadow: var(--elevation-raised);
+  transform-origin: 50% 50%;
+  pointer-events: none;
+}
+
+.tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-8);
+  padding: 0 var(--space-16);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-none);
+  letter-spacing: var(--letter-spacing-headline);
+  color: var(--colour-text-secondary);
+  text-decoration: none;
+  transition: color var(--duration-quick) var(--easing-out);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tab:hover {
+  color: var(--colour-text-primary);
+  text-decoration: none;
+}
+
+.tab.on {
+  color: var(--colour-accent);
+}
+
+.tab:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+.tab .icon {
+  width: calc(var(--size-icon) - var(--space-1));
+  height: calc(var(--size-icon) - var(--space-1));
+}
+
+@media (width < 700px) {
+  .nav {
+    inset: auto var(--space-12) calc(var(--safe-bottom) + var(--space-10));
+    height: calc(var(--size-touch) + var(--space-16));
+    translate: none;
+  }
+
+  .tab {
+    flex: 1;
+    flex-direction: column;
+    gap: var(--space-4);
+    padding: 0;
+    font-size: var(--font-size-micro);
+    letter-spacing: var(--letter-spacing-wide);
+  }
+
+  .tab .icon {
+    width: calc(var(--size-icon) + var(--space-2));
+    height: calc(var(--size-icon) + var(--space-2));
+  }
+}

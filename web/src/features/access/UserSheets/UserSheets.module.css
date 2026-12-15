@@ -1,0 +1,44 @@
+.hint {
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
+}
+
+.segmented {
+  align-self: flex-start;
+}
+
+.reveal {
+  animation: reveal var(--duration-standard) var(--easing-out) both;
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--motion-rise) * -1));
+  }
+}
+
+/* Suspend and delete sit apart from the form: they act at once and do not wait for Save. */
+.account {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding-top: var(--space-16);
+  border-top: var(--space-1) solid var(--colour-line);
+}
+
+.account-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8) var(--space-16);
+}
+
+.account-text {
+  flex: 1 1 var(--width-gutter);
+  min-width: 0;
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-secondary);
+}

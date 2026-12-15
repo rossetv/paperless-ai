@@ -354,3 +354,18 @@ def test_documents_fetched_before_a_paperless_outage_are_still_indexed(
     assert report.indexed == 2
     assert store_writer._meta["modified_watermark"] == _WATERMARK
     assert _records(store_writer)["3"]["attempts"] == 0
+
+
+def test_a_cycle_stopped_by_an_outage_names_the_service_in_its_report(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paperless = make_reconciler_paperless(documents=_docs(2))
+    store_writer = make_reconciler_store_writer(watermark=_WATERMARK)
+
+    def _fail(_self: object, doc: dict, existing: IndexState | None) -> IndexOutcome:
+        raise _connection_refused()
+
+    monkeypatch.setattr("indexer.worker.DocumentIndexer.index_document", _fail)
+
+    assert _sync(paperless, store_writer, _provider_down()).outage == "provider"
+    assert _sync(paperless, store_writer).outage is None

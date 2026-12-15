@@ -35,6 +35,11 @@ IDLE_DETAIL: str = "idle"
 RETRYING_PREFIX: str = "retrying after error"
 PAUSED_PREFIX: str = "paused:"
 
+# What a daemon writes while it waits for a service it could not reach; the
+# lead after the retry prefix is what tells a non-admin which service it is.
+PAPERLESS_DOWN_DETAIL: str = f"{RETRYING_PREFIX}: Paperless is not answering"
+PROVIDER_DOWN_DETAIL: str = f"{RETRYING_PREFIX}: the AI provider is not answering"
+
 # Details a daemon writes that carry no URL, path or upstream error text. A
 # non-admin sees a detail only if it fully matches one of these.
 _SAFE_DETAILS = re.compile(
@@ -91,7 +96,16 @@ class DaemonStatus:
         if _SAFE_DETAILS.fullmatch(text):
             return text
         lead = text.lower()
+        if self.state == "stopped" and lead.startswith(
+            (RETRYING_PREFIX, PAUSED_PREFIX)
+        ):
+            return "Stopped after an error"
         if lead.startswith(RETRYING_PREFIX):
+            cause = lead[len(RETRYING_PREFIX) :].lstrip(": ")
+            if cause.startswith("paperless"):
+                return "Retrying: Paperless is not answering"
+            if cause.startswith(("the ai provider", "the embedding model")):
+                return "Retrying: the AI provider is not answering"
             return "Retrying after an error"
         if lead.startswith(PAUSED_PREFIX):
             return "Paused: the AI provider is unavailable"

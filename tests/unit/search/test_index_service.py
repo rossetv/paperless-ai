@@ -118,3 +118,15 @@ def test_a_corrupt_failed_documents_value_reads_as_no_failures() -> None:
     reader = MagicMock()
     reader.read_meta.side_effect = {"failed_documents": "not-json"}.get
     assert read_failed_documents(reader) == []
+
+
+def test_overall_health_is_degraded_while_a_daemon_retries_an_outage() -> None:
+    statuses = [_status(name, "running") for name in KNOWN_DAEMONS]
+    statuses[0] = DaemonStatus(
+        name="indexer",
+        state="running",
+        detail="retrying after error: Paperless is not answering",
+        processed_count=0,
+        last_heartbeat="2026-05-22T12:00:00+00:00",
+    )
+    assert overall_health(statuses) == "degraded"

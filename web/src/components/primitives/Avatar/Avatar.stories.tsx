@@ -29,7 +29,7 @@ export const Coloured: Story = {
 
 export const AllSizes: StoryObj = {
   render: () => (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-13)' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-20)' }}>
       {([20, 26, 30, 40, 56] as const).map((s) => (
         <Avatar key={s} initials="AM" colour="linear-gradient(135deg,#5e6166,#2a2a2d)" size={s} />
       ))}

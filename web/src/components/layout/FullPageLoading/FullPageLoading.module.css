@@ -1,9 +1,7 @@
+/* Transparent, so the background carries on behind it. */
 .root {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 100vh;
-
-  /* Follows the theme: shown inside the app shell as well as on the login path. */
-  background: var(--colour-bg);
+  min-height: 100dvh;
 }

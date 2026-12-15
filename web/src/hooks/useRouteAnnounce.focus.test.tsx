@@ -131,6 +131,71 @@ describe('useRouteAnnounce late headings', () => {
     });
   });
 
+  describe('across a screen change', () => {
+    let setShown: (path: string) => void;
+    let setField: (on: boolean) => void;
+
+    /** Like the shell: the screen on view trails the URL, and a screen may focus a field of its own on arrival. */
+    function Trailing(): React.ReactElement {
+      const wrapper = React.useRef<HTMLDivElement>(null);
+      const [shown, set] = React.useState('/library');
+      const [heading, setH] = React.useState<string | null>(null);
+      const [field, setF] = React.useState(false);
+      const navigate = useNavigate();
+      setShown = set;
+      setHeading = setH;
+      setField = setF;
+      go = navigate as (to: string | number) => void;
+      useRouteAnnounce(wrapper, shown);
+      return (
+        <div ref={wrapper} tabIndex={-1} data-testid="wrapper">
+          {heading !== null && <h1 key={heading}>{heading}</h1>}
+          {field && <AutoFocused />}
+        </div>
+      );
+    }
+
+    function AutoFocused(): React.ReactElement {
+      const ref = React.useRef<HTMLInputElement>(null);
+      React.useEffect(() => ref.current?.focus({ preventScroll: true }), []);
+      return <input ref={ref} aria-label="Ask about this" />;
+    }
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('lets a page left behind no longer move focus once Back has been pressed', async () => {
+      render(
+        <MemoryRouter initialEntries={['/library']}>
+          <Trailing />
+        </MemoryRouter>,
+      );
+      act(() => go('/index'));
+      act(() => setShown('/index'));
+      const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+      act(() => go(-1));
+      // The page Back leaves is still on view while its heading arrives late.
+      act(() => setHeading('Index'));
+      await flush();
+      expect(focus.mock.calls.filter((call) => (call[0] as FocusOptions | undefined)?.preventScroll !== true)).toEqual([]);
+    });
+
+    it('leaves focus on a field the arriving screen focused itself', async () => {
+      render(
+        <MemoryRouter initialEntries={['/library']}>
+          <Trailing />
+        </MemoryRouter>,
+      );
+      act(() => {
+        go('/');
+        setShown('/');
+        setHeading('Ask');
+        setField(true);
+      });
+      await flush();
+      expect(screen.getByRole('textbox', { name: 'Ask about this' })).toHaveFocus();
+    });
+  });
+
   describe('watch window', () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());

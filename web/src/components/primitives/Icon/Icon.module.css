@@ -1,32 +1,30 @@
-/*
- * Font Awesome glyphs are a webfont, so font-size is the size knob. Icons
- * inherit currentColor.
- *
- *   small  = calc(var(--spacing-6) * 2)  → 16 px
- *   medium = var(--spacing-13)           → 20 px
- *   large  = var(--spacing-14)           → 24 px
- *   xlarge = var(--size-icon-xlarge)     → 32 px
- */
-
 .icon {
   display: inline-block;
-  flex-shrink: 0;
+  flex: none;
   vertical-align: middle;
-  line-height: var(--line-height-tight);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: var(--icon-stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .small {
-  font-size: calc(var(--spacing-6) * 2);
+  width: var(--size-icon-small);
+  height: var(--size-icon-small);
 }
 
 .medium {
-  font-size: var(--spacing-13);
+  width: var(--size-icon);
+  height: var(--size-icon);
 }
 
 .large {
-  font-size: var(--spacing-14);
+  width: var(--size-icon-large);
+  height: var(--size-icon-large);
 }
 
 .xlarge {
-  font-size: var(--size-icon-xlarge);
+  width: var(--size-icon-xlarge);
+  height: var(--size-icon-xlarge);
 }

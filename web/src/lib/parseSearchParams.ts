@@ -13,8 +13,22 @@ function toPositiveInt(value: string | null): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-/** Derive a `FilterRequest` from a `URLSearchParams`. */
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A `YYYY-MM-DD` date, or null for anything else a link may hold. */
+function toDate(value: string | null): string | null {
+  return value !== null && ISO_DATE.test(value) && !Number.isNaN(Date.parse(value)) ? value : null;
+}
+
+/**
+ * Derive a `FilterRequest` from a `URLSearchParams`. Dates the server would
+ * refuse are put right here: one that is not a date is dropped, and a range
+ * given the wrong way round is put in order.
+ */
 export function paramsToFilters(params: URLSearchParams): FilterRequest {
+  const from = toDate(params.get('from'));
+  const to = toDate(params.get('to'));
+  const reversed = from !== null && to !== null && from > to;
   return {
     tag_ids: params
       .getAll('tag')
@@ -22,8 +36,8 @@ export function paramsToFilters(params: URLSearchParams): FilterRequest {
       .filter((n) => Number.isFinite(n) && n > 0),
     correspondent_id: toPositiveInt(params.get('corr')),
     document_type_id: toPositiveInt(params.get('type')),
-    date_from: params.get('from'),
-    date_to: params.get('to'),
+    date_from: reversed ? to : from,
+    date_to: reversed ? from : to,
   };
 }
 

@@ -36,13 +36,14 @@ from typing import TYPE_CHECKING
 
 import structlog
 
+from common.llm import CALL_OUT_OF_CREDIT
 from search.cache import (
     build_cache_key,
     cache_generation,
     get_search_result_cache,
     is_cacheable,
 )
-from search.errors import LlmBudgetExceededError
+from search.errors import LlmBudgetExceededError, ProviderOutOfCreditError
 from search.judge import RelevanceJudge
 from search.models import (
     Answered,
@@ -79,6 +80,7 @@ from search.text import (
 )
 from search.fetch import assemble_fetched
 from search.trace import OnEvent, PhaseRecord, PhaseStart, _Telemetry
+from search.index_service import read_sync_state
 from store import StoreError
 from store.models import DocumentBrowseQuery, KeywordHit, KeywordPage, SearchFilters
 
@@ -113,12 +115,18 @@ _NO_MATCHES_ANSWER = (
 
 _SHORT_QUERY_REASON = "query below SEARCH_MIN_QUERY_CHARS"
 
+_KEYWORD_ONLY_WARNING = (
+    "Semantic matching was skipped because the AI account is out of credit; "
+    "these are keyword matches only."
+)
+
 # Fixed answer for the planner's adequacy gate. The model's reason is never shown
 # (only its length is logged), so the message is stable whichever model phrased
 # the rejection.
 _CLARIFY_ANSWER = (
     "That search is a bit too broad for me to answer well. "
-    "Add a detail or two, or use the filters to pick a correspondent or document type."
+    "Add a detail or two to your question, such as the sender, "
+    "the document type or a date."
 )
 
 
@@ -365,6 +373,32 @@ class SearchCore:
     ) -> SearchResult:
         """Run the bounded pipeline once, ignoring the cache.
 
+        Raises :class:`~search.errors.ProviderOutOfCreditError` when any chat
+        call or the query embedding was refused for an empty account: each
+        step degrades on a failed call, so the result would otherwise read as
+        "not found". A refused planner stops the search before retrieval.
+        """
+        # The record is per thread, not per step, so any step's handle sees
+        # the calls of all of them.
+        with self._planner.recorded_call_outcomes() as outcomes:
+            result = self._run_pipeline(
+                query, ui_filters, asker, on_event, on_usage, history, outcomes
+            )
+        _raise_if_out_of_credit(outcomes)
+        return result
+
+    def _run_pipeline(
+        self,
+        query: str,
+        ui_filters: SearchFilters | None,
+        asker: str | None,
+        on_event: OnEvent | None,
+        on_usage: Callable[[LlmCallUsage], None] | None,
+        history: tuple[tuple[str, str], ...],
+        outcomes: list[str],
+    ) -> SearchResult:
+        """The pipeline behind :meth:`_answer_uncached`.
+
         Plan, resolve filters, retrieve (broadening once if empty), judge,
         synthesise, and refine while the synthesiser asks for more and the
         budget allows. Fail-fast gates at the front:
@@ -393,6 +427,7 @@ class SearchCore:
         # facets are reused for filter resolution in the retrieve phase.
         facets = self._store_reader.list_facets()
         plan_outcome = self._plan_phase(query, budget, asker, tele, facets, history)
+        _raise_if_out_of_credit(outcomes)
         if isinstance(plan_outcome, ClarifyNeeded):
             return self._clarify_result(plan_outcome.reason, budget, started, tele)
         plan = plan_outcome
@@ -408,6 +443,9 @@ class SearchCore:
             plan, ui_filters, tele, query=asked, facets=facets
         )
         chunks, signal = retrieved.chunks, retrieved.signal
+        if signal.embedding_out_of_credit:
+            # Keyword matches alone would be answered as if nothing else matched.
+            raise ProviderOutOfCreditError
         current_specs = retrieved.specs
         # One store read per query, shared by every later phase; refinement
         # tops it up in place with only the genuinely new documents.
@@ -597,7 +635,8 @@ class SearchCore:
         empty.
 
         The degenerate-input guard still applies; the relevance gate does not,
-        since the result is advisory.
+        since the result is advisory. With the embedding account out of credit
+        the keyword matches still come back, with the result's ``warning`` set.
         """
         started = time.monotonic()
         tele = _Telemetry(on_event)
@@ -617,9 +656,12 @@ class SearchCore:
             self._settings.PAPERLESS_PUBLIC_URL,
             self._relevance_thresholds(),
         )
-        return self._build_result(
+        result = self._build_result(
             "", sources, plan, budget, started, tele, refined=False
         )
+        if retrieved.signal.embedding_out_of_credit:
+            return replace(result, warning=_KEYWORD_ONLY_WARNING)
+        return result
 
     def list_filters(self) -> FilterCatalog:
         """Return every filter value (with doc counts) + the date range. No LLM.
@@ -915,7 +957,11 @@ class SearchCore:
             filter-dropped pass ran.
         """
         chunks, signal = self._retriever.retrieve(specs)
-        if chunks or any(spec.filters.document_ids for spec in specs):
+        if (
+            chunks
+            or signal.embedding_out_of_credit
+            or any(spec.filters.document_ids for spec in specs)
+        ):
             return chunks, signal, False
 
         broadened_specs = resolve_specs(
@@ -1373,6 +1419,8 @@ class SearchCore:
             trace=tele.trace(),
             cost=tele.cost_summary(),
         )
+        if self._index_is_building():
+            reason = "index_building"
         return SearchResult(
             answer=_NO_MATCHES_ANSWER,
             sources=(),
@@ -1382,6 +1430,21 @@ class SearchCore:
             no_match_reason=reason,
             candidate_count=candidate_count,
         )
+
+    def _index_is_building(self) -> bool:
+        """Whether the index is being rebuilt or has not finished its first sync.
+
+        Until then a miss says nothing about the documents.
+        """
+        rebuilding, progress = read_sync_state(self._store_reader)
+        if isinstance(rebuilding, str):
+            return True
+        if progress is None:
+            return False
+        try:
+            return self._store_reader.get_stats().last_reconcile_at is None
+        except StoreError:
+            return False
 
     def _clarify_result(
         self,
@@ -1415,6 +1478,12 @@ class SearchCore:
             stats=stats,
             outcome_kind="clarify",
         )
+
+
+def _raise_if_out_of_credit(outcomes: list[str]) -> None:
+    if CALL_OUT_OF_CREDIT in outcomes:
+        log.warning("search.provider_out_of_credit")
+        raise ProviderOutOfCreditError
 
 
 def _elapsed_ms(started: float) -> int:

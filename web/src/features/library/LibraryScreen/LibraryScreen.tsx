@@ -1,439 +1,389 @@
-import React, { useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react';
-import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
-import { SearchScreenLayout } from '../../../components/layout/SearchScreenLayout/SearchScreenLayout';
-import { SearchField } from '../../../components/patterns/SearchField/SearchField';
-import { ViewToggle } from '../../../components/patterns/ViewToggle/ViewToggle';
-import { SortControl } from '../../../components/patterns/SortControl/SortControl';
-import { Chip } from '../../../components/primitives/Chip/Chip';
-import { Button } from '../../../components/primitives/Button/Button';
-import { Spinner } from '../../../components/primitives/Spinner/Spinner';
-import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
-import { FilterControls } from '../../../components/patterns/FilterControls/FilterControls';
-import { isNarrowViewport } from '../../../lib/isNarrowViewport';
-import { IndexNotReadyScreen } from '../../search/IndexNotReadyScreen/IndexNotReadyScreen';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../../api/client';
-import { LibraryCard } from '../LibraryCard/LibraryCard';
-import { useDocuments, useFacets } from '../../../api/hooks';
+import { useDocuments, useFacets, useIndexStatus, useStats } from '../../../api/hooks';
+import type { FacetsResponse, TaxonomyEntry } from '../../../api/types';
+import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
+import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
+import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
+import type { MenuItem } from '../../../components/patterns/Menu/Menu';
+import { Button } from '../../../components/primitives/Button/Button';
+import { Chip } from '../../../components/primitives/Chip/Chip';
+import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader';
+import { Segmented } from '../../../components/primitives/Segmented/Segmented';
+import { Skeleton } from '../../../components/primitives/Skeleton/Skeleton';
+import { cn } from '../../../lib/cn';
 import { formatShortDate } from '../../../lib/formatDate';
-import { useLibraryUrlState } from './useLibraryUrlState';
-import type {
-  DocumentsQuery,
-  DocumentSortField,
-  FilterRequest,
-  TaxonomyEntry,
-} from '../../../api/types';
+import { LibraryBar } from '../LibraryBar/LibraryBar';
+import { LibraryEntry } from '../LibraryEntry/LibraryEntry';
+import { offered } from '../LibraryFilters/facets';
+import { LibraryFilters, datesReversed, type ExtraFilters } from '../LibraryFilters/LibraryFilters';
+import { SORT_CHOICES, choiceFor, groupDocuments } from './librarySort';
+import { useLibraryUrlState, type LibraryQuery, type LibraryView } from './useLibraryUrlState';
+import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
 import styles from './LibraryScreen.module.css';
 
-/**
- * `added` sorts by `indexed_at`; `created` by the document's own date. Sorting
- * by correspondent needs backend support first (`_SORT_COLUMNS` and the
- * `Literal` in `routes.py`).
- */
-const SORT_OPTIONS: ReadonlyArray<{ value: DocumentSortField; label: string }> = [
-  { value: 'added', label: 'Date added' },
-  { value: 'created', label: 'Document date' },
-  { value: 'title', label: 'Title' },
+const VIEW_OPTIONS = [
+  { value: 'list', label: 'List' },
+  { value: 'grid', label: 'Grid' },
 ];
 
-/** Project the filter-only fields of a DocumentsQuery into a FilterRequest. */
-function toFilterRequest(query: DocumentsQuery): FilterRequest {
-  return {
-    correspondent_id: query.correspondent_id ?? null,
-    document_type_id: query.document_type_id ?? null,
-    tag_ids: query.tag_ids,
-    date_from: query.date_from ?? null,
-    date_to: query.date_to ?? null,
-  };
-}
+const SKELETON_ROWS = 8;
 
-/** Find a taxonomy entry's display name by id; falls back to the raw id. */
-function nameFor(entries: TaxonomyEntry[], id: number): string {
+/** How long typing must pause before the library searches on its own. */
+const SEARCH_PAUSE_MS = 280;
+
+function nameFor(entries: ReadonlyArray<TaxonomyEntry>, id: number): string {
   return entries.find((e) => e.id === id)?.name ?? `#${id}`;
 }
 
-/** A short date, or the raw URL value when it does not parse. */
 function dateLabel(iso: string): string {
   const formatted = formatShortDate(iso);
   return formatted === '—' ? iso : formatted;
 }
 
-/** Where the list was scrolled to, per history entry, for the way back from a document. */
-const scrollKey = (locationKey: string): string => `library-scroll:${locationKey}`;
+function hasText(value: string | null | undefined): value is string {
+  return value != null && value !== '';
+}
 
-// Only the first screen of a page load can be a fresh visit or a reload; later ones are in-app.
-let firstScreenOfLoad = true;
+function countDocuments(total: number): string {
+  return `${total.toLocaleString('en-GB')} ${total === 1 ? 'document' : 'documents'}`;
+}
 
-/**
- * How the page was loaded (navigate, reload, back_forward) when this is the first screen of
- * that load, else null. A load on another screen, then Back to this one, is in-app.
- */
-function pageLoadType(): string | null {
-  const first = firstScreenOfLoad;
-  firstScreenOfLoad = false;
-  if (!first) return null;
-  const [nav] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
-  if (!nav || new URL(nav.name).pathname !== window.location.pathname) return null;
-  return nav.type;
+interface ActiveChip {
+  key: string;
+  label: string;
+  remove: Partial<LibraryQuery>;
+}
+
+/** What narrows the list beyond the kind: each is a chip that takes itself off. */
+function activeChips(query: LibraryQuery, facets: FacetsResponse | undefined): ActiveChip[] {
+  const chips: ActiveChip[] = [];
+  if (hasText(query.query)) chips.push({ key: 'text', label: `“${query.query}”`, remove: { query: null } });
+  if (query.correspondent_id != null) {
+    chips.push({
+      key: 'sender',
+      label: facets === undefined ? 'Sender' : nameFor(facets.correspondents, query.correspondent_id),
+      remove: { correspondent_id: null },
+    });
+  }
+  for (const id of query.tag_ids) {
+    chips.push({
+      key: `tag-${id}`,
+      label: facets === undefined ? 'Tag' : nameFor(facets.tags, id),
+      remove: { tag_ids: query.tag_ids.filter((t) => t !== id) },
+    });
+  }
+  if (hasText(query.date_from)) {
+    chips.push({ key: 'from', label: `From ${dateLabel(query.date_from)}`, remove: { date_from: null } });
+  }
+  if (hasText(query.date_to)) {
+    chips.push({ key: 'to', label: `To ${dateLabel(query.date_to)}`, remove: { date_to: null } });
+  }
+  return chips;
+}
+
+function SkeletonRows(): React.ReactElement {
+  return (
+    <div className={styles['skeletons']} aria-hidden="true">
+      {Array.from({ length: SKELETON_ROWS }, (_, i) => (
+        <div key={i} className={styles['skeleton-row']}>
+          <Skeleton className={styles['skeleton-thumb']!} />
+          <div className={styles['skeleton-text']}>
+            <Skeleton variant="text" width="wide" />
+            <Skeleton variant="text" width="narrow" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 /**
- * The Library browse screen. All state lives in the URL (`useLibraryUrlState`).
- * Opening a card keeps the search string so going back restores the query.
- *
- * Every change other than paging resets `page` to 1, so narrowing the results
- * never strands the user on an empty page.
+ * The Library: every indexed document as a ledger, grouped by what it is ordered by.
+ * All state lives in the URL, so a view can be shared and Back returns to it.
+ * Every change but paging goes back to page 1, so narrowing never strands anyone on an empty page.
  */
 export function LibraryScreen(): React.ReactElement {
   const { query, view, setQuery, setView, searchString } = useLibraryUrlState();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const navigationType = useNavigationType();
-  // A reload is left to the browser; a fresh visit or load starts at the top.
-  const [isReturn] = React.useState(() => {
-    const loadType = pageLoadType();
-    return navigationType === 'POP' && (loadType === null || loadType === 'back_forward');
-  });
+  const phone = usePhoneViewport();
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const documents = useDocuments(query);
-  const facets = useFacets();
+  const facets = useFacets().data;
+  const totalIndexed = useStats().data?.document_count;
+  const rebuilding = useIndexStatus().data?.rebuilding != null;
 
-  // On narrow viewports start the rail collapsed to keep the documents above
-  // the fold. Read once at mount: it only concerns the initial layout.
-  const [railDefaultExpanded] = React.useState(() => !isNarrowViewport());
-
-  // The field follows the URL's query (Back, Forward, Clear all) but stays editable.
   const urlText = query.query ?? '';
-  const [searchText, setSearchText] = React.useState(urlText);
-  useEffect(() => setSearchText(urlText), [urlText]);
-
-  function submitSearch(text: string): void {
-    // A blank submit leaves the URL as it is, so the field must be cleared here.
-    if (text.trim() === '') setSearchText('');
-    setQuery({ ...query, query: text.trim() === '' ? null : text.trim(), page: 1 });
-  }
-
-  function applyFilters(filters: FilterRequest): void {
-    setQuery({
-      ...query,
-      correspondent_id: filters.correspondent_id ?? null,
-      document_type_id: filters.document_type_id ?? null,
-      tag_ids: filters.tag_ids,
-      date_from: filters.date_from ?? null,
-      date_to: filters.date_to ?? null,
-      page: 1,
-    });
-  }
-
-  function changeSort(sort: DocumentSortField): void {
-    setQuery({ ...query, sort, page: 1 });
-  }
-
-  function goToPage(page: number): void {
-    setQuery({ ...query, page });
-  }
-
-  function clearAllFilters(): void {
-    setQuery({
-      ...query,
-      query: null,
-      correspondent_id: null,
-      document_type_id: null,
-      tag_ids: [],
-      date_from: null,
-      date_to: null,
-      page: 1,
-    });
-  }
-
-  // Active-filter chips, with ids resolved to names via the facets.
-  const facetData = facets.data;
-  const activeChips = useMemo(() => {
-    const chips: Array<{ key: string; label: string; onRemove: () => void }> = [];
-    if (query.query != null && query.query !== '') {
-      chips.push({
-        key: 'text',
-        label: `“${query.query}”`,
-        onRemove: () => setQuery({ ...query, query: null, page: 1 }),
-      });
-    }
-    if (facetData === undefined) {
-      return chips;
-    }
-    if (query.correspondent_id != null) {
-      chips.push({
-        key: 'correspondent',
-        label: nameFor(facetData.correspondents, query.correspondent_id),
-        onRemove: () =>
-          setQuery({ ...query, correspondent_id: null, page: 1 }),
-      });
-    }
-    if (query.document_type_id != null) {
-      chips.push({
-        key: 'document-type',
-        label: nameFor(facetData.document_types, query.document_type_id),
-        onRemove: () =>
-          setQuery({ ...query, document_type_id: null, page: 1 }),
-      });
-    }
-    for (const tagId of query.tag_ids) {
-      chips.push({
-        key: `tag-${tagId}`,
-        label: nameFor(facetData.tags, tagId),
-        onRemove: () =>
-          setQuery({
-            ...query,
-            tag_ids: query.tag_ids.filter((id) => id !== tagId),
-            page: 1,
-          }),
-      });
-    }
-    if (query.date_from != null && query.date_from !== '') {
-      chips.push({
-        key: 'date-from',
-        label: `From ${dateLabel(query.date_from)}`,
-        onRemove: () => setQuery({ ...query, date_from: null, page: 1 }),
-      });
-    }
-    if (query.date_to != null && query.date_to !== '') {
-      chips.push({
-        key: 'date-to',
-        label: `To ${dateLabel(query.date_to)}`,
-        onRemove: () => setQuery({ ...query, date_to: null, page: 1 }),
-      });
-    }
-    return chips;
-  }, [facetData, query, setQuery]);
-
-  // The browser restores scroll before an uncached list has loaded, when the page is
-  // still short, so it lands near the top. Put it back once the list has rendered.
-  // Only Back or Forward returns to a place; a fresh visit starts at the top. The entry is
-  // kept so the next Back to it restores again.
-  const scrollRestored = useRef(false);
-  useLayoutEffect(() => {
-    if (scrollRestored.current || documents.data === undefined) return;
-    scrollRestored.current = true;
-    if (!isReturn) return;
-    try {
-      const saved = Number(sessionStorage.getItem(scrollKey(location.key)));
-      if (saved > 0) window.scrollTo({ top: saved, behavior: 'instant' });
-    } catch {
-      // Storage can be blocked; the browser's own restore is then all there is.
-    }
-  }, [documents.data, location.key, isReturn]);
-
-  // Every page load's first entry is "default", so a position saved for an earlier load
-  // would otherwise come back on a later reload.
-  const [mountKey] = React.useState(location.key);
+  const [searchText, setSearchText] = useState(urlText);
+  const pause = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
-    if (isReturn) return;
-    try {
-      sessionStorage.removeItem(scrollKey(mountKey));
-    } catch {
-      // Storage can be blocked; there is then nothing saved to drop.
-    }
-  }, [isReturn, mountKey]);
+    clearTimeout(pause.current);
+    setSearchText(urlText);
+  }, [urlText]);
+  useEffect(() => () => clearTimeout(pause.current), []);
 
-  // Stable so LibraryCard's React.memo is not defeated by a new arrow each render.
-  const handleOpen = useCallback(
-    (id: number) => {
-      try {
-        sessionStorage.setItem(scrollKey(location.key), String(window.scrollY));
-      } catch {
-        // Storage can be blocked; Back then relies on the browser's own restore.
-      }
-      void navigate(`/library/document/${id}${searchString}`);
-    },
-    [navigate, searchString, location.key],
-  );
+  function change(patch: Partial<LibraryQuery>, options?: { replace?: boolean }): void {
+    setQuery({ ...query, ...patch, page: 1 }, options);
+  }
 
-  // Prefer the server-echoed page_size so the pager matches what was returned.
+  function search(text: string, options?: { replace?: boolean }): void {
+    clearTimeout(pause.current);
+    const trimmed = text.trim();
+    if (trimmed === '') setSearchText('');
+    change({ query: trimmed === '' ? null : trimmed }, options);
+  }
+
+  // The timer fires later than the render that set it, so it must call the latest search.
+  const latestSearch = useRef(search);
+  latestSearch.current = search;
+
+  // Searching while typing replaces one history entry rather than adding one per pause.
+  function typeSearch(text: string): void {
+    setSearchText(text);
+    clearTimeout(pause.current);
+    if (text.trim() === '' || text.trim() === urlText) return;
+    pause.current = setTimeout(() => latestSearch.current(text, { replace: urlText !== '' }), SEARCH_PAUSE_MS);
+  }
+
   const total = documents.data?.total ?? 0;
-  const effectivePageSize = documents.data?.page_size ?? query.page_size;
-  const pageCount = Math.max(1, Math.ceil(total / effectivePageSize));
-  const rangeStart = total === 0 ? 0 : (query.page - 1) * effectivePageSize + 1;
-  const rangeEnd =
-    total === 0 ? 0 : Math.min(query.page * effectivePageSize, total);
-  // From the query, not the chips: tag and name chips wait for the facets.
-  const hasFilters =
-    (query.query != null && query.query !== '') ||
-    query.correspondent_id != null ||
-    query.document_type_id != null ||
-    query.tag_ids.length > 0 ||
-    (query.date_from != null && query.date_from !== '') ||
-    (query.date_to != null && query.date_to !== '');
-  const isFirstPage = query.page <= 1;
-  const isLastPage = query.page >= pageCount;
+  const pageSize = documents.data?.page_size ?? query.page_size;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const chips = useMemo(() => activeChips(query, facets), [query, facets]);
+  const kindActive = query.document_type_id != null;
+  const filtered = chips.length > 0 || kindActive;
+  const extraCount = chips.filter((c) => c.key !== 'text').length;
 
   // Past the last page there is nothing to show: land on the last one without a history entry.
   // Placeholder data is the previous query's, so its total says nothing about this page.
-  const pastEnd =
-    documents.data !== undefined &&
-    !documents.isPlaceholderData &&
-    query.page > pageCount;
+  const pastEnd = documents.data !== undefined && !documents.isPlaceholderData && query.page > pageCount;
   useEffect(() => {
-    if (pastEnd) {
-      setQuery({ ...query, page: pageCount }, { replace: true });
-    }
+    if (pastEnd) setQuery({ ...query, page: pageCount }, { replace: true });
   }, [pastEnd, pageCount, query, setQuery]);
 
-  const rail = (
-    <FilterControls
-      filters={toFilterRequest(query)}
-      onFiltersChange={applyFilters}
-      defaultExpanded={railDefaultExpanded}
-    />
+  const kinds: TaxonomyEntry[] = useMemo(
+    () => (facets === undefined ? [] : offered(facets.document_types, query.document_type_id == null ? [] : [query.document_type_id])),
+    [facets, query.document_type_id],
+  );
+  const chosenKind = query.document_type_id == null ? undefined : kinds.find((k) => k.id === query.document_type_id);
+  const searchCount = kindActive ? (chosenKind?.count ?? totalIndexed) : totalIndexed;
+  const kindLabel = kindActive ? (chosenKind?.name ?? 'Kind') : 'All kinds';
+  const kindItems: MenuItem[] = [
+    { id: '', label: 'All kinds', ...(totalIndexed === undefined ? {} : { count: totalIndexed }) },
+    ...kinds.map((k) => ({ id: String(k.id), label: k.name, ...(k.count === undefined ? {} : { count: k.count }) })),
+  ];
+
+  function chooseKind(id: string): void {
+    change({ document_type_id: id === '' ? null : Number(id) });
+  }
+
+  function chooseSort(id: string): void {
+    const choice = SORT_CHOICES.find((c) => c.id === id);
+    if (choice !== undefined) change({ sort: choice.sort, descending: choice.descending });
+  }
+
+  function clearAll(): void {
+    change({ query: null, correspondent_id: null, document_type_id: null, tag_ids: [], date_from: null, date_to: null });
+  }
+
+  const extra: ExtraFilters = {
+    correspondent_id: query.correspondent_id ?? null,
+    tag_ids: query.tag_ids,
+    date_from: query.date_from ?? null,
+    date_to: query.date_to ?? null,
+  };
+
+  // Placeholder data is still in the order it was fetched in: group and label it by that order
+  // until the new one arrives, or its headings would not match its rows.
+  const [settledSort, setSettledSort] = useState(query.sort);
+  if (documents.data !== undefined && !documents.isPlaceholderData && settledSort !== query.sort) {
+    setSettledSort(query.sort);
+  }
+  const shownSort = documents.isPlaceholderData ? settledSort : query.sort;
+  const groups = useMemo(
+    () => groupDocuments(documents.data?.documents ?? [], shownSort),
+    [documents.data, shownSort],
   );
 
-  const header = (
-    <div className={styles['header']}>
-      <div className={styles['heading-block']}>
-        <h1 className={styles['heading']}>Library</h1>
-        <p className={styles['subheading']}>
-          Every indexed document.
-          {documents.data !== undefined && (
-            <>
-              {' '}
-              <strong>{total.toLocaleString('en-GB')}</strong> total
-              {total > 0 && (
-                <>
-                  {' '}· showing {rangeStart.toLocaleString('en-GB')}–
-                  {rangeEnd.toLocaleString('en-GB')}
-                </>
-              )}
-              .
-            </>
-          )}
-        </p>
-      </div>
-      <div className={styles['header-controls']}>
-        <ViewToggle value={view} onChange={setView} />
-        <SortControl
-          id="library-sort"
-          label="Sort"
-          options={SORT_OPTIONS}
-          value={query.sort}
-          onChange={changeSort}
+  function body(): React.ReactNode {
+    if (documents.isLoading) {
+      return (
+        <>
+          <LoadingState label="Loading documents" />
+          <SkeletonRows />
+        </>
+      );
+    }
+    if (documents.isError && documents.data === undefined) {
+      const error = documents.error;
+      const status = error instanceof ApiError ? error.status : undefined;
+      if (status === 503) {
+        return (
+          <ErrorState
+            message="The index is still starting up."
+            detail="Documents appear here once it has finished."
+            onRetry={() => void documents.refetch()}
+          />
+        );
+      }
+      if (status === 422) {
+        return (
+          <ErrorState
+            message={datesReversed(query.date_from ?? null, query.date_to ?? null) ? 'The start date is after the end date.' : 'Those filters cannot be used together.'}
+            detail="Change or clear the dates to see documents."
+            retryLabel="Clear dates"
+            onRetry={() => change({ date_from: null, date_to: null })}
+          />
+        );
+      }
+      return (
+        <ErrorState message="Could not load documents." detail="Try again in a moment." onRetry={() => void documents.refetch()} />
+      );
+    }
+    if (total === 0 && !pastEnd) {
+      return filtered ? (
+        <EmptyState
+          message="No documents match."
+          description="Widen the search or take a filter off."
+          action={
+            <Button variant="secondary" onClick={clearAll}>
+              Clear filters
+            </Button>
+          }
         />
-      </div>
-    </div>
-  );
+      ) : rebuilding ? (
+        <EmptyState message="The index is being rebuilt." description="Documents come back here as they are indexed again." />
+      ) : (
+        <EmptyState message="The library is empty." description="Documents appear here once they have been indexed." />
+      );
+    }
+    if (pastEnd) return null;
+    return (
+      <>
+        <div className={cn(styles['groups'], documents.isPlaceholderData && styles['stale'])}>
+          {groups.map((group) => (
+            <section
+              key={group.key}
+              className={styles['group']}
+              {...(group.label === null ? {} : { 'aria-label': group.sub === null ? group.label : `${group.label} ${group.sub}` })}
+            >
+              {group.label !== null && (
+                <h2 className={cn(styles['heading'], view === 'list' && styles['gutter'])}>
+                  {group.label}
+                  {group.sub !== null && (
+                    <>
+                      {' '}
+                      <span className={styles['sub']}>{group.sub}</span>
+                    </>
+                  )}
+                </h2>
+              )}
+              <div className={view === 'grid' ? styles['cards'] : styles['rows']}>
+                {group.documents.map((doc) => (
+                  <LibraryEntry
+                    key={doc.id}
+                    document={doc}
+                    to={`/library/document/${doc.id}${searchString}`}
+                    view={view}
+                    sort={shownSort}
+                  />
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+        {pageCount > 1 && (
+          <nav className={styles['pager']} aria-label="Pages">
+            <Button variant="secondary" disabled={query.page <= 1} onClick={() => setQuery({ ...query, page: query.page - 1 })}>
+              Previous
+            </Button>
+            <span className={styles['page-status']}>
+              Page {query.page.toLocaleString('en-GB')} of {pageCount.toLocaleString('en-GB')}
+            </span>
+            <Button variant="secondary" disabled={query.page >= pageCount} onClick={() => setQuery({ ...query, page: query.page + 1 })}>
+              Next
+            </Button>
+          </nav>
+        )}
+      </>
+    );
+  }
+
+  const description =
+    documents.data === undefined
+      ? undefined
+      : filtered
+        ? `${total.toLocaleString('en-GB')} matching ${total === 1 ? 'document' : 'documents'}`
+        : countDocuments(total);
 
   return (
-    <SearchScreenLayout variant="rail" rail={rail} header={header}>
-      <div className={styles['screen']}>
-        {/* In-library search */}
-        <SearchField
-          id="library-search"
-          className={styles['search']!}
-          value={searchText}
-          onChange={(e) => setSearchText(e.target.value)}
-          allowEmpty
-          placeholder="Filter library… (try title, correspondent, or document type)"
-          onSubmit={submitSearch}
-        />
-
-        {/* Active-filter chip strip */}
-        {activeChips.length > 0 && (
-          <div className={styles['chip-strip']}>
-            <span className={styles['chip-strip-label']}>Filtered by</span>
-            {activeChips.map((chip) => (
-              <Chip
-                key={chip.key}
-                selected
-                onRemove={chip.onRemove}
-                removeLabel={`Remove ${chip.label}`}
-              >
-                {chip.label}
-              </Chip>
-            ))}
-            <button
-              type="button"
-              className={styles['clear-all']}
-              onClick={clearAllFilters}
-            >
-              Clear all
-            </button>
-          </div>
-        )}
-
-        {/* Results */}
-        {documents.isLoading ? (
-          <div className={styles['state']}>
-            <Spinner size="large" label="Loading documents" />
-          </div>
-        ) : documents.isError && documents.data === undefined ? (
-          documents.error instanceof ApiError && documents.error.status === 503 ? (
-            <IndexNotReadyScreen onRetry={() => void documents.refetch()} />
-          ) : (
-            <div className={styles['state']} role="alert">
-              <EmptyState
-                icon="warning"
-                message="Could not load documents"
-                description="The library list is unavailable. Try again in a moment."
-                action={
-                  <Button variant="secondary" onClick={() => void documents.refetch()}>
-                    Try again
-                  </Button>
-                }
-              />
-            </div>
-          )
-        ) : total === 0 ? (
-          <div className={styles['state']}>
-            {hasFilters ? (
-              <EmptyState
-                icon="search"
-                message="No documents match"
-                description="No documents match the current filters. Clear a filter to widen the results."
-              />
-            ) : (
-              <EmptyState
-                icon="search"
-                message="The library is empty"
-                description="Documents show up here once they have been indexed."
-              />
-            )}
-          </div>
-        ) : pastEnd ? null : (
+    <div className={styles['screen']}>
+      <PageHeader
+        title="Library"
+        description={description}
+        actions={
           <>
-            <div
-              className={view === 'grid' ? styles['grid'] : styles['list']}
-              data-view={view}
-            >
-              {(documents.data?.documents ?? []).map((doc) => (
-                <LibraryCard
-                  key={doc.id}
-                  document={doc}
-                  onOpen={handleOpen}
-                  view={view}
-                />
-              ))}
-            </div>
-
-            {/* Pager */}
-            <div className={styles['pager']}>
-              <Button
-                variant="secondary"
-                disabled={isFirstPage}
-                onClick={() => goToPage(query.page - 1)}
-              >
-                Previous
-              </Button>
-              <span className={styles['pager-status']}>
-                Page {query.page.toLocaleString('en-GB')} of{' '}
-                {pageCount.toLocaleString('en-GB')}
-              </span>
-              <Button
-                variant="secondary"
-                disabled={isLastPage}
-                onClick={() => goToPage(query.page + 1)}
-              >
-                Next
-              </Button>
-            </div>
+            <Segmented label="View" options={VIEW_OPTIONS} value={view} onChange={(v) => setView(v as LibraryView)} />
+            <Button variant="secondary" onClick={() => setFiltersOpen(true)}>
+              {extraCount > 0 ? `Filters (${extraCount})` : 'Filters'}
+            </Button>
           </>
-        )}
-      </div>
-    </SearchScreenLayout>
+        }
+      />
+
+      {phone && (
+        <div className={styles['kinds']} role="group" aria-label="Show">
+          <Chip
+            selected={!kindActive}
+            onClick={() => chooseKind('')}
+            {...(totalIndexed === undefined ? {} : { count: totalIndexed })}
+          >
+            All
+          </Chip>
+          {kinds.map((k) => (
+            <Chip
+              key={k.id}
+              selected={k.id === query.document_type_id}
+              onClick={() => chooseKind(String(k.id))}
+              {...(k.count === undefined ? {} : { count: k.count })}
+            >
+              {k.name}
+            </Chip>
+          ))}
+        </div>
+      )}
+
+      {chips.length > 0 && (
+        <div className={styles['chips']}>
+          {chips.map((chip) => (
+            <Chip key={chip.key} selected onRemove={() => change(chip.remove)} removeLabel={`Remove ${chip.label}`}>
+              {chip.label}
+            </Chip>
+          ))}
+          <Button variant="ghost" size="small" onClick={clearAll}>
+            Clear all
+          </Button>
+        </div>
+      )}
+
+      <div className={styles['results']} aria-busy={documents.isPlaceholderData}>{body()}</div>
+
+      <LibraryBar
+        searchText={searchText}
+        onSearchTextChange={typeSearch}
+        onSearch={search}
+        searchPlaceholder={searchCount === undefined ? 'Search' : `Search ${searchCount.toLocaleString('en-GB')} documents`}
+        {...(phone ? {} : { kind: { label: kindLabel, items: kindItems, selected: kindActive ? String(query.document_type_id) : '', onSelect: chooseKind } })}
+        sort={choiceFor(query.sort, query.descending)}
+        onSortSelect={chooseSort}
+      />
+
+      <LibraryFilters
+        isOpen={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        facets={facets}
+        filters={extra}
+        onApply={(filters) => change(filters)}
+      />
+    </div>
   );
 }

@@ -2,25 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000" media="(prefers-color-scheme: dark)" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0a0a0c" />
     <title>Paperless AI Search</title>
-    <script>
-      /*
-       * Runs before first paint to avoid a flash of the wrong theme. Mirroring
-       * the OS preference onto `data-theme` makes it the stylesheet's only
-       * switch, so themes.css defines the dark palette once.
-       */
-      (function () {
-        var root = document.documentElement;
-        if (!root.getAttribute('data-theme')) {
-          var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-          root.setAttribute('data-theme', prefersDark ? 'dark' : 'light');
-        }
-      })();
-    </script>
   </head>
   <body>
     <div id="root"></div>

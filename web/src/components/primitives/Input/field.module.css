@@ -1,0 +1,51 @@
+/* The text-field look, shared by Input, TextArea and the Select trigger. */
+
+.control {
+  width: 100%;
+  min-width: 0;
+  height: var(--size-control-large);
+  padding: 0 var(--space-12);
+  border: 0;
+  border-radius: var(--radius-field);
+  background-color: var(--colour-field-bg);
+  box-shadow: var(--edge-field);
+  color: var(--colour-text-primary);
+  font-size: var(--font-size-body);
+  outline: 0;
+  transition: box-shadow var(--duration-quick) var(--easing-out);
+}
+
+.control::placeholder {
+  color: var(--colour-text-tertiary);
+}
+
+.control:focus-visible {
+  outline: none;
+}
+
+.control:disabled {
+  opacity: var(--opacity-disabled);
+}
+
+.control:hover:not(:disabled, :focus) {
+  box-shadow: var(--edge-field-hover);
+}
+
+.control:focus:not([aria-invalid='true']) {
+  box-shadow: var(--edge-field-focus);
+}
+
+.control[aria-invalid='true'] {
+  box-shadow: var(--edge-field-invalid);
+}
+
+.compact {
+  height: var(--size-control);
+}
+
+@media (pointer: coarse) {
+  .control {
+    height: var(--size-touch);
+    font-size: var(--font-size-field-touch);
+  }
+}

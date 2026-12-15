@@ -1,27 +1,40 @@
+/* A citation number in running text: an amber figure on an amber wash. */
+
 .citation-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--spacing-13);
-  height: var(--spacing-13);
-  margin-inline: var(--spacing-1);
-  border-radius: var(--radius-circle);
-  background-color: var(--colour-accent);
-  color: var(--colour-text-on-dark);
-  font-family: var(--font-text);
-  font-size: var(--font-size-micro);
-  font-weight: var(--font-weight-micro-bold);
-  line-height: var(--line-height-tight);
-  vertical-align: super;
-  cursor: pointer;
-  border: none;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--size-cite);
+  height: var(--size-cite);
+  margin: 0 var(--space-1) 0 var(--space-4);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-small);
+  background-color: var(--colour-accent-wash);
+  color: var(--colour-accent);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  font-style: normal;
+  line-height: var(--line-height-none);
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  vertical-align: 0.18em;
+  text-decoration: none;
+  transition: background-color var(--duration-quick) var(--easing-out);
 }
 
-.citation-mark:hover {
-  opacity: 0.8;
+.citation-mark + .citation-mark {
+  margin-left: var(--space-2);
 }
 
-.citation-mark:focus-visible {
-  outline: var(--spacing-1) solid var(--colour-focus-ring);
-  outline-offset: var(--spacing-1);
+button.citation-mark:hover {
+  background-color: var(--colour-accent-wash-strong);
+}
+
+/* A finger needs more than the 19px figure. */
+@media (pointer: coarse) {
+  button.citation-mark::after {
+    content: '';
+    position: absolute;
+    inset: calc((var(--size-touch) - var(--size-cite)) / -2) 0;
+  }
 }

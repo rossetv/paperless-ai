@@ -1,8 +1,36 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PdfFrame } from './PdfFrame';
 
+function answers(status: number, type: string): ReturnType<typeof vi.fn> {
+  const fetch = vi.fn().mockResolvedValue(new Response(status === 204 ? null : 'x', { status, headers: { 'Content-Type': type } }));
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+}
+
 describe('PdfFrame', () => {
+  beforeEach(() => {
+    answers(206, 'application/pdf');
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reports failure when the server answers with an error instead of the PDF', async () => {
+    const fetch = answers(502, 'application/json');
+    const onLoadError = vi.fn();
+    render(<PdfFrame src="/api/documents/9/pdf#page=2" title="t" onLoadError={onLoadError} />);
+    await waitFor(() => expect(onLoadError).toHaveBeenCalledTimes(1));
+    expect(fetch.mock.calls[0]?.[0]).toBe('/api/documents/9/pdf');
+  });
+
+  it('does not report failure when the server has the PDF', async () => {
+    const fetch = answers(206, 'application/pdf');
+    const onLoadError = vi.fn();
+    render(<PdfFrame src="/api/documents/9/pdf" title="t" onLoadError={onLoadError} />);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(onLoadError).not.toHaveBeenCalled();
+  });
+
   it('renders an iframe pointed at the src', () => {
     render(<PdfFrame src="/api/documents/9823/pdf" title="Annual statement" />);
     const frame = screen.getByTitle('Annual statement');

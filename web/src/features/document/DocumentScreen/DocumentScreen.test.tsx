@@ -1,11 +1,11 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { UseMutationResult, UseQueryResult, UseMutateFunction } from '@tanstack/react-query';
 import type { LibraryDocument, TaxonomyItem } from '../../../api/types';
-import { ApiError, patchDocument, getDocument, deleteDocument } from '../../../api/client';
+import { ApiError, patchDocument, getDocument, getDocumentText, deleteDocument } from '../../../api/client';
 import { useDocument } from '../../../api/hooks/library';
 import { DocumentScreen } from './DocumentScreen';
 import { RETURN_TO_RESULTS } from '../../search/useStreamingSearch';
@@ -16,6 +16,7 @@ vi.mock('../../../api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../api/client')>()),
   patchDocument: vi.fn(),
   getDocument: vi.fn(),
+  getDocumentText: vi.fn(),
   deleteDocument: vi.fn(),
 }));
 
@@ -46,6 +47,7 @@ import {
 
 const mockPatchDocument = patchDocument as ReturnType<typeof vi.fn>;
 const mockGetDocument = getDocument as ReturnType<typeof vi.fn>;
+const mockGetDocumentText = getDocumentText as ReturnType<typeof vi.fn>;
 const mockUseCorrespondents = useCorrespondents as ReturnType<typeof vi.fn>;
 const mockUseDocumentTypes = useDocumentTypes as ReturnType<typeof vi.fn>;
 const mockUseTags = useTags as ReturnType<typeof vi.fn>;
@@ -147,6 +149,8 @@ function queryOk<T>(data: T): UseQueryResult<T, Error> {
 
 type Role = 'admin' | 'member' | 'readonly';
 
+const LIBRARY = { screen: 'library', search: '' } as const;
+
 function makeQueryClient(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 }
@@ -165,10 +169,10 @@ function deferred<T>() {
 /** Reads the document from the cache as the pages do, so a save's refetch reaches the screen. */
 function LiveScreen({ role }: { role: Role }): React.ReactElement | null {
   const doc = useDocument(DOC.id);
-  return doc.data ? <DocumentScreen document={doc.data} parent="library" parentSearch="" role={role} /> : null;
+  return doc.data ? <DocumentScreen document={doc.data} parent={LIBRARY} role={role} /> : null;
 }
 
-function renderScreen(opts: { role?: Role; queryClient?: QueryClient; live?: boolean } = {}) {
+function renderScreen(opts: { role?: Role; queryClient?: QueryClient; live?: boolean; document?: LibraryDocument } = {}) {
   const queryClient = opts.queryClient ?? makeQueryClient();
   const role = opts.role ?? 'member';
   if (opts.live) queryClient.setQueryData(['document', DOC.id], DOC);
@@ -178,7 +182,7 @@ function renderScreen(opts: { role?: Role; queryClient?: QueryClient; live?: boo
         {opts.live ? (
           <LiveScreen role={role} />
         ) : (
-          <DocumentScreen document={DOC} parent="library" parentSearch="" role={role} />
+          <DocumentScreen document={opts.document ?? DOC} parent={LIBRARY} role={role} />
         )}
       </MemoryRouter>
     </QueryClientProvider>,
@@ -195,6 +199,15 @@ function renameTitle(to: string): void {
   const input = screen.getByDisplayValue('eBay Payslip 05/2026');
   fireEvent.change(input, { target: { value: to } });
   fireEvent.blur(input);
+}
+
+function openMore(): void {
+  fireEvent.click(screen.getByRole('button', { name: /more actions/i }));
+}
+
+function chooseAction(name: RegExp): void {
+  openMore();
+  fireEvent.click(screen.getByRole('menuitem', { name }));
 }
 
 function searchPendingStub(): UseQueryResult<never, Error> {
@@ -223,25 +236,28 @@ beforeEach(() => {
   mockUseReclassifyDocument.mockReturnValue(voidMutationStub());
   mockUseRetranscribeDocument.mockReturnValue(voidMutationStub());
   mockDeleteDocument.mockReset().mockResolvedValue(undefined);
+  mockGetDocumentText.mockReset().mockResolvedValue({
+    id: DOC.id,
+    text: 'Payslip for May.\nNet pay for May was\n2,410.00 after tax.',
+    truncated: false,
+    total_chars: 55,
+  });
   // Pending by default; tests that need MatchCard content override it.
   mockUseSearch.mockReturnValue(searchPendingStub());
 });
 
 describe('DocumentScreen', () => {
-  it('renders the title, submeta, PDF viewer, and details card', () => {
+  it('shows the title, the page, and the details', () => {
     renderScreen({ role: 'readonly' });
-    expect(screen.getByRole('heading', { name: 'eBay Payslip 05/2026' })).toBeInTheDocument();
-    expect(screen.getByText(/#934/)).toBeInTheDocument();
-    expect(screen.getByText(/1 page/i)).toBeInTheDocument();
-    expect(screen.getByText('eBay')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'eBay Payslip 05/2026', level: 1 })).toBeInTheDocument();
+    expect(screen.getByText('#934')).toBeInTheDocument();
     expect(screen.getByText('Payslip')).toBeInTheDocument();
     expect(screen.getByText('22 May 2026')).toBeInTheDocument();
     expect(screen.getByTitle(/ebay payslip 05\/2026 pdf/i)).toBeInTheDocument();
   });
 
-  it('puts the card headings one level below the title', () => {
+  it('puts the section headings one level below the title', () => {
     renderScreen({ role: 'readonly' });
-    expect(screen.getByRole('heading', { name: 'eBay Payslip 05/2026', level: 1 })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Details', level: 2 })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Tags', level: 2 })).toBeInTheDocument();
   });
@@ -251,34 +267,34 @@ describe('DocumentScreen', () => {
     expect(screen.queryByRole('main')).not.toBeInTheDocument();
   });
 
-  it('breadcrumb says "Library" linking to /library when parent is library and no parent search', () => {
+  it('goes back to /library when opened from the library with no filters', () => {
     renderScreen({ role: 'readonly' });
-    expect(screen.getByRole('link', { name: /library/i })).toHaveAttribute('href', '/library');
+    expect(screen.getByRole('link', { name: /back to the library/i })).toHaveAttribute('href', '/library');
   });
 
-  it('breadcrumb preserves parent search-string for library', () => {
+  it('goes back to the library with its filters', () => {
     render(
       <QueryClientProvider client={makeQueryClient()}>
         <MemoryRouter>
-          <DocumentScreen document={DOC} parent="library" parentSearch="?tag=12" role="readonly" />
+          <DocumentScreen document={DOC} parent={{ screen: 'library', search: '?tag=12' }} role="readonly" />
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(screen.getByRole('link', { name: /library/i })).toHaveAttribute('href', '/library?tag=12');
+    expect(screen.getByRole('link', { name: /back to the library/i })).toHaveAttribute('href', '/library?tag=12');
   });
 
-  it('breadcrumb says "Search results" linking to / with the query string when parent is search', () => {
+  it('goes back to the answer with its question when opened from an answer', () => {
     render(
       <QueryClientProvider client={makeQueryClient()}>
         <MemoryRouter>
-          <DocumentScreen document={DOC} parent="search" parentSearch="?q=invoice" role="readonly" />
+          <DocumentScreen document={DOC} parent={{ screen: 'search', search: '?q=invoice' }} role="readonly" />
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(screen.getByRole('link', { name: /search results/i })).toHaveAttribute('href', '/?q=invoice');
+    expect(screen.getByRole('link', { name: /back to the answer/i })).toHaveAttribute('href', '/?q=invoice');
   });
 
-  it('the "Search results" link returns to the kept answer instead of searching again', () => {
+  it('going back to the answer returns to the kept answer instead of searching again', () => {
     function SearchProbe(): React.ReactElement {
       return <p data-testid="search-state">{JSON.stringify(useLocation().state)}</p>;
     }
@@ -288,18 +304,23 @@ describe('DocumentScreen', () => {
           <Routes>
             <Route
               path="/document/:id"
-              element={<DocumentScreen document={DOC} parent="search" parentSearch="?q=invoice" role="readonly" />}
+              element={<DocumentScreen document={DOC} parent={{ screen: 'search', search: '?q=invoice' }} role="readonly" />}
             />
             <Route path="/" element={<SearchProbe />} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    fireEvent.click(screen.getByRole('link', { name: /search results/i }));
+    fireEvent.click(screen.getByRole('link', { name: /back to the answer/i }));
     expect(screen.getByTestId('search-state')).toHaveTextContent(JSON.stringify(RETURN_TO_RESULTS));
   });
 
-  it('Download anchor carries the document title as the suggested filename', () => {
+  it('offers to ask a question kept to this document', () => {
+    renderScreen({ role: 'readonly' });
+    expect(screen.getByRole('link', { name: 'Ask about this' })).toHaveAttribute('href', `/?doc=${DOC.id}`);
+  });
+
+  it('Download carries the document title as the suggested filename', () => {
     renderScreen({ role: 'readonly' });
     // The "/" in 'eBay Payslip 05/2026' is stripped.
     const link = screen.getByRole('link', { name: /^download$/i });
@@ -320,12 +341,21 @@ describe('DocumentScreen', () => {
     expect(mockPatchDocument).not.toHaveBeenCalled();
   });
 
-  it('changing the correspondent fires PATCH with correspondent_id', async () => {
+  it('changing the sender fires PATCH with correspondent_id', async () => {
     renderScreen({ role: 'member' });
     // Exact match, so it does not hit the title button.
     fireEvent.click(screen.getByRole('button', { name: 'eBay' }));
     fireEvent.click(screen.getByText('Revenue.ie'));
     await waitFor(() => expect(mockPatchDocument).toHaveBeenCalledWith(934, { correspondent_id: 2 }));
+  });
+
+  it('shows the new sender under the title as soon as it is picked', async () => {
+    renderScreen({ role: 'member' });
+    fireEvent.click(screen.getByRole('button', { name: 'eBay' }));
+    fireEvent.click(screen.getByText('Revenue.ie'));
+    expect(await screen.findByRole('button', { name: 'Revenue.ie' })).toBeInTheDocument();
+    // The picker and the line under the title.
+    expect(screen.getAllByText('Revenue.ie')).toHaveLength(2);
   });
 
   it('removing a tag fires PATCH with the updated tag id list', async () => {
@@ -371,6 +401,33 @@ describe('DocumentScreen', () => {
     expect(mockPatchDocument).not.toHaveBeenCalled();
   });
 
+  it('shows the document\'s own tag names while the tag list is loading or down', () => {
+    mockUseTags.mockReturnValue({ data: undefined, isError: false, isPending: true, isFetching: true, refetch: vi.fn() });
+    renderScreen({ role: 'member' });
+    expect(screen.getByText('ireland')).toBeInTheDocument();
+    expect(screen.getByText('payroll')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /remove ireland/i })).not.toBeInTheDocument();
+  });
+
+  it('explains a failed tag list and offers a retry beside the document\'s own tag names', () => {
+    const refetch = vi.fn();
+    mockUseTags.mockReturnValue({ data: undefined, isError: true, isFetching: false, error: new Error('down'), refetch });
+    renderScreen({ role: 'member' });
+    expect(screen.getByText('ireland')).toBeInTheDocument();
+    expect(screen.getByText("Couldn't load tags")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Load tags again' }));
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  it('says the tags could not be loaded instead of showing none, and loads them again when asked', () => {
+    const refetch = vi.fn();
+    mockUseTags.mockReturnValue({ data: undefined, isError: true, isFetching: false, error: new Error('down'), refetch });
+    renderScreen({ role: 'member', document: { ...DOC, tags: [] } });
+    expect(screen.getByText("Couldn't load tags")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Load tags again' }));
+    expect(refetch).toHaveBeenCalled();
+  });
+
   it('readonly user sees no edit affordances on the title', () => {
     renderScreen({ role: 'readonly' });
     expect(screen.getByRole('heading', { name: 'eBay Payslip 05/2026' })).toBeInTheDocument();
@@ -387,6 +444,12 @@ describe('DocumentScreen', () => {
     expect(screen.queryByRole('button', { name: /remove/i })).not.toBeInTheDocument();
   });
 
+  it('readonly user sees the sender and type as text, not as pickers', () => {
+    renderScreen({ role: 'readonly' });
+    expect(screen.queryByRole('button', { name: 'eBay' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Payslip' })).not.toBeInTheDocument();
+  });
+
   it('shows "View only" pill when role is readonly', () => {
     renderScreen({ role: 'readonly' });
     expect(screen.getByRole('status')).toHaveTextContent(/view only/i);
@@ -397,39 +460,39 @@ describe('DocumentScreen', () => {
     expect(screen.getByRole('status')).not.toHaveTextContent(/saved/i);
   });
 
-  it('admin role sees ActionsCard with Delete button', () => {
+  it('admin can re-classify and delete', () => {
     renderScreen({ role: 'admin' });
-    expect(screen.getByRole('button', { name: /re-classify/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^delete document/i })).toBeInTheDocument();
+    openMore();
+    expect(screen.getByRole('menuitem', { name: /re-classify/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /^delete document/i })).toBeInTheDocument();
   });
 
-  it('member role sees ActionsCard without Delete button', () => {
+  it('member can re-classify but not delete', () => {
     renderScreen({ role: 'member' });
-    expect(screen.getByRole('button', { name: /re-classify/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^delete document/i })).not.toBeInTheDocument();
+    openMore();
+    expect(screen.getByRole('menuitem', { name: /re-classify/i })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /^delete document/i })).not.toBeInTheDocument();
   });
 
-  it('readonly role does NOT see ActionsCard', () => {
+  it('readonly user gets no actions', () => {
     renderScreen({ role: 'readonly' });
-    expect(screen.queryByRole('button', { name: /re-classify/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /more actions/i })).not.toBeInTheDocument();
   });
 
-  it('successful delete navigates back to the breadcrumb target', async () => {
+  it('successful delete navigates back to where the document was opened from', async () => {
     render(
       <QueryClientProvider client={makeQueryClient()}>
         <MemoryRouter initialEntries={['/document/934']}>
           <Routes>
-            <Route
-              path="/document/934"
-              element={<DocumentScreen document={DOC} parent="library" parentSearch="" role="admin" />}
-            />
+            <Route path="/document/934" element={<DocumentScreen document={DOC} parent={LIBRARY} role="admin" />} />
             <Route path="/library" element={<p>library page</p>} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /^delete document/i }));
+    openMore();
+    fireEvent.click(screen.getByRole('menuitem', { name: /^delete document/i }));
     fireEvent.click(await screen.findByRole('button', { name: /^delete$/i }));
     expect(await screen.findByText('library page')).toBeInTheDocument();
     expect(mockDeleteDocument).toHaveBeenCalledWith(934, expect.anything());
@@ -438,10 +501,11 @@ describe('DocumentScreen', () => {
   it('a failed delete shows the server error in the dialog and stays on the document', async () => {
     mockDeleteDocument.mockRejectedValue(new ApiError(403, undefined, 'Admins only'));
     renderScreen({ role: 'admin' });
-    fireEvent.click(screen.getByRole('button', { name: /^delete document/i }));
+    openMore();
+    fireEvent.click(screen.getByRole('menuitem', { name: /^delete document/i }));
     fireEvent.click(await screen.findByRole('button', { name: /^delete$/i }));
     expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('Admins only');
-    expect(screen.getByText(/#934/)).toBeInTheDocument();
+    expect(screen.getByText('#934')).toBeInTheDocument();
   });
 
   it('re-classify confirms it was queued', async () => {
@@ -450,7 +514,7 @@ describe('DocumentScreen', () => {
       voidMutationStub({ mutate: reclassifyMutate as unknown as UseMutateFunction<void, Error, number> }),
     );
     renderScreen({ role: 'member' });
-    fireEvent.click(screen.getByRole('button', { name: /re-classify/i }));
+    chooseAction(/re-classify/i);
     expect(reclassifyMutate).toHaveBeenCalledWith(934, expect.anything());
     expect(await screen.findByText(/re-classif/i, { selector: '[role="status"] *' })).toBeInTheDocument();
   });
@@ -464,9 +528,9 @@ describe('DocumentScreen', () => {
       mockUseRetranscribeDocument.mockReturnValue(stub);
       renderScreen({ role: 'member' });
 
-      fireEvent.click(screen.getByRole('button', { name: /re-classify/i }));
+      chooseAction(/re-classify/i);
       act(() => vi.advanceTimersByTime(5_000));
-      fireEvent.click(screen.getByRole('button', { name: /re-transcribe/i }));
+      chooseAction(/re-transcribe/i);
       act(() => vi.advanceTimersByTime(1_500));
       expect(screen.getByText(/re-transcription/i)).toBeInTheDocument();
     } finally {
@@ -482,14 +546,21 @@ describe('DocumentScreen', () => {
       voidMutationStub({ mutate: retranscribeMutate as unknown as UseMutateFunction<void, Error, number> }),
     );
     renderScreen({ role: 'member' });
-    fireEvent.click(screen.getByRole('button', { name: /re-transcribe/i }));
+    chooseAction(/re-transcribe/i);
     expect(await screen.findByRole('alert')).toHaveTextContent('OCR is turned off');
   });
 
-  it('re-transcribe is disabled while its request runs', () => {
-    mockUseRetranscribeDocument.mockReturnValue(voidMutationStub({ isPending: true }));
+  it('re-transcribe cannot be chosen while its request runs', () => {
+    const retranscribeMutate = vi.fn();
+    mockUseRetranscribeDocument.mockReturnValue(
+      voidMutationStub({ isPending: true, mutate: retranscribeMutate as unknown as UseMutateFunction<void, Error, number> }),
+    );
     renderScreen({ role: 'member' });
-    expect(screen.getByRole('button', { name: /re-transcribe/i })).toBeDisabled();
+    openMore();
+    const item = screen.getByRole('menuitem', { name: /re-transcribe/i });
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(item);
+    expect(retranscribeMutate).not.toHaveBeenCalled();
   });
 
   it('a failed tag create shows the error', async () => {
@@ -508,7 +579,7 @@ describe('DocumentScreen', () => {
 
   it.each([
     { kind: 'tag', opener: /add tag/i, hook: () => mockUseCreateTag },
-    { kind: 'correspondent', opener: 'eBay', hook: () => mockUseCreateCorrespondent },
+    { kind: 'sender', opener: 'eBay', hook: () => mockUseCreateCorrespondent },
     { kind: 'document type', opener: 'Payslip', hook: () => mockUseCreateDocumentType },
   ])('creates no second $kind while the first create runs', ({ opener, hook }) => {
     const create = vi.fn();
@@ -522,56 +593,102 @@ describe('DocumentScreen', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it('renders MatchCard at the top of the sidebar when parent is search', () => {
-    mockUseSearch.mockReturnValue(queryOk({
-      answer: '…',
-      sources: [
-        {
-          document_id: 934,
-          title: 'eBay Payslip 05/2026',
-          snippet: 'payslip **ireland**',
-          score: 0.85,
-          correspondent: 'eBay',
-          document_type: 'Payslip',
-          created: '2026-05-22',
-          paperless_url: 'https://p.example/documents/934/',
-          tags: [],
-        },
-      ],
-      plan: { specs: [] },
-      stats: { llm_calls: 0, latency_ms: 0, refined: false },
-    }));
+  it('shows the passages the answer cited, without searching again', () => {
     render(
       <QueryClientProvider client={makeQueryClient()}>
         <MemoryRouter>
           <DocumentScreen
             document={DOC}
-            parent="search"
-            parentSearch="?q=invoice"
+            parent={{ screen: 'search', search: '?q=net+pay' }}
             role="member"
+            passages={[{ text: 'Net pay for May was 2,410.00', page_hint: 1 }]}
+            cite={2}
           />
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(screen.getByText(/source 1 of 1/i)).toBeInTheDocument();
-    expect(screen.getByText(/0\.85/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /cited in your answer/i })).toBeInTheDocument();
+    expect(screen.getByText('Net pay for May was 2,410.00')).toBeInTheDocument();
+    expect(screen.getByText('Page 1')).toBeInTheDocument();
+    expect(mockUseSearch).not.toHaveBeenCalled();
   });
 
-  it('omits MatchCard when parent is library', () => {
+  it('opens the PDF at the page of the first cited passage', () => {
     render(
       <QueryClientProvider client={makeQueryClient()}>
         <MemoryRouter>
           <DocumentScreen
             document={DOC}
-            parent="library"
-            parentSearch=""
+            parent={{ screen: 'search', search: '?q=net+pay' }}
             role="member"
+            passages={[{ text: 'Net pay for May', page_hint: 3 }]}
           />
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(screen.queryByText(/source \d+ of \d+/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/didn't appear in the results/i)).not.toBeInTheDocument();
+    expect(screen.getByTitle(/pdf$/i).getAttribute('src')).toMatch(/#.*\bpage=3\b/);
+  });
+
+  describe('opened from a citation', () => {
+    let scrolledTo: string[];
+
+    beforeEach(() => {
+      scrolledTo = [];
+      Element.prototype.scrollIntoView = function (this: Element) {
+        scrolledTo.push(this.tagName);
+      };
+    });
+
+    afterEach(() => {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    });
+
+    function renderCited(passage: string): void {
+      render(
+        <QueryClientProvider client={makeQueryClient()}>
+          <MemoryRouter>
+            <DocumentScreen
+              document={DOC}
+              parent={{ screen: 'search', search: '?q=net+pay' }}
+              role="member"
+              passages={[{ text: passage, page_hint: 1 }]}
+              cite={2}
+            />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    }
+
+    it('scrolls to the passage marked on the page, not to the quote beside it', async () => {
+      renderCited('Net pay for May was 2,410.00');
+      await waitFor(() => expect(scrolledTo).toEqual(['MARK']));
+      expect(document.querySelector('mark')).toHaveTextContent('Net pay for May was 2,410.00');
+      // The quote stays beside the page too.
+      expect(document.querySelector('blockquote')).toHaveTextContent('Net pay for May was 2,410.00');
+    });
+
+    it('scrolls to the quote beside the page when the passage is not in the text', async () => {
+      renderCited('Gross pay for June');
+      await waitFor(() => expect(scrolledTo).toEqual(['BLOCKQUOTE']));
+      expect(document.querySelector('mark')).toBeNull();
+    });
+  });
+
+  it('says which source of the answer it is when the passages did not come along', () => {
+    render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <MemoryRouter>
+          <DocumentScreen document={DOC} parent={{ screen: 'search', search: '?q=net+pay' }} role="member" cite={2} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText(/source 2 of your answer/i)).toBeInTheDocument();
+  });
+
+  it('shows no citation when opened from the library', () => {
+    renderScreen({ role: 'member' });
+    expect(screen.queryByText(/cited in your answer/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/of your answer/i)).not.toBeInTheDocument();
   });
 
   it('creating a new correspondent patches it onto the document', async () => {
@@ -806,7 +923,7 @@ describe('DocumentScreen', () => {
           <Routes>
             <Route
               path="/document/934"
-              element={<DocumentScreen document={DOC} parent="library" parentSearch="" role="member" />}
+              element={<DocumentScreen document={DOC} parent={LIBRARY} role="member" />}
             />
             <Route path="/library" element={<p>library page</p>} />
           </Routes>
@@ -818,7 +935,7 @@ describe('DocumentScreen', () => {
     await waitFor(() => expect(mockPatchDocument).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole('button', { name: 'eBay' }));
     fireEvent.click(screen.getByText('Revenue.ie'));
-    fireEvent.click(screen.getByRole('link', { name: /library/i }));
+    fireEvent.click(screen.getByRole('link', { name: /back to the library/i }));
     expect(await screen.findByText('library page')).toBeInTheDocument();
 
     first.resolve(DOC);

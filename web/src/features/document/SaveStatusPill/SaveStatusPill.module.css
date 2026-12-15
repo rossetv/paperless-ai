@@ -1,46 +1,83 @@
 .pill {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: var(--spacing-2);
-  padding: var(--spacing-1) var(--spacing-3);
+  gap: var(--space-6);
+  height: var(--size-control-small);
+  padding: 0 var(--space-12);
   border-radius: var(--radius-pill);
-  font-family: var(--font-text);
-  font-size: var(--font-size-micro);
-  font-weight: var(--font-weight-micro-bold);
-  line-height: var(--line-height-micro);
-  letter-spacing: var(--letter-spacing-micro);
-  border: 0;
-  cursor: default;
-  background-color: transparent;
-  color: var(--colour-text-tertiary);
+  background-color: var(--colour-fill);
+  font-size: var(--font-size-footnote);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-none);
+  color: var(--colour-text-secondary);
   white-space: nowrap;
+  animation: pill-in var(--duration-quick) var(--easing-out) both;
 }
 
-.pill-error {
-  cursor: pointer;
-  background-color: transparent;
-  color: var(--colour-status-danger-fg);
+@keyframes pill-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .dot {
+  flex: none;
   width: var(--size-status-dot);
   height: var(--size-status-dot);
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.pill-saved .dot {
-  background-color: var(--colour-status-ok-fg);
+  border-radius: var(--radius-circle);
+  background-color: var(--colour-neutral-dot);
 }
 
 .pill-saving .dot {
-  background-color: var(--colour-status-warn-fg);
+  animation: pulse var(--duration-pulse) var(--easing-standard) infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.pill-saved {
+  background-color: var(--colour-ok-wash);
+  color: var(--colour-text-primary);
+}
+
+.pill-saved .dot {
+  background-color: var(--colour-ok);
+}
+
+.pill-error {
+  position: relative;
+  background-color: var(--colour-bad-wash);
+  color: var(--colour-bad);
+  cursor: pointer;
+  transition: background-color var(--duration-quick) var(--easing-out);
+}
+
+/* The touch target reaches 44px while the pill keeps its size. */
+.pill-error::after {
+  content: '';
+  position: absolute;
+  inset: calc((var(--size-touch) - var(--size-control-small)) / -2) 0;
+}
+
+.pill-error:hover {
+  background-color: var(--colour-bad-wash-strong);
+}
+
+.pill-error:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
 }
 
 .pill-error .dot {
-  background-color: var(--colour-status-danger-fg);
+  background-color: var(--colour-bad);
 }
 
-.pill-readonly .dot {
-  background-color: var(--colour-text-tertiary);
+@media (prefers-reduced-motion: reduce) {
+  .pill-saving .dot {
+    animation: none;
+  }
 }

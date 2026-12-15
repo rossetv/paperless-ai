@@ -1,0 +1,76 @@
+import { capture } from '../support/capture';
+import { apiAs, expect, expectNoSidewaysScroll, makeUser, projectTag, signIn, test } from '../support/app';
+import { stage, user } from '../support/stage';
+
+test('an index rebuild in progress shows how far it has got and cannot be started twice', async ({ page }, testInfo) => {
+  const rebuilding = stage('rebuilding');
+  await signIn(page, rebuilding, user(rebuilding, 'admin'));
+  await page.goto(`${rebuilding.url}/index`);
+
+  const progress = page.getByRole('region', { name: 'Rebuilding the index' });
+  await expect(progress.getByRole('progressbar', { name: 'Rebuilding the index' })).toBeVisible();
+  await expect(progress).toContainText(/\d[\d,]* documents so far/);
+  await expect(page.getByRole('region', { name: 'Index', exact: true })).toContainText('Rebuilding');
+  await expect(page.getByRole('button', { name: 'Rebuild running' })).toBeDisabled();
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'rebuilding');
+});
+
+test('a document that failed to index is listed with its reason and can be retried', async ({ page }, testInfo) => {
+  const populated = stage('populated');
+  await signIn(page, populated, user(populated, 'admin'));
+  await page.goto(`${populated.url}/index`);
+
+  const failed = page.getByRole('region', { name: /^Failed documents/ });
+  await expect(failed).toContainText('Non-retryable embedding failure');
+  await expect(failed.getByRole('link', { name: /^View PDF of document/ })).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'failed');
+
+  const retry = page.waitForRequest((request) => request.url().endsWith('/api/index/retry') && request.method() === 'POST');
+  await failed.getByRole('button', { name: 'Retry all' }).click();
+  await retry;
+  await expect(failed.getByRole('button', { name: 'Retry all' })).toBeVisible();
+});
+
+test('rebuilding the index asks for the word REBUILD and can be called off', async ({ page }, testInfo) => {
+  const populated = stage('populated');
+  await signIn(page, populated, user(populated, 'admin'));
+  await page.goto(`${populated.url}/index`);
+
+  await page.getByRole('button', { name: 'Rebuild the index…' }).click();
+  const confirm = page.getByRole('dialog', { name: 'Rebuild the whole index?' });
+  await expect(confirm).toContainText('This cannot be undone or paused.');
+  const go = confirm.getByRole('button', { name: 'Rebuild now' });
+  await expect(go).toBeDisabled();
+  await confirm.getByRole('textbox', { name: 'Type REBUILD to confirm' }).fill('rebuild');
+  await expect(go).toBeDisabled();
+  await confirm.getByRole('textbox', { name: 'Type REBUILD to confirm' }).fill('REBUILD');
+  await expect(go).toBeEnabled();
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'confirm');
+
+  // Never confirmed: the stage's index is shared with every other spec.
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Rebuild the index…' })).toBeVisible();
+});
+
+test('a member sees the index but none of its controls or error details', async ({ page, playwright }, testInfo) => {
+  const populated = stage('populated');
+  const admin = await apiAs(playwright, populated, user(populated, 'admin'));
+  const member = await makeUser(admin, projectTag(testInfo));
+  await admin.dispose();
+
+  await signIn(page, populated, member);
+  await expect(page.getByRole('link', { name: 'Settings' })).toBeHidden();
+  await page.goto(`${populated.url}/index`);
+
+  await expect(page.getByRole('region', { name: 'Index', exact: true })).toContainText('indexed');
+  await expect(page.getByRole('region', { name: /^Failed documents/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: /^Failed documents/ })).not.toContainText('EmbeddingError');
+  await expect(page.getByRole('button', { name: 'Retry all' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Rebuild the index…' })).toHaveCount(0);
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'member');
+});
