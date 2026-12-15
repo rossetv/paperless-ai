@@ -45,7 +45,7 @@ _PDF_RESPONSE_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "SAMEORIGIN",
     "Content-Security-Policy": "frame-ancestors 'self'",
-    "Cache-Control": "private, max-age=300",
+    "Cache-Control": "private, no-cache",
 }
 _ALLOWED_DOCUMENT_CONTENT_TYPES: frozenset[str] = frozenset(
     {"application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif"}
@@ -120,6 +120,9 @@ async def _stream_document_pdf(
     outlives this handler: error paths close it here, and on success
     :func:`_safe_stream` closes it when the body ends or the client disconnects.
     """
+    if range_header is not None and "," in range_header:
+        # A multi-range reply is multipart, which the viewer cannot read.
+        range_header = None
     client = paperless_factory(settings)
     try:
         stream = await run_blocking(
@@ -133,9 +136,12 @@ async def _stream_document_pdf(
             return Response(
                 status_code=416,
                 headers={
-                    k: v
-                    for k, v in exc.response.headers.items()
-                    if k.lower() == "content-range"
+                    **_PDF_RESPONSE_HEADERS,
+                    **{
+                        k: v
+                        for k, v in exc.response.headers.items()
+                        if k.lower() == "content-range"
+                    },
                 },
             )
         if status == 404:

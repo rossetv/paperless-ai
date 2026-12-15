@@ -972,6 +972,7 @@ def test_patch_document_returns_404_when_document_missing(app_db_path, conn) -> 
     response = client.patch("/api/documents/42", json={"title": "x"})
 
     assert response.status_code == 404
+    assert response.json()["detail"] == "document not found"
 
 
 def test_patch_document_null_clears_field(app_db_path, conn) -> None:
@@ -1308,3 +1309,41 @@ def test_a_document_id_beyond_the_index_id_range_is_rejected(
         method, f"/api/documents/{2**63}{suffix}", json={"title": "t"}
     )
     assert response.status_code == 422
+
+
+def test_pdf_proxy_is_never_cached_without_revalidation(app_db_path, conn) -> None:
+    """A browser must ask again, so an edited or deleted document is not shown stale."""
+    paperless = MagicMock()
+    paperless.download_stream.return_value = _stream("application/pdf", iter([b"%PDF"]))
+    client = _client(app_db_path, paperless)
+    client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+    response = client.get("/api/documents/100/pdf")
+    assert response.headers["cache-control"] == "private, no-cache"
+
+
+def test_pdf_proxy_drops_a_multi_range_request(app_db_path, conn) -> None:
+    """A multipart reply cannot be shown in the viewer, so the whole file is asked for."""
+    paperless = MagicMock()
+    paperless.download_stream.return_value = _stream("application/pdf", iter([b"%PDF"]))
+    client = _client(app_db_path, paperless)
+    client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+    client.get("/api/documents/100/pdf", headers={"Range": "bytes=0-1,5-9"})
+    paperless.download_stream.assert_called_once_with(100, None)
+
+
+def test_pdf_proxy_416_carries_the_security_headers(app_db_path, conn) -> None:
+    """The 416 is framed and sniffed like any other PDF reply."""
+    request = httpx.Request("GET", "https://paperless.example/x")
+    upstream = httpx.Response(
+        416, headers={"Content-Range": "bytes */40"}, request=request
+    )
+    paperless = MagicMock()
+    paperless.download_stream.side_effect = httpx.HTTPStatusError(
+        "range", request=request, response=upstream
+    )
+    client = _client(app_db_path, paperless)
+    client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+    response = client.get("/api/documents/100/pdf", headers={"Range": "bytes=99-"})
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "SAMEORIGIN"
+    assert response.headers["content-security-policy"] == "frame-ancestors 'self'"
