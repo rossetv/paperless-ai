@@ -113,10 +113,10 @@ test('a member has no admin screens, and the ones they ask for send them home', 
   const populated = stage('populated');
   await signIn(page, populated, user(populated, 'member'));
 
-  await expect(page.getByRole('link', { name: 'Admin' })).toBeHidden();
+  await expect(page.getByRole('link', { name: 'Settings' })).toBeHidden();
   await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Library' })).toBeVisible();
 
-  for (const path of ['/settings', '/settings/users', '/settings/keys']) {
+  for (const path of ['/settings', '/settings/ai', '/settings/users', '/settings/keys']) {
     await page.goto(`${populated.url}${path}`);
     await expect(page).toHaveURL(`${populated.url}/`);
     await expect(page.getByRole('heading', { name: 'Ask your documents' })).toBeVisible();

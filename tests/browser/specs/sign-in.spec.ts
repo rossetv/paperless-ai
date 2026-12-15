@@ -28,7 +28,7 @@ test('signing out is held back by unsaved settings until the person chooses', as
   const populated = stage('populated');
   await signIn(page, populated, user(populated, 'admin'));
 
-  await page.goto(`${populated.url}/settings`);
+  await page.goto(`${populated.url}/settings/paperless`);
   const address = page.getByRole('textbox', { name: 'Address', exact: true });
   await expect(address).toBeVisible();
   await address.fill('http://paperless.example.test:8001');

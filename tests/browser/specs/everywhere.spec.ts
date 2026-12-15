@@ -46,8 +46,17 @@ test('no screen of the app scrolls sideways, whoever looks and however much it h
   await fits(page, `${populated.url}/library?view=grid`, () => expect(page.getByText('2,421 documents')).toBeVisible());
   await fits(page, `${populated.url}/library?sort=title&desc=1`, () => expect(page.getByText('2,421 documents')).toBeVisible());
   await fits(page, `${populated.url}/index`, () => expect(page.getByRole('region', { name: 'Workers' })).toBeVisible());
-  await fits(page, `${populated.url}/settings`, () => expect(page.getByRole('group', { name: 'AI provider' })).toBeVisible());
-  await fits(page, `${populated.url}/settings/advanced`, () => expect(page.getByRole('region', { name: 'Reading scans' })).toBeVisible());
+  await fits(page, `${populated.url}/settings`, () => expect(page.getByRole('heading', { level: 1 })).toHaveText(/^(Overview|Settings)$/));
+  for (const [path, title] of [
+    ['paperless', 'Paperless'],
+    ['ai', 'AI'],
+    ['reading', 'Reading scans'],
+    ['sorting', 'Sorting and tagging'],
+    ['search', 'Search and answers'],
+    ['system', 'System'],
+  ]) {
+    await fits(page, `${populated.url}/settings/${path}`, () => expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible());
+  }
   await fits(page, `${populated.url}/settings/users`, () => expect(page.getByRole('heading', { name: 'Users', level: 1 })).toBeVisible());
   await fits(page, `${populated.url}/settings/keys`, () => expect(page.getByRole('heading', { name: 'API keys', level: 1 })).toBeVisible());
   await fits(page, `${populated.url}/settings/account`, () => expect(page.getByRole('heading', { name: 'Your account', level: 1 })).toBeVisible());
@@ -91,7 +100,7 @@ test('with reduced motion nothing moves on a screen change, and the answer is th
     });
 
   const nav = page.getByRole('navigation', { name: 'Main' });
-  for (const name of ['Library', 'Ask', 'Admin']) {
+  for (const name of ['Library', 'Ask', 'Settings']) {
     await nav.getByRole('link', { name }).click();
     // Let the screen finish arriving, so the next step does not abandon its files mid-load.
     await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
