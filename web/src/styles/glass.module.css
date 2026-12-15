@@ -6,6 +6,8 @@
 
 .glass {
   background-color: var(--glass-tint, var(--glass-tint-regular));
+  /* stylelint-disable-next-line property-no-vendor-prefix -- WebKit before 18 knows only the prefixed form */
+  -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
   box-shadow: var(--glass-edge), var(--elevation-float);
 }
@@ -22,7 +24,7 @@
   --glass-tint: var(--glass-tint-solid);
 }
 
-@supports not (backdrop-filter: blur(1px)) {
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .glass {
     background-color: var(--glass-tint-fallback);
   }
@@ -31,6 +33,8 @@
 @media (prefers-reduced-transparency: reduce) {
   .glass {
     background-color: var(--glass-tint-fallback);
+    /* stylelint-disable-next-line property-no-vendor-prefix -- WebKit before 18 knows only the prefixed form */
+    -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 }
