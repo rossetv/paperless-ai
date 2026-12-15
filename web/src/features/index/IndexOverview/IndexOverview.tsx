@@ -8,7 +8,7 @@ import {
 import type { DaemonStatus, DaemonWaiting, StatsResponse } from '../../../api/types';
 import type { IndexStatusResponse } from '../../../api/types';
 import { hasReported, indexHealth, waitingNotice } from '../../../api/indexStatus';
-import { formatWhen, heartbeatAge, plainDetail } from '../format';
+import { formatWhen, heartbeatAge, plainDetail, rebuildStarting } from '../format';
 import { useNow } from '../useNow';
 import styles from './IndexOverview.module.css';
 
@@ -103,11 +103,17 @@ export function IndexOverview({ status, stats }: IndexOverviewProps): React.Reac
             </Row>
             {stats !== undefined && (
               <Row label="Documents">
-                {stats.document_count.toLocaleString('en-GB')} indexed
-                <span className={styles['quiet']}>
-                  {' '}
-                  · {stats.chunk_count.toLocaleString('en-GB')} passages
-                </span>
+                {rebuildStarting(status) ? (
+                  'Starting'
+                ) : (
+                  <>
+                    {stats.document_count.toLocaleString('en-GB')} indexed
+                    <span className={styles['quiet']}>
+                      {' '}
+                      · {stats.chunk_count.toLocaleString('en-GB')} passages
+                    </span>
+                  </>
+                )}
               </Row>
             )}
             {lastSync !== null && (

@@ -267,6 +267,29 @@ describe('IndexScreen', () => {
     expect(screen.getByRole('button', { name: 'Rebuild running' })).toBeDisabled();
   });
 
+  it('makes the Paperless check wait while a rebuild runs', () => {
+    load({ status: { rebuilding: '2026-12-15T09:00:00Z' } });
+    view();
+    expect(screen.queryByRole('button', { name: 'Check Paperless now' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check after the rebuild' })).toBeDisabled();
+  });
+
+  it('says Starting, with an empty bar and no zero counts, until a rebuild has counted a document', () => {
+    load({ status: { rebuilding: '2026-12-15T09:00:00Z', sync_progress: { done: 0, total: 2412 } } });
+    view();
+    const bar = screen.getByRole('progressbar', { name: 'Rebuilding the index' });
+    expect(bar).not.toHaveAttribute('aria-valuenow');
+    expect(within(bar.parentElement as HTMLElement).getByText('Starting')).toBeInTheDocument();
+    expect(screen.queryByText(/0 documents so far|0 of/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/passages/)).not.toBeInTheDocument();
+  });
+
+  it('counts a rebuild once it has read a document', () => {
+    load({ status: { rebuilding: '2026-12-15T09:00:00Z', sync_progress: { done: 5, total: 2412 } } });
+    view();
+    expect(screen.getAllByText('5 of 2,412 documents').length).toBeGreaterThan(0);
+  });
+
   it('shows the rebuild button calm, not as a danger, while a rebuild runs', () => {
     load({ status: { rebuilding: '2026-12-15T09:00:00Z' } });
     view();

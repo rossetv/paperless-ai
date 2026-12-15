@@ -191,10 +191,18 @@ export function DoneStep({
   return (
     <>
       <h1 className={entry['title']} tabIndex={-1}>
-        {ready ? 'Paperless AI is ready' : setUp ? 'Setup is done' : 'A few things are left'}
+        {readiness.isPending
+          ? 'Checking your setup'
+          : ready
+            ? 'Paperless AI is ready'
+            : setUp
+              ? 'Setup is done'
+              : 'A few things are left'}
       </h1>
       <p className={entry['lede']}>
-        {ready
+        {readiness.isPending
+          ? 'This takes a moment.'
+          : ready
           ? 'Everything is connected and your documents can be searched.'
           : setUp
             ? 'Your documents are being read now. Search finds more of them as the reading goes on.'

@@ -98,6 +98,8 @@ export function IndexScreen(): React.ReactElement {
     return () => clearTimeout(timer);
   }, [rebuildRequested]);
 
+  const rebuildBusy = rebuilding || (rebuildRequested && !rebuildSeen);
+
   function retryAll(): void {
     retry.mutate(undefined, {
       onSuccess: (result) => setNotice({ variant: 'info', message: result.detail }),
@@ -130,8 +132,8 @@ export function IndexScreen(): React.ReactElement {
             setupUnfinished ? (
               <Button onClick={() => void navigate('/setup')}>Finish setup</Button>
             ) : role !== null && role !== 'readonly' ? (
-              <Button variant="secondary" disabled={reconcile.isPending} onClick={reconcileNow}>
-                {reconcile.isPending ? 'Checking…' : 'Check Paperless now'}
+              <Button variant="secondary" disabled={reconcile.isPending || rebuildBusy} onClick={reconcileNow}>
+                {reconcile.isPending ? 'Checking…' : rebuildBusy ? 'Check after the rebuild' : 'Check Paperless now'}
               </Button>
             ) : undefined
           }
@@ -195,7 +197,7 @@ export function IndexScreen(): React.ReactElement {
             {isAdmin && !setupUnfinished && (
               <RebuildControl
                 documentCount={stats.data?.document_count}
-                busy={rebuilding || (rebuildRequested && !rebuildSeen)}
+                busy={rebuildBusy}
                 onRequested={() =>
                   setRebuildAsked({ after: activity.data === undefined ? null : newestRebuild })
                 }
