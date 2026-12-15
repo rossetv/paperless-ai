@@ -36,7 +36,7 @@ export function isPhone(testInfo: TestInfo): boolean {
   return width <= PHONE_MAX_WIDTH;
 }
 
-/** A number that is the same for every spec in this project, so projects never share a name. */
+/** A name no other project, worker or run shares, so records a spec creates never collide. */
 export function projectTag(testInfo: TestInfo): string {
   return `${testInfo.project.name}-${testInfo.parallelIndex}-${Date.now().toString(36)}`;
 }

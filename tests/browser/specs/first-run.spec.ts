@@ -52,7 +52,7 @@ test('a blank install goes from the setup token to its first question', async ({
 
   await page.getByRole('button', { name: 'Use these tags' }).click();
   await expect(page.getByRole('heading', { name: 'Setup is done' })).toBeVisible();
-  await expect(page.getByRole('list', { name: 'Setup checklist' })).toContainText('An admin account exists');
+  await expect(page.getByRole('list', { name: 'Done', exact: true })).toContainText('An admin account exists');
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'done');
 

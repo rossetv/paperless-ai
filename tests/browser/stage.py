@@ -153,7 +153,11 @@ class Stage:
         self.dir = root / state
         self.dir.mkdir(parents=True)
         # The broken states only need an archive to break, which boots much faster.
-        bulk = documents if self.kind in ("populated", "fresh") else min(documents, _BROKEN_BULK)
+        bulk = (
+            documents
+            if self.kind in ("populated", "fresh")
+            else min(documents, _BROKEN_BULK)
+        )
         self.archive = build_archive(bulk)
         self.paperless = FakePaperless(self.archive)
         self.ai = FakeAI()
@@ -187,12 +191,14 @@ class Stage:
             }
         )
         if self.kind == "fresh":
-            # What an install with a bare .env has: nothing listens at this Paperless.
+            # What docker compose gives a first run: every secret passed, blank.
             env.update(
                 {
-                    "PAPERLESS_URL": f"http://127.0.0.1:{free_port()}",
-                    "PAPERLESS_TOKEN": "not-set",
-                    "OPENAI_API_KEY": "not-set",
+                    "PAPERLESS_URL": "",
+                    "PAPERLESS_TOKEN": "",
+                    "OPENAI_API_KEY": "",
+                    "ANTHROPIC_API_KEY": "",
+                    "LLM_PROVIDER": "",
                 }
             )
         else:
@@ -257,7 +263,11 @@ class Stage:
             r"SETUP TOKEN: ([\w-]+)", (self.dir / "server.log").read_text()
         )
         self.setup_token = match.group(1) if match else None
-        if self.kind != "fresh":
+        if self.kind == "fresh":
+            status, _ = client.call("GET", "/api/healthz")
+            if status != 200:
+                raise StageError(f"{self.state}: healthz answered {status}, not 200")
+        else:
             self._populate(client)
 
     def _populate(self, client: _Client) -> None:
