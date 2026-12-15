@@ -84,3 +84,33 @@ test('on a touch screen each of the document’s controls takes a fingertip', as
   await capture(page, testInfo, 'controls');
   expect(small).toEqual([]);
 });
+
+test('when copying is refused the notice shows on screen, clear of the bar', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    document.execCommand = () => false;
+  });
+  await openFromLibrary(page, 'Eye test results');
+  await page.getByRole('radio', { name: 'Text' }).click();
+  const copy = page.getByRole('button', { name: 'Copy' });
+  await copy.click();
+  const notice = page.getByRole('alert').filter({ hasText: 'select the text instead' });
+  await expect(notice).toBeVisible();
+  // Measure once it has settled, not while it drops in.
+  await notice.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  await capture(page, testInfo, 'copy refused');
+
+  const bar = await copy.locator('xpath=..').boundingBox();
+  const box = await notice.boundingBox();
+  const view = page.viewportSize();
+  expect(bar && box && view).toBeTruthy();
+  if (!bar || !box || !view) return;
+  // Centred on the screen like every other notice, not on the bar it came from.
+  expect(Math.abs(box.x + box.width / 2 - view.width / 2)).toBeLessThan(2);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(view.width);
+  expect(box.y + box.height).toBeLessThanOrEqual(view.height);
+  const apart = box.y + box.height <= bar.y || box.y >= bar.y + bar.height || box.x + box.width <= bar.x || box.x >= bar.x + bar.width;
+  expect(apart).toBe(true);
+});

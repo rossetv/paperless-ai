@@ -100,29 +100,23 @@ export function readableText(text: string): string {
     .trim();
 }
 
-function CopyTextButton({ text }: { text: string }): React.ReactElement {
+function CopyTextButton({ text, onFailed }: { text: string; onFailed: () => void }): React.ReactElement {
   const [copied, setCopied] = React.useState(false);
-  const [failed, setFailed] = React.useState(0);
   React.useEffect(() => {
     if (!copied) return undefined;
     const timer = window.setTimeout(() => setCopied(false), 2000);
     return () => window.clearTimeout(timer);
   }, [copied]);
   return (
-    <>
-      <Button
-        variant="ghost"
-        icon={copied ? 'check' : 'copy'}
-        onClick={() => {
-          void copyText(text).then((done) => (done ? setCopied(true) : setFailed((n) => n + 1)));
-        }}
-      >
-        <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
-      </Button>
-      {failed > 0 && (
-        <Toast key={failed} variant="error" message={COPY_FAILED} onDismiss={() => setFailed(0)} dismissAfterMs={6000} />
-      )}
-    </>
+    <Button
+      variant="ghost"
+      icon={copied ? 'check' : 'copy'}
+      onClick={() => {
+        void copyText(text).then((done) => (done ? setCopied(true) : onFailed()));
+      }}
+    >
+      <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+    </Button>
   );
 }
 
@@ -144,6 +138,8 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
     [doc, passages],
   );
   const [current, setCurrent] = React.useState(0);
+  // The notice is drawn outside the bar: its glass would otherwise hold the fixed notice inside it.
+  const [copyFailed, setCopyFailed] = React.useState(0);
   const markRefs = React.useRef<Array<HTMLElement | null>>([]);
 
   const unmarked = reading && (textQuery.isError || (doc !== undefined && marks.length === 0));
@@ -192,7 +188,7 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
           value={view}
           onChange={(v) => choose(v as View)}
         />
-        {copyText !== '' && <CopyTextButton text={copyText} />}
+        {copyText !== '' && <CopyTextButton text={copyText} onFailed={() => setCopyFailed((n) => n + 1)} />}
         {view === 'text' && marks.length > 1 && (
           <div className={styles['stepper']}>
             <IconButton label="Previous passage" onClick={() => step(-1)} disabled={current === 0}>
@@ -208,6 +204,16 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
           </div>
         )}
       </div>
+      {copyFailed > 0 && (
+        <Toast
+          key={copyFailed}
+          variant="error"
+          className={cn(styles['notice'])}
+          message={COPY_FAILED}
+          onDismiss={() => setCopyFailed(0)}
+          dismissAfterMs={6000}
+        />
+      )}
 
       {view === 'page' ? (
         <DocumentPaper documentId={documentId} title={title} passages={passages} onShowText={() => choose('text')} />
