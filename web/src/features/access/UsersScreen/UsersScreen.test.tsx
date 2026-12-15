@@ -31,7 +31,8 @@ afterEach(() => vi.unstubAllGlobals());
 describe('UsersScreen list', () => {
   it('shows each person with their role, and sends your own row to the account page', async () => {
     setup();
-    expect(await screen.findByRole('button', { name: /^Sam Rivera/ })).toBeInTheDocument();
+    // The name starts with what is shown and ends by saying the row opens the editor.
+    expect(await screen.findByRole('button', { name: /^Sam Rivera, .*, edit$/ })).toBeInTheDocument();
     expect(screen.getByText('Read-only')).toBeInTheDocument();
     // No display name: the username stands in, and the suspension is said.
     const pat = screen.getByRole('button', { name: /^pat\.kim/ });

@@ -47,7 +47,7 @@ test('an admin adds a user and sees them in the list', async ({ page }, testInfo
   await signIn(page, populated, user(populated, 'admin'));
   await page.goto(`${populated.url}/settings/users`);
   await expect(page.getByRole('heading', { name: 'Users', level: 1 })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Maria Lopes/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Maria Lopes, .*, edit$/ })).toBeVisible();
 
   const username = `flow-${projectTag(testInfo)}`.slice(0, 40);
   await page.getByRole('button', { name: 'Add user' }).click();

@@ -127,6 +127,14 @@ export function UsersScreen(): React.ReactElement {
                       <button
                         type="button"
                         className={styles['row']}
+                        // The visible text first, so a spoken name matches it, then what the row does.
+                        aria-label={[
+                          suspended ? `${userLabel(user)} · suspended` : userLabel(user),
+                          user.email ?? user.username,
+                          ROLE_LABELS[user.role],
+                          lastSignIn(user),
+                          'edit',
+                        ].join(', ')}
                         onClick={() => setEditing(user)}
                       >
                         {content}
