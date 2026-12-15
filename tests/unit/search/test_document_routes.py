@@ -1419,6 +1419,35 @@ class TestDocumentTextRoute:
         assert body["total_chars"] == len(body["text"])
         store_reader.get_document_chunk_texts.assert_called_once_with(7)
 
+    def test_indexed_chunks_are_joined_off_the_event_loop(
+        self, app_db_path, conn, monkeypatch
+    ) -> None:
+        import asyncio
+
+        from search.document_routes import _documents
+
+        on_loop: list[bool] = []
+        real_join = _documents._join_chunks
+
+        def spy(chunks: list[str]) -> str:
+            try:
+                asyncio.get_running_loop()
+                on_loop.append(True)
+            except RuntimeError:
+                on_loop.append(False)
+            return real_join(chunks)
+
+        monkeypatch.setattr(_documents, "_join_chunks", spy)
+        paperless = MagicMock()
+        paperless.get_document.side_effect = httpx.ConnectError("refused")
+        store_reader = MagicMock()
+        store_reader.get_document_chunk_texts.return_value = ["one", "two"]
+        client = _client(app_db_path, paperless, store_reader=store_reader)
+        client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+        response = client.get("/api/documents/7/text")
+        assert response.json()["text"] == "one\n\ntwo"
+        assert on_loop == [False]
+
     def test_paperless_down_and_nothing_indexed_still_says_so(
         self, app_db_path, conn
     ) -> None:
