@@ -3,7 +3,7 @@
  * view can mark them. A passage is matched ignoring case and how its
  * whitespace runs, since OCR line breaks rarely survive into a quote.
  */
-import type { CitedPassage } from './citation';
+import type { CitedPassage } from '../../api/ask';
 
 /** One marked stretch of the text, `[start, end)` in the text's own offsets. */
 export interface MarkRange {
@@ -18,16 +18,43 @@ export interface PassageMarks {
   missing: CitedPassage[];
 }
 
+/** The OCR text's page markers: "--- Page 3 ---" or "--- Page 3 (model) ---". */
+const PAGE_MARKER = /^--- Page (\d+)(?: \([^)]+\))? ---$\n?/gm;
+
+interface PageMarker {
+  start: number;
+  end: number;
+  page: number;
+}
+
+/** Where each page marker sits in the text. */
+export function pageMarkers(text: string): PageMarker[] {
+  return [...text.matchAll(PAGE_MARKER)].map((m) => ({
+    start: m.index,
+    end: m.index + m[0].length,
+    page: Number(m[1]),
+  }));
+}
+
 /**
  * The text folded for matching (lower case, each whitespace run one space,
- * none at the ends) with, for each folded code unit, the offset in the
+ * none at the ends, page markers read as whitespace, since passages are cut
+ * from text without them) with, for each folded code unit, the offset in the
  * original text it came from.
  */
-function fold(text: string): { folded: string; origin: number[] } {
+function fold(text: string, markers: PageMarker[] = []): { folded: string; origin: number[] } {
   let folded = '';
   const origin: number[] = [];
   let pendingSpace = -1;
+  let next = 0;
   for (let i = 0; i < text.length; i += 1) {
+    const marker = markers[next];
+    if (marker !== undefined && i === marker.start) {
+      if (pendingSpace === -1 && folded !== '') pendingSpace = i;
+      i = marker.end - 1;
+      next += 1;
+      continue;
+    }
     const ch = text[i] as string;
     if (/\s/.test(ch)) {
       if (pendingSpace === -1 && folded !== '') pendingSpace = i;
@@ -47,14 +74,18 @@ function fold(text: string): { folded: string; origin: number[] } {
   return { folded, origin };
 }
 
-/** Find each passage's first occurrence in `text` and merge the overlapping ones. */
+/**
+ * Find each passage in `text`, first on its cited page when it names one and
+ * then anywhere, and merge the overlapping ones.
+ */
 export function findPassageMarks(text: string, passages: CitedPassage[]): PassageMarks {
-  const { folded, origin } = fold(text);
+  const markers = pageMarkers(text);
+  const { folded, origin } = fold(text, markers);
   const found: MarkRange[] = [];
   const missing: CitedPassage[] = [];
   for (const passage of passages) {
     const needle = fold(passage.text).folded;
-    const at = needle === '' ? -1 : folded.indexOf(needle);
+    const at = needle === '' ? -1 : locate(folded, origin, needle, markers, passage.page_hint);
     if (at === -1) {
       missing.push(passage);
       continue;
@@ -69,4 +100,21 @@ export function findPassageMarks(text: string, passages: CitedPassage[]): Passag
     else marks.push({ ...range });
   }
   return { marks, missing };
+}
+
+/** The first match at or after the cited page's marker, else the first anywhere. */
+function locate(
+  folded: string,
+  origin: number[],
+  needle: string,
+  markers: PageMarker[],
+  pageHint: number | null | undefined,
+): number {
+  const marker = pageHint == null ? undefined : markers.find((m) => m.page === pageHint);
+  if (marker !== undefined) {
+    const from = origin.findIndex((o) => o >= marker.start);
+    const at = from === -1 ? -1 : folded.indexOf(needle, from);
+    if (at !== -1) return at;
+  }
+  return folded.indexOf(needle);
 }

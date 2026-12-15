@@ -11,8 +11,8 @@ import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
 import glass from '../../../styles/glass.module.css';
 import motion from '../../../styles/motion.module.css';
 import { DocumentPaper } from '../DocumentPaper/DocumentPaper';
-import { findPassageMarks, type MarkRange } from '../passageMarks';
-import type { CitedPassage } from '../citation';
+import { findPassageMarks, pageMarkers, type MarkRange } from '../passageMarks';
+import type { CitedPassage } from '../../../api/ask';
 import styles from './DocumentView.module.css';
 
 export interface DocumentViewProps {
@@ -32,9 +32,6 @@ const VIEW_OPTIONS = [
   { value: 'page', label: 'Page' },
 ];
 
-// The OCR text's page markers: "--- Page 3 ---" or "--- Page 3 (model) ---".
-const PAGE_MARKER = /^--- Page (\d+)(?: \([^)]+\))? ---$\n?/gm;
-
 type Piece =
   | { kind: 'text'; text: string }
   | { kind: 'mark'; text: string; mark: number; first: boolean }
@@ -42,10 +39,7 @@ type Piece =
 
 /** The text cut into plain runs, marked runs and page breaks, in order. */
 export function textPieces(text: string, marks: MarkRange[]): Piece[] {
-  const pages: Array<{ start: number; end: number; page: number }> = [];
-  for (const m of text.matchAll(PAGE_MARKER)) {
-    pages.push({ start: m.index, end: m.index + m[0].length, page: Number(m[1]) });
-  }
+  const pages = pageMarkers(text);
   const cuts = new Set<number>([0, text.length]);
   for (const r of [...marks, ...pages]) {
     cuts.add(r.start);
