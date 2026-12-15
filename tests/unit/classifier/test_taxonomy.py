@@ -595,3 +595,21 @@ class TestCreateFailureLog:
         event = next(e for e in logs if e["event"].startswith("Failed to create"))
         assert event["item_label"] == "correspondent"
         assert event["length"] == len(secret)
+
+
+class TestAmbiguousCorrespondent:
+    def test_two_containing_names_create_a_new_correspondent(self):
+        cache = _make_cache(
+            correspondents=[_corr(1, "John Smith"), _corr(2, "Jane Smith")]
+        )
+        cache.refresh()
+        cache._client.create_correspondent.side_effect = None
+        cache._client.create_correspondent.return_value = {"id": 99, "name": "Smith"}
+
+        assert cache.get_or_create_correspondent_id("Smith") == 99
+
+    def test_exact_name_wins_over_longer_names(self):
+        cache = _make_cache(correspondents=[_corr(1, "John Smith"), _corr(3, "smith ")])
+        cache.refresh()
+
+        assert cache.get_or_create_correspondent_id("Smith") == 3

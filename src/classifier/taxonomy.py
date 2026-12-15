@@ -63,7 +63,8 @@ def _match_item(
     """Find a Paperless item by normalised name, optionally allowing substrings.
 
     Substring matching lets a *"Neon"* correspondent find *"Neon Energy"*; it
-    compares whole words only, so *"Eon"* does not. Words are compared both
+    compares whole words only, so *"Eon"* does not, and it matches only when
+    exactly one stored name qualifies. Words are compared both
     with punctuation removed (*"E.ON"* is *"eon"*) and with punctuation as a
     word break (*"Amazon.co.uk"* holds *"amazon"*). *words* holds each key's
     stored word form; without it the forms are computed per call.
@@ -81,6 +82,7 @@ def _match_item(
         return matched
     if allow_substring:
         wanted = {normalised, name_words(name)}
+        found: list[PaperlessItem] = []
         for key, item in mapping.items():
             folded = (
                 words[key]
@@ -89,7 +91,10 @@ def _match_item(
             )
             have = {key, folded}
             if any(_contains_words(a, b) for a in wanted for b in have if a and b):
-                return item
+                found.append(item)
+        # Two candidates is a guess; a new item beats filing under the wrong one.
+        if len(found) == 1:
+            return found[0]
     return None
 
 
