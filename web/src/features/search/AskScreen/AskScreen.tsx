@@ -14,6 +14,7 @@
 import React from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
+import { useRetryWhenIndexReady } from '../useRetryWhenIndexReady';
 import { ME_QUERY_KEY, useDocument, useFacets, useMe, useStats } from '../../../api/hooks';
 import type { FacetsResponse, FilterRequest } from '../../../api/types';
 import { matchesMedia } from '../../../lib/motion';
@@ -133,6 +134,7 @@ export function AskScreen(): React.ReactElement {
   const turns = idle ? [] : threadOf(state, query, filters, documentIds);
   const current = turns[turns.length - 1];
   const answering = current?.state.status === 'streaming';
+  useRetryWhenIndexReady(current?.state.status === 'error' && current.state.error.status === 503, retry);
 
   // An answer that arrives while the screen is open is revealed; a kept one is simply there.
   const [liveQuery, setLiveQuery] = React.useState<string | null>(null);
