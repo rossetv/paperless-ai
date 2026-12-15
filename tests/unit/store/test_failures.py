@@ -55,3 +55,12 @@ def test_failures_an_earlier_release_changed_after_a_rollback_are_kept() -> None
         1: FailureRecord(3, "ValueError: bad pdf", "2026-01-02T03:04:05+00:00"),
         3: FailureRecord(attempts=1),
     }
+
+
+def test_a_record_from_before_a_rollback_reset_is_not_trusted() -> None:
+    meta: dict[str, str] = {}
+    old = FailureRecord(9, "OldError: boom", "2026-01-02T03:04:05+00:00", True)
+    store_failures(meta.__setitem__, {7: old, 8: old})
+    # The earlier release cleared 7 and 8, then 7 failed once more; 8 kept its count.
+    meta["failed_documents"] = '{"7": 1, "8": 9}'
+    assert load_failures(meta.get) == {7: FailureRecord(attempts=1), 8: old}

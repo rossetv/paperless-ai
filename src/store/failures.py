@@ -45,9 +45,11 @@ def load_failures(read_meta: Callable[[str], str | None]) -> dict[int, FailureRe
     counts = parse_failures(counts_raw)
     if counts_raw is None:
         return records
+    # A lower count than the record's means an earlier release cleared the
+    # document and it failed again, so the record's detail is stale.
     return {
         doc_id: replace(records[doc_id], attempts=count.attempts)
-        if doc_id in records
+        if doc_id in records and count.attempts >= records[doc_id].attempts
         else count
         for doc_id, count in counts.items()
     }
