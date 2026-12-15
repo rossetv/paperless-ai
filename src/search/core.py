@@ -36,13 +36,14 @@ from typing import TYPE_CHECKING
 
 import structlog
 
+from common.llm import CALL_OUT_OF_CREDIT
 from search.cache import (
     build_cache_key,
     cache_generation,
     get_search_result_cache,
     is_cacheable,
 )
-from search.errors import LlmBudgetExceededError
+from search.errors import LlmBudgetExceededError, ProviderOutOfCreditError
 from search.judge import RelevanceJudge
 from search.models import (
     Answered,
@@ -366,6 +367,32 @@ class SearchCore:
     ) -> SearchResult:
         """Run the bounded pipeline once, ignoring the cache.
 
+        Raises :class:`~search.errors.ProviderOutOfCreditError` when any chat
+        call was refused for an empty account: each step degrades on a failed
+        call, so the result would otherwise read as "not found". A refused
+        planner stops the search before retrieval.
+        """
+        # The record is per thread, not per step, so any step's handle sees
+        # the calls of all of them.
+        with self._planner.recorded_call_outcomes() as outcomes:
+            result = self._run_pipeline(
+                query, ui_filters, asker, on_event, on_usage, history, outcomes
+            )
+        _raise_if_out_of_credit(outcomes)
+        return result
+
+    def _run_pipeline(
+        self,
+        query: str,
+        ui_filters: SearchFilters | None,
+        asker: str | None,
+        on_event: OnEvent | None,
+        on_usage: Callable[[LlmCallUsage], None] | None,
+        history: tuple[tuple[str, str], ...],
+        outcomes: list[str],
+    ) -> SearchResult:
+        """The pipeline behind :meth:`_answer_uncached`.
+
         Plan, resolve filters, retrieve (broadening once if empty), judge,
         synthesise, and refine while the synthesiser asks for more and the
         budget allows. Fail-fast gates at the front:
@@ -394,6 +421,7 @@ class SearchCore:
         # facets are reused for filter resolution in the retrieve phase.
         facets = self._store_reader.list_facets()
         plan_outcome = self._plan_phase(query, budget, asker, tele, facets, history)
+        _raise_if_out_of_credit(outcomes)
         if isinstance(plan_outcome, ClarifyNeeded):
             return self._clarify_result(plan_outcome.reason, budget, started, tele)
         plan = plan_outcome
@@ -1416,6 +1444,12 @@ class SearchCore:
             stats=stats,
             outcome_kind="clarify",
         )
+
+
+def _raise_if_out_of_credit(outcomes: list[str]) -> None:
+    if CALL_OUT_OF_CREDIT in outcomes:
+        log.warning("search.provider_out_of_credit")
+        raise ProviderOutOfCreditError
 
 
 def _elapsed_ms(started: float) -> int:

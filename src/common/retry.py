@@ -22,6 +22,9 @@ def retry(
 
     The decorated method's owner must expose a ``settings`` attribute with
     ``MAX_RETRIES: int`` and ``MAX_RETRY_BACKOFF_SECONDS: int``.
+
+    An OpenAI ``insufficient_quota`` 429 is raised at once although it is a
+    rate-limit error: no wait refills an empty account.
     """
 
     def decorator(func: Callable[..., T]) -> Callable[..., T]:
@@ -36,6 +39,8 @@ def retry(
                 try:
                     return func(self, *args, **kwargs)
                 except retryable_exceptions as exc:
+                    if getattr(exc, "code", None) == "insufficient_quota":
+                        raise
                     log.warning(
                         "retry.attempt_failed",
                         func_name=func.__name__,

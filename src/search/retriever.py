@@ -12,11 +12,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+import openai
 import structlog
 
 from common.embeddings import EMBEDDING_FAILURE_EXCEPTIONS
 from common.redaction import describe_error
 from search.dates import extract_date_range, normalise_iso_date
+from search.errors import ProviderOutOfCreditError
 from search.models import (
     FilterCandidates,
     PlannedSpec,
@@ -554,11 +556,19 @@ class Retriever:
         """Embed *texts*, returning ``[]`` on any embedding failure.
 
         A search must not 500 because the embedding backend is down; it just
-        gets no vector results.
+        gets no vector results. An account out of credit is the exception: it
+        raises :class:`~search.errors.ProviderOutOfCreditError`, since keyword
+        results alone would pass a billing problem off as a poor match.
         """
         try:
             return self._embedding_client.embed(texts)
         except EMBEDDING_FAILURE_EXCEPTIONS as exc:
+            if (
+                isinstance(exc, openai.RateLimitError)
+                and exc.code == "insufficient_quota"
+            ):
+                log.warning("retriever.embedding_out_of_credit")
+                raise ProviderOutOfCreditError from exc
             log.warning(
                 "retriever.embedding_failed",
                 error=describe_error(exc),
