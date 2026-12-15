@@ -155,13 +155,13 @@ def main() -> None:
         poll_in_flight.clear()
         if outcome.halted:
             heartbeat.beat(detail=HALTED_DETAIL)
-        elif outage_active():
-            heartbeat.beat(
-                detail="paused: OCR provider unavailable, retrying next poll",
-                processed_delta=outcome.processed,
-            )
         elif outcome.idle:
             heartbeat.beat_idle()
+        elif outage_active():
+            # Documents held back by the pause were not processed, so none count.
+            heartbeat.beat(
+                detail="paused: OCR provider unavailable, retrying next poll"
+            )
         else:
             heartbeat.beat(
                 detail=f"processing {outcome.processed} document(s)",
