@@ -8,17 +8,22 @@ export interface Edge {
 }
 
 /** The edge that leads a move is stiff and the one that trails is lazy, so the highlight stretches like a drop. */
-const LEAD = 620;
-const TRAIL = 190;
+const LEAD = 2900;
+const TRAIL = 900;
 const MAX_LEAN = 16;
 const LEAN = 0.16;
 const MAX_STEP_S = 0.032;
 
-/** Moves a critically damped spring one step toward `target`: it settles and never overshoots far. */
+/**
+ * Moves a critically damped spring one step toward `target`. The step is solved exactly rather
+ * than integrated, so a stiff spring stays steady at any frame rate and never overshoots far.
+ */
 export function stepEdge(edge: Edge, target: number, stiffness: number, dt: number): Edge {
-  const damping = 2 * Math.sqrt(stiffness);
-  const v = edge.v + (-stiffness * (edge.x - target) - damping * edge.v) * dt;
-  return { x: edge.x + v * dt, v };
+  const omega = Math.sqrt(stiffness);
+  const offset = edge.x - target;
+  const pull = edge.v + omega * offset;
+  const decay = Math.exp(-omega * dt);
+  return { x: target + (offset + pull * dt) * decay, v: (edge.v - omega * pull * dt) * decay };
 }
 
 /** The highlight's target edges for a tab, stretched up to 16px toward a pointer resting beside it. */

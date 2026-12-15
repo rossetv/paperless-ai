@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import { useLocation, useNavigationType } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 
 const SUFFIX = 'Paperless AI Search';
 
@@ -27,22 +27,21 @@ export function pageName(pathname: string): string | undefined {
 // Long enough for a slow API to finish loading and remount a page's layout.
 const WATCH_MS = 10_000;
 
-function focusQuietly(el: HTMLElement, preventScroll: boolean): void {
+function focusQuietly(el: HTMLElement): void {
   if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
   // Focus here is a reading position, not a control, so it gets no ring; a later Tab back keeps its normal one.
   const before = el.style.outline;
   el.style.outline = 'none';
   el.addEventListener('blur', () => { el.style.outline = before; }, { once: true });
-  // Back and Forward leave the page where the browser or the screen puts it; a new page scrolls to its heading.
-  if (preventScroll) el.focus({ preventScroll: true });
-  else el.focus();
+  // The screen transition sets the scroll position, to the top or back where it was; focus must not move it.
+  el.focus({ preventScroll: true });
 }
 
 /**
  * Keeps `document.title` in step with the route and, when the pathname changes
  * after the first render, moves focus to the page heading (or `<main>`) so a
  * screen reader announces the new page. Pages with neither get `fallback`. A query-string change leaves focus alone.
- * Focus moves without scrolling on Back and Forward, so the page keeps the position it returns to.
+ * Focus moves without scrolling: where the page sits is the screen transition's to decide.
  * `shownPathname` is the path of the screen on view, when that trails the URL during a transition.
  *
  * A heading that renders late, or is replaced after it took focus, is
@@ -54,8 +53,6 @@ function focusQuietly(el: HTMLElement, preventScroll: boolean): void {
 export function useRouteAnnounce(fallback: RefObject<HTMLElement | null>, shownPathname?: string): void {
   const urlPathname = useLocation().pathname;
   const pathname = shownPathname ?? urlPathname;
-  const isBackOrForward = useRef(false);
-  isBackOrForward.current = useNavigationType() === 'POP';
   const baseTitle = useRef(document.title);
   const previous = useRef(pathname);
   const url = useRef(urlPathname);
@@ -75,13 +72,12 @@ export function useRouteAnnounce(fallback: RefObject<HTMLElement | null>, shownP
     const active = document.activeElement;
     if (active !== null && active !== root && active !== focusBefore.current && root.contains(active)) return;
 
-    const preventScroll = isBackOrForward.current;
     const startedAt = url.current;
     let focused: HTMLElement | null = null;
     const focusTarget = (): void => {
       const target = document.querySelector<HTMLElement>('h1') ?? document.querySelector<HTMLElement>('main') ?? fallback.current;
       if (target === null || target === document.activeElement) return;
-      focusQuietly(target, preventScroll);
+      focusQuietly(target);
       focused = target;
     };
     focusTarget();
@@ -93,7 +89,7 @@ export function useRouteAnnounce(fallback: RefObject<HTMLElement | null>, shownP
       document.removeEventListener('pointerdown', stop, true);
     };
     const observer = new MutationObserver(() => {
-      // A page Back or a link has already left would otherwise focus with that page's own scrolling.
+      // A page Back or a link has already left must not take focus from the one arriving.
       if (url.current !== startedAt) {
         stop();
         return;

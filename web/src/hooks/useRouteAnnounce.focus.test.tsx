@@ -106,7 +106,8 @@ describe('useRouteAnnounce late headings', () => {
 
     afterEach(() => vi.restoreAllMocks());
 
-    it('scrolls the heading into view on a fresh navigation, the first time and on a refocus', async () => {
+    // The screen transition owns the scroll position; focusing the heading must never move it.
+    it('does not scroll when focusing after a fresh navigation, the first time or on a refocus', async () => {
       const focus = vi.spyOn(HTMLElement.prototype, 'focus');
       renderAt();
       act(() => setHeading('Loading'));
@@ -115,7 +116,7 @@ describe('useRouteAnnounce late headings', () => {
       await flush();
       expect(screen.getByRole('heading', { name: 'Index' })).toHaveFocus();
       expect(focusOptions(focus).length).toBeGreaterThan(1);
-      expect(focusOptions(focus).every((o) => o === undefined)).toBe(true);
+      expect(focusOptions(focus).every((o) => (o as FocusOptions | undefined)?.preventScroll === true)).toBe(true);
     });
 
     it('does not scroll when focusing after Back, the first time or on a refocus', async () => {
