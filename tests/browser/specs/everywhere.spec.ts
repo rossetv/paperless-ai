@@ -35,6 +35,8 @@ test('no signed-out screen scrolls sideways', async ({ page }) => {
 });
 
 test('no screen of the app scrolls sideways, whoever looks and however much it holds', async ({ page }, testInfo) => {
+  // Thirty-odd screens and four large documents: well over the default budget on a busy machine.
+  test.slow();
   const populated = stage('populated');
   await signIn(page, populated, user(populated, 'admin'));
 
@@ -90,6 +92,8 @@ test('with reduced motion nothing moves on a screen change, and the answer is th
   const nav = page.getByRole('navigation', { name: 'Main' });
   for (const name of ['Library', 'Ask', 'Admin']) {
     await nav.getByRole('link', { name }).click();
+    // Let the screen finish arriving, so the next step does not abandon its files mid-load.
+    await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
     expect(await movement(), `moving to ${name}`).toEqual([]);
   }
 

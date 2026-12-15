@@ -161,7 +161,20 @@ Some things to know:
 
 - With no proxy in front, nothing should be trusted to set `X-Forwarded-*`. Set `SEARCH_FORWARDED_ALLOW_IPS` to an empty value (see [Keep the plain port private](#keep-the-plain-port-private) for how), so a client cannot claim another address. The session cookie stays `Secure`, because the connection itself is HTTPS.
 - The certificate is loaded only at start. After renewing it, run `docker compose restart search`.
-- Anything that calls the port directly must now use `https://`. That includes the `healthcheck:` in `docker-compose.yml`, which reports `unhealthy` until its test is changed to `import ssl, urllib.request; urllib.request.urlopen('https://127.0.0.1:8080/api/healthz', timeout=5, context=ssl._create_unverified_context())`. The certificate cannot match a loopback address, so this skips the check on a call that never leaves the container.
+- Anything that calls the port directly must now use `https://`. That includes the `healthcheck:` in `docker-compose.yml`, which reports `unhealthy` until its test is changed to the script below. It keeps the compose file's rule, that a 503 `index-not-ready` while the first index builds is healthy, and the certificate cannot match a loopback address, so it skips the check on a call that never leaves the container.
+
+  ```yaml
+  test:
+    - CMD
+    - python
+    - -c
+    - |
+      import ssl, urllib.error, urllib.request
+      try:
+          urllib.request.urlopen('https://127.0.0.1:8080/api/healthz', timeout=5, context=ssl._create_unverified_context())
+      except urllib.error.HTTPError as e:
+          raise SystemExit(0 if e.code == 503 and b'index-not-ready' in e.read() else 1)
+  ```
 
 ## Check it works
 

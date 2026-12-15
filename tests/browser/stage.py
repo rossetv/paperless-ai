@@ -199,6 +199,10 @@ class Stage:
                     "OPENAI_API_KEY": "",
                     "ANTHROPIC_API_KEY": "",
                     "LLM_PROVIDER": "",
+                    "PRE_TAG_ID": "",
+                    "POST_TAG_ID": "",
+                    "ERROR_TAG_ID": "",
+                    "APP_SECRET_KEY": "",
                 }
             )
         else:
