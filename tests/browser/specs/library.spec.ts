@@ -67,6 +67,37 @@ test('sorting by title runs A to Z or Z to A', async ({ page }, testInfo) => {
   await capture(page, testInfo, 'title Z to A');
 });
 
+for (const [key, label] of [
+  ['sender', 'Sender'],
+  ['type', 'Type'],
+] as const) {
+  test(`sorting by ${key} groups the list under each ${key} and the direction flips it`, async ({ page }, testInfo) => {
+    const firstGroup = async (): Promise<string> => (await page.getByRole('heading', { level: 2 }).first().textContent()) ?? '';
+    const setSort = async (name: string): Promise<void> => {
+      await page.getByRole('button', { name: /^Sort:/ }).click();
+      await page.getByRole('menuitemradio', { name }).click();
+      await expect(page.getByRole('button', { name: `Sort: ${name}` })).toBeVisible();
+    };
+
+    await page.goto(`${new URL(page.url()).origin}/library?sort=${key}`);
+    await expect(page.getByRole('button', { name: `Sort: ${label} A to Z` })).toBeVisible();
+    await expect(page.getByText('2,421 documents')).toBeVisible();
+    const ascending = await firstGroup();
+    await expectNoSidewaysScroll(page);
+    await capture(page, testInfo, `${key} A to Z`);
+
+    await setSort(`${label} Z to A`);
+    await expect(page).toHaveURL(/desc=1/);
+    await expect.poll(firstGroup).not.toBe(ascending);
+    await expectNoSidewaysScroll(page);
+    await capture(page, testInfo, `${key} Z to A`);
+
+    await setSort(`${label} A to Z`);
+    await expect(page).not.toHaveURL(/desc=1/);
+    await expect.poll(firstGroup).toBe(ascending);
+  });
+}
+
 test('the grid and the list are two views of the same page, and the choice survives a reload', async ({ page }, testInfo) => {
   const list = page.getByRole('radio', { name: 'List' });
   const grid = page.getByRole('radio', { name: 'Grid' });
