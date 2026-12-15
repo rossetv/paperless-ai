@@ -8,7 +8,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from ocr.born_digital import BornDigitalDecision
-from ocr.text_assembly import OCR_ERROR_MARKER, PageResult
+from ocr.text_assembly import PageResult
 from ocr.worker import OcrProcessor
 from tests.helpers.factories import make_document, make_png_bytes, make_settings_obj
 from tests.helpers.mocks import make_mock_ocr_provider, make_stateful_paperless
@@ -122,7 +122,7 @@ class TestOcrErrorPath:
     """OCR provider fails, document gets error tag."""
 
     def test_provider_raises_for_all_images(self):
-        """When the OCR provider raises for every image, the error tag is applied."""
+        """A page that fails every try keeps the document's content and gets the error tag."""
         settings = _make_settings()
         png_bytes = make_png_bytes()
 
@@ -141,12 +141,8 @@ class TestOcrErrorPath:
         )
         processor.process()
 
-        # The OCR error marker in the assembled text triggers the error path.
-        assert client.update_document.called
-        content = client.update_document.call_args[0][1]
-        tags = client.update_document.call_args[0][2]
-        assert OCR_ERROR_MARKER in content
-        assert 552 in tags  # ERROR_TAG_ID
+        client.update_document.assert_not_called()
+        assert 552 in state["tags"]  # ERROR_TAG_ID
 
     def test_refusal_mark_triggers_error(self):
         """When provider returns refusal mark, document gets error tag."""
