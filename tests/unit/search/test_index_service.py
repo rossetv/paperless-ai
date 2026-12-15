@@ -98,3 +98,23 @@ def test_sync_state_ignores_a_malformed_progress_value() -> None:
     reader = MagicMock()
     reader.read_meta.side_effect = {"sync_progress": "{oops"}.get
     assert read_sync_state(reader) == (None, None)
+
+
+def test_a_failed_document_missing_from_the_index_has_no_title() -> None:
+    from search.index_service import read_failed_documents
+
+    reader = MagicMock()
+    reader.read_meta.side_effect = {"failed_documents": '{"42": 1}'}.get
+    reader.get_document_summary.return_value = None
+    views = read_failed_documents(reader)
+    assert [(v.document_id, v.title, v.record.attempts) for v in views] == [
+        (42, None, 1)
+    ]
+
+
+def test_a_corrupt_failed_documents_value_reads_as_no_failures() -> None:
+    from search.index_service import read_failed_documents
+
+    reader = MagicMock()
+    reader.read_meta.side_effect = {"failed_documents": "not-json"}.get
+    assert read_failed_documents(reader) == []
