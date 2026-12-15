@@ -37,8 +37,8 @@ SCOPE_ADMIN = "admin"
 _SCOPE_ORDER: tuple[str, ...] = (SCOPE_API, SCOPE_MCP, SCOPE_ADMIN)
 _VALID_SCOPES: frozenset[str] = frozenset(_SCOPE_ORDER)
 
-# last_used_at / request_count are refreshed at most this often per key, so
-# authentication is not a write on every request.
+# last_used_at is restamped at most this often per key; the request count still
+# moves on every call.
 _TOUCH_INTERVAL = timedelta(seconds=60)
 
 
@@ -82,7 +82,7 @@ def parse_scopes(scopes: str) -> frozenset[str]:
 
 
 def should_touch(last_used_at: str | None) -> bool:
-    """Return whether the key's usage stats are due a refresh.
+    """Return whether the key's ``last_used_at`` stamp is due a refresh.
 
     An unparseable timestamp counts as due, so corrupt data cannot freeze usage
     tracking. A tz-naive value, e.g. from a hand-edited row, is read as UTC so
