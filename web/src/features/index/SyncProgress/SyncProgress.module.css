@@ -1,0 +1,114 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: var(--space-20);
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-16);
+}
+
+.title {
+  font-size: var(--font-size-headline);
+  letter-spacing: var(--letter-spacing-headline);
+}
+
+.percent {
+  font-size: var(--font-size-headline);
+  font-variant-numeric: tabular-nums;
+  color: var(--colour-text-secondary);
+}
+
+.track {
+  position: relative;
+  height: var(--space-6);
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-fill-strong);
+}
+
+.fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-color: var(--colour-accent);
+  transform-origin: left;
+  transition: transform var(--duration-standard) var(--easing-out);
+}
+
+/* The total is not known yet: a short bar slides along instead of claiming a share. */
+.unknown .fill {
+  right: 60%;
+  transform: none;
+  animation: slide var(--duration-shimmer) var(--easing-standard) infinite;
+}
+
+.count,
+.note {
+  font-size: var(--font-size-callout);
+  color: var(--colour-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.count {
+  color: var(--colour-text-primary);
+}
+
+.heartbeat {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.pulse {
+  flex: none;
+  width: var(--size-status-dot);
+  height: var(--size-status-dot);
+  border-radius: var(--radius-circle);
+  background-color: var(--colour-ok);
+  animation: beat var(--duration-pulse) var(--easing-standard) infinite;
+}
+
+.quiet {
+  color: var(--colour-text-primary);
+}
+
+.quiet .pulse {
+  background-color: var(--colour-bad);
+  animation: none;
+}
+
+@keyframes slide {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(280%);
+  }
+}
+
+@keyframes beat {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .unknown .fill {
+    right: 0;
+    opacity: 0.5;
+    animation: none;
+  }
+
+  .pulse {
+    animation: none;
+  }
+}

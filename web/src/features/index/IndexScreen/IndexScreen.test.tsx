@@ -1,322 +1,253 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { UseQueryResult, UseMutationResult } from '@tanstack/react-query';
-import { ApiError } from '../../../api/client';
+import { MemoryRouter } from 'react-router-dom';
+import type { StatsResponse } from '../../../api/types';
+import type { FailedItem, IndexStatus } from '../indexApi';
 import { IndexScreen } from './IndexScreen';
-import type {
-  IndexStatusResponse,
-  IndexActivityResponse,
-  IndexFailedResponse,
-  StatsResponse,
-  RebuildResponse,
-} from '../../../api/types';
 
+const mocks = vi.hoisted(() => ({
+  role: 'admin' as string | null,
+  status: {} as Record<string, unknown>,
+  failed: {} as Record<string, unknown>,
+  activity: {} as Record<string, unknown>,
+  stats: {} as Record<string, unknown>,
+  rebuild: vi.fn(),
+  retry: vi.fn(),
+  reconcile: vi.fn(),
+}));
+
+vi.mock('../../../hooks/useAuth', () => ({ useAuth: () => ({ role: mocks.role }) }));
 vi.mock('../../../api/hooks', () => ({
-  useIndexStatus: vi.fn(),
-  useIndexActivity: vi.fn(),
-  useFailedDocuments: vi.fn(),
-  useStats: vi.fn(),
-  useReconcile: vi.fn(),
-  useRebuildIndex: vi.fn(),
+  useIndexActivity: () => mocks.activity,
+  useStats: () => mocks.stats,
+  useReconcile: () => ({ isPending: false, mutate: mocks.reconcile }),
+  useRebuildIndex: () => ({
+    isPending: false,
+    isError: false,
+    error: null,
+    reset: vi.fn(),
+    mutateAsync: mocks.rebuild,
+  }),
 }));
-vi.mock('../../../hooks/useAuth', () => ({
-  useAuth: vi.fn(),
+vi.mock('../indexApi', () => ({
+  useIndexLive: () => mocks.status,
+  useFailedItems: () => mocks.failed,
+  useRetryFailed: () => ({ isPending: false, mutate: mocks.retry }),
 }));
 
-import {
-  useIndexStatus,
-  useIndexActivity,
-  useFailedDocuments,
-  useStats,
-  useReconcile,
-  useRebuildIndex,
-} from '../../../api/hooks';
-import { useAuth } from '../../../hooks/useAuth';
+const NOW = new Date().toISOString();
 
-const mockStatus = useIndexStatus as ReturnType<typeof vi.fn>;
-const mockActivity = useIndexActivity as ReturnType<typeof vi.fn>;
-const mockFailed = useFailedDocuments as ReturnType<typeof vi.fn>;
-const mockStats = useStats as ReturnType<typeof vi.fn>;
-const mockReconcile = useReconcile as ReturnType<typeof vi.fn>;
-const mockRebuild = useRebuildIndex as ReturnType<typeof vi.fn>;
-const mockAuth = useAuth as ReturnType<typeof vi.fn>;
-
-const STATUS: IndexStatusResponse = {
+const STATUS: IndexStatus = {
   health: 'ok',
   daemons: [
-    { name: 'ocr', state: 'running', detail: '3 in flight', processed_count: 412, last_heartbeat: '2026-05-22T08:59:50Z' },
-    { name: 'classifier', state: 'running', detail: '1 in flight', processed_count: 62, last_heartbeat: '2026-05-22T08:59:48Z' },
-    { name: 'indexer', state: 'idle', detail: 'idle', processed_count: 14238, last_heartbeat: '2026-05-22T08:58:00Z' },
-    { name: 'search', state: 'running', detail: 'serving', processed_count: 0, last_heartbeat: '2026-05-22T08:59:55Z' },
-  ],
-};
-
-const ACTIVITY: IndexActivityResponse = {
-  cycles: [
     {
-      id: 1,
-      kind: 'sync',
-      started_at: '2026-05-22T08:56:00Z',
-      finished_at: '2026-05-22T08:56:02Z',
-      ok: true,
-      summary: { indexed: 12, failed: 0 },
-      detail: 'incremental sync complete',
+      name: 'indexer',
+      state: 'running',
+      detail: 'syncing',
+      processed_count: 10,
+      last_heartbeat: NOW,
     },
+    { name: 'search', state: 'idle', detail: 'serving', processed_count: 0, last_heartbeat: NOW },
   ],
 };
 
-const FAILED: IndexFailedResponse = {
-  documents: [
-    {
-      document_id: 8421,
-      title: 'Scanned receipt #2891',
-      failure_count: 3,
-    },
-  ],
-};
-
-/** From GET /api/stats, not GET /api/index/status. */
 const STATS: StatsResponse = {
-  document_count: 14238,
-  chunk_count: 187612,
-  last_reconcile_at: '2026-05-22T08:56:00Z',
+  document_count: 2412,
+  chunk_count: 31008,
+  last_reconcile_at: '2026-12-15T09:41:00Z',
   embedding_model: 'text-embedding-3-small',
 };
 
-function queryResult<T>(
-  overrides: Partial<UseQueryResult<T, Error>>,
-): UseQueryResult<T, Error> {
-  return {
-    data: undefined,
-    error: null,
+const FAILED: FailedItem[] = [
+  {
+    document_id: 7,
+    title: 'Scanned receipt',
+    failure_count: 3,
+    last_error: 'OCR timed out after 120 s',
+    last_attempt_at: '2026-12-15T08:00:00Z',
+  },
+];
+
+function load(
+  overrides: {
+    status?: Partial<IndexStatus>;
+    failed?: FailedItem[];
+    role?: string | null;
+    cycles?: unknown[];
+  } = {},
+): void {
+  mocks.role = overrides.role === undefined ? 'admin' : overrides.role;
+  mocks.status = {
     isLoading: false,
-    isPending: false,
     isError: false,
-    isSuccess: false,
-    isFetching: false,
-    status: 'pending',
+    data: { ...STATUS, ...overrides.status },
     refetch: vi.fn(),
-    ...overrides,
-  } as UseQueryResult<T, Error>;
-}
-
-function mutationResult<TData = void, TVariables = void>(
-  overrides: Partial<UseMutationResult<TData, Error, TVariables>> = {},
-): UseMutationResult<TData, Error, TVariables> {
-  return {
-    mutate: vi.fn(),
-    mutateAsync: vi.fn().mockResolvedValue(undefined),
-    data: undefined,
-    error: null,
-    isPending: false,
-    isSuccess: false,
+  };
+  mocks.failed = {
     isError: false,
-    isIdle: true,
-    status: 'idle',
-    reset: vi.fn(),
-    context: undefined,
-    failureCount: 0,
-    failureReason: null,
-    isPaused: false,
-    submittedAt: 0,
-    variables: undefined,
-    ...overrides,
-  } as UseMutationResult<TData, Error, TVariables>;
+    data: { documents: overrides.failed ?? FAILED },
+    refetch: vi.fn(),
+  };
+  mocks.activity = { isError: false, data: { cycles: overrides.cycles ?? [] }, refetch: vi.fn() };
+  mocks.stats = { data: STATS };
 }
 
-/** Wire every mock to a happy, loaded, admin state. */
-function primeAll(role: 'admin' | 'member' | 'readonly' = 'admin'): void {
-  mockStatus.mockReturnValue(queryResult({ data: STATUS, isSuccess: true, status: 'success' }));
-  mockActivity.mockReturnValue(queryResult({ data: ACTIVITY, isSuccess: true, status: 'success' }));
-  mockFailed.mockReturnValue(queryResult({ data: FAILED, isSuccess: true, status: 'success' }));
-  mockStats.mockReturnValue(queryResult({ data: STATS, isSuccess: true, status: 'success' }));
-  mockReconcile.mockReturnValue(mutationResult());
-  mockRebuild.mockReturnValue(mutationResult<RebuildResponse>());
-  mockAuth.mockReturnValue({ user: { role }, role, isAuthenticated: true, isLoading: false });
+function view(): void {
+  render(
+    <MemoryRouter>
+      <IndexScreen />
+    </MemoryRouter>,
+  );
 }
+
+beforeEach(() => {
+  mocks.rebuild.mockReset().mockResolvedValue({ accepted: true, detail: '' });
+  mocks.retry.mockReset();
+  mocks.reconcile.mockReset();
+});
 
 describe('IndexScreen', () => {
-  it('renders the page heading', () => {
-    primeAll();
-    render(<IndexScreen />);
-    expect(screen.getByRole('heading', { name: 'Index', level: 1 })).toBeInTheDocument();
+  it('shows an admin the failure reason, the retry and the rebuild', () => {
+    load();
+    view();
+    expect(screen.getByText('OCR timed out after 120 s')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry all' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Rebuild the index/ })).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Admin sections' })).toBeInTheDocument();
   });
 
-  it('renders the health hero (ok verdict maps to a healthy headline)', () => {
-    primeAll();
-    render(<IndexScreen />);
-    expect(screen.getByText(/healthy/i)).toBeInTheDocument();
+  it('gives a member the failed documents without the reason or any admin action', () => {
+    load({ role: 'member', failed: [{ ...FAILED[0]!, last_error: null }] });
+    view();
+    expect(screen.getByText('Scanned receipt')).toBeInTheDocument();
+    expect(screen.queryByText(/timed out/)).not.toBeInTheDocument();
+    expect(screen.queryByText('No reason recorded.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry all' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Rebuild the index/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Admin sections' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check Paperless now' })).toBeInTheDocument();
   });
 
-  it('renders the stat tiles from the stats query (not the status query)', () => {
-    primeAll();
-    render(<IndexScreen />);
-    expect(screen.getByText('14,238')).toBeInTheDocument();
-    expect(screen.getByText('187,612')).toBeInTheDocument();
-    expect(screen.getByText('text-embedding-3-small')).toBeInTheDocument();
+  it('gives a read-only person no buttons at all', () => {
+    load({ role: 'readonly' });
+    view();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('renders a card for every daemon using the real name field', () => {
-    primeAll();
-    render(<IndexScreen />);
-    expect(screen.getByText('ocr')).toBeInTheDocument();
-    expect(screen.getByText('classifier')).toBeInTheDocument();
-    expect(screen.getByText('indexer')).toBeInTheDocument();
-    expect(screen.getByText('search')).toBeInTheDocument();
+  it('asks for a retry of the failed documents', async () => {
+    load();
+    view();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry all' }));
+    expect(mocks.retry).toHaveBeenCalledOnce();
   });
 
-  it('renders the recent-activity list from cycles (not entries)', () => {
-    primeAll();
-    render(<IndexScreen />);
-    expect(screen.getByText(/incremental sync complete/)).toBeInTheDocument();
+  it('shows how far a sync has got, with the indexer heartbeat', () => {
+    load({ status: { sync_progress: { done: 340, total: 2412 } } });
+    view();
+    const bar = screen.getByRole('progressbar', { name: 'Syncing documents' });
+    expect(bar).toHaveAttribute('aria-valuenow', '340');
+    expect(bar).toHaveAttribute('aria-valuemax', '2412');
+    expect(screen.getByText('340 of 2,412 documents')).toBeInTheDocument();
+    expect(screen.getByText(/Indexer is working\. Last heartbeat/)).toBeInTheDocument();
   });
 
-  it('shows an empty line when there are no activity cycles', () => {
-    primeAll();
-    mockActivity.mockReturnValue(
-      queryResult({ data: { cycles: [] }, isSuccess: true, status: 'success' }),
-    );
-    render(<IndexScreen />);
-    expect(screen.getByText('No activity yet.')).toBeInTheDocument();
+  it('counts documents so far while the total is not known', () => {
+    load({ status: { sync_progress: { done: 12, total: null } } });
+    view();
+    expect(screen.getByText('12 documents so far')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow');
   });
 
-  it('renders the failed-documents panel', () => {
-    primeAll();
-    render(<IndexScreen />);
-    expect(screen.getByText('Failed documents')).toBeInTheDocument();
-    expect(screen.getByText('Scanned receipt #2891')).toBeInTheDocument();
+  it('says the indexer has gone quiet when it has stopped mid-run', () => {
+    load({
+      status: {
+        sync_progress: { done: 1, total: 5 },
+        daemons: [
+          {
+            name: 'indexer',
+            state: 'stopped',
+            detail: '',
+            processed_count: 0,
+            last_heartbeat: '2026-12-15T08:00:00Z',
+          },
+        ],
+      },
+    });
+    view();
+    expect(screen.getByText(/The indexer has gone quiet/)).toBeInTheDocument();
   });
 
-  it('shows a loading state while the status query is pending', () => {
-    primeAll();
-    mockStatus.mockReturnValue(queryResult({ isLoading: true, isPending: true }));
-    render(<IndexScreen />);
-    expect(screen.getByRole('status')).toBeInTheDocument();
+  it('shows the rebuilding state and blocks a second rebuild', () => {
+    load({ status: { rebuilding: '2026-12-15T09:00:00Z' } });
+    view();
+    expect(screen.getByRole('heading', { name: 'Rebuilding the index' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rebuild running' })).toBeDisabled();
   });
 
-  it('shows an error state when the status query fails', () => {
-    primeAll();
-    mockStatus.mockReturnValue(
-      queryResult({ isError: true, error: new Error('boom'), status: 'error' }),
-    );
-    render(<IndexScreen />);
-    expect(screen.getByRole('alert')).toHaveTextContent(/could not load the index status/i);
+  it('shows nothing about progress when nothing is running', () => {
+    load();
+    view();
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   });
 
-  it('keeps the status data and shows a notice when a refetch fails', () => {
-    primeAll();
-    mockStatus.mockReturnValue(
-      queryResult({ data: STATUS, isError: true, error: new Error('boom'), status: 'error' }),
-    );
-    render(<IndexScreen />);
-    expect(screen.queryByText(/could not load the index status/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/could not refresh the index status/i)).toBeInTheDocument();
-    expect(screen.getByText('ocr')).toBeInTheDocument();
+  it('wipes nothing until the confirm is typed, and says what the rebuild costs', async () => {
+    load();
+    view();
+    await userEvent.click(screen.getByRole('button', { name: /Rebuild the index/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByText(/all 2,412 documents are read and embedded again/),
+    ).toBeInTheDocument();
+    const go = within(dialog).getByRole('button', { name: 'Rebuild now' });
+    expect(go).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText(/Type REBUILD/), 'REBUILD');
+    expect(go).toBeEnabled();
+    await userEvent.click(go);
+    expect(mocks.rebuild).toHaveBeenCalledOnce();
   });
 
-  it('shows the error when a reconcile fails', () => {
-    primeAll();
-    mockReconcile.mockReturnValue(
-      mutationResult({ isError: true, error: new ApiError(409, undefined, 'Reconcile busy'), status: 'error' }),
-    );
-    render(<IndexScreen />);
-    expect(screen.getByRole('alert')).toHaveTextContent('Reconcile busy');
+  it('shows a sync where every document failed as not ok', () => {
+    load({
+      cycles: [
+        {
+          id: 1,
+          kind: 'sync',
+          started_at: '2026-12-15T09:00:00Z',
+          finished_at: '2026-12-15T09:00:03Z',
+          ok: true,
+          summary: { indexed: 0, failed: 4 },
+          detail: 'indexed 0, 4 failed',
+        },
+      ],
+    });
+    view();
+    expect(screen.getByText('Sync failed')).toBeInTheDocument();
   });
 
-  it('triggers a reconcile when "Reconcile now" is clicked', async () => {
-    primeAll();
-    const reconcile = mutationResult();
-    mockReconcile.mockReturnValue(reconcile);
-    render(<IndexScreen />);
-    await userEvent.click(screen.getByRole('button', { name: /reconcile now/i }));
-    expect(reconcile.mutate).toHaveBeenCalledTimes(1);
+  it('shows an error with a retry when the status cannot be loaded', () => {
+    load();
+    mocks.status = {
+      isLoading: false,
+      isError: true,
+      data: undefined,
+      isFetching: false,
+      refetch: vi.fn(),
+    };
+    view();
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load the index.');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
-  it('disables "Reconcile now" while a reconcile is pending', () => {
-    primeAll();
-    mockReconcile.mockReturnValue(mutationResult({ isPending: true }));
-    render(<IndexScreen />);
-    expect(screen.getByRole('button', { name: /reconciling/i })).toBeDisabled();
-  });
-
-  it('hides "Reconcile now" for a read-only caller (backend rejects with 403)', () => {
-    primeAll('readonly');
-    render(<IndexScreen />);
-    expect(screen.queryByRole('button', { name: /reconcile now/i })).not.toBeInTheDocument();
-  });
-
-  it('always renders the "View live log" button regardless of role', () => {
-    primeAll('readonly');
-    render(<IndexScreen />);
-    expect(screen.getByRole('button', { name: /view live log/i })).toBeInTheDocument();
-  });
-
-  it('renders sub-lines on the stat tiles whose sub-line is known', () => {
-    primeAll();
-    render(<IndexScreen />);
-    // Documents indexed — "synced X ago"
-    expect(screen.getByText(/synced/i)).toBeInTheDocument();
-    // Semantic chunks — chunks-per-document
-    expect(screen.getByText(/chunks per document/i)).toBeInTheDocument();
-    // Last reconcile — formatted date sub-line (formatShortDate: "22 May 2026")
-    expect(screen.getByText('22 May 2026')).toBeInTheDocument();
-  });
-
-  it('shows the embedding model name without a fabricated dimensions sub-line', () => {
-    // GET /api/stats has no dimension count; a hard-coded one would be wrong for other models.
-    primeAll();
-    render(<IndexScreen />);
-    expect(screen.getByText('text-embedding-3-small')).toBeInTheDocument();
-    expect(screen.queryByText(/dimensions/i)).not.toBeInTheDocument();
-  });
-
-  it('offers a soft line break after each separator in the embedding model name', () => {
-    primeAll();
-    render(<IndexScreen />);
-    const value = screen.getByText('text-embedding-3-small');
-    expect(value.querySelectorAll('wbr')).toHaveLength(3);
-  });
-
-  it('does not show "View full log ›" when cycles fit within the limit', () => {
-    // One cycle, under ACTIVITY_ROW_LIMIT (5).
-    primeAll();
-    render(<IndexScreen />);
-    expect(screen.queryByRole('link', { name: /view full log/i })).not.toBeInTheDocument();
-  });
-
-  it('shows "View full log ›" and expands all rows when cycles exceed the limit', async () => {
-    primeAll();
-    // Six cycles, over ACTIVITY_ROW_LIMIT (5).
-    const manyCycles = Array.from({ length: 6 }, (_, i) => ({
-      id: i + 1,
-      kind: 'sync' as const,
-      started_at: '2026-05-22T08:56:00Z',
-      finished_at: '2026-05-22T08:56:02Z',
-      ok: true,
-      summary: { indexed: i, failed: 0 },
-      detail: `cycle detail ${i + 1}`,
+  it('collapses a long list of failures behind a Show all', async () => {
+    const many = Array.from({ length: 25 }, (_, i) => ({
+      ...FAILED[0]!,
+      document_id: i + 1,
+      title: `Doc ${i + 1}`,
     }));
-    mockActivity.mockReturnValue(
-      queryResult({ data: { cycles: manyCycles }, isSuccess: true, status: 'success' }),
-    );
-    render(<IndexScreen />);
-    const link = screen.getByRole('link', { name: /view full log/i });
-    expect(link).toBeInTheDocument();
-    await userEvent.click(link);
-    expect(screen.getByRole('link', { name: /show less/i })).toBeInTheDocument();
-    // ActivityRow renders detail inline with summary — use partial match
-    expect(screen.getByText(/cycle detail 6/)).toBeInTheDocument();
-  });
-
-  it('shows the rebuild danger-zone card for an admin', () => {
-    primeAll('admin');
-    render(<IndexScreen />);
-    expect(screen.getByText(/rebuild index from scratch/i)).toBeInTheDocument();
-  });
-
-  it('hides the rebuild danger-zone card for a non-admin', () => {
-    primeAll('member');
-    render(<IndexScreen />);
-    expect(screen.queryByText(/rebuild index from scratch/i)).not.toBeInTheDocument();
+    load({ failed: many });
+    view();
+    expect(screen.queryByText('Doc 25')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Show all 25' }));
+    expect(screen.getByText('Doc 25')).toBeInTheDocument();
   });
 });
