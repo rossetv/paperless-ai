@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date
 
 from search.models import PlannedSpec, RetrievalPlan
-from search.retriever import resolve_specs
+from search.retriever import _intersect, resolve_specs
 from store.reader import SearchFilters
 from tests.helpers.factories import make_facet_set, make_filter_candidates
 from tests.helpers.factories import make_taxonomy_entry as _entry
@@ -589,3 +589,89 @@ def test_safety_net_twin_deduplicates_against_original_broad_spec() -> None:
     assert len(specs) == 2
     assert specs[0].filters.date_from is None
     assert specs[1].filters.date_from == "2025-04-01"
+
+
+def _resolved_dates(date_from: str | None, date_to: str | None) -> tuple:
+    spec = _semantic_spec(date_from=date_from, date_to=date_to)
+    plan = RetrievalPlan(specs=(spec,), clarify=None)
+    filters = resolve_specs(plan, make_facet_set(), ui_filters=None, today=_TODAY)[
+        0
+    ].filters
+    return filters.date_from, filters.date_to
+
+
+def test_a_bare_year_as_the_only_upper_bound_means_the_end_of_that_year() -> None:
+    assert _resolved_dates(None, "2024") == (None, "2024-12-31")
+
+
+def test_year_month_bounds_resolve_to_first_and_last_day() -> None:
+    assert _resolved_dates("2024-03", "2024-06") == ("2024-03-01", "2024-06-30")
+
+
+def test_an_iso_bound_does_not_stop_the_other_bound_resolving() -> None:
+    assert _resolved_dates("2024-03-05", "June 2024") == ("2024-03-05", "2024-06-30")
+
+
+def test_a_lone_period_as_lower_bound_names_the_whole_period() -> None:
+    assert _resolved_dates("2024", None) == ("2024-01-01", "2024-12-31")
+
+
+def test_bounds_given_in_the_wrong_order_span_both_periods() -> None:
+    assert _resolved_dates("last month", "2024-03") == ("2024-03-01", "2026-05-31")
+
+
+def test_iso_bounds_given_in_the_wrong_order_are_swapped() -> None:
+    assert _resolved_dates("2025-06-01", "2025-01-15") == ("2025-01-15", "2025-06-01")
+
+
+def _scope(*document_ids: int) -> SearchFilters:
+    return SearchFilters(
+        date_from=None,
+        date_to=None,
+        correspondent_id=None,
+        document_type_id=None,
+        tag_ids=(),
+        document_ids=document_ids,
+    )
+
+
+def test_a_dated_scoped_spec_gets_a_twin_holding_only_the_scope() -> None:
+    plan = RetrievalPlan(specs=(_semantic_spec(date_from="2025-04-01"),), clarify=None)
+
+    resolved = resolve_specs(
+        plan, make_facet_set(), ui_filters=_scope(4, 9), today=_TODAY, max_specs=4
+    )
+
+    assert [s.filters for s in resolved] == [
+        SearchFilters(
+            date_from="2025-04-01",
+            date_to=None,
+            correspondent_id=None,
+            document_type_id=None,
+            tag_ids=(),
+            document_ids=(4, 9),
+        ),
+        _scope(4, 9),
+    ]
+
+
+def test_a_scope_with_no_other_filter_gets_no_twin() -> None:
+    plan = RetrievalPlan(specs=(_semantic_spec(),), clarify=None)
+
+    resolved = resolve_specs(
+        plan, make_facet_set(), ui_filters=_scope(4, 9), today=_TODAY, max_specs=4
+    )
+
+    assert len(resolved) == 1
+
+
+def test_a_ui_scope_narrows_a_spec_scope_to_the_documents_in_both() -> None:
+    assert _intersect(_scope(1, 4, 9), _scope(9, 4, 5)).document_ids == (9, 4)
+
+
+def test_a_ui_scope_applies_when_the_spec_has_none() -> None:
+    assert _intersect(_scope(), _scope(4, 9)).document_ids == (4, 9)
+
+
+def test_scopes_with_no_document_in_common_keep_the_users_scope() -> None:
+    assert _intersect(_scope(1), _scope(4, 9)).document_ids == (4, 9)

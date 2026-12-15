@@ -9,7 +9,8 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from search.wire import TaxonomyCreateRequest
+from search.wire import TaxonomyCreateRequest, to_facets_response
+from store.models import FilterCatalog, FilterFacet
 
 
 def test_taxonomy_create_accepts_a_normal_name() -> None:
@@ -31,3 +32,22 @@ def test_taxonomy_create_rejects_an_empty_name() -> None:
 def test_taxonomy_create_rejects_an_overlong_name() -> None:
     with pytest.raises(ValidationError):
         TaxonomyCreateRequest(name="x" * 256)
+
+
+def test_facets_response_carries_counts() -> None:
+    catalog = FilterCatalog(
+        correspondents=(FilterFacet(id=1, name="Acme", count=7),),
+        document_types=(FilterFacet(id=2, name="Invoice", count=0),),
+        tags=(FilterFacet(id=3, name="tax", count=2),),
+        earliest="2020-01-01",
+        latest="2024-01-01",
+    )
+    body = to_facets_response(catalog).model_dump()
+    assert body["correspondents"][0] == {
+        "kind": "correspondent",
+        "id": 1,
+        "name": "Acme",
+        "count": 7,
+    }
+    assert body["document_types"][0]["count"] == 0
+    assert body["tags"][0]["kind"] == "tag"

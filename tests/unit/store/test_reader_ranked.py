@@ -236,3 +236,32 @@ def test_keyword_search_k_negative_returns_empty(populated_db: str) -> None:
     hits = reader.keyword_search(["boiler"], k=-5, filters=make_search_filters())
     reader.close()
     assert hits == []
+
+
+def test_keyword_search_match_any_finds_documents_the_and_pass_misses(
+    populated_db: str,
+) -> None:
+    reader = open_reader(populated_db)
+    filters = make_search_filters()
+    strict = reader.keyword_search(["boiler", "invoice"], k=10, filters=filters)
+    loose = reader.keyword_search(
+        ["boiler", "invoice"], k=10, filters=filters, match_any=True
+    )
+    reader.close()
+    assert strict == []
+    assert {h.document_id for h in loose} == {1}
+    assert len(loose) == 2
+
+
+def test_document_ids_scope_every_search_path(populated_db: str) -> None:
+    from dataclasses import replace
+
+    reader = open_reader(populated_db)
+    only_two = replace(make_search_filters(), document_ids=(2,))
+    vector = reader.vector_search([1.0, 0.0, 0.0, 0.0], k=10, filters=only_two)
+    keyword = reader.keyword_search(["boiler"], k=10, filters=only_two)
+    page = reader.keyword_document_search(["boiler"], only_two, limit=10, offset=0)
+    reader.close()
+    assert {h.document_id for h in vector} == {2}
+    assert keyword == []
+    assert page.total == 0

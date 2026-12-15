@@ -5,6 +5,8 @@ An injected clock makes TTL expiry deterministic without sleeping.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from search.cache import (
     SearchResultCache,
     build_cache_key,
@@ -304,3 +306,69 @@ class TestSingletonAccessor:
         reset_search_result_cache()
         second = get_search_result_cache(100)
         assert first is not second
+
+
+def test_different_day_makes_a_different_key() -> None:
+    from search.cache import build_cache_key
+
+    monday = build_cache_key(
+        query="spend last month", filters=None, index_version="1:1", today="2026-12-14"
+    )
+    tuesday = build_cache_key(
+        query="spend last month", filters=None, index_version="1:1", today="2026-12-15"
+    )
+    assert monday != tuesday
+
+
+def test_history_makes_a_different_key() -> None:
+    from search.cache import build_cache_key
+
+    fresh = build_cache_key(query="and 2024?", filters=None, index_version="1:1")
+    follow_up = build_cache_key(
+        query="and 2024?",
+        filters=None,
+        index_version="1:1",
+        history=(("tax in 2023?", "It was 100."),),
+    )
+    assert fresh != follow_up
+
+
+def test_the_same_documents_in_another_order_make_the_same_key() -> None:
+    def scoped(document_ids: tuple[int, ...]) -> SearchFilters:
+        return SearchFilters(
+            date_from=None,
+            date_to=None,
+            correspondent_id=None,
+            document_type_id=None,
+            tag_ids=(),
+            document_ids=document_ids,
+        )
+
+    assert _key(filters=scoped((9, 4, 7))) == _key(filters=scoped((4, 7, 9)))
+
+
+class TestNotFoundCacheable:
+    """A not-found answer has no sources and is still worth caching."""
+
+    def test_a_not_found_answer_is_cacheable(self) -> None:
+        result = replace(
+            make_search_result(answer="No council tax bill for 2019.", sources=()),
+            answer_status="not_found",
+        )
+        assert is_cacheable(result) is True
+
+    def test_a_degraded_answer_marked_not_found_is_still_not_cacheable(self) -> None:
+        from search.synthesizer import _FALLBACK_FINAL_ANSWER, _REFUSED_FINAL_ANSWER
+
+        for answer in (_FALLBACK_FINAL_ANSWER, _REFUSED_FINAL_ANSWER):
+            result = replace(
+                make_search_result(answer=answer, sources=()),
+                answer_status="not_found",
+            )
+            assert is_cacheable(result) is False
+
+    def test_an_empty_not_found_answer_is_not_cacheable(self) -> None:
+        result = replace(
+            make_search_result(answer="", sources=()), answer_status="not_found"
+        )
+        assert is_cacheable(result) is False
