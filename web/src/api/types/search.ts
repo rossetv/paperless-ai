@@ -126,7 +126,9 @@ export type SearchPhase =
   | 'synthesise'
   | 'replan'
   | 'refine'
-  | 'cache';
+  | 'cache'
+  | 'match'
+  | 'read';
 
 /**
  * One completed pipeline phase. `tokens`/`cost` are `null` for the non-LLM phases
@@ -180,6 +182,21 @@ export interface PhaseDoneEvent extends PhaseRecord {
   seq: number;
 }
 
+/**
+ * How far a long phase has got (`type: "phase_progress"`): `done` of `total`
+ * documents checked. It updates the live steps and never enters the trace.
+ */
+export interface PhaseProgressEvent {
+  type: 'phase_progress';
+  seq: number;
+  phase: SearchPhase;
+  done: number;
+  total: number;
+}
+
+/** A long phase's progress, as the live steps keep it. */
+export type PhaseProgress = Pick<PhaseProgressEvent, 'phase' | 'done' | 'total'>;
+
 /** The terminal success frame carrying the full search response (`type: "result"`). */
 export interface ResultEvent {
   type: 'result';
@@ -199,6 +216,7 @@ export interface ErrorEvent {
 export type StreamEvent =
   | PhaseStartEvent
   | PhaseDoneEvent
+  | PhaseProgressEvent
   | ResultEvent
   | ErrorEvent;
 

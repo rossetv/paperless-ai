@@ -162,6 +162,53 @@ describe('Turn', () => {
     expect(screen.getByText('Read 10 of 36 matching documents')).toBeInTheDocument();
   });
 
+  it('says why reading stopped short, and offers to read the documents left', async () => {
+    const onReadRest = vi.fn();
+    renderTurn({
+      onReadRest,
+      state: done({
+        answer_status: 'partial',
+        coverage: { matched: 812, read: 210, basis: 'mixed' },
+        continuation: { read_limit: 300, remaining: 602, reason: 'time' },
+      }),
+    });
+    expect(screen.getByText('Read 210 of 812 matching documents before it took too long')).toBeInTheDocument();
+    // The limit stays as it was: only the 90 not reached before the time ran out are read next.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Read the next 90' }));
+    expect(onReadRest).toHaveBeenCalledWith(300);
+  });
+
+  it('offers to read every other matching document, or the next 2,000 when more are left', () => {
+    renderTurn({
+      onReadRest: vi.fn(),
+      state: done({
+        answer_status: 'partial',
+        coverage: { matched: 812, read: 300, basis: 'filters' },
+        continuation: { read_limit: 812, remaining: 512, reason: 'limit' },
+      }),
+    });
+    expect(screen.getByText('Read 300 of 812 matching documents')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Read the other 512' })).toBeInTheDocument();
+    cleanup();
+    renderTurn({
+      onReadRest: vi.fn(),
+      state: done({
+        answer_status: 'partial',
+        coverage: { matched: 9000, read: 300, basis: 'filters' },
+        continuation: { read_limit: 2300, remaining: 8700, reason: 'limit' },
+      }),
+    });
+    expect(screen.getByRole('button', { name: 'Read the next 2,000' })).toBeInTheDocument();
+  });
+
+  it('offers no more reading on a complete answer', () => {
+    renderTurn({
+      onReadRest: vi.fn(),
+      state: done({ answer_status: 'direct', continuation: { read_limit: 812, remaining: 512, reason: 'limit' } }),
+    });
+    expect(screen.queryByRole('button', { name: /^Read the/ })).toBeNull();
+  });
+
   it('says nothing of coverage when the answer read every match, or the matches could not be counted', () => {
     renderTurn({ state: done({ answer_status: 'direct', coverage: { matched: 2, read: 2, basis: 'filters' } }) });
     expect(screen.queryByText(/matching document/)).toBeNull();

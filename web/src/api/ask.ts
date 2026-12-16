@@ -34,13 +34,26 @@ export interface AskResponse extends SearchResponse {
   blocks?: unknown[];
   /** How many documents matched and how many the answer read; null when no answer was written. */
   coverage?: AnswerCoverage | null;
+  /** What is left unread of the matching documents and how to read it; null or absent when nothing is. */
+  continuation?: Continuation | null;
+}
+
+/** Why reading stopped short of every matching document. */
+export type ContinuationReason = 'limit' | 'time' | 'errors' | 'quota';
+
+export interface Continuation {
+  /** The `read_limit` to send to read on. */
+  read_limit: number;
+  /** How many matching documents were not read. */
+  remaining: number;
+  reason: ContinuationReason;
 }
 
 export interface AnswerCoverage {
   /** Null when the matching documents could not be counted. */
   matched: number | null;
   read: number;
-  basis: 'filters' | 'keywords' | 'filters_and_keywords' | null;
+  basis: 'filters' | 'keywords' | 'filters_and_keywords' | 'similarity' | 'mixed' | null;
 }
 
 export interface HistoryTurn {
@@ -52,6 +65,8 @@ export interface HistoryTurn {
 export interface AskRequest extends SearchRequest {
   filters: FilterRequest & { document_ids?: number[] };
   history?: HistoryTurn[];
+  /** How many of the matching documents a set question reads; the server's own default when absent. */
+  read_limit?: number;
 }
 
 export interface Suggestion {

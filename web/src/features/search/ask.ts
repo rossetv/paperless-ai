@@ -4,7 +4,7 @@
  * and how its answer text becomes words and citations.
  */
 
-import type { FilterRequest, PhaseRecord, SearchPhase, SourceDocument } from '../../api/types';
+import type { FilterRequest, PhaseProgress, PhaseRecord, SearchPhase, SourceDocument } from '../../api/types';
 import type { AnswerStatus, AskRequest, AskResponse, AskSource, HistoryTurn } from '../../api/ask';
 
 /** How many earlier turns a follow-up carries; the server refuses more. */
@@ -25,18 +25,20 @@ export interface AskTurn {
   result: AskResponse;
 }
 
-/** The body for one question: scope and history are sent only when there are some. */
+/** The body for one question: scope, history and a read limit are sent only when there are some. */
 export function buildAskRequest(
   query: string,
   filters: FilterRequest,
   documentIds: number[],
   history: HistoryTurn[],
+  readLimit?: number,
 ): AskRequest {
   const ids = scopeIds(documentIds);
   return {
     query,
     filters: ids.length > 0 ? { ...filters, document_ids: ids } : filters,
     ...(history.length > 0 ? { history } : {}),
+    ...(readLimit !== undefined ? { read_limit: readLimit } : {}),
   };
 }
 
@@ -197,6 +199,52 @@ function count(record: PhaseRecord | undefined, key: string): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+/** How many have been checked, in tens, so a polite live region is not read out at every document. */
+function inTens(done: number, total: number): number {
+  return done >= total ? total : Math.floor(done / 10) * 10;
+}
+
+/**
+ * The steps of a question that reads every matching document: what matched,
+ * then how many have been checked. Each keeps its key as its words change, so
+ * it updates in place.
+ */
+function setSteps(
+  records: readonly PhaseRecord[],
+  active: SearchPhase | null,
+  progress: PhaseProgress | null,
+): ProgressStep[] {
+  const steps: ProgressStep[] = [];
+  const matched = count(lastRecord(records, 'match'), 'matched') ?? 0;
+  steps.push({
+    key: 'search',
+    label: matched === 0 ? 'Found nothing that matches' : `Found ${plural(matched, 'matching document')}`,
+    done: true,
+  });
+
+  const read = lastRecord(records, 'read');
+  if (read !== undefined) {
+    steps.push({ key: 'read', label: `Checked ${plural(count(read, 'read') ?? 0, 'document')}`, done: true });
+  } else if (active === 'read' || progress?.phase === 'read') {
+    const intent = lastRecord(records, 'plan')?.detail['intent'];
+    let label: string;
+    if (intent === 'latest' || intent === 'earliest') {
+      label = `Checking the ${intent === 'latest' ? 'newest' : 'oldest'} documents`;
+    } else if (progress?.phase === 'read' && progress.total > 0) {
+      label = `Checking ${inTens(progress.done, progress.total).toLocaleString('en-GB')} of ${plural(progress.total, 'document')}`;
+    } else {
+      const reading = count(lastRecord(records, 'match'), 'reading');
+      label = reading !== null && reading > 0 ? `Checking ${plural(reading, 'document')}` : 'Checking documents';
+    }
+    steps.push({ key: 'read', label, done: false });
+  }
+
+  if (active === 'synthesise' || lastRecord(records, 'synthesise') !== undefined) {
+    steps.push({ key: 'write', label: 'Writing the answer', done: active !== 'synthesise' });
+  }
+  return steps;
+}
+
 /**
  * The few plain steps a search shows while it runs, from the pipeline's
  * phases: searching, reading what was found, looking further, writing.
@@ -205,12 +253,15 @@ export function progressSteps(
   records: readonly PhaseRecord[],
   active: SearchPhase | null,
   documentCount: number | null,
+  progress: PhaseProgress | null = null,
 ): ProgressStep[] {
   const ran = (phase: SearchPhase): boolean => active === phase || records.some((r) => r.phase === phase);
 
   if (ran('cache')) {
     return [{ key: 'cache', label: 'Found this answer from earlier', done: lastRecord(records, 'cache') !== undefined }];
   }
+  // A set question with nothing to read is answered the usual way, from its search.
+  if (lastRecord(records, 'match') !== undefined && !ran('retrieve')) return setSteps(records, active, progress);
 
   const steps: ProgressStep[] = [];
   const retrieve = lastRecord(records, 'retrieve');
