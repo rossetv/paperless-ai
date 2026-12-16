@@ -9,12 +9,14 @@ search on the raw query, so ``plan()`` never raises.
 from __future__ import annotations
 
 import json
+import re
 from datetime import date
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 
 from common.llm import OpenAIChatMixin, extract_json_object
+from search.facts import FIELD_KINDS, GROUP_BY_WORDS, SET_INTENTS, FactField
 from search.models import (
     ClarifyNeeded,
     FilterCandidates,
@@ -34,9 +36,17 @@ if TYPE_CHECKING:
 
     from common.config import Settings
     from common.llm import LlmCallUsage
+    from search.facts import Intent
     from search.models import DateOrder, RetrievalSpec
 
 log = structlog.get_logger(__name__)
+
+_MAX_FIELDS = 4
+_MAX_CRITERIA = 300
+_MAX_FIELD_DESCRIPTION = 200
+_FIELD_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
+#: Intents that add an amount up; without a measure they can only count.
+_MEASURED_INTENTS = frozenset({"total", "compare", "trend"})
 
 
 class QueryPlanner(OpenAIChatMixin):
@@ -342,7 +352,73 @@ def _build_retrieval_plan(
         set_question=(
             flag if isinstance(flag := data.get("set_question"), bool) else None
         ),
+        **_set_reading(data),
     )
+
+
+def _set_reading(data: dict[str, object]) -> dict[str, Any]:
+    """Return the plan's set-reading fields, each one that is bad left at its default.
+
+    An unknown intent is a lookup, and a lookup keeps every set field at its
+    default. A measure must name a money or number field, and a group must be
+    one of the fixed words or a text field's name. A total, compare or trend
+    left with no measure becomes a count.
+    """
+    raw_intent = data.get("intent")
+    if raw_intent not in SET_INTENTS:
+        return {}
+    intent = cast("Intent", raw_intent)
+    fields = _fact_fields(data.get("fields"))
+    kinds = {f.name: f.kind for f in fields}
+    measure = _str_or_none(data.get("measure")) or ""
+    if kinds.get(measure) not in ("money", "number"):
+        measure = ""
+    group_by = _str_or_none(data.get("group_by")) or ""
+    if group_by not in GROUP_BY_WORDS and kinds.get(group_by) != "text":
+        group_by = ""
+    if intent in _MEASURED_INTENTS and not measure:
+        intent = "count"
+    criteria = _str_or_none(data.get("criteria")) or ""
+    return {
+        "intent": intent,
+        "criteria": criteria[:_MAX_CRITERIA],
+        "fields": fields,
+        "measure": measure,
+        "group_by": group_by,
+    }
+
+
+def _fact_fields(value: object) -> tuple[FactField, ...]:
+    """Return the plan's valid, uniquely named fields, at most four.
+
+    A field with a name that is not snake_case, a kind the reader does not
+    know, or a name already taken is dropped on its own.
+    """
+    if not isinstance(value, list):
+        return ()
+    fields: list[FactField] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        name = _str_or_none(item.get("name")) or ""
+        kind = item.get("kind")
+        if (
+            not _FIELD_NAME.fullmatch(name)
+            or kind not in FIELD_KINDS
+            or any(f.name == name for f in fields)
+        ):
+            continue
+        description = _str_or_none(item.get("description")) or ""
+        fields.append(
+            FactField(
+                name=name,
+                kind=kind,  # type: ignore[arg-type]
+                description=description[:_MAX_FIELD_DESCRIPTION],
+            )
+        )
+        if len(fields) == _MAX_FIELDS:
+            break
+    return tuple(fields)
 
 
 def _date_order(value: object) -> DateOrder | None:
