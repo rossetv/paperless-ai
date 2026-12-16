@@ -21,7 +21,6 @@ from typing import Any
 import pytest
 import structlog
 
-from search.core import _SET_QUESTION
 from search.models import SearchResult, SearchTrace
 from store.reader import StoreReader
 from store.writer import StoreWriter
@@ -202,23 +201,7 @@ def test_each_case_is_answered_from_its_evidence_read_in_full_or_noted_then_aske
 
 
 @pytest.mark.parametrize("budget", [BUDGET, TIGHT], ids=["budget", "tight"])
-@pytest.mark.parametrize(
-    "case",
-    [
-        pytest.param(
-            case,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="a lookup the word list calls a set question lists only "
-                "the documents of its matching set",
-            ),
-        )
-        if _SET_QUESTION.search(case.query)
-        else case
-        for case in LOOKUP_CASES
-    ],
-    ids=lambda case: case.name,
-)
+@pytest.mark.parametrize("case", LOOKUP_CASES, ids=lambda case: case.name)
 def test_every_candidate_reaches_the_answer_step_in_full_or_as_a_note(
     store: StoreReader, case: LookupCase, budget: int
 ) -> None:

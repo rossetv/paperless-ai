@@ -2048,8 +2048,9 @@ class SearchCore:
         keyword search of the plan's own that brings
         a document outside the set into what would be read joins the set
         whole. For a question about a whole set only the documents of the set
-        are then read or listed (newest first), so nothing the answer step
-        sees goes uncounted.
+        are then read (newest first, unless *date_order* or *first* already
+        put them in order), so nothing read goes uncounted; every other
+        candidate is listed after them by its note, up to the listing's limit.
         """
         order = self._order(lookup, documents_by_id, budget, tele, outcomes)
         small = _small(match_set)
@@ -2065,12 +2066,15 @@ class SearchCore:
         reading = lookup_path.fill([lookup.candidates[i] for i in order], tokens)
         match_set = self._joined(match_set, {c.document_id for c in reading.chunks})
         if set_question and match_set is not None and not match_set.dropped:
-            # Only the set's own documents are read or listed, newest first,
-            # so nothing the answer step sees goes uncounted.
-            order = _newest_first(
-                [i for i in order if i in match_set.ids], documents_by_id
-            )
-            reading = lookup_path.fill([lookup.candidates[i] for i in order], tokens)
+            # Only the set's own documents are read, so nothing read goes
+            # uncounted; every other candidate is still listed by its note.
+            inside = [i for i in order if i in match_set.ids]
+            if date_order is None:
+                inside = _newest_first(inside, documents_by_id)
+            if first is not None and first in inside:
+                inside = [first, *(i for i in inside if i != first)]
+            reading = lookup_path.fill([lookup.candidates[i] for i in inside], tokens)
+            order = [*inside, *(i for i in order if i not in match_set.ids)]
         # The answer step is listed at most MAX_NOTE_LINES candidates it does
         # not read whole; one past them is neither noted nor listed, and counts
         # as unseen.
@@ -2910,7 +2914,9 @@ def _is_set_question(plan: RetrievalPlan, query: str) -> bool:
     """Whether answering needs every matching document.
 
     The planner's word, or the English word list: either one is enough, as
-    calling a lookup a set question costs only its totals.
+    calling a lookup a set question costs only its totals and decides which
+    candidates are read whole first (the set's), never which reach the
+    answer step: every other candidate is still listed by its note.
     """
     return plan.set_question is True or bool(_SET_QUESTION.search(query))
 
