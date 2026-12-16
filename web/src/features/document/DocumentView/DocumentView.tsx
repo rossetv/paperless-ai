@@ -9,7 +9,6 @@ import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { IconButton } from '../../../components/primitives/IconButton/IconButton';
 import { Icon } from '../../../components/primitives/Icon/Icon';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
-import { Toast } from '../../../components/patterns/Toast/Toast';
 import { Button } from '../../../components/primitives/Button/Button';
 import glass from '../../../styles/glass.module.css';
 import motion from '../../../styles/motion.module.css';
@@ -100,30 +99,43 @@ export function readableText(text: string): string {
     .trim();
 }
 
-function CopyTextButton({ text, onFailed }: { text: string; onFailed: () => void }): React.ReactElement {
-  const [copied, setCopied] = React.useState(false);
+type CopyState = 'idle' | 'copied' | 'failed';
+
+const COPY_LABEL: Record<CopyState, string> = { idle: 'Copy', copied: 'Copied', failed: "Couldn't copy" };
+
+/** How long the button tells the outcome before it offers Copy again: a failure is read, so it stays longer. */
+const COPY_SHOWN_MS: Record<CopyState, number> = { idle: 0, copied: 2000, failed: 4000 };
+
+function CopyTextButton({ text }: { text: string }): React.ReactElement {
+  const [state, setState] = React.useState<CopyState>('idle');
   React.useEffect(() => {
-    if (!copied) return undefined;
-    const timer = window.setTimeout(() => setCopied(false), 2000);
+    if (state === 'idle') return undefined;
+    const timer = window.setTimeout(() => setState('idle'), COPY_SHOWN_MS[state]);
     return () => window.clearTimeout(timer);
-  }, [copied]);
+  }, [state]);
   return (
-    <Button
-      variant="ghost"
-      className={styles['copy']}
-      icon={copied ? 'check' : 'copy'}
-      onClick={() => {
-        void copyText(text).then((done) => (done ? setCopied(true) : onFailed()));
-      }}
-    >
-      <span className={styles['copy-label']}>
-        <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
-        {/* The longer word sets the width, so the steps beside it do not move when the label changes. */}
-        <span aria-hidden="true" className={styles['copy-sizer']}>
-          Copied
+    <>
+      <Button
+        variant="ghost"
+        className={cn(styles['copy'], state === 'failed' && styles['copy-failed'])}
+        icon={state === 'copied' ? 'check' : state === 'failed' ? 'warning' : 'copy'}
+        onClick={() => {
+          void copyText(text).then((done) => setState(done ? 'copied' : 'failed'));
+        }}
+      >
+        <span className={styles['copy-label']}>
+          <span>{COPY_LABEL[state]}</span>
+          {/* The longer word sets the width, so the steps beside it do not move between Copy and Copied. */}
+          <span aria-hidden="true" className={styles['copy-sizer']}>
+            Copied
+          </span>
         </span>
+      </Button>
+      {/* Always there, so a screen reader hears what changes in it; a failure says what to do instead. */}
+      <span role="status" className="visually-hidden">
+        {state === 'copied' ? 'Copied' : state === 'failed' ? COPY_FAILED : ''}
       </span>
-    </Button>
+    </>
   );
 }
 
@@ -145,7 +157,6 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
     [doc, passages],
   );
   const [current, setCurrent] = React.useState(0);
-  const [copyFailed, setCopyFailed] = React.useState(0);
   const markRefs = React.useRef<Array<HTMLElement | null>>([]);
 
   const unmarked = reading && (textQuery.isError || (doc !== undefined && marks.length === 0));
@@ -209,7 +220,7 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
             </IconButton>
           </div>
         )}
-        {copyText !== '' && <CopyTextButton text={copyText} onFailed={() => setCopyFailed((n) => n + 1)} />}
+        {copyText !== '' && <CopyTextButton text={copyText} />}
         <Segmented
           label="Show the document as"
           options={VIEW_OPTIONS}
@@ -217,16 +228,6 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
           onChange={(v) => choose(v as View)}
         />
       </div>
-      {copyFailed > 0 && (
-        <Toast
-          key={copyFailed}
-          variant="error"
-          className={cn(styles['notice'])}
-          message={COPY_FAILED}
-          onDismiss={() => setCopyFailed(0)}
-          dismissAfterMs={6000}
-        />
-      )}
 
       {view === 'page' ? (
         <DocumentPaper documentId={documentId} title={title} passages={passages} onShowText={() => choose('text')} />

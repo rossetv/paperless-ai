@@ -25,18 +25,9 @@
   border-radius: var(--radius-pill);
 }
 
-/*
- * Where the details sit beside the page (as in DocumentFrame), the toast's usual top right corner is
- * their title: it takes the empty margin left of the page instead, no wider than that margin.
- * Doubled to outrank the toast's own rule whatever order the sheets load in.
- */
-@media (width >= 1240px) {
-  .notice.notice {
-    --toast-width: calc((100vw - var(--width-column)) / 2 - var(--space-28) * 2);
-
-    right: auto;
-    left: var(--space-28);
-  }
+/* A failed copy is told on the button itself, for a few seconds, in the colour of a fault. */
+.view .copy-failed {
+  color: var(--colour-bad);
 }
 
 .copy-label {
@@ -67,6 +58,22 @@
 
 .count-short {
   display: none;
+}
+
+/*
+ * On a phone, while a failed copy says so in words, the count steps aside to give them room (a
+ * screen reader still has it); the arrows stay. The narrowest phones show Copy as an icon alone.
+ */
+@container (360px <= width < 440px) {
+  .bar:has(.copy-failed) .count {
+    position: absolute;
+    width: var(--space-1);
+    min-width: 0;
+    height: var(--space-1);
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 /*
