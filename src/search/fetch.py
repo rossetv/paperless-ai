@@ -32,11 +32,13 @@ def assemble_fetched(
     store_reader: StoreReader,
     paperless_public_url: str,
     max_chars: int,
+    offset: int = 0,
 ) -> list[FetchedDocument]:
     """Fetch full OCR text for each id, one result per id in request order.
 
-    The caller owns *paperless_client*'s lifecycle. Content longer than
-    *max_chars* is truncated and flagged.
+    The caller owns *paperless_client*'s lifecycle. Each result holds at most
+    *max_chars* characters from *offset*; when more text follows, it is flagged
+    truncated.
     """
     results: list[FetchedDocument] = []
     for doc_id in ids:
@@ -61,8 +63,8 @@ def assemble_fetched(
 
         content = doc.get("content") or ""
         total = len(content)
-        truncated = total > max_chars
-        body = content[:max_chars] if truncated else content
+        truncated = total > offset + max_chars
+        body = content[offset : offset + max_chars]
 
         # Prefer the local index's resolved metadata; fall back to the Paperless
         # response for a document present upstream but not (yet) indexed.

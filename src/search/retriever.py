@@ -289,6 +289,7 @@ def resolve_specs(
     today: date,
     query: str = "",
     max_specs: int | None = None,
+    strict: bool = False,
 ) -> tuple[RetrievalSpec, ...]:
     """Resolve every planned spec's filter guesses into store filters.
 
@@ -302,19 +303,22 @@ def resolve_specs(
 
     *max_specs* enables unfiltered twins of filtered specs. Only twins count
     against it, so the total can reach ``max_specs + 1`` with the safety net.
+
+    *strict* adds neither the twins nor the safety net: every spec is bound by
+    *ui_filters* and nothing else widens or narrows it.
     """
     resolved: list[RetrievalSpec] = []
     for spec in plan.specs:
         resolved.append(_resolve_one_spec(spec, facets, ui_filters, today))
 
-    if query and not _any_has_date(resolved):
+    if query and not strict and not _any_has_date(resolved):
         date_from, date_to = extract_date_range(query, today)
         if date_from is not None or date_to is not None:
             resolved.append(
                 _make_safety_net_spec(resolved, query, date_from, date_to, ui_filters)
             )
 
-    if max_specs is not None:
+    if max_specs is not None and not strict:
         resolved = _append_unfiltered_twins(resolved, max_specs)
 
     return tuple(resolved)
