@@ -24,7 +24,7 @@ import type {
   SearchPhase,
 } from '../../api/types';
 import type { AskResponse } from '../../api/ask';
-import { buildAskRequest, historyOf, scopeIds, type AskTurn } from './ask';
+import { buildAskRequest, conversationIdOf, historyOf, scopeIds, type AskTurn } from './ask';
 
 export type StreamStatus = 'idle' | 'streaming' | 'done' | 'error' | 'stopped';
 
@@ -314,7 +314,7 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
       try {
         // fetch rejects with a TypeError when the network fails.
         const response = await streamSearch(
-          buildAskRequest(query, filters, documentIds, historyOf(earlier), readLimit ?? undefined),
+          buildAskRequest(query, filters, documentIds, historyOf(earlier), readLimit ?? undefined, conversationIdOf(earlier)),
           controller.signal,
         ).catch((err: unknown) => {
           throw err instanceof TypeError ? new RequestNotSent() : err;
@@ -338,10 +338,10 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
                 record: {
                   phase: event.phase,
                   label: event.label,
-                  detail: event.detail,
-                  tokens: event.tokens,
-                  cost: event.cost,
-                  ms: event.ms,
+                  detail: event.detail ?? {},
+                  tokens: event.tokens ?? null,
+                  cost: event.cost ?? null,
+                  ms: event.ms ?? 0,
                 },
               });
               break;
