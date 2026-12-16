@@ -379,3 +379,34 @@ test('the Backup label column fits the longest label shown and is only reserved 
   await page.getByRole('button', { name: 'Add a backup' }).click();
   expect(await freshLeft(), 'a new backup\'s picker lines up with the rows\' beside labels').toBe(labels[0]?.picker);
 });
+
+test('one answering agent answers questions, with its own model and thinking, and no other answer jobs', async ({ page }, testInfo) => {
+  const target = stage('populated');
+  await signIn(page, target, user(target, 'admin'));
+  await page.goto(`${target.url}/settings/ai`);
+  const head = page.getByRole('button', { name: /^Answering agent/ });
+  await head.click();
+  await expect(page.getByRole('combobox', { name: 'Answering agent model' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Answering agent thinking' })).toBeVisible();
+  await expect(page.getByText(/must be able to call tools/)).toBeVisible();
+  for (const retired of ['Understanding questions', 'Noting documents', 'Reading documents', 'Writing answers']) {
+    await expect(page.getByRole('button', { name: new RegExp(`^${retired}`) })).toHaveCount(0);
+  }
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'answering agent');
+});
+
+test('the three limits on an answer are set in words, each saying what happens when it is reached', async ({ page }, testInfo) => {
+  const target = stage('populated');
+  await signIn(page, target, user(target, 'admin'));
+  await page.goto(`${target.url}/settings/search`);
+  const group = page.getByRole('region', { name: 'How answers are made' });
+  await group.getByText(/^More · \d+$/).click();
+  for (const label of ['Most searches and reads per answer', 'Most text an answer may read', 'Longest an answer may take']) {
+    await expect(group.getByText(label, { exact: true })).toBeVisible();
+  }
+  await expect(group.getByText(/the answer is given from what was found/)).toHaveCount(3);
+  await expect(group.getByRole('spinbutton', { name: 'Most searches and reads per answer' })).toHaveValue('30');
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'answer limits');
+});
