@@ -745,7 +745,8 @@ def _members(user: str) -> dict:
     return {
         "subject": "receipts",
         "excluded": [int(i) for i, kind in rows if kind != "receipt"],
-        "amounts": [{"kind": "receipt", "labels": ["total"]}],
+        "amounts": [{"field": "amount", "kind": "receipt", "labels": ["total"]}],
+        "dates": [],
     }
 
 
