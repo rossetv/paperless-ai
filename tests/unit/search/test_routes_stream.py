@@ -371,26 +371,8 @@ async def test_stream_sends_reading_progress_between_the_phases() -> None:
 
 
 @pytest.mark.anyio
-async def test_stream_passes_the_read_limit_and_the_long_reading_deadline() -> None:
-    core = _emitting_core()
-
-    resp = await _search_stream(
-        SearchRequest(query="how much did I spend on fuel", read_limit=812),
-        core,
-        _noop_semaphore(),
-        asker=None,
-    )
-    await _lines(resp)
-
-    kwargs = core.answer.call_args.kwargs
-    assert kwargs["read_limit"] == 812
-    assert kwargs["deadline_s"] == 600
-    assert kwargs["token_allowance"] is None
-
-
-@pytest.mark.anyio
-async def test_a_client_that_goes_away_tells_the_pipeline_to_stop() -> None:
-    seen_stop: list[threading.Event] = []
+async def test_a_client_that_goes_away_tells_the_agent_to_stop() -> None:
+    seen_stop: list[Any] = []
     finish_pipeline = threading.Event()
 
     def _long_answer(*, on_event: Any, should_stop: Any, **_kwargs: Any) -> Any:
@@ -406,11 +388,11 @@ async def test_a_client_that_goes_away_tells_the_pipeline_to_stop() -> None:
     try:
         async with asyncio.timeout(5.0):
             await body.__anext__()  # type: ignore[attr-defined]
-        assert not seen_stop[0].is_set()
+        assert not seen_stop[0]()
 
         await body.aclose()  # type: ignore[attr-defined]
 
-        assert seen_stop[0].is_set()
+        assert seen_stop[0]()
     finally:
         finish_pipeline.set()
 

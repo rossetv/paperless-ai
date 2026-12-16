@@ -4,6 +4,7 @@ and the reconcile trigger."""
 from __future__ import annotations
 
 import asyncio
+import threading
 import sqlite3
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager
@@ -531,15 +532,16 @@ async def _search_stream(
     charged for every token its LLM calls spent.
 
     The search slot is released when the worker ends, not when the client
-    goes: the answer runs to its end, within the agent's limits, and its
-    conversation is kept. Once the slot is held the quota is checked again;
-    a refusal is a ``quota`` error frame.
+    goes. A client that goes tells the agent to stop, through
+    ``should_stop``: it makes no further model call. Once the slot is held
+    the quota is checked again; a refusal is a ``quota`` error frame.
     """
     ui_filters = to_search_filters(body.filters)
     history = _history_pairs(body)
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
     sentinel = object()
+    client_gone = threading.Event()
 
     def on_event(event: object) -> None:
         """Forward one live phase event from the worker thread to the queue."""
@@ -562,6 +564,7 @@ async def _search_stream(
                 conversation_id=body.conversation_id,
                 owner=_owner(user),
                 app_db_path=app_db_path,
+                should_stop=client_gone.is_set,
             )
             answered = True
             loop.call_soon_threadsafe(queue.put_nowait, ("result", result))
@@ -631,39 +634,44 @@ async def _search_stream(
                 raise
             return
         worker.add_done_callback(lambda _: _release_slot(slot))
-        seq = 0
-        while True:
-            try:
-                kind, payload = await asyncio.wait_for(
-                    queue.get(), timeout=_STREAM_KEEPALIVE_SECONDS
-                )
-            except asyncio.TimeoutError:
-                yield "\n"
-                continue
-            if kind == "sentinel":
-                break
-            if kind == "event":
+        try:
+            seq = 0
+            while True:
                 try:
-                    line = event_line(payload, seq + 1)  # type: ignore[arg-type]
-                except Exception:
-                    # A trace frame is only progress; dropping it keeps the
-                    # stream going to its result or error frame.
-                    log.exception("api.search_stream_serialise_failed")
+                    kind, payload = await asyncio.wait_for(
+                        queue.get(), timeout=_STREAM_KEEPALIVE_SECONDS
+                    )
+                except asyncio.TimeoutError:
+                    yield "\n"
+                    continue
+                if kind == "sentinel":
+                    break
+                if kind == "event":
+                    try:
+                        line = event_line(payload, seq + 1)  # type: ignore[arg-type]
+                    except Exception:
+                        # A trace frame is only progress; dropping it keeps the
+                        # stream going to its result or error frame.
+                        log.exception("api.search_stream_serialise_failed")
+                        continue
+                    seq += 1
+                    yield line
                     continue
                 seq += 1
-                yield line
-                continue
-            seq += 1
-            if kind == "result":
-                try:
-                    line = result_line(to_search_response(payload), seq)  # type: ignore[arg-type]
-                except Exception:
-                    log.exception("api.search_stream_serialise_failed")
-                    line = error_line("internal", "search failed", seq)
-                yield line
-            elif kind == "error":
-                kind_msg = payload  # (kind, message)
-                yield error_line(kind_msg[0], kind_msg[1], seq)  # type: ignore[index]
+                if kind == "result":
+                    try:
+                        line = result_line(to_search_response(payload), seq)  # type: ignore[arg-type]
+                    except Exception:
+                        log.exception("api.search_stream_serialise_failed")
+                        line = error_line("internal", "search failed", seq)
+                    yield line
+                elif kind == "error":
+                    kind_msg = payload  # (kind, message)
+                    yield error_line(kind_msg[0], kind_msg[1], seq)  # type: ignore[index]
+        finally:
+            # Reached early only when the client went away and the body was
+            # closed; after the sentinel the agent has already ended.
+            client_gone.set()
 
     return StreamingResponse(frames(), media_type="application/x-ndjson")
 

@@ -37,10 +37,13 @@ OWNER = "user:1"
 class FakeAgent:
     """Stands in for run_agent: answers each question in turn, emitting a step."""
 
-    def __init__(self, *answers: str, budget_reached: bool = False) -> None:
+    def __init__(
+        self, *answers: str, budget_reached: bool = False, not_found: bool = False
+    ) -> None:
         self.answers = list(answers)
         self.calls: list[dict[str, Any]] = []
         self.budget_reached = budget_reached
+        self.not_found = not_found
 
     def __call__(self, core: Any, **kwargs: Any) -> AgentResult:
         self.calls.append(kwargs)
@@ -81,6 +84,7 @@ class FakeAgent:
                 llm_calls=2,
             ),
             budget_reached=self.budget_reached,
+            not_found=self.not_found,
         )
 
 
@@ -266,6 +270,37 @@ def test_a_reached_limit_gives_a_partial_answer_that_is_not_cached(
     assert first.answer_status == "partial"
     assert first.status_reason
     assert len(fake.calls) == 2
+
+
+def test_an_answer_the_archive_does_not_hold_is_marked_not_found(
+    core, app_db, monkeypatch
+) -> None:
+    _fake(monkeypatch, "Nothing about that.", not_found=True)
+
+    assert _ask(core, app_db, "The boat papers?").answer_status == "not_found"
+
+
+def test_a_partial_not_found_answer_stays_partial(core, app_db, monkeypatch) -> None:
+    # Cut short, the agent cannot know the archive lacks it.
+    _fake(monkeypatch, "Nothing yet.", not_found=True, budget_reached=True)
+
+    assert _ask(core, app_db, "The boat papers?").answer_status == "partial"
+
+
+def test_the_stop_signal_and_time_ceiling_reach_the_agent(
+    core, app_db, monkeypatch
+) -> None:
+    fake = _fake(monkeypatch, "Done.")
+    gone = lambda: False  # noqa: E731
+
+    _ask(core, app_db, "Anything?", should_stop=gone, max_seconds=90, answer_seconds=25)
+
+    call = fake.calls[0]
+    assert (call["should_stop"], call["max_seconds"], call["answer_seconds"]) == (
+        gone,
+        90,
+        25,
+    )
 
 
 def test_a_cited_document_the_store_no_longer_has_is_still_listed(

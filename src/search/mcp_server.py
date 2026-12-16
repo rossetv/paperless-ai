@@ -201,6 +201,11 @@ class _GetNotAllowedMiddleware:
         await self._app(scope, receive, send)
 
 
+# MCP clients give up waiting at about two minutes, so deep_search searches
+# for less time than the agent's own ceiling and leaves room for the answer.
+_DEEP_SEARCH_SECONDS = 90
+_DEEP_SEARCH_ANSWER_SECONDS = 25
+
 _QUOTA_REACHED_MESSAGE = (
     "Daily LLM token quota for this API key has been reached; "
     "it resets at UTC midnight."
@@ -530,6 +535,8 @@ def _register_search_tools(
                     asker=asker,
                     on_cache_hit=hit,
                     on_usage=spent,
+                    max_seconds=_DEEP_SEARCH_SECONDS,
+                    answer_seconds=_DEEP_SEARCH_ANSWER_SECONDS,
                 )
             ),
             error_event="mcp.deep_search_error",

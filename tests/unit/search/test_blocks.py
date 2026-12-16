@@ -7,7 +7,6 @@ is not exactly one of the known shapes is dropped rather than passed on.
 from __future__ import annotations
 
 import json
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -18,16 +17,7 @@ from search.blocks import (
     states_aggregate,
     validate_agent_blocks,
 )
-from search.models import SearchResult
 from search.prompts import SYNTHESISER_JSON_SCHEMA
-from tests.helpers.factories import (
-    make_chunk_hit,
-    make_facet_set,
-    make_indexed_document,
-    make_search_settings,
-)
-from tests.helpers.llm import ScriptedLLMClient, planner_response_json
-from tests.unit.search.conftest import build_search_core
 
 SOURCES = (11, 12)
 
@@ -335,58 +325,6 @@ def test_at_most_one_figure_and_a_capped_count() -> None:
 
 def test_blocks_that_are_not_a_list_give_none() -> None:
     assert read_blocks({"type": "figure"}, SOURCES) == ()
-
-
-def _answer_with(blocks: object) -> SearchResult:
-    """Answer over documents 11 and 12; the answer cites only 11."""
-    store_reader = MagicMock()
-    store_reader.list_facets.return_value = make_facet_set()
-    store_reader.vector_search.return_value = [
-        make_chunk_hit(chunk_id=1, document_id=11),
-        make_chunk_hit(chunk_id=2, document_id=12),
-    ]
-    store_reader.keyword_search.return_value = []
-    store_reader.get_documents.return_value = [
-        make_indexed_document(document_id=11),
-        make_indexed_document(document_id=12),
-    ]
-    embedding_client = MagicMock()
-    embedding_client.embed.return_value = [[0.1]]
-    response = json.dumps(
-        {
-            "outcome": "answered",
-            "answer": "You paid €1,284.50 [11].",
-            "citations": [11],
-            "blocks": blocks,
-        }
-    )
-    core = build_search_core(
-        settings=make_search_settings(),
-        llm_client=ScriptedLLMClient(
-            planner_response=planner_response_json(),
-            synthesiser_responses=[response],
-        ),
-        store_reader=store_reader,
-        embedding_client=embedding_client,
-    )
-    return core.answer("how much was the car insurance?")
-
-
-def test_an_answer_keeps_only_blocks_citing_its_shown_sources() -> None:
-    # Document 12 was given to the model but the answer does not cite it, so it
-    # is not a source and a block resting on it alone is dropped.
-    result = _answer_with(
-        [
-            _figure(cite=[11]),
-            _facts(
-                items=[{"label": "Policy number", "value": "NWM-4471", "cite": [12]}]
-            ),
-        ]
-    )
-
-    assert [s.document_id for s in result.sources] == [11]
-    assert result.blocks == (_figure(cite=[11]),)
-    assert result.answer == "You paid €1,284.50 [11]."
 
 
 def test_part_coverage_keeps_the_rows_but_drops_the_total_and_average() -> None:
@@ -849,3 +787,14 @@ def test_an_agent_chart_with_a_valued_gap_or_only_gaps_is_dropped() -> None:
 
     assert validate_agent_blocks([_chart(points=[point, valued_gap, point])]) == []
     assert validate_agent_blocks([_chart(points=[empty] * 3)]) == []
+
+
+def test_an_svg_with_a_lone_surrogate_is_dropped_and_the_others_kept() -> None:
+    def drawing(label: str) -> dict[str, object]:
+        return _svg_block(svg=_DRAWING.replace("<rect", f"<text>{label}</text><rect"))
+
+    kept = validate_agent_blocks([drawing("Heating")])
+    blocks = validate_agent_blocks([_figure(), drawing("\ud800"), _facts()])
+
+    assert [b["type"] for b in kept] == ["svg"]
+    assert [b["type"] for b in blocks] == ["figure", "facts"]

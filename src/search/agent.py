@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING, Any, Literal
 
+import structlog
+
 from common.tool_chat import AssistantTurn, ToolCall, ToolDef, run_turn
 from search.agent_prompt import AGENT_SYSTEM_PROMPT, user_message
 from search.agent_tools import AGENT_TOOLS, ToolContext
@@ -32,6 +34,8 @@ if TYPE_CHECKING:
     from search.models import CostSummary
     from store import SearchFilters
 
+log = structlog.get_logger(__name__)
+
 FINAL_ANSWER = "final_answer"
 LIMIT_TEXT = (
     "Limit reached: answer now from what you have and say what you could not check."
@@ -40,6 +44,7 @@ UNFINISHED_NOTE = (
     "The answer could not be finished within the search limits set in "
     "Settings. Try a narrower question, or raise the limits."
 )
+SHORTENED_TEXT = "Earlier result shortened; call the tool again if you need it."
 _ANSWERED_TEXT = "Answer received."
 _NOT_RUN_TEXT = "Not run: the answer was already given."
 
@@ -52,6 +57,9 @@ _TOOL_WORKERS = 4
 # Room past the time ceiling for the turns that write the answer: without it
 # those turns would have no time left and the person would get no answer.
 _ANSWER_SECONDS = 120
+# How much earlier tool-result text a follow-up replays before the oldest
+# results are shortened, so a long conversation still fits the model's context.
+_EARLIER_RESULTS_CHARS = 300_000
 _SUMMARY_QUERY_CHARS = 80
 _DOC_CITE = re.compile(r"\[doc\s+(\d+)\]", re.IGNORECASE)
 
@@ -60,7 +68,8 @@ FINAL_ANSWER_TOOL = ToolDef(
     description=(
         "Give the final answer and end. 'answer' is markdown that cites "
         "documents as [doc <id>]; 'blocks' are optional display blocks; "
-        "'sources' are the ids of the documents the answer relies on."
+        "'sources' are the ids of the documents the answer relies on; "
+        "'status' is not_found when the archive does not hold what was asked."
     ),
     input_schema={
         "type": "object",
@@ -68,6 +77,14 @@ FINAL_ANSWER_TOOL = ToolDef(
             "answer": {"type": "string", "description": "The answer, in markdown."},
             "blocks": {"type": "array", "items": {"type": "object"}},
             "sources": {"type": "array", "items": {"type": "integer"}},
+            "status": {
+                "type": "string",
+                "enum": ["answered", "not_found"],
+                "description": (
+                    "not_found when the archive does not hold what was asked; "
+                    "answered otherwise."
+                ),
+            },
         },
         "required": ["answer"],
     },
@@ -102,6 +119,7 @@ class AgentResult:
     steps: list[AgentStep]
     usage: CostSummary
     budget_reached: bool
+    not_found: bool = False
 
 
 @dataclass
@@ -133,6 +151,9 @@ def run_agent(
     settings: Settings,
     emit: Callable[[AgentStep], None],
     usage_sink: list[LlmCallUsage] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    max_seconds: float | None = None,
+    answer_seconds: float | None = None,
 ) -> AgentResult:
     """Answer *question*, continuing the conversation in *items*.
 
@@ -141,6 +162,11 @@ def run_agent(
     starts and ends, from worker threads one at a time. Each model call's
     usage is appended to *usage_sink* as it returns, when one is given.
 
+    *should_stop* is asked before each model turn; once it says the asker has
+    gone the run ends with no further model call. *max_seconds* replaces the
+    time ceiling in Settings, and *answer_seconds* the room after it for the
+    turns that write the answer, for a caller that cannot wait as long.
+
     Raises:
         ToolsUnsupported: the answer model cannot call tools.
     """
@@ -148,14 +174,21 @@ def run_agent(
     run = _Run(
         max_steps=int(getattr(settings, "SEARCH_AGENT_MAX_STEPS", 30)),
         max_chars=int(getattr(settings, "SEARCH_AGENT_MAX_TOOL_CHARS", 600_000)),
-        soft_deadline=started + int(getattr(settings, "SEARCH_AGENT_MAX_SECONDS", 240)),
+        soft_deadline=started
+        + (
+            max_seconds
+            if max_seconds is not None
+            else int(getattr(settings, "SEARCH_AGENT_MAX_SECONDS", 240))
+        ),
         seen_ids=set().union(
             *(_result_ids(i["content"]) for i in items if i.get("role") == "tool")
         ),
     )
-    deadline = run.soft_deadline + _ANSWER_SECONDS
+    deadline = run.soft_deadline + (
+        answer_seconds if answer_seconds is not None else _ANSWER_SECONDS
+    )
     convo: list[dict[str, Any]] = [
-        *items,
+        *_shorten_earlier_results(items),
         {"role": "user", "text": user_message(question, _today())},
     ]
     tools = [
@@ -176,7 +209,38 @@ def run_agent(
     with ThreadPoolExecutor(max_workers=_TOOL_WORKERS) as pool:
         while True:
             turn_started = time.monotonic()
-            turn = _turn(settings, convo, tools, deadline, records)
+            stopped = should_stop is not None and should_stop()
+            if stopped or turn_started >= deadline:
+                return _finish(
+                    run,
+                    convo,
+                    records,
+                    send,
+                    turn_started,
+                    last_text or UNFINISHED_NOTE,
+                    [],
+                    None,
+                    True,
+                )
+            try:
+                turn = _turn(settings, convo, tools, deadline, records)
+            except Exception:
+                # Past a limit the person is owed an answer from what was
+                # found; before one, the failure is the answer's own.
+                if not (limited or run.over()):
+                    raise
+                log.warning("search.agent_turn_failed_after_limit", exc_info=True)
+                return _finish(
+                    run,
+                    convo,
+                    records,
+                    send,
+                    turn_started,
+                    last_text or UNFINISHED_NOTE,
+                    [],
+                    None,
+                    True,
+                )
             if turn.text.strip():
                 last_text = turn.text.strip()
             convo.append(
@@ -221,6 +285,7 @@ def run_agent(
                     validate_agent_blocks(final.arguments.get("blocks")),
                     final.arguments.get("sources"),
                     limited,
+                    not_found=final.arguments.get("status") == "not_found",
                 )
             if limited and grace >= _GRACE_TURNS:
                 for call in turn.tool_calls:
@@ -258,6 +323,23 @@ def run_agent(
 
 def _today() -> str:
     return date.today().isoformat()
+
+
+def _shorten_earlier_results(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """*items* with the oldest tool results shortened until the rest fit the budget.
+
+    Each call keeps its result item, and every other item is passed through
+    as it is, so the conversation stays well formed. Within the budget
+    nothing changes, so a follow-up still reuses the cached prompt.
+    """
+    total = sum(len(i["content"]) for i in items if i.get("role") == "tool")
+    shortened: list[dict[str, Any]] = []
+    for item in items:
+        if total > _EARLIER_RESULTS_CHARS and item.get("role") == "tool":
+            total -= len(item["content"]) - len(SHORTENED_TEXT)
+            item = {**item, "content": SHORTENED_TEXT}
+        shortened.append(item)
+    return shortened
 
 
 def _turn(
@@ -371,7 +453,7 @@ def _result_ids(text: object) -> set[int]:
         if isinstance(node, dict):
             doc_id = node.get("document_id")
             if isinstance(doc_id, int) and not isinstance(doc_id, bool):
-                if "error" not in node:
+                if not node.get("error"):
                     ids.add(doc_id)
             for value in node.values():
                 walk(value)
@@ -403,6 +485,8 @@ def _finish(
     blocks: list[dict[str, Any]],
     sources: object,
     budget_reached: bool,
+    *,
+    not_found: bool = False,
 ) -> AgentResult:
     begun = AgentStep("answer", FINAL_ANSWER, "Wrote the answer", {}, 0, started)
     send(begun)
@@ -428,4 +512,5 @@ def _finish(
         steps=run.steps,
         usage=telemetry.cost_summary(),
         budget_reached=budget_reached,
+        not_found=not_found,
     )

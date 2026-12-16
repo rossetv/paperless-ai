@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import threading
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from common.tool_chat import AssistantTurn, ToolCall, Usage
 from search import agent
 from search.agent import LIMIT_TEXT, UNFINISHED_NOTE, AgentStep, run_agent
 from search.agent_tools import ToolSpec
+from search.models import FetchedDocument
 
 
 def _settings(**overrides: Any) -> SimpleNamespace:
@@ -48,7 +50,7 @@ def _turn(
 class FakeModel:
     """Answers each run_turn call with the next scripted turn (the last repeats)."""
 
-    def __init__(self, *turns: AssistantTurn) -> None:
+    def __init__(self, *turns: AssistantTurn | BaseException) -> None:
         self.turns = list(turns)
         self.requests: list[dict[str, Any]] = []
 
@@ -64,7 +66,10 @@ class FakeModel:
                 total=120,
             )
         )
-        return self.turns.pop(0) if len(self.turns) > 1 else self.turns[0]
+        turn = self.turns.pop(0) if len(self.turns) > 1 else self.turns[0]
+        if isinstance(turn, BaseException):
+            raise turn
+        return turn
 
 
 def _docs_result(*ids: int) -> str:
@@ -104,6 +109,7 @@ def _run(
     items: list[dict[str, Any]] | None = None,
     settings: SimpleNamespace | None = None,
     emitted: list[AgentStep] | None = None,
+    **kwargs: Any,
 ) -> agent.AgentResult:
     monkeypatch.setattr(agent, "run_turn", model)
     sink = emitted if emitted is not None else []
@@ -114,6 +120,7 @@ def _run(
         ui_filters=None,
         settings=settings or _settings(),  # type: ignore[arg-type]
         emit=sink.append,
+        **kwargs,
     )
 
 
@@ -375,3 +382,196 @@ def test_steps_are_emitted_in_order_as_they_start_and_end(tools, monkeypatch) ->
     done = emitted[3]
     assert done.detail["results"] == 1
     assert done.detail["chars"] == done.chars == len(_docs_result(5))
+
+
+def test_a_fetched_document_counts_as_a_source(tools, monkeypatch) -> None:
+    fetched = FetchedDocument(
+        document_id=4,
+        title="Notice",
+        page_count=1,
+        paperless_url="https://archive.example/documents/4/",
+        content="Please reply by May.",
+        truncated=False,
+        total_chars=20,
+        returned_chars=20,
+    )
+    monkeypatch.setattr(
+        agent,
+        "AGENT_TOOLS",
+        (
+            _tool(
+                "fetch_documents",
+                lambda *_: json.dumps({"documents": [dataclasses.asdict(fetched)]}),
+            ),
+        ),
+    )
+    model = FakeModel(
+        _turn("", [_call("fetch_documents", "a", document_ids=[4])]),
+        _turn("", [_call("final_answer", "f", answer="Reply by May.", sources=[4])]),
+    )
+    result = _run(model, monkeypatch)
+
+    assert result.source_ids == [4]
+
+
+def test_a_failed_turn_after_the_limit_still_ends_in_the_last_text(
+    tools, monkeypatch
+) -> None:
+    model = FakeModel(
+        _turn(
+            "Two letters so far.",
+            [
+                _call("fetch_documents", "a", document_ids=[1]),
+                _call("list_filters", "b"),
+            ],
+        ),
+        TimeoutError("the model took too long"),
+    )
+    result = _run(model, monkeypatch, settings=_settings(SEARCH_AGENT_MAX_STEPS=1))
+
+    assert result.answer == "Two letters so far."
+    assert result.budget_reached is True
+    assert [i["call_id"] for i in result.items if i["role"] == "tool"] == ["a", "b"]
+
+
+def test_a_failed_turn_before_any_limit_still_raises(tools, monkeypatch) -> None:
+    model = FakeModel(TimeoutError("the model took too long"))
+
+    with pytest.raises(TimeoutError):
+        _run(model, monkeypatch)
+
+
+def test_no_model_call_is_made_past_the_hard_deadline(tools, monkeypatch) -> None:
+    monkeypatch.setattr(agent, "_ANSWER_SECONDS", 0)
+    model = FakeModel(_turn("Too late."))
+    result = _run(model, monkeypatch, settings=_settings(SEARCH_AGENT_MAX_SECONDS=0))
+
+    assert model.requests == []
+    assert result.answer == UNFINISHED_NOTE
+    assert result.budget_reached is True
+
+
+def _earlier_turn(call_id: str, doc_id: int, chars: int) -> list[dict[str, Any]]:
+    content = json.dumps({"documents": [{"document_id": doc_id, "content": ""}]})
+    return [
+        {"role": "user", "text": f"Question {call_id}"},
+        {
+            "role": "assistant",
+            "text": "",
+            "tool_calls": [{"id": call_id, "name": "fetch_documents", "arguments": {}}],
+            "raw": {
+                "provider": "anthropic",
+                "content": [{"type": "thinking", "signature": call_id}],
+            },
+        },
+        {
+            "role": "tool",
+            "call_id": call_id,
+            "name": "fetch_documents",
+            "content": content + " " * (chars - len(content)),
+        },
+        {
+            "role": "assistant",
+            "text": f"Answer {call_id}.",
+            "tool_calls": [],
+            "raw": None,
+        },
+    ]
+
+
+def test_heavy_earlier_results_are_shortened_oldest_first(tools, monkeypatch) -> None:
+    monkeypatch.setattr(agent, "_EARLIER_RESULTS_CHARS", 2_500)
+    prior = [*_earlier_turn("x", 3, 1_000), *_earlier_turn("y", 4, 1_000)]
+    prior += _earlier_turn("z", 5, 1_000)
+    snapshot = json.loads(json.dumps(prior))
+    model = FakeModel(
+        _turn("", [_call("final_answer", "f", answer="Still 3.", sources=[3])])
+    )
+    result = _run(model, monkeypatch, items=prior)
+
+    sent = model.requests[0]["items"][: len(prior)]
+    results = [i for i in sent if i["role"] == "tool"]
+    assert [r["content"] for r in results] == [
+        agent.SHORTENED_TEXT,
+        snapshot[6]["content"],
+        snapshot[10]["content"],
+    ]
+    # Everything but the oldest result is sent as it was, pairs and thinking kept.
+    assert [i for i in sent if i["role"] != "tool"] == [
+        i for i in snapshot if i["role"] != "tool"
+    ]
+    assert [r["call_id"] for r in results] == ["x", "y", "z"]
+    # A document read before it was shortened may still be cited.
+    assert result.source_ids == [3]
+
+
+def test_earlier_results_within_the_budget_are_sent_unchanged(
+    tools, monkeypatch
+) -> None:
+    monkeypatch.setattr(agent, "_EARLIER_RESULTS_CHARS", 3_000)
+    prior = [*_earlier_turn("x", 3, 1_000), *_earlier_turn("y", 4, 1_000)]
+    prior += _earlier_turn("z", 5, 1_000)
+    snapshot = json.loads(json.dumps(prior))
+    model = FakeModel(_turn("", [_call("final_answer", "f", answer="Done.")]))
+    _run(model, monkeypatch, items=prior)
+
+    assert model.requests[0]["items"][: len(prior)] == snapshot
+
+
+def test_a_person_who_goes_away_stops_the_model_calls(tools, monkeypatch) -> None:
+    gone = threading.Event()
+    model = FakeModel(
+        _turn("", [_call("semantic_search", "a", query="letter")]),
+        _turn("", [_call("final_answer", "f", answer="Done.")]),
+    )
+    monkeypatch.setattr(
+        agent,
+        "AGENT_TOOLS",
+        (_tool("semantic_search", lambda *_: (gone.set(), "{}")[1]),),
+    )
+    result = _run(model, monkeypatch, should_stop=gone.is_set)
+
+    assert len(model.requests) == 1
+    assert [i["call_id"] for i in result.items if i["role"] == "tool"] == ["a"]
+
+
+def test_a_shorter_time_ceiling_overrides_the_settings(monkeypatch) -> None:
+    now = [1_000.0]
+    monkeypatch.setattr(agent, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def slow_search(*_: Any) -> str:
+        now[0] = 1_200.0
+        return _docs_result(5)
+
+    monkeypatch.setattr(agent, "AGENT_TOOLS", (_tool("keyword_search", slow_search),))
+    model = FakeModel(
+        _turn("Partly.", [_call("keyword_search", "k", query="letter")]),
+        _turn("", [_call("final_answer", "f", answer="Done.")]),
+    )
+    result = _run(model, monkeypatch, max_seconds=90, answer_seconds=25)
+
+    # 200 s on: past the 90 + 25 s ceiling, though well within the 240 s setting.
+    assert model.requests[0]["deadline"] == 1_115.0
+    assert len(model.requests) == 1
+    assert result.answer == "Partly."
+    assert result.budget_reached is True
+
+
+def test_an_answer_can_say_the_archive_does_not_hold_it(tools, monkeypatch) -> None:
+    model = FakeModel(
+        _turn(
+            "",
+            [_call("final_answer", "f", answer="No such letter.", status="not_found")],
+        )
+    )
+    result = _run(model, monkeypatch)
+
+    assert result.not_found is True
+    schema = agent.FINAL_ANSWER_TOOL.input_schema["properties"]["status"]
+    assert schema["enum"] == ["answered", "not_found"]
+
+
+def test_an_answer_without_a_status_is_answered(tools, monkeypatch) -> None:
+    model = FakeModel(_turn("", [_call("final_answer", "f", answer="Yes.")]))
+
+    assert _run(model, monkeypatch).not_found is False
