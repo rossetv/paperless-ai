@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING
 import structlog
 
 from common.llm import CALL_OUT_OF_CREDIT
-from search.blocks import read_blocks
+from search.blocks import read_blocks, states_aggregate
 from search.cache import (
     build_cache_key,
     cache_generation,
@@ -130,11 +130,11 @@ _KEYWORD_ONLY_WARNING = (
     "these are keyword matches only."
 )
 
-# A question about a whole set: a total, an average, a count or a list. Read
-# only when the planner did not say whether the question is one.
+# A question about a whole set: a total, an average, a count or a list. It
+# makes a question a set question whatever the planner said; English only.
 _SET_QUESTION = re.compile(
-    r"\b(?:total|totals|sum|average|mean|how many|count|every|all|list|each|"
-    r"altogether|combined|overall|spend|spent)\b",
+    r"\b(?:total|totals|sum|average|mean|how many|how much|count|every|all|list|"
+    r"each|altogether|combined|overall|spend|spent|pay|paid|cost|costs)\b",
     re.IGNORECASE,
 )
 
@@ -553,6 +553,9 @@ class SearchCore:
         # A broadened retrieval dropped the filters the counts would rest on.
         match_set = None if retrieved.broadened else self._match_set(current_specs)
         set_question = _is_set_question(plan, asked)
+        # Nothing could be counted for the question as asked, so no later,
+        # narrower set may stand for all of it.
+        uncounted = match_set is None
         chunks, match_set = self._reading(
             judged,
             match_set,
@@ -620,7 +623,14 @@ class SearchCore:
         )
         answer_text, sources = _cited_sources(sources, outcome)
         coverage = self._coverage(match_set, chunks)
-        aggregates = _aggregates_allowed(coverage, set_question)
+        # What the answer itself adds up is surer than any reading of the words.
+        adds_up = plan.set_question is True or (
+            isinstance(outcome, Answered) and states_aggregate(list(outcome.blocks))
+        )
+        set_question = set_question or adds_up
+        aggregates = not (
+            set_question and (uncounted or history)
+        ) and _aggregates_allowed(coverage, set_question)
         blocks = (
             read_blocks(
                 list(outcome.blocks),
@@ -633,8 +643,9 @@ class SearchCore:
         answer_status: AnswerStatus = (
             outcome.answer_status if isinstance(outcome, Answered) else "direct"
         )
-        if answer_status == "direct" and set_question and not aggregates:
-            # The answer read only part of the set it was asked about.
+        if answer_status == "direct" and adds_up and not aggregates:
+            # The answer adds up a set it read only part of. The word list
+            # alone strips totals but leaves a lookup's status alone.
             answer_status = "partial"
         return self._build_result(
             answer_text,
@@ -1519,18 +1530,28 @@ class SearchCore:
         self._merge_documents(documents_by_id, chunks)
         return chunks
 
-    @staticmethod
     def _coverage(
-        match_set: _MatchSet | None, chunks: list[RetrievedChunk]
+        self, match_set: _MatchSet | None, chunks: list[RetrievedChunk]
     ) -> Coverage:
-        """How many documents matched, and how many of them *chunks* come from."""
-        read_ids = {chunk.document_id for chunk in chunks}
+        """How many documents matched, and how many of them *chunks* hold whole.
+
+        A document counts as read only when every one of its chunks is in
+        *chunks*: one read in part may hold an amount the answer never saw.
+        """
+        read_chunks: dict[int, set[int]] = {}
+        for chunk in chunks:
+            read_chunks.setdefault(chunk.document_id, set()).add(chunk.chunk_id)
         if match_set is None or match_set.dropped:
-            return Coverage(matched=None, read=len(read_ids), basis=None)
+            return Coverage(matched=None, read=len(read_chunks), basis=None)
+        inside = read_chunks.keys() & match_set.ids
+        try:
+            totals = self._store_reader.chunk_counts(inside)
+        except StoreError as exc:
+            log.warning("search.match_count_failed", error=type(exc).__name__)
+            totals = {}
+        whole = [d for d in inside if d in totals and len(read_chunks[d]) >= totals[d]]
         return Coverage(
-            matched=len(match_set.ids),
-            read=len(read_ids & match_set.ids),
-            basis=match_set.basis,
+            matched=len(match_set.ids), read=len(whole), basis=match_set.basis
         )
 
     def _merge_documents(
@@ -1764,13 +1785,12 @@ def _union(left: _MatchSet | None, right: _MatchSet | None) -> _MatchSet | None:
 
 
 def _is_set_question(plan: RetrievalPlan, query: str) -> bool:
-    """Whether answering needs every matching document, by the planner's word.
+    """Whether answering needs every matching document.
 
-    The English word list stands in only when the planner gave none.
+    The planner's word, or the English word list: either one is enough, as
+    calling a lookup a set question costs only its totals.
     """
-    if plan.set_question is not None:
-        return plan.set_question
-    return bool(_SET_QUESTION.search(query))
+    return plan.set_question is True or bool(_SET_QUESTION.search(query))
 
 
 def _aggregates_allowed(coverage: Coverage, set_question: bool) -> bool:

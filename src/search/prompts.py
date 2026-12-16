@@ -714,6 +714,11 @@ documents it covers (for example "From the 10 of 183 matching documents I
 read, ..."), and never present a sum, average, count or list as complete.
 Plain lookups are not affected.
 
+Never carry a figure from earlier turns of the conversation into a total, an
+average or a comparison ("add it to last year's figure"): work every such
+value out from the chunks alone, and say so when the chunks do not hold
+everything it needs.
+
 # Evidence-gating
 
 Assert ONLY what the provided chunks state.  If the question asks about a

@@ -311,13 +311,27 @@ def _is_aggregate_figure(raw: Mapping[str, object]) -> bool:
     return isinstance(label, str) and bool(_AGGREGATE_LABEL.search(label))
 
 
+def _cited(raw: object) -> set[int]:
+    """The distinct document ids a raw part cites."""
+    cite = raw.get("cite") if isinstance(raw, dict) else None
+    if not isinstance(cite, list):
+        return set()
+    return {n for n in cite if isinstance(n, int) and not isinstance(n, bool)}
+
+
+def _spans_documents(raw: object) -> bool:
+    """Whether a raw part states a value drawn from more than one document."""
+    return len(_cited(raw)) > 1
+
+
 def _is_aggregate_part(raw: object, label_key: str) -> bool:
-    """Whether a fact or event is a sum, average or count: flagged, or named one."""
+    """Whether a fact or event is a sum, average or count: flagged, named one, or
+    drawn from several documents."""
     if not isinstance(raw, dict):
         return False
     text = raw.get(label_key)
     named = isinstance(text, str) and bool(_AGGREGATE_NAME.fullmatch(text))
-    return _flag(raw) is True or named
+    return _flag(raw) is True or named or _spans_documents(raw)
 
 
 def _named_total(raw: Mapping[str, object]) -> bool:
@@ -332,8 +346,11 @@ def _named_total(raw: Mapping[str, object]) -> bool:
 
 
 def _is_total_row(raw: object) -> bool:
-    """Whether a row is a sum, average or count: flagged, or named as one."""
-    return isinstance(raw, dict) and (_flag(raw) is True or _named_total(raw))
+    """Whether a row is a sum, average or count: flagged, named as one, or drawn
+    from several documents."""
+    return isinstance(raw, dict) and (
+        _flag(raw) is True or _named_total(raw) or _spans_documents(raw)
+    )
 
 
 def _without_counted_rows(raw: Mapping[str, object]) -> Mapping[str, object]:
@@ -383,9 +400,9 @@ def _without_aggregates(raw: Mapping[str, object]) -> Mapping[str, object] | Non
     """
     kind = raw.get("type")
     if kind == "figure":
-        return None if _is_aggregate_figure(raw) else raw
+        return None if _is_aggregate_figure(raw) or _spans_documents(raw) else raw
     if kind == "chart":
-        return {**raw, "average": False}
+        return {**_without_parts(raw, "points", _spans_documents), "average": False}
     if kind == "table":
         return {**_without_parts(raw, "rows", _is_total_row), "total": None}
     if kind == "facts":
@@ -393,6 +410,37 @@ def _without_aggregates(raw: Mapping[str, object]) -> Mapping[str, object] | Non
     if kind == "timeline":
         return _without_parts(raw, "events", lambda p: _is_aggregate_part(p, "title"))
     return raw
+
+
+def states_aggregate(raw: object) -> bool:
+    """Whether the model's raw blocks state a value over more than one document.
+
+    A figure, row, fact or event citing several documents, a table total over
+    rows citing several, or a chart average: each means the answer adds up a
+    set, whatever the question looked like.
+    """
+    if not isinstance(raw, list):
+        return False
+    for block in raw:
+        if not isinstance(block, dict):
+            continue
+        kind = block.get("type")
+        if kind == "figure" and _spans_documents(block):
+            return True
+        if kind == "chart" and block.get("average") is True:
+            return True
+        parts_key = {"table": "rows", "facts": "items", "timeline": "events"}.get(
+            str(kind)
+        )
+        parts = block.get(parts_key) if parts_key else None
+        if not isinstance(parts, list):
+            continue
+        if any(_spans_documents(part) for part in parts):
+            return True
+        if kind == "table" and _has_total(block):
+            if len(set().union(*(_cited(part) for part in parts))) > 1:
+                return True
+    return False
 
 
 def read_blocks(
