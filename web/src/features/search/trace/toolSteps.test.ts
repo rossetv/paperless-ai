@@ -24,6 +24,13 @@ describe('toolStepSummary', () => {
     expect(toolStepSummary('answer', { chars: 10 })).toBe('Writing the answer');
   });
 
+  it('says plainly that a step the limit stopped did not run', () => {
+    expect(toolStepSummary('semantic_search', { query: 'x', results: 0, not_run: true })).toBe("Did not search 'x': limit reached");
+    expect(toolStepSummary('keyword_search', { query: 'x', results: 0, not_run: true })).toBe("Did not look up keywords 'x': limit reached");
+    expect(toolStepSummary('fetch_documents', { document_ids: [1, 2], not_run: true })).toBe('Did not read documents: limit reached');
+    expect(toolStepSummary('semantic_search', { query: 'x', results: 0, not_run: false })).toBe("Searched 'x' · 0 results");
+  });
+
   it('renders an unknown tool generically and survives bad detail', () => {
     expect(toolStepSummary('weigh_things', {})).toBe('Used weigh_things');
     expect(toolStepSummary('semantic_search', { query: 5, results: 'many' } as never)).toBe('Searched the archive');

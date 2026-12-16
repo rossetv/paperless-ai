@@ -31,9 +31,27 @@ function withCount(head: string, count: number | null, noun: string): string {
   return count === null ? head : `${head} · ${plural(count, noun)}`;
 }
 
+function notRun(phase: string, query: string | null): string | null {
+  const quoted = query !== null ? ` '${query}'` : '';
+  switch (phase) {
+    case 'semantic_search':
+      return query !== null ? `Did not search${quoted}` : 'Did not search the archive';
+    case 'keyword_search':
+      return query !== null ? `Did not look up keywords${quoted}` : 'Did not look up documents';
+    case 'fetch_documents':
+      return 'Did not read documents';
+    default:
+      return null;
+  }
+}
+
 /** What a finished step did, as one line. Any detail key may be missing or oddly typed. */
 export function toolStepSummary(phase: string, detail: Record<string, unknown>): string {
   const query = text(detail, 'query');
+  if (detail['not_run'] === true) {
+    const skipped = notRun(phase, query);
+    if (skipped !== null) return `${skipped}: limit reached`;
+  }
   switch (phase) {
     case 'semantic_search':
       return withCount(query !== null ? `Searched '${query}'` : 'Searched the archive', whole(detail, 'results'), 'result');
