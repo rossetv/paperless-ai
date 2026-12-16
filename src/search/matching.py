@@ -17,8 +17,9 @@ An unfiltered keyword search never adds to the set: "gas" matches every letter
 that mentions gas.
 
 A tag named like a year ("2025") is not a kind of document: every document
-carries one, so it would list the whole year. A search whose only kind is a
-year tag lists nothing; its keyword hits and similar documents still count.
+carries one, so it would list the whole year. A search with words whose only
+kind is a year tag lists nothing; its keyword hits and similar documents still
+count. One without words lists the year, as a date range alone does.
 With a sender or type, it lists that kind's documents tagged with the year or
 dated in it.
 
@@ -134,16 +135,16 @@ def _filter_sets(
     if kinds:
         # "Gas bills in 2025" is not every document of 2025.
         return list(dict.fromkeys(kinds))
-    return list(
-        dict.fromkeys(
-            spec.filters
-            for spec in specs
-            if (spec.mode != "keyword" or not spec.keywords)
-            and _dated(spec.filters)
-            # A year tag says which year, not which documents: it lists none.
-            and not any(t in years for t in spec.filters.tag_ids)
-        )
-    )
+    listed: list[SearchFilters] = []
+    for spec in specs:
+        if any(t in years for t in spec.filters.tag_ids):
+            # A year tag says which year, not which documents: a search with
+            # words lists none on it; one without lists the year, as dates do.
+            if not (spec.semantic if spec.mode == "semantic" else spec.keywords):
+                listed.extend(_listings(spec.filters, years))
+        elif (spec.mode != "keyword" or not spec.keywords) and _dated(spec.filters):
+            listed.append(spec.filters)
+    return list(dict.fromkeys(listed))
 
 
 def _day(value: str | None) -> date | None:

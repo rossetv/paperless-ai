@@ -175,3 +175,14 @@ def test_a_sender_with_a_year_tag_keeps_tagged_and_dated_documents_of_that_year(
     )
 
     assert found is not None and {900, 901} <= found.ids
+
+
+def test_a_year_tag_with_no_search_words_lists_that_year() -> None:
+    store = _archive()
+    listing = RetrievalSpec(
+        mode="keyword", semantic=None, keywords=(), filters=YEAR, rationale=""
+    )
+
+    found = find_candidates(store, [listing], {}, floor=0.0, today=TODAY)
+
+    assert found is not None and found.ids == set(store.docs)
