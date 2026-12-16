@@ -156,3 +156,13 @@ def test_latest_and_earliest_are_read_by_date_alone() -> None:
 
     assert reading_order(candidates, CREATED, intent="latest") == [4, 6, 2, 1, 5, 3]
     assert reading_order(candidates, CREATED, intent="earliest") == [5, 1, 2, 6, 4, 3]
+
+
+def test_the_floor_is_on_the_scale_of_the_relevance_gate() -> None:
+    # The store's 0.5 is 1 / (1 + 0.5) = 0.67 on the gate's scale, over a 0.6
+    # floor; 0.1 is 0.53, under it.
+    store = _store(similar={_EMPTY_FILTERS: {1: 0.5, 2: 0.1}})
+
+    found = find_candidates(store, [_spec()], {"gas bill": [1.0]}, floor=0.6, margin=1)
+
+    assert found is not None and found.ids == {1}

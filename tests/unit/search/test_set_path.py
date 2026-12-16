@@ -3,20 +3,25 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 from unittest.mock import MagicMock
 
+from common.llm import LlmCallUsage
+from search.fact_prompts import FactDocument
 from search.facts import DocumentFacts, FactField
 from search.models import Continuation
 from search.set_path import (
     ANSWER_TOKENS,
     MAX_READ_LIMIT,
     ReadBounds,
+    ReadingSlots,
     SetRead,
     SetReader,
     continuation,
+    pack_estimate,
 )
 from store.models import DocumentStamp
 from tests.helpers.factories import (
@@ -36,9 +41,11 @@ class FakeReader:
         self,
         reply: Callable[[list[int]], dict[int, DocumentFacts]] | None = None,
         outcome: str = "ok",
+        tokens: int = 100,
     ) -> None:
         self._reply = reply or (lambda ids: {i: DocumentFacts(i, False) for i in ids})
         self._outcome = outcome
+        self._tokens = tokens
         self._local = threading.local()
         self._lock = threading.Lock()
         self.calls: list[list[int]] = []
@@ -48,12 +55,18 @@ class FakeReader:
         self._local.outcomes = []
         yield self._local.outcomes
 
-    def read(self, pack: list[Any], **_: Any) -> dict[int, DocumentFacts]:
+    def read(
+        self, pack: list[Any], *, usage_sink: list[LlmCallUsage], **_: Any
+    ) -> dict[int, DocumentFacts]:
         ids = [d.document_id for d in pack]
         with self._lock:
             self.calls.append(ids)
         self._local.outcomes.append(self._outcome)
-        return self._reply(ids)
+        found = self._reply(ids)
+        usage_sink.append(
+            LlmCallUsage("reader", "openai", self._tokens, 0, 0, self._tokens)
+        )
+        return found
 
 
 class FakeCache:
@@ -86,19 +99,25 @@ def _read(
     bounds: ReadBounds | None = None,
     first_match: bool = False,
     workers_slots: int = 2,
-    slots: threading.Semaphore | None = None,
+    slots: ReadingSlots | None = None,
     clock: Callable[[], float] | None = None,
     spent: Callable[[], int] = lambda: 0,
     outcomes: list[str] | None = None,
     progress: list[tuple[str, int, int]] | None = None,
+    usage_sink: list[LlmCallUsage] | None = None,
+    search_slots: int = 4,
+    grace_s: float = 5.0,
 ) -> SetRead:
     ids = list(range(1, count + 1))
-    settings = make_search_settings(LLM_MAX_CONCURRENT=workers_slots)
+    settings = make_search_settings(
+        LLM_MAX_CONCURRENT=workers_slots, SEARCH_MAX_CONCURRENT=search_slots
+    )
     set_reader = SetReader(
         settings,
         _store(),
         reader,  # type: ignore[arg-type]
-        slots=slots or threading.Semaphore(2),
+        slots=slots or ReadingSlots(2),
+        grace_s=grace_s,
         **({"clock": clock} if clock else {}),
     )
     seen = progress if progress is not None else []
@@ -115,7 +134,7 @@ def _read(
         bounds=bounds or ReadBounds(read_limit=300, deadline=FAR),
         first_match=first_match,
         record_call=lambda: None,
-        usage_sink=[],
+        usage_sink=usage_sink if usage_sink is not None else [],
         outcomes=outcomes if outcomes is not None else [],
         progress=lambda phase, done, total: seen.append((phase, done, total)),
         spent=spent,
@@ -250,17 +269,23 @@ def test_every_pack_is_read_on_several_workers() -> None:
     assert result.stopped is None and result.failed == 0
 
 
+def _taken(count: int = 1) -> ReadingSlots:
+    """Reading slots another question holds every one of."""
+    slots = ReadingSlots(count)
+    for _ in range(count):
+        assert slots.take(room=0, deadline=time.monotonic(), should_stop=None)
+    return slots
+
+
 def test_a_question_waits_for_a_reading_slot_until_its_deadline() -> None:
     reader = FakeReader()
     progress: list[tuple[str, int, int]] = []
-    clock = [0.0]
 
     result = _read(
         10,
         reader,
-        slots=threading.Semaphore(0),
-        bounds=ReadBounds(read_limit=300, deadline=0.05),
-        clock=lambda: clock[0],
+        slots=_taken(),
+        bounds=ReadBounds(read_limit=300, deadline=time.monotonic() + 0.05),
         progress=progress,
     )
 
@@ -269,12 +294,129 @@ def test_a_question_waits_for_a_reading_slot_until_its_deadline() -> None:
     assert reader.calls == []
 
 
+def test_a_waiting_question_stops_waiting_soon_after_its_caller_goes() -> None:
+    gone = threading.Event()
+    threading.Timer(0.1, gone.set).start()
+    started = time.monotonic()
+
+    result = _read(
+        10,
+        FakeReader(),
+        slots=_taken(),
+        bounds=ReadBounds(
+            read_limit=300, deadline=started + 3.0, should_stop=gone.is_set
+        ),
+    )
+
+    assert result.stopped == "cancelled"
+    assert time.monotonic() - started < 1.5
+
+
+def test_a_question_never_waits_in_the_last_search_slot_a_lookup_could_use() -> None:
+    progress: list[tuple[str, int, int]] = []
+    started = time.monotonic()
+
+    # Two search slots: one holds the reading question, so waiting would take
+    # the other.
+    result = _read(
+        10,
+        FakeReader(),
+        slots=_taken(),
+        search_slots=2,
+        bounds=ReadBounds(read_limit=300, deadline=started + 3.0),
+        progress=progress,
+    )
+
+    assert result.stopped == "time"
+    assert ("wait", 0, 0) not in progress
+    assert time.monotonic() - started < 1.0
+
+
 def test_the_reading_slot_is_given_back() -> None:
-    slots = threading.Semaphore(1)
+    slots = ReadingSlots(1)
 
     _read(10, FakeReader(), slots=slots)
 
-    assert slots.acquire(blocking=False)
+    assert slots.take(room=0, deadline=time.monotonic(), should_stop=None)
+
+
+def _slow(seconds: float) -> Callable[[list[int]], dict[int, DocumentFacts]]:
+    def reply(ids: list[int]) -> dict[int, DocumentFacts]:
+        time.sleep(seconds)
+        return {i: DocumentFacts(i, True) for i in ids}
+
+    return reply
+
+
+def test_packs_in_flight_when_time_runs_out_are_waited_for_and_charged() -> None:
+    usage: list[LlmCallUsage] = []
+    cache = FakeCache()
+
+    result = _read(
+        24,
+        FakeReader(_slow(0.3), tokens=700),
+        cache=cache,
+        workers_slots=4,
+        bounds=ReadBounds(read_limit=300, deadline=time.monotonic() + 0.05),
+        usage_sink=usage,
+    )
+
+    assert result.stopped == "time"
+    assert [call.total for call in usage] == [700, 700, 700]
+    assert len(result.facts) == 24 and len(cache.stored) == 24
+
+
+def test_a_pack_still_running_past_the_grace_is_charged_its_estimate() -> None:
+    usage: list[LlmCallUsage] = []
+
+    result = _read(
+        8,
+        FakeReader(_slow(0.5)),
+        bounds=ReadBounds(read_limit=300, deadline=time.monotonic() + 0.02),
+        usage_sink=usage,
+        grace_s=0.05,
+    )
+
+    expected = pack_estimate(
+        [
+            FactDocument(document_id=i, text=f"Bill {i}. Total due 10.00")
+            for i in range(1, 9)
+        ]
+    )
+    assert result.stopped == "time"
+    assert [call.total for call in usage] == [expected]
+
+
+def test_the_allowance_counts_the_packs_still_in_flight() -> None:
+    reader = FakeReader()
+    one_pack = pack_estimate(
+        [
+            FactDocument(document_id=i, text=f"Bill {i}. Total due 10.00")
+            for i in range(9, 17)
+        ]
+    )
+
+    result = _read(
+        40,
+        reader,
+        workers_slots=4,
+        bounds=ReadBounds(
+            read_limit=300,
+            deadline=FAR,
+            token_allowance=ANSWER_TOKENS + 2 * one_pack + 10,
+        ),
+    )
+
+    assert result.stopped == "quota"
+    assert len(reader.calls) == 2
+
+
+def test_the_usage_each_worker_hands_back_reaches_the_sink() -> None:
+    usage: list[LlmCallUsage] = []
+
+    _read(20, FakeReader(tokens=50), usage_sink=usage, workers_slots=4)
+
+    assert [call.total for call in usage] == [50, 50, 50]
 
 
 def test_a_limit_partial_asks_for_up_to_two_thousand_more_within_the_ceiling() -> None:

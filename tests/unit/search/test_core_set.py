@@ -12,6 +12,7 @@ import re
 from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -20,6 +21,7 @@ import pytest
 
 from appdb.connection import connect
 from appdb.schema import ensure_schema
+from common.llm import LlmCallUsage
 from search.cache import configure_answer_store, reset_search_result_cache
 from search.errors import ProviderOutOfCreditError
 from search.facts import format_amount
@@ -366,3 +368,66 @@ def test_an_answer_built_without_the_writer_is_shown_but_not_cached(
 
     assert format_amount(TOTAL, "GBP") in first.answer
     assert client.planner_calls == 2
+
+
+def test_the_tokens_of_every_read_reach_the_callers_usage_sink(
+    reader: StoreReader,
+) -> None:
+    class _Counting(_Client):
+        def route(self, **kw: Any) -> Any:
+            completion = super().route(**kw)
+            completion.usage = SimpleNamespace(
+                prompt_tokens=1_000,
+                completion_tokens=0,
+                total_tokens=1_000,
+                prompt_tokens_details=None,
+                completion_tokens_details=None,
+            )
+            return completion
+
+    client = _Counting(_plan())
+    seen: list[LlmCallUsage] = []
+
+    result = _ask(reader, client, on_usage=seen.append)
+
+    assert len(seen) == client.total_calls
+    assert sum(call.total for call in seen) == result.stats.cost.tokens.total
+
+
+def _app_db(tmp_path: Path) -> str:
+    app_db = str(tmp_path / "app.db")
+    conn = connect(app_db)
+    ensure_schema(conn)
+    conn.close()
+    return app_db
+
+
+def test_with_caching_off_no_fact_or_plan_is_kept(
+    reader: StoreReader, tmp_path: Path
+) -> None:
+    app_db = _app_db(tmp_path)
+    configure_answer_store(app_db, "fingerprint")
+
+    _ask(reader, _Client(_plan()), settings={"SEARCH_CACHE_TTL_SECONDS": 0})
+
+    conn = connect(app_db)
+    try:
+        counts = [
+            conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: S608
+            for table in ("document_facts", "set_plans")
+        ]
+    finally:
+        conn.close()
+    assert counts == [0, 0]
+
+
+def test_asking_for_the_default_read_limit_shares_the_cached_answer(
+    reader: StoreReader,
+) -> None:
+    cache_on = {"SEARCH_CACHE_TTL_SECONDS": 3600}
+    client = _Client(_plan())
+
+    _ask(reader, client, settings=cache_on)
+    _ask(reader, client, settings=cache_on, read_limit=300)
+
+    assert client.planner_calls == 1
