@@ -144,3 +144,32 @@ test('switching between Page and Text leaves the switch and the sheet where they
   expect(Math.abs(onText.top - onPage.top)).toBeLessThan(1);
   expect(Math.abs(onText.height - onPage.height)).toBeLessThan(2);
 });
+
+test('the switch stays put while a cited document’s text and passage steps arrive', async ({ page }) => {
+  const populated = stage('populated');
+  const found = await page.request.get(`${populated.url}/api/documents?query=${encodeURIComponent('Tenancy agreement')}`);
+  const id = ((await found.json()) as { documents: { id: number }[] }).documents[0]?.id;
+  const clause = (n: number): string =>
+    `Clause ${n}. The tenant shall keep the premises in good repair and return them at the end of the term ` +
+    `in the condition recorded in the inventory, fair wear and tear excepted. Schedule ${n} lists the fixtures covered by this clause.`;
+  await page.goto(`${populated.url}/document/${id}?cite=1`);
+  await expect(page.getByRole('heading', { name: /Tenancy agreement/ })).toBeVisible();
+  await page.evaluate(
+    (passages) => history.replaceState({ usr: { passages }, key: 'cited', idx: 0 }, ''),
+    [{ text: clause(5) }, { text: clause(30) }, { text: clause(55) }],
+  );
+  // Slow the text so the switch is measured before and after it arrives.
+  await page.route(/\/api\/documents\/\d+\/text/, async (route) => {
+    await new Promise((r) => setTimeout(r, 2000));
+    await route.continue();
+  });
+  await page.reload();
+  const pill = page.getByRole('radiogroup');
+  await expect(pill).toBeVisible();
+  await expect(page.getByText('Loading the text')).toBeVisible();
+  const before = await pill.boundingBox();
+  await expect(page.getByText('1 of 3')).toBeVisible();
+  const after = await pill.boundingBox();
+  expect(before && after).toBeTruthy();
+  expect(Math.abs((after?.x ?? 0) - (before?.x ?? 0))).toBeLessThan(1);
+});

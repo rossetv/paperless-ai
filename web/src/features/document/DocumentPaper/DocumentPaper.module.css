@@ -2,11 +2,6 @@
   width: 100%;
 }
 
-/* The phone's inset for text must not shrink the page: it fills the sheet edge to edge. */
-.paper.paper {
-  padding: 0;
-}
-
 /* An A4 sheet whatever is on it, so the page keeps its shape while the PDF loads. */
 .sheet {
   position: relative;
