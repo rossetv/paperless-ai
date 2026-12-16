@@ -86,7 +86,7 @@ function isRecord(value: unknown): value is Raw {
 }
 
 /** Control, text-direction and zero-width characters, which no plain label holds. */
-const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/;
+const UNSAFE_CHARS = /[\p{Cc}\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/u;
 
 /** A trimmed string of at most `max` characters, or null. */
 function text(value: unknown, max: number): string | null {
