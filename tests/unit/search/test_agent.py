@@ -16,6 +16,7 @@ from search import agent
 from search.agent import LIMIT_TEXT, UNFINISHED_NOTE, AgentStep, run_agent
 from search.agent_tools import ToolSpec
 from search.models import FetchedDocument
+from store import SearchFilters
 
 
 def _settings(**overrides: Any) -> SimpleNamespace:
@@ -109,15 +110,17 @@ def _run(
     items: list[dict[str, Any]] | None = None,
     settings: SimpleNamespace | None = None,
     emitted: list[AgentStep] | None = None,
+    core: object | None = None,
+    ui_filters: SearchFilters | None = None,
     **kwargs: Any,
 ) -> agent.AgentResult:
     monkeypatch.setattr(agent, "run_turn", model)
     sink = emitted if emitted is not None else []
     return run_agent(
-        object(),  # type: ignore[arg-type]
+        core if core is not None else object(),  # type: ignore[arg-type]
         question="What did the last letter ask for?",
         items=items or [],
-        ui_filters=None,
+        ui_filters=ui_filters,
         settings=settings or _settings(),  # type: ignore[arg-type]
         emit=sink.append,
         **kwargs,
@@ -215,10 +218,13 @@ def test_each_ceiling_still_ends_in_the_last_text(tools, monkeypatch, ceiling) -
     assert result.budget_reached is True
     assert result.answer == "Found part of it."
     assert LIMIT_TEXT in [i["content"] for i in result.items if i["role"] == "tool"]
-    # Two turns after the first refused call, then the loop stops.
+    # Two turns once the limit is reached, then the loop stops; a result cut
+    # at the character limit already reaches it.
     refused = [s for s in result.steps if "limit reached" in s.summary]
-    assert len(refused) == 2
-    assert len(model.requests) == len(result.steps) - len(refused) + 2
+    assert len(refused) == (1 if "SEARCH_AGENT_MAX_TOOL_CHARS" in ceiling else 2)
+    tool_steps = [s for s in result.steps if s.kind == "tool"]
+    assert [s for s in tool_steps if s.detail.get("not_run") is True] == refused
+    assert len(model.requests) == len(tool_steps) + 1
     # Every tool call in the saved conversation has its result.
     calls = [
         c["id"]
@@ -491,12 +497,14 @@ def test_heavy_earlier_results_are_shortened_oldest_first(tools, monkeypatch) ->
 
     sent = model.requests[0]["items"][: len(prior)]
     results = [i for i in sent if i["role"] == "tool"]
+    # Cut well below the budget in one step, so the next few follow-ups find
+    # the same shortened history and reuse the cached prompt.
     assert [r["content"] for r in results] == [
         agent.SHORTENED_TEXT,
-        snapshot[6]["content"],
+        agent.SHORTENED_TEXT,
         snapshot[10]["content"],
     ]
-    # Everything but the oldest result is sent as it was, pairs and thinking kept.
+    # Every result keeps its item, pairs and thinking kept.
     assert [i for i in sent if i["role"] != "tool"] == [
         i for i in snapshot if i["role"] != "tool"
     ]
@@ -656,3 +664,128 @@ def test_a_long_fetched_text_is_trimmed_and_earlier_turns_count(monkeypatch) -> 
 
     assert result.source_ids == [9]
     assert len(result.passages[9]) <= 281
+
+
+def test_a_run_stops_at_the_token_allowance_and_still_answers(
+    tools, monkeypatch
+) -> None:
+    # Each fake model call spends 120 tokens.
+    model = FakeModel(
+        _turn("Found part of it.", [_call("keyword_search", "k", query="letter")])
+    )
+    result = _run(model, monkeypatch, token_allowance=100)
+
+    assert "keyword_search" not in tools
+    assert result.budget_reached is True
+    assert result.answer == "Found part of it."
+    # The same grace as the other limits: two more turns, then the last text.
+    assert len(model.requests) == 3
+
+
+def test_no_token_allowance_sets_no_token_ceiling(tools, monkeypatch) -> None:
+    model = FakeModel(
+        _turn("", [_call("keyword_search", "k", query="letter")]),
+        _turn("", [_call("final_answer", "f", answer="Done.")]),
+    )
+    result = _run(model, monkeypatch, token_allowance=None)
+
+    assert tools["keyword_search"] == [{"query": "letter"}]
+    assert result.budget_reached is False
+
+
+def test_one_turn_reads_no_more_than_the_character_limit(monkeypatch) -> None:
+    body = json.dumps({"documents": [{"document_id": 1, "content": "y" * 800}]})
+    monkeypatch.setattr(
+        agent, "AGENT_TOOLS", (_tool("fetch_documents", lambda *_: body),)
+    )
+    model = FakeModel(
+        _turn(
+            "",
+            [_call("fetch_documents", str(n), document_ids=[n]) for n in range(3)],
+        ),
+        _turn("", [_call("final_answer", "f", answer="Done.")]),
+    )
+    result = _run(
+        model, monkeypatch, settings=_settings(SEARCH_AGENT_MAX_TOOL_CHARS=1_000)
+    )
+
+    sent = [i["content"] for i in result.items if i["role"] == "tool"][:3]
+    whole = [c for c in sent if c == body]
+    cut = [c for c in sent if c.startswith(body[:100]) and agent.CUT_TEXT in c]
+    refused = [c for c in sent if c == LIMIT_TEXT]
+    assert (len(whole), len(cut), len(refused)) == (1, 1, 1)
+    assert len(cut[0]) - len(agent.CUT_TEXT) == 1_000 - len(body)
+    steps = [s for s in result.steps if s.kind == "tool"]
+    assert sum(s.chars for s in steps) == 1_000
+    assert [s.detail.get("not_run") for s in steps].count(True) == 1
+    assert result.budget_reached is True
+
+
+def test_the_last_turn_after_a_limit_can_only_answer(tools, monkeypatch) -> None:
+    model = FakeModel(
+        _turn("Let me check one more year.", [_call("list_filters", "l")])
+    )
+    result = _run(model, monkeypatch, settings=_settings(SEARCH_AGENT_MAX_STEPS=1))
+
+    offered = [[t.name for t in r["tools"]] for r in model.requests]
+    assert offered[-1] == ["final_answer"]
+    assert all("list_filters" in names for names in offered[:-1])
+    assert result.budget_reached is True
+
+
+def test_earlier_text_and_this_turns_reading_fit_the_models_context(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(agent, "_CONTEXT_CHARS", 6_000)
+    body = json.dumps({"documents": [{"document_id": 1, "content": "y" * 9_000}]})
+    monkeypatch.setattr(
+        agent, "AGENT_TOOLS", (_tool("fetch_documents", lambda *_: body),)
+    )
+    prior = [*_earlier_turn("x", 3, 1_000), *_earlier_turn("z", 5, 1_000)]
+    model = FakeModel(
+        _turn("", [_call("fetch_documents", "a", document_ids=[1])]),
+        _turn("", [_call("final_answer", "f", answer="Done.")]),
+    )
+    result = _run(model, monkeypatch, items=prior)
+
+    sent = model.requests[1]["items"]
+    read = len(sent[-1]["content"]) - len(agent.CUT_TEXT)
+    # The earlier turns and the new question, then what this turn read.
+    assert len(json.dumps(sent[: len(prior) + 1])) + read <= 6_000
+    assert read > 0
+    assert result.budget_reached is True
+
+
+def _filtered_core(allowed: list[int]) -> SimpleNamespace:
+    seen: list[Any] = []
+
+    def matching_document_ids(filters: Any) -> list[int]:
+        seen.append(filters)
+        wanted = set(filters[0].document_ids)
+        return [i for i in allowed if i in wanted]
+
+    return SimpleNamespace(
+        store_reader=SimpleNamespace(matching_document_ids=matching_document_ids),
+        seen=seen,
+    )
+
+
+@pytest.mark.parametrize(
+    ("allowed", "expected"), [([], [7]), ([3], [3, 7])], ids=["outside", "inside"]
+)
+def test_an_earlier_turns_document_is_a_source_only_within_the_current_filters(
+    tools, monkeypatch, allowed, expected
+) -> None:
+    prior = _earlier_turn("x", 3, 200)
+    model = FakeModel(
+        _turn("", [_call("semantic_search", "a", query="letter")]),
+        _turn("", [_call("final_answer", "f", answer="A.", sources=[3, 7])]),
+    )
+    filters = SearchFilters("2030-01-01", None, None, None, ())
+    core = _filtered_core(allowed)
+
+    result = _run(model, monkeypatch, items=prior, core=core, ui_filters=filters)
+
+    assert result.source_ids == expected
+    # Only the earlier-only id is checked; this run's results passed the filters.
+    assert [f[0].document_ids for f in core.seen] == [(3,)]
