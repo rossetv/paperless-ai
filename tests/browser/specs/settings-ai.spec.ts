@@ -3,6 +3,9 @@ import { capture } from '../support/capture';
 import { expect, expectNoSidewaysScroll, isPhone, signIn, test } from '../support/app';
 import { stage, user } from '../support/stage';
 
+/** Lets the page settle: two frames, so anything a change sets off has run. */
+const settled = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+
 async function dragAbove(page: Page, handle: Locator, target: Locator): Promise<void> {
   const from = await handle.boundingBox();
   const to = await target.boundingBox();
@@ -11,6 +14,24 @@ async function dragAbove(page: Page, handle: Locator, target: Locator): Promise<
   await page.mouse.down();
   await page.mouse.move(from.x + from.width / 2, to.y + 4, { steps: 12 });
   await page.mouse.up();
+}
+
+/** Scrolls the job's summary just out of sight above the window, its list of models still in view. */
+async function hideSummary(page: Page, head: Locator): Promise<void> {
+  const box = await head.boundingBox();
+  if (box === null) throw new Error('the job is not on screen');
+  await page.evaluate((y) => window.scrollBy(0, y), box.y + box.height + 8);
+  await settled(page);
+}
+
+/**
+ * Where the list sits in the window. The page may grow above it once there is something to save,
+ * and the browser then scrolls to keep it still, so its place on screen is what must not move.
+ */
+async function onScreen(list: Locator): Promise<number> {
+  const box = await list.boundingBox();
+  if (box === null) throw new Error('the list is not on screen');
+  return Math.round(box.y);
 }
 
 const picked = (list: Locator) => list.getByRole('combobox').evaluateAll((boxes) => (boxes as HTMLSelectElement[]).map((box) => box.value));
@@ -23,15 +44,20 @@ test('a backup dragged above the main model becomes the main model, and stays so
   const target = stage('populated');
   await signIn(page, target, user(target, 'admin'));
   await page.goto(`${target.url}/settings/ai`);
-  await page.getByRole('button', { name: new RegExp(`^${job}`) }).click();
+  const head = page.getByRole('button', { name: new RegExp(`^${job}`) });
+  await head.click();
   const list = page.getByRole('list', { name: `${job} models, in the order they are tried` });
   const rows = list.getByRole('listitem');
   await expect(rows).toHaveCount(2);
   const [main, backup] = await picked(list);
 
-  await rows.nth(1).scrollIntoViewIfNeeded();
+  // The summary that was clicked to open the job is out of sight: dropping must not bring it back.
+  await hideSummary(page, head);
+  const at = await onScreen(list);
   await dragAbove(page, rows.nth(1).locator('[data-drag-handle]'), rows.nth(0));
   await expect.poll(() => picked(list)).toEqual([backup, main]);
+  await settled(page);
+  expect(await onScreen(list)).toBe(at);
   await expect(page.getByRole('combobox', { name: `${job} model` })).toHaveValue(backup as string);
   await expect(page.getByRole('status').filter({ hasText: 'is now the main model' })).toHaveCount(1);
   await expect(page.getByRole('button', { name: new RegExp(`^${job}`) })).toContainText('1 backup');
@@ -60,19 +86,20 @@ test('a finger on the handle drags the row and leaves the page where it was', as
   const target = stage('populated');
   await signIn(page, target, user(target, 'admin'));
   await page.goto(`${target.url}/settings/ai`);
-  await page.getByRole('button', { name: /^Reading scans/ }).click();
+  const head = page.getByRole('button', { name: /^Reading scans/ });
+  await head.tap();
   const list = page.getByRole('list', { name: 'Reading scans models, in the order they are tried' });
   const rows = list.getByRole('listitem');
   await expect(rows).toHaveCount(2);
   const [main, backup] = await picked(list);
-  await rows.nth(1).scrollIntoViewIfNeeded();
+  await hideSummary(page, head);
 
   const from = await rows.nth(1).locator('[data-drag-handle]').boundingBox();
   const to = await rows.nth(0).boundingBox();
   if (from === null || to === null) throw new Error('the rows are not on screen');
   const x = from.x + from.width / 2;
   const startY = from.y + from.height / 2;
-  const scrolled = await page.evaluate(() => window.scrollY);
+  const at = await onScreen(list);
   const touch = await context.newCDPSession(page);
   await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: startY }] });
   for (let step = 1; step <= 12; step += 1) {
@@ -82,6 +109,7 @@ test('a finger on the handle drags the row and leaves the page where it was', as
   await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 
   await expect.poll(() => picked(list)).toEqual([backup, main]);
-  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  await settled(page);
+  expect(await onScreen(list)).toBe(at);
   await context.close();
 });
