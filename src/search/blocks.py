@@ -412,10 +412,24 @@ def _without_aggregates(raw: Mapping[str, object]) -> Mapping[str, object] | Non
     return raw
 
 
+def _marks_sum(part: object, kind: object) -> bool:
+    """Whether a row, fact or event says it is a sum: its flag, or, without one
+    (a model with no schema), a label that is nothing but an aggregate's name."""
+    if not isinstance(part, dict):
+        return False
+    flag = _flag(part)
+    if flag is not None:
+        return flag
+    if kind == "table":
+        return _named_total(part)
+    label = part.get("title" if kind == "timeline" else "label")
+    return isinstance(label, str) and bool(_AGGREGATE_NAME.fullmatch(label))
+
+
 def _aggregate_parts(block: Mapping[str, object]) -> list[object]:
     """The parts of a raw block that add up several documents.
 
-    A figure citing several documents, a part flagged as an aggregate, every
+    A figure citing several documents, a part that says it is a sum, every
     row under a table total and every point under a chart average. A figure
     from one document (its own total) and a fact or event with several
     sources are single values, not sums of a set.
@@ -437,32 +451,31 @@ def _aggregate_parts(block: Mapping[str, object]) -> list[object]:
     )
     if adds_all:
         return list(parts)
-    return [p for p in parts if isinstance(p, dict) and _flag(p) is True]
+    return [p for p in parts if _marks_sum(p, kind)]
 
 
 def states_aggregate(raw: object) -> bool:
     """Whether the model's raw blocks add up more than one document.
 
-    True for a figure over several documents, any part flagged as an
-    aggregate, a table total over rows from several documents, and
-    a chart average: each means the answer sums a set, whatever the question
-    looked like.
+    True for a figure over several documents, any part that says it is a
+    sum, a table total over rows from several documents, and a chart average:
+    each means the answer sums a set, whatever the question looked like.
     """
     if not isinstance(raw, list):
         return False
     for block in raw:
         if not isinstance(block, dict):
             continue
+        kind = block.get("type")
         parts = _aggregate_parts(block)
-        if block.get("type") in ("figure", "facts", "timeline") and parts:
+        if kind == "chart" and block.get("average") is True:
             return True
-        if block.get("type") == "chart" and block.get("average") is True:
-            return True
-        if block.get("type") == "table" and parts:
-            flagged = any(isinstance(p, dict) and _flag(p) is True for p in parts)
+        if kind == "table" and _has_total(block):
             spanned = set().union(*(_cited(p) for p in parts))
-            if flagged or (_has_total(block) and len(spanned) > 1):
+            if len(spanned) > 1 or any(_marks_sum(p, kind) for p in parts):
                 return True
+        elif kind != "chart" and parts:
+            return True
     return False
 
 

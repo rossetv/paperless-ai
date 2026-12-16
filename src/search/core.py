@@ -1521,10 +1521,10 @@ class SearchCore:
         """Every chunk of the documents of *chunks*, newest document first.
 
         A document read in part may hold an amount the answer never saw, so
-        each one is read whole while the whole fits in what retrieval may hand
-        the answer step (``SEARCH_TOP_K`` documents of
-        ``SEARCH_MAX_CHUNKS_PER_DOC`` chunks); the rest keep the chunks they
-        were found with, in what room is left.
+        each one, newest first, is read whole if the whole fits in the room left
+        of what retrieval may hand the answer step (``SEARCH_TOP_K`` documents
+        of ``SEARCH_MAX_CHUNKS_PER_DOC`` chunks), and otherwise keeps the
+        chunks it was found with, as many as fit.
 
         Raises:
             StoreError: The store could not be read.
@@ -1554,18 +1554,12 @@ class SearchCore:
         # Newest first; an undated document ("" sorts lowest) comes last.
         order = sorted(found, key=lambda d: (created(d), d), reverse=True)
         reading: list[RetrievedChunk] = []
-        partial: list[int] = []
         for document_id in order:
-            whole = full.get(document_id, found[document_id])
-            if len(reading) + len(whole) <= budget:
-                reading += whole
-            else:
-                partial.append(document_id)
-        for document_id in partial:
             room = budget - len(reading)
-            if room <= 0:
-                break
-            reading += found[document_id][:room]
+            whole = full.get(document_id, found[document_id])
+            # One too long to read whole keeps what was found of it, before
+            # any older document is read.
+            reading += whole if len(whole) <= room else found[document_id][:room]
         return reading
 
     def _newest_of(
