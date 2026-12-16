@@ -91,20 +91,14 @@ def clear(conn: sqlite3.Connection) -> None:
 def prune(
     conn: sqlite3.Connection, *, fingerprint: str, now: datetime | None = None
 ) -> None:
-    """Delete rows that can no longer be served, without storing anything.
+    """Delete rows under another *fingerprint* or past :data:`MAX_AGE`.
 
-    Rows under another *fingerprint* or past :data:`MAX_AGE` go, and so do rows
-    from any index version but that of the newest row: the index only moves on.
+    Rows of another index version are left to :func:`save`, which knows the
+    current one; after a restore the newest stored version may not be it.
     """
     now = now or datetime.now(timezone.utc)
     with conn:
         conn.execute(
             "DELETE FROM answer_cache WHERE fingerprint != ? OR created_at < ?",
             (fingerprint, _cutoff(now)),
-        )
-        conn.execute(
-            "DELETE FROM answer_cache WHERE index_version != ("
-            "    SELECT index_version FROM answer_cache "
-            "    ORDER BY created_at DESC, rowid DESC LIMIT 1"
-            ")"
         )

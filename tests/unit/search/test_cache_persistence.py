@@ -135,6 +135,61 @@ class TestTidy:
         tidy_answer_store(str(tmp_path / "bare.db"), ttl_seconds=0, fingerprint="f")
 
 
+class TestUnreadableSource:
+    def test_an_answer_module_that_cannot_be_read_does_not_stop_the_fingerprint(
+        self, monkeypatch
+    ) -> None:
+        from types import SimpleNamespace
+
+        from search import cache
+
+        def unreadable(path: str) -> bytes:
+            raise NotADirectoryError(path)
+
+        spec = SimpleNamespace(
+            origin="/srv/app.zip/search/prompts.py",
+            loader=SimpleNamespace(get_data=unreadable),
+        )
+        monkeypatch.setattr(cache.importlib.util, "find_spec", lambda name: spec)
+        cache._code_digest.cache_clear()
+        try:
+            assert settings_fingerprint(make_settings())
+        finally:
+            cache._code_digest.cache_clear()
+
+
+class TestSaveRacingASettingsSave:
+    def test_a_settings_save_waits_for_a_write_in_progress(
+        self, app_db, monkeypatch
+    ) -> None:
+        import threading
+
+        from appdb import answer_cache
+        from search import cache
+
+        configure_answer_store(app_db, "f1")
+        live = get_search_result_cache(14400)
+        real_save = answer_cache.save
+        generation_during_write: list[int] = []
+
+        def save_while_a_settings_save_lands(conn, **kwargs) -> None:
+            saver = threading.Thread(target=reset_search_result_cache)
+            saver.start()
+            saver.join(timeout=0.1)
+            generation_during_write.append(cache.cache_generation())
+            real_save(conn, **kwargs)
+            saver_threads.append(saver)
+
+        saver_threads: list[threading.Thread] = []
+        before = cache.cache_generation()
+        monkeypatch.setattr(answer_cache, "save", save_while_a_settings_save_lands)
+        live.put(_key(), make_search_result())
+        saver_threads[0].join()
+
+        assert generation_during_write == [before]
+        assert cache.cache_generation() == before + 1
+
+
 class TestDay:
     @pytest.mark.parametrize(
         "query", ["does my insurance cover me", "what did I spend last month"]
