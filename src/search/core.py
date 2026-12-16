@@ -48,6 +48,7 @@ from search.models import (
     SearchStats,
     SearchTrace,
     SourceDocument,
+    SourcePassage,
 )
 from search.relevance import RelevanceThresholds
 from search.retriever import raw_rag_plan, resolve_specs
@@ -395,6 +396,11 @@ class SearchCore:
                 snippet=passages.get(doc_id, ""),
                 paperless_url=_paperless_url(base, doc_id),
                 score=0.0,
+                passages=(
+                    (SourcePassage(text=passages[doc_id], page_hint=None),)
+                    if passages.get(doc_id)
+                    else ()
+                ),
             )
             for doc_id in ids
             for doc in (indexed.get(doc_id),)
