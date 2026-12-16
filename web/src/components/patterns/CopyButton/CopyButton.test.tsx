@@ -3,10 +3,16 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { CopyButton } from './CopyButton';
 
+// What the tests replace, put back after each.
+const realInnerHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+const realExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand');
+
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  if (realExecCommand === undefined) Reflect.deleteProperty(document, 'execCommand');
+  else Object.defineProperty(document, 'execCommand', realExecCommand);
 });
 
 describe('CopyButton', () => {
@@ -64,13 +70,18 @@ describe('CopyButton', () => {
     afterEach(() => {
       vi.restoreAllMocks();
       document.body.querySelectorAll('header, div[aria-hidden]').forEach((n) => n.remove());
+      if (realInnerHeight === undefined) Reflect.deleteProperty(window, 'innerHeight');
+      else Object.defineProperty(window, 'innerHeight', realInnerHeight);
+      Reflect.deleteProperty(document.documentElement, 'clientWidth');
     });
 
-    it('stays below the button when a bar is out of sight, even if it would be in the way', async () => {
-      setUp([
-        { top: 180, bottom: 260, style: 'visibility: hidden;' },
-        { top: 180, bottom: 260, tag: 'nav', style: 'opacity: 0;' },
-      ]);
+    it('stays below the button when a bar is hidden, even if it would be in the way', async () => {
+      setUp([{ top: 180, bottom: 260, style: 'visibility: hidden;' }]);
+      expect((await refuse()).dataset['above']).toBeUndefined();
+    });
+
+    it('stays below the button when a bar is see-through, even if it would be in the way', async () => {
+      setUp([{ top: 180, bottom: 260, style: 'opacity: 0;' }]);
       expect((await refuse()).dataset['above']).toBeUndefined();
     });
 
