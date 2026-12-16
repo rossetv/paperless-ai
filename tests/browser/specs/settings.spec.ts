@@ -342,7 +342,7 @@ test('a number box refuses a value far past its range, saying the range, and Fix
   await box.selectText();
   await box.pressSequentially('99999999');
   await expect(box).toHaveAttribute('aria-invalid', 'true');
-  const range = page.getByText('Enter a number from 1 to 604,800.');
+  const range = page.getByText('Enter a number from 1 to 10,080 minutes.');
   await expect(range).toBeVisible();
   await expect(page.getByRole('button', { name: /^Save/ })).toHaveCount(0);
 

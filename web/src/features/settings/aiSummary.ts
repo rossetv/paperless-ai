@@ -31,12 +31,12 @@ export function modelLabel(catalogue: ProviderCatalogue | undefined, id: string)
 }
 
 const THINKING_WORDS: Record<string, string> = {
-  none: 'thinking off',
-  low: 'thinking low',
-  medium: 'thinking medium',
-  high: 'thinking high',
-  xhigh: 'thinking extra high',
-  max: 'thinking max',
+  none: 'Thinking off',
+  low: 'Thinking low',
+  medium: 'Thinking medium',
+  high: 'Thinking high',
+  xhigh: 'Thinking extra high',
+  max: 'Thinking max',
 };
 
 /**
@@ -51,22 +51,31 @@ export function shownEffort(provider: LlmProvider, models: readonly string[], ef
   return value;
 }
 
-/** "OpenAI · gpt-6-luna, then gpt-6.1-terra · thinking off", or the search index's model and size. */
-export function jobSummary(values: SettingsDraft, job: Job, catalogue: ProviderCatalogue | undefined): string {
+/** What a job runs on, for a summary: the main model and its provider, then the rest, quieter. */
+export interface JobSummary {
+  provider: LlmProvider;
+  /** The main model's name. */
+  model: string;
+  /** "6 backups · Thinking medium", or the search index's size; empty when there is nothing more to say. */
+  details: string;
+}
+
+export function jobSummary(values: SettingsDraft, job: Job, catalogue: ProviderCatalogue | undefined): JobSummary {
   const def = jobDef(job);
   const provider = providersByJob(toStrings(values))[job];
   const models = modelIds(values[def.model]);
-  const parts = [PROVIDER_NAMES[provider]];
-  parts.push(models.length === 0 ? 'no model' : models.map((id) => modelLabel(catalogue, id)).join(', then '));
+  const details: string[] = [];
+  const backups = models.length - 1;
+  if (backups > 0) details.push(backups === 1 ? '1 backup' : `${backups} backups`);
   if (job === 'index') {
     const dimensions = values[def.third];
-    if (typeof dimensions === 'number' && dimensions > 0) parts.push(`${dimensions.toLocaleString()} dimensions`);
+    if (typeof dimensions === 'number' && dimensions > 0) details.push(`${dimensions.toLocaleString()} dimensions`);
   } else if (provider !== 'ollama') {
-    const effort = shownEffort(provider, models, String(values[def.third] ?? ''));
-    const words = THINKING_WORDS[effort];
-    if (words !== undefined) parts.push(words);
+    const words = THINKING_WORDS[shownEffort(provider, models, String(values[def.third] ?? ''))];
+    if (words !== undefined) details.push(words);
   }
-  return parts.join(' · ');
+  const first = models[0];
+  return { provider, model: first === undefined ? 'No model' : modelLabel(catalogue, first), details: details.join(' · ') };
 }
 
 /** The first model a job tries, by name. */

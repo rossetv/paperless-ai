@@ -9,9 +9,10 @@ import { fieldByKey } from '../fieldModel/helpers';
 import { usedFor } from '../aiSummary';
 import { PROVIDER_NAMES } from '../providerSwitch';
 import type { PageProps } from '../pageProps';
+import { ProviderMark } from './ProviderMark';
 import styles from './AiPage.module.css';
 
-const PROVIDERS: readonly LlmProvider[] = ['openai', 'anthropic', 'ollama'];
+export const PROVIDERS: readonly LlmProvider[] = ['openai', 'anthropic', 'ollama'];
 
 /** Each provider's own settings: its key or address first. */
 export const PROVIDER_KEYS: Record<LlmProvider, readonly string[]> = {
@@ -46,6 +47,7 @@ function ProviderKeys({ provider, opened, onOpen, values, onChange, rejected, on
       <div className={styles['provider-head']}>
         <div className={styles['provider-text']}>
           <h3 id={`key-${provider}-name`} className={styles['provider-name']}>
+            <ProviderMark provider={provider} className={styles['provider-mark']} />
             {name}
           </h3>
           <p className={styles['provider-use']}>{used.length > 0 ? `Used for: ${used.join(', ')}` : 'Not used'}</p>

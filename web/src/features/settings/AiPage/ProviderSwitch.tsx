@@ -6,19 +6,25 @@
 import React from 'react';
 import type { LlmProvider, ProviderCatalogue } from '../../../api/types';
 import { Disclosure } from '../../../components/primitives/Disclosure/Disclosure';
-import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { SettingsGroup } from '../SettingsGroup/SettingsGroup';
-import { PROVIDER_OPTIONS } from '../fieldModel/sections';
 import { modelIds, modelLabel, toStrings } from '../aiSummary';
 import { JOBS, PROVIDER_NAMES, STEPS, applyGlobalProvider, describeSetup, jobDef } from '../providerSwitch';
 import type { SetupDescription, Step } from '../providerSwitch';
 import type { PageProps } from '../pageProps';
 import { dollars } from './ModelPicker';
 import { CATALOGUE_FAILED, CATALOGUE_LOADING } from './Jobs';
+import { PROVIDERS } from './Keys';
+import { ProviderChoice } from './ProviderChoice';
 import styles from './AiPage.module.css';
 
 const ALL_JOBS = 'Reads scans, sorts documents and writes answers. Each job’s model is below.';
 const MIXED = 'Mixed: each job is set below.';
+
+/** A key or address is there; a cleared secret reads as empty. */
+function hasValue(values: Record<string, string>, key: string): boolean {
+  const value = values[key];
+  return value !== undefined && value !== 'null' && value.trim() !== '';
+}
 
 function chain(catalogue: ProviderCatalogue | undefined, raw: string | undefined): string {
   const ids = modelIds(raw);
@@ -55,9 +61,8 @@ export function ProviderSwitch({
       modelIds(now[jobDef(step).model]).join(',') !== modelIds(before[jobDef(step).model]).join(','),
   );
 
-  const choose = (next: string): void => {
+  const choose = (next: LlmProvider): void => {
     if (catalogue === undefined) return;
-    if (next !== 'openai' && next !== 'anthropic' && next !== 'ollama') return;
     const changes = applyGlobalProvider(now, next, catalogue);
     // LLM_PROVIDER only follows the jobs: back where they were saved, it goes back too, so the switch leaves nothing to save.
     const after = { ...now, ...changes };
@@ -75,13 +80,17 @@ export function ProviderSwitch({
   return (
     <SettingsGroup title="Provider">
       <div className={styles['switch']}>
-        <Segmented
+        <ProviderChoice
           label={setupNow.kind === 'mixed' ? 'Provider for every job, mixed: the jobs run on different providers' : 'Provider for every job'}
           value={setupNow.kind === 'single' ? setupNow.provider : ''}
+          providers={PROVIDERS}
+          details={{
+            openai: hasValue(now, 'OPENAI_API_KEY') ? 'Cloud, key added' : 'Cloud, no key yet',
+            anthropic: hasValue(now, 'ANTHROPIC_API_KEY') ? 'Cloud, key added' : 'Cloud, no key yet',
+            ollama: hasValue(now, 'OLLAMA_BASE_URL') ? 'Runs on your machine' : 'Your machine, no address yet',
+          }}
           onChange={choose}
           disabled={locked}
-          className={styles['switch-segments'] ?? ''}
-          options={PROVIDER_OPTIONS}
         />
         <p className={styles['switch-line']}>
           {locked ? (catalogueFailed ? CATALOGUE_FAILED : CATALOGUE_LOADING) : setupNow.kind === 'mixed' ? MIXED : ALL_JOBS}

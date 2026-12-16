@@ -7,6 +7,7 @@ import { FieldControl } from '../FieldControl/FieldControl';
 import { SettingRow } from '../SettingRow/SettingRow';
 import { SettingsGroup } from '../SettingsGroup/SettingsGroup';
 import { StatusRow } from '../StatusRow/StatusRow';
+import { JobSummaryLines } from '../AiPage/ProviderMark';
 import { jobSummary } from '../aiSummary';
 import { jobDef } from '../providerSwitch';
 import { revealField } from '../revealField';
@@ -67,7 +68,7 @@ function JobLinks({ page, values, catalogue }: { page: SettingsPageModel } & Pic
             <Link to={`/settings/ai#job-${job}`} className={styles['job']}>
               <span className={styles['job-text']}>
                 <span className={styles['job-name']}>{jobs.length === 1 ? 'AI model' : jobDef(job).label}</span>
-                <span className={styles['job-summary']}>{jobSummary(values, job, catalogue)}</span>
+                <JobSummaryLines summary={jobSummary(values, job, catalogue)} />
               </span>
               <span className={styles['change']}>
                 Change
