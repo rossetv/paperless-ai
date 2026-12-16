@@ -1,0 +1,679 @@
+/*
+ * Blocks read as part of the answer: no card behind them, only the hairlines
+ * and type of the prose around them. Amber marks a citation, a change and the
+ * one point the answer is about, nothing else.
+ */
+
+.cites {
+  white-space: nowrap;
+}
+
+/* The same badge the prose cites with. */
+.cite {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--size-cite);
+  height: var(--size-cite);
+  margin: 0 var(--space-1) 0 var(--space-4);
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-small);
+  background-color: var(--colour-accent-wash);
+  color: var(--colour-accent);
+  font-family: inherit;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-none);
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  vertical-align: 0.18em;
+  cursor: pointer;
+  transition: background-color var(--duration-quick) var(--easing-out);
+}
+
+.cite + .cite {
+  margin-left: var(--space-2);
+}
+
+.cite:hover {
+  background-color: var(--colour-accent-wash-strong);
+}
+
+.cite:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--space-1);
+}
+
+@media (pointer: coarse) {
+  .cite::after {
+    content: "";
+    position: absolute;
+    inset: calc((var(--size-touch) - var(--size-cite)) / -2) min(calc((100% - var(--size-touch)) / 2), calc(var(--space-1) * -1));
+  }
+}
+
+/* ---------- figure ---------- */
+
+.figure {
+  --figure-size: 64px;
+  --figure-size-phone: 48px;
+
+  margin: 0 0 var(--space-28);
+}
+
+.figure p {
+  margin: 0;
+}
+
+.figure-label {
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-secondary);
+}
+
+.figure-value {
+  margin-top: var(--space-2);
+  font-family: var(--font-display);
+  font-size: var(--figure-size);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--line-height-tight);
+  letter-spacing: var(--letter-spacing-display);
+  color: var(--colour-text-strong);
+}
+
+.figure .delta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-top: var(--space-12);
+  padding: var(--space-4) var(--space-10) var(--space-4) var(--space-8);
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-accent-wash);
+  font-size: var(--font-size-footnote);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--line-height-snug);
+  color: var(--colour-accent);
+}
+
+/* ---------- the blocks after the prose ---------- */
+
+.blocks {
+  display: grid;
+  gap: var(--space-40);
+  margin-top: var(--space-40);
+}
+
+.block {
+  min-width: 0;
+}
+
+.title {
+  margin: 0 0 var(--space-12);
+  font-size: var(--font-size-footnote);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-snug);
+  letter-spacing: var(--letter-spacing-wide);
+  color: var(--colour-text-tertiary);
+}
+
+/* A block comes in once, when the prose before it has. */
+.rise {
+  animation:
+    block-fade var(--duration-standard) var(--easing-out) var(--delay) both,
+    block-rise var(--duration-standard) var(--easing-spring) var(--delay) both;
+}
+
+@keyframes block-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes block-rise {
+  from {
+    transform: translateY(var(--motion-rise));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise {
+    animation: block-fade var(--duration-standard) var(--easing-out) both;
+  }
+}
+
+/* ---------- table ---------- */
+
+.table-box {
+  container-type: inline-size;
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.table th,
+.table td {
+  padding: var(--space-10) var(--space-16) var(--space-10) 0;
+  text-align: left;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+
+.table thead th {
+  padding-top: 0;
+  border-bottom: var(--space-1) solid var(--colour-line-strong);
+  font-size: var(--font-size-footnote);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-tertiary);
+}
+
+.table tbody td,
+.table tbody th {
+  border-bottom: var(--space-1) solid var(--colour-line);
+  color: var(--colour-text-primary);
+}
+
+.table tfoot th,
+.table tfoot td {
+  padding-top: var(--space-12);
+  font-weight: var(--font-weight-semibold);
+  color: var(--colour-text-strong);
+}
+
+.table .num {
+  text-align: right;
+}
+
+.table th:last-child,
+.table td:last-child {
+  padding-right: 0;
+}
+
+.table .cite-col {
+  width: 1%;
+  padding-left: var(--space-4);
+  text-align: right;
+}
+
+.table tbody td:first-child {
+  color: var(--colour-text-strong);
+  white-space: normal;
+}
+
+/* Three columns and more are too wide for a phone: each row becomes a short list of its own. */
+@container (width < 520px) {
+  .reflow thead {
+    display: none;
+  }
+
+  .reflow tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-12);
+    padding: var(--space-12) 0;
+    border-bottom: var(--space-1) solid var(--colour-line);
+  }
+
+  .reflow tbody tr:first-child {
+    border-top: var(--space-1) solid var(--colour-line-strong);
+  }
+
+  .reflow .table tbody td,
+  .reflow .table tfoot td,
+  .reflow .table tfoot th {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-16);
+    padding: var(--space-2) 0;
+    border: 0;
+    grid-column: 1 / -1;
+    font-size: var(--font-size-callout);
+    text-align: right;
+  }
+
+  .reflow .table tbody td::before,
+  .reflow .table tfoot td::before {
+    content: attr(data-label);
+    font-weight: var(--font-weight-regular);
+    color: var(--colour-text-tertiary);
+  }
+
+  .reflow .table tbody td:first-child {
+    grid-column: 1;
+    padding-bottom: var(--space-4);
+    font-size: var(--font-size-body);
+    font-weight: var(--font-weight-medium);
+    text-align: left;
+  }
+
+  .reflow .table tbody td:first-child::before {
+    content: none;
+  }
+
+  .reflow .table .cite-col {
+    grid-row: 1;
+    grid-column: 2;
+    width: auto;
+    padding: var(--space-2) 0 0;
+  }
+
+  .reflow .table .blank {
+    display: none;
+  }
+}
+
+/* ---------- chart ---------- */
+
+.chart {
+  /* A bar is a solid mark, heavier than any surface fill, so it has its own weight. */
+  --bar: rgb(255 255 255 / 20%);
+
+  margin: 0;
+}
+
+.chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4) var(--space-16);
+  margin-bottom: var(--space-16);
+}
+
+.chart-head .title {
+  margin: 0;
+}
+
+.readout {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  font-size: var(--font-size-footnote);
+  font-variant-numeric: tabular-nums;
+  color: var(--colour-text-secondary);
+}
+
+.readout-label {
+  color: var(--colour-text-tertiary);
+}
+
+.avg-key {
+  width: var(--space-14);
+  border-top: var(--space-1) dashed var(--colour-text-tertiary);
+}
+
+.plot {
+  position: relative;
+}
+
+.svg {
+  display: block;
+  overflow: visible;
+  font-family: var(--font-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.grid {
+  stroke: var(--colour-line);
+  stroke-width: 1;
+}
+
+.baseline {
+  stroke: var(--colour-line-strong);
+  stroke-width: 1;
+}
+
+.tick {
+  font-size: var(--font-size-micro);
+  fill: var(--colour-text-tertiary);
+}
+
+.tick-lit {
+  fill: var(--colour-text-primary);
+}
+
+.bar {
+  fill: var(--bar);
+  transition: fill var(--duration-quick) var(--easing-out);
+}
+
+.bar.lit {
+  fill: var(--colour-accent);
+}
+
+.line {
+  fill: none;
+  stroke: var(--colour-text-secondary);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.dot {
+  fill: var(--colour-bg);
+  stroke: var(--colour-text-secondary);
+  stroke-width: 2;
+}
+
+.dot.lit {
+  stroke: var(--colour-accent);
+}
+
+.avg {
+  stroke: var(--colour-text-tertiary);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+/* A ring of the page's colour keeps a value readable where the average line crosses it. */
+.value {
+  font-size: var(--font-size-micro);
+  fill: var(--colour-text-secondary);
+  paint-order: stroke;
+  stroke: var(--colour-bg);
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+
+.value-lit {
+  font-weight: var(--font-weight-semibold);
+  fill: var(--colour-text-strong);
+}
+
+.hit {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  cursor: pointer;
+}
+
+.hit:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--space-2) * -1);
+}
+
+/* On a phone the bars lie down, a row each, so every label and value has room. */
+.hbars {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hbar {
+  --label-width: 40px;
+  --value-width: 64px;
+
+  display: grid;
+  grid-template-columns: var(--label-width) minmax(0, 1fr) var(--value-width);
+  align-items: center;
+  gap: var(--space-10);
+  width: 100%;
+  min-height: var(--space-32);
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  font-size: var(--font-size-footnote);
+  font-variant-numeric: tabular-nums;
+  color: var(--colour-text-secondary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.hbar:focus-visible {
+  border-radius: var(--radius-small);
+  outline: var(--focus-ring);
+  outline-offset: var(--space-2);
+}
+
+.hbar-label {
+  color: var(--colour-text-tertiary);
+}
+
+.hbar-track {
+  position: relative;
+  height: var(--space-16);
+}
+
+.hbar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 0 var(--radius-thumb) var(--radius-thumb) 0;
+  background-color: var(--bar);
+}
+
+.hbar-avg {
+  position: absolute;
+  inset: calc(var(--space-4) * -1) auto calc(var(--space-4) * -1) 0;
+  border-left: var(--space-1) dashed var(--colour-text-tertiary);
+}
+
+.hbar-value {
+  text-align: right;
+}
+
+.hbar.lit .hbar-fill {
+  background-color: var(--colour-accent);
+}
+
+.hbar.lit .hbar-value,
+.hbar.lit .hbar-label {
+  font-weight: var(--font-weight-semibold);
+  color: var(--colour-text-strong);
+}
+
+/* ---------- timeline ---------- */
+
+.timeline {
+  --when-width: 96px;
+  --dot: 7px;
+
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.event {
+  display: grid;
+  grid-template-columns: var(--when-width) var(--space-16) minmax(0, 1fr);
+  column-gap: var(--space-12);
+}
+
+.when {
+  padding-top: var(--space-2);
+  font-size: var(--font-size-footnote);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--line-height-body);
+  color: var(--colour-text-tertiary);
+  white-space: nowrap;
+}
+
+.rail {
+  position: relative;
+}
+
+/* The line joins each dot to the next; the last event's stops at its dot. */
+.rail::before {
+  content: "";
+  position: absolute;
+  inset: var(--space-10) auto 0 calc(50% - var(--space-1) / 2);
+  border-left: var(--space-1) solid var(--colour-line-strong);
+}
+
+.event:last-child .rail::before {
+  display: none;
+}
+
+.rail::after {
+  content: "";
+  position: absolute;
+  top: var(--space-8);
+  left: calc(50% - var(--dot) / 2);
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: var(--radius-circle);
+  background-color: var(--colour-text-tertiary);
+}
+
+.what {
+  min-width: 0;
+  padding-bottom: var(--space-20);
+}
+
+.event:last-child .what {
+  padding-bottom: 0;
+}
+
+.what p {
+  margin: 0;
+}
+
+.event-title {
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-strong);
+}
+
+.event-detail {
+  margin-top: var(--space-2);
+  font-size: var(--font-size-callout);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-secondary);
+}
+
+/* ---------- facts ---------- */
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-16) var(--space-40);
+  margin: 0;
+  padding: var(--space-16) 0;
+  border-block: var(--space-1) solid var(--colour-line);
+}
+
+.fact {
+  min-width: 0;
+}
+
+.fact-label {
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-snug);
+  color: var(--colour-text-tertiary);
+}
+
+.fact-value {
+  display: flex;
+  white-space: nowrap;
+  align-items: center;
+  gap: var(--space-4);
+  margin: var(--space-2) 0 0;
+}
+
+.fact-text {
+  min-width: 0;
+  font-size: var(--font-size-headline);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--line-height-snug);
+  letter-spacing: var(--letter-spacing-headline);
+  color: var(--colour-text-strong);
+  overflow-wrap: anywhere;
+}
+
+.copy {
+  color: var(--colour-text-tertiary);
+}
+
+.copied {
+  color: var(--colour-ok);
+}
+
+@media (width < 700px) {
+  .figure-value {
+    font-size: var(--figure-size-phone);
+  }
+
+  .blocks {
+    gap: var(--space-32);
+    margin-top: var(--space-32);
+  }
+
+  .facts {
+    flex-direction: column;
+    gap: 0;
+    padding: 0;
+  }
+
+  .fact {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-12);
+    min-height: var(--size-touch);
+    border-bottom: var(--space-1) solid var(--colour-line);
+  }
+
+  .fact:last-child {
+    border-bottom: 0;
+  }
+
+  .fact-value {
+    margin: 0;
+  }
+
+  .fact-text {
+    font-size: var(--font-size-body);
+    text-align: right;
+  }
+
+  /* The date goes above its event, so the words have the width. */
+  .event {
+    grid-template-columns: var(--space-16) minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+
+  .rail {
+    grid-row: 1 / span 2;
+    grid-column: 1;
+  }
+
+  .when {
+    grid-row: 1;
+    grid-column: 2;
+    padding-top: 0;
+  }
+
+  .what {
+    grid-row: 2;
+    grid-column: 2;
+  }
+
+  .rail::after {
+    top: var(--space-6);
+  }
+
+  .rail::before {
+    top: var(--space-8);
+  }
+}
+
+.copy-failed {
+  margin: var(--space-8) 0 0;
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-snug);
+  color: var(--colour-text-secondary);
+}
