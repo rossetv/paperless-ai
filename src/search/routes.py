@@ -88,6 +88,12 @@ _QUOTA_EXCEEDED_MESSAGE = (
 # proxy or tunnel would close the connection. A blank NDJSON line keeps it open;
 # the client skips blank lines.
 _STREAM_KEEPALIVE_SECONDS = 15.0
+# A plain search has no live progress to keep its caller waiting, so it ends
+# well before the agent's own ceiling: searching, then room for the answer.
+_PLAIN_SEARCH_SECONDS = 60
+_PLAIN_SEARCH_ANSWER_SECONDS = 40
+# How long the worker waits for the loop to say whether the caller has gone.
+_DISCONNECT_CHECK_SECONDS = 5.0
 
 IndexHealthState = Literal["ok", "index-not-ready", "index-corrupt"]
 
@@ -225,6 +231,7 @@ def build_api_router(
     @router.post("/api/search")
     async def search(
         body: SearchRequest,
+        request: Request,
         state: AppState = Depends(get_app_state),
         caller: Caller = Depends(resolve_caller),
         _role: object = Depends(require_reader),
@@ -257,6 +264,7 @@ def build_api_router(
             api_key_id=caller.api_key_id,
             quota=quota,
             owner=_owner(user),
+            is_disconnected=request.is_disconnected,
         )
         await run_blocking(lambda: _record_recent_search(app_db, user, body.query))
         return result
@@ -426,8 +434,12 @@ async def _search(
     api_key_id: int | None,
     quota: int,
     owner: str | None = None,
+    is_disconnected: Callable[[], Coroutine[Any, Any, bool]] | None = None,
 ) -> SearchResponse:
     """Run ``core.answer`` off the loop under the concurrency bound.
+
+    The agent gets a shorter time than its own ceiling, and asks
+    *is_disconnected* before each model call so a caller who has gone stops it.
 
     The quota is checked again once the slot is held, since requests that
     passed the early check together may have spent it while waiting. The
@@ -442,6 +454,19 @@ async def _search(
     history = _history_pairs(body)
     cache_hits: list[None] = []
     spent = TokenTally()
+    loop = asyncio.get_running_loop()
+
+    def caller_gone() -> bool:
+        if is_disconnected is None:
+            return False
+        try:
+            return asyncio.run_coroutine_threadsafe(is_disconnected(), loop).result(
+                timeout=_DISCONNECT_CHECK_SECONDS
+            )
+        except Exception:
+            # Not knowing is not a reason to stop a paid search half-way.
+            log.warning("api.search_disconnect_check_failed", exc_info=True)
+            return False
 
     async with semaphore.acquire():
         await _remaining_tokens_or_429(
@@ -459,6 +484,9 @@ async def _search(
                     conversation_id=body.conversation_id,
                     owner=owner,
                     app_db_path=app_db_path,
+                    should_stop=caller_gone,
+                    max_seconds=_PLAIN_SEARCH_SECONDS,
+                    answer_seconds=_PLAIN_SEARCH_ANSWER_SECONDS,
                 )
             )
         except Exception as exc:
