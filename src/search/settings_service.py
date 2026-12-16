@@ -30,10 +30,7 @@ ValueSource = Literal["database", "environment", "default"]
 _STEP_PROVIDER_KEYS = (
     "OCR_PROVIDER",
     "CLASSIFY_PROVIDER",
-    "SEARCH_PLANNER_PROVIDER",
     "SEARCH_ANSWER_PROVIDER",
-    "SEARCH_READER_PROVIDER",
-    "SEARCH_NOTES_PROVIDER",
     "EMBEDDING_PROVIDER",
 )
 
@@ -41,10 +38,7 @@ _STEP_PROVIDER_KEYS = (
 _STEP_LABELS = {
     "OCR_PROVIDER": "Reading scans",
     "CLASSIFY_PROVIDER": "Sorting and tagging",
-    "SEARCH_PLANNER_PROVIDER": "Understanding questions",
-    "SEARCH_ANSWER_PROVIDER": "Writing answers",
-    "SEARCH_READER_PROVIDER": "Reading documents",
-    "SEARCH_NOTES_PROVIDER": "Noting documents",
+    "SEARCH_ANSWER_PROVIDER": "Answering agent",
     "EMBEDDING_PROVIDER": "Search index",
 }
 
@@ -99,6 +93,9 @@ SAVE_RANGES: dict[str, tuple[int, int]] = {
     "SEARCH_SESSION_TTL": (1, 315_360_000),
     "SEARCH_LOOKUP_CANDIDATES": (10, 200),
     "SEARCH_LOOKUP_READ_TOKENS": (8_000, 100_000),
+    "SEARCH_AGENT_MAX_STEPS": (5, 100),
+    "SEARCH_AGENT_MAX_TOOL_CHARS": (50_000, 3_000_000),
+    "SEARCH_AGENT_MAX_SECONDS": (30, 900),
 }
 
 

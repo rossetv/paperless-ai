@@ -101,12 +101,17 @@ def test_the_models_ollama_has_installed_are_offered(admin_client) -> None:
     config_store.set_many(app_db, {"OLLAMA_BASE_URL": _OLLAMA})
     with patch(
         "search.settings_routes._fetch_ollama_models",
-        return_value=["gemma3:27b", "nomic-embed-text:latest", "mxbai-embed-large"],
+        return_value={
+            "gemma3:27b": True,
+            "nomic-embed-text:latest": None,
+            "mxbai-embed-large": None,
+        },
     ):
         providers = _providers(client)
     ollama = providers["ollama"]
     assert [m["id"] for m in ollama["models"]] == ["gemma3:27b"]
     assert ollama["models"][0]["input_per_mtok"] is None
+    assert ollama["models"][0]["can_answer"] is True
     index = {m["id"]: m["dimensions"] for m in ollama["embedding_models"]}
     # A known model keeps its width; one the app does not know leaves it to the person.
     assert index == {
@@ -131,7 +136,7 @@ def test_ollama_is_asked_once_per_address(admin_client) -> None:
     client, app_db = admin_client
     config_store.set_many(app_db, {"OLLAMA_BASE_URL": _OLLAMA})
     with patch(
-        "search.settings_routes._fetch_ollama_models", return_value=["gemma3:12b"]
+        "search.settings_routes._fetch_ollama_models", return_value={"gemma3:12b": True}
     ) as fetch:
         _providers(client)
         _providers(client)
@@ -139,3 +144,67 @@ def test_ollama_is_asked_once_per_address(admin_client) -> None:
         config_store.set_many(app_db, {"OLLAMA_BASE_URL": "http://other.lan:11434/v1/"})
         _providers(client)
         assert fetch.call_count == 2
+
+
+def test_an_ollama_model_without_tool_calling_is_marked_unable_to_answer(
+    admin_client,
+) -> None:
+    client, app_db = admin_client
+    config_store.set_many(app_db, {"OLLAMA_BASE_URL": _OLLAMA})
+    with patch(
+        "search.settings_routes._fetch_ollama_models",
+        return_value={"qwen3:8b": True, "gemma3:12b": False, "odd:1b": None},
+    ):
+        models = {m["id"]: m for m in _providers(client)["ollama"]["models"]}
+    assert models["qwen3:8b"]["can_answer"] is True
+    assert models["gemma3:12b"]["can_answer"] is False
+    assert "cannot answer questions" in models["gemma3:12b"]["label"]
+    assert models["odd:1b"]["can_answer"] is None
+    assert models["odd:1b"]["label"] == "odd:1b"
+
+
+def _ollama_transport(show):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/v1/models"):
+            return httpx.Response(
+                200,
+                json={
+                    "data": [{"id": "a:1"}, {"id": "b:1"}, {"id": "nomic-embed-text"}]
+                },
+            )
+        assert request.url.path == "/api/show"
+        return show(request)
+
+    return httpx.MockTransport(handler)
+
+
+def test_ollama_capabilities_decide_tool_support_and_a_failed_show_is_unknown() -> None:
+    def show(request: httpx.Request) -> httpx.Response:
+        if b'"a:1"' in request.content:
+            return httpx.Response(200, json={"capabilities": ["completion", "tools"]})
+        return httpx.Response(500)
+
+    real = httpx.Client
+    with patch(
+        "search.settings_routes.httpx.Client",
+        lambda **kw: real(transport=_ollama_transport(show)),
+    ):
+        found = settings_routes._fetch_ollama_models(
+            {"OLLAMA_BASE_URL": "http://ollama.lan:11434/v1"}
+        )
+    assert found == {"a:1": True, "b:1": None, "nomic-embed-text": None}
+
+
+def test_an_ollama_model_whose_capabilities_lack_tools_is_unable() -> None:
+    def show(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"capabilities": ["completion"]})
+
+    real = httpx.Client
+    with patch(
+        "search.settings_routes.httpx.Client",
+        lambda **kw: real(transport=_ollama_transport(show)),
+    ):
+        found = settings_routes._fetch_ollama_models(
+            {"OLLAMA_BASE_URL": "http://ollama.lan:11434/v1"}
+        )
+    assert found["a:1"] is False

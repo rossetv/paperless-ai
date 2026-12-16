@@ -180,6 +180,8 @@ class ProviderModelResponse(BaseModel):
 
     A price is ``None`` when the price book does not know the model. ``current``
     marks the provider's present generation, as opposed to older listed models.
+    ``can_answer`` is ``False`` for a model that cannot call tools, so cannot be
+    the answering agent, and ``None`` when that is not known.
     """
 
     id: str
@@ -188,6 +190,7 @@ class ProviderModelResponse(BaseModel):
     output_per_mtok: float | None
     cache_read_per_mtok: float | None
     current: bool
+    can_answer: bool | None = None
 
 
 class EmbeddingModelResponse(BaseModel):

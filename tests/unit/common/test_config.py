@@ -792,10 +792,10 @@ def test_identity_aware_is_config_only() -> None:
     assert "SEARCH_IDENTITY_AWARE" not in REINDEX_KEYS
 
 
-def test_config_keys_has_one_hundred_and_two_entries() -> None:
+def test_config_keys_has_one_hundred_and_five_entries() -> None:
     from common.config import CONFIG_KEYS
 
-    assert len(CONFIG_KEYS) == 102
+    assert len(CONFIG_KEYS) == 105
     assert "ALLOW_INSECURE_HTTP" in CONFIG_KEYS
     assert "OPENAI_FLEX_TIER" in CONFIG_KEYS
     assert "PRICING_REFRESH_URL" in CONFIG_KEYS
