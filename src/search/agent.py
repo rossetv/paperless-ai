@@ -338,7 +338,10 @@ def run_agent(
                     send,
                     turn_started,
                     answer,
-                    validate_agent_blocks(final.arguments.get("blocks")),
+                    validate_agent_blocks(
+                        final.arguments.get("blocks"),
+                        lambda ids: _readable_ids(run, ids),
+                    ),
                     final.arguments.get("sources"),
                     limited,
                     not_found=final.arguments.get("status") == "not_found",
@@ -667,10 +670,40 @@ def _source_ids(
         wanted = [i for i in raw if isinstance(i, int) and not isinstance(i, bool)]
     else:
         wanted = [int(m) for m in _DOC_CITE.findall(answer)]
-    found = [i for i in dict.fromkeys(wanted) if i in run.seen_ids | run.earlier_ids]
+    readable = _readable_ids(run, list(dict.fromkeys(wanted)))
+    return [i for i in dict.fromkeys(wanted) if i in readable]
+
+
+def _block_cites(node: object) -> list[int]:
+    """Every document id in a ``cite`` list anywhere inside the blocks, in order."""
+    if isinstance(node, list):
+        return [i for n in node for i in _block_cites(n)]
+    if not isinstance(node, dict):
+        return []
+    found: list[int] = []
+    for key, value in node.items():
+        if key == "cite" and isinstance(value, list):
+            found.extend(v for v in value if isinstance(v, int))
+        else:
+            found.extend(_block_cites(value))
+    return found
+
+
+def _with_block_sources(
+    sources: list[int], blocks: list[dict[str, Any]], run: _Run
+) -> list[int]:
+    """*sources* plus the readable documents only the blocks cite, which the app drops otherwise."""
+    extra = [i for i in dict.fromkeys(_block_cites(blocks)) if i not in sources]
+    readable = _readable_ids(run, extra) if extra else set()
+    return sources + [i for i in extra if i in readable]
+
+
+def _readable_ids(run: _Run, ids: list[int]) -> set[int]:
+    """The *ids* the answer may cite: seen this run, or earlier and within the filters."""
+    found = [i for i in ids if i in run.seen_ids | run.earlier_ids]
     earlier = [i for i in found if i not in run.seen_ids]
     kept = run.within_filters(earlier) if earlier else set()
-    return [i for i in found if i in run.seen_ids or i in kept]
+    return {i for i in found if i in run.seen_ids or i in kept}
 
 
 def _within_filters(
@@ -718,7 +751,7 @@ def _finish(
     return AgentResult(
         answer=answer,
         blocks=blocks,
-        source_ids=_source_ids(sources, answer, run),
+        source_ids=_with_block_sources(_source_ids(sources, answer, run), blocks, run),
         passages={i: text for i, (_, text) in run.passages.items()},
         items=convo,
         steps=run.steps,
