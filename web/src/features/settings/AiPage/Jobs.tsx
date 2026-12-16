@@ -132,6 +132,7 @@ function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, re
       {def.list ? (
         <SettingRow
           label="Models"
+          wide
           hint="The main model first. If it fails or refuses, the next one is tried."
           requiresReindex={reindexing({ values, saved, reindexKeys }, def.model)}
         >
