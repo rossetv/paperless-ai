@@ -907,3 +907,51 @@ def test_a_long_conversation_drops_its_oldest_whole_turns_and_keeps_room_to_read
     # same kept history and the cached prompt holds.
     again = _read_one_long_document(monkeypatch, [*kept, *_talky_turn("n", 500)])
     assert again.requests[0]["items"][: len(kept)] == kept
+
+
+def _reading_turn(call_id: str, thinking: int, result: int) -> list[dict[str, Any]]:
+    """An earlier turn that thought at length and read one long result."""
+    return [
+        {"role": "user", "text": f"Question {call_id}"},
+        {
+            "role": "assistant",
+            "text": "",
+            "tool_calls": [{"id": call_id, "name": "semantic_search", "arguments": {}}],
+            "raw": {
+                "provider": "anthropic",
+                "content": [
+                    {"type": "thinking", "thinking": "t" * thinking, "signature": "s"},
+                    {"type": "tool_use", "id": call_id, "name": "semantic_search"},
+                ],
+            },
+        },
+        {
+            "role": "tool",
+            "call_id": call_id,
+            "name": "semantic_search",
+            "content": "x" * result,
+        },
+        {"role": "assistant", "text": f"Answer {call_id}", "tool_calls": []},
+    ]
+
+
+def test_a_follow_up_keeps_the_last_turn_even_when_it_alone_is_heavy(
+    monkeypatch,
+) -> None:
+    # The last turn alone is past the quarter of the context that dropping
+    # aims for, and the results together are under the line that shortens them.
+    older = _reading_turn("a", 40_000, 100_000)
+    latest = _reading_turn("b", 60_000, 95_000)
+
+    model = _read_one_long_document(monkeypatch, [*older, *latest])
+
+    kept = model.requests[0]["items"][:-1]
+    assert [i["text"] for i in kept if i["role"] == "user"] == ["Question b"]
+    # Its thinking goes back as it was, its call keeps a result, and only that
+    # result's text is shortened.
+    assert kept[:2] == latest[:2]
+    assert kept[2]["call_id"] == "b"
+    assert len(kept[2]["content"]) < 1_000
+    assert sum(agent._sent_chars(i) for i in kept) <= agent._CONTEXT_CHARS // 4
+    read = model.requests[1]["items"][-1]["content"]
+    assert agent.CUT_TEXT not in read
