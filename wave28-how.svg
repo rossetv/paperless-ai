@@ -1,0 +1,182 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="966" viewBox="0 0 830 966" role="img" aria-label="How a question is answered now: the Ask screen, the search API, the answering agent with its archive tools, limits, the conversation store and the answer cache">
+<title>How a question is answered now</title>
+<style>
+.bg{fill:#ffffff}.tx{fill:#1f2328}.qt{fill:#59636e}.bl{fill:#0969da}
+.bx{fill:#ffffff;stroke:#d1d9e0;stroke-width:1}
+.bx-new{fill:#ddf4ff;stroke:#0969da;stroke-width:1.5}.bx-new.plain{fill:#ffffff}
+.pill{fill:#ffffff;stroke:#0969da;stroke-width:1}
+.ln{stroke:#6e7781;stroke-width:1.25;fill:none}.ah{stroke:#6e7781;stroke-width:1.25;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.glow{fill:none;stroke:#0969da;stroke-width:3;opacity:0}
+.story{fill:#ddf4ff;opacity:0}.note{opacity:0}
+.dot{fill:#0969da;opacity:0}
+text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}
+@media (prefers-color-scheme: dark){
+.bg{fill:#0d1117}.tx{fill:#f0f6fc}.qt{fill:#9198a1}.bl{fill:#4493f8}
+.bx{fill:#0d1117;stroke:#3d444d}
+.bx-new{fill:#121d2f;stroke:#4493f8}.bx-new.plain{fill:#0d1117}
+.pill{fill:#0d1117;stroke:#4493f8}
+.ln,.ah{stroke:#7d8590}
+.glow{stroke:#4493f8}.story{fill:#121d2f}.dot{fill:#4493f8}
+}
+@keyframes n-replay{0%{opacity:0}38.056%{opacity:0}38.889%{opacity:1}54.443999999999996%{opacity:1}55.278%{opacity:0}100%{opacity:0}}
+@keyframes n-partly{0%{opacity:0}94.72200000000001%{opacity:0}95.556%{opacity:1}98.889%{opacity:1}99.72200000000001%{opacity:0}100%{opacity:0}}
+@keyframes s0{0%{opacity:0}0%{opacity:0}0.833%{opacity:1}32.5%{opacity:1}33.333%{opacity:0}100%{opacity:0}}
+@keyframes s1{0%{opacity:0}33.333%{opacity:0}34.167%{opacity:1}65.833%{opacity:1}66.667%{opacity:0}100%{opacity:0}}
+@keyframes s2{0%{opacity:0}66.667%{opacity:0}67.5%{opacity:1}99.167%{opacity:1}100%{opacity:0}100%{opacity:0}}
+@keyframes g-ask{0%{opacity:0}0%{opacity:0}0%{opacity:1}2.778%{opacity:1}3.611%{opacity:0}31.389%{opacity:0}32.222%{opacity:1}36.111%{opacity:1}36.944%{opacity:0}60.278%{opacity:0}61.111000000000004%{opacity:1}63.888999999999996%{opacity:1}64.722%{opacity:0}65.833%{opacity:0}66.667%{opacity:1}69.444%{opacity:1}70.278%{opacity:0}94.72200000000001%{opacity:0}95.556%{opacity:1}98.889%{opacity:1}99.72200000000001%{opacity:0}100%{opacity:0}}
+@keyframes g-api{0%{opacity:0}4.167%{opacity:0}5%{opacity:1}8.889%{opacity:1}9.722000000000001%{opacity:0}29.166999999999998%{opacity:0}30%{opacity:1}31.111%{opacity:1}31.944000000000003%{opacity:0}37.5%{opacity:0}38.333%{opacity:1}45.556000000000004%{opacity:1}46.388999999999996%{opacity:0}70.833%{opacity:0}71.667%{opacity:1}75.556%{opacity:1}76.389%{opacity:0}100%{opacity:0}}
+@keyframes g-agent{0%{opacity:0}9.167%{opacity:0}10%{opacity:1}27.221999999999998%{opacity:1}28.055999999999997%{opacity:0}48.056000000000004%{opacity:0}48.888999999999996%{opacity:1}55.556000000000004%{opacity:1}56.388999999999996%{opacity:0}75.278%{opacity:0}76.111%{opacity:1}88.889%{opacity:1}89.72200000000001%{opacity:0}100%{opacity:0}}
+@keyframes g-tools{0%{opacity:0}13.056%{opacity:0}13.889000000000001%{opacity:1}21.666999999999998%{opacity:1}22.5%{opacity:0}79.167%{opacity:0}80%{opacity:1}83.333%{opacity:1}84.167%{opacity:0}100%{opacity:0}}
+@keyframes g-index{0%{opacity:0}15.833%{opacity:0}16.667%{opacity:1}18.333%{opacity:1}19.167%{opacity:0}100%{opacity:0}}
+@keyframes g-store{0%{opacity:0}38.056%{opacity:0}38.889%{opacity:1}44.443999999999996%{opacity:1}45.278%{opacity:0}60.833%{opacity:0}61.667%{opacity:1}63.888999999999996%{opacity:1}64.722%{opacity:0}100%{opacity:0}}
+@keyframes g-limits{0%{opacity:0}82.5%{opacity:0}83.333%{opacity:1}88.889%{opacity:1}89.72200000000001%{opacity:0}100%{opacity:0}}
+@keyframes d-askApi{0%{opacity:0;transform:translate(389px,284px)}1.389%{opacity:0;transform:translate(389px,284px)}1.6669999999999998%{opacity:1;transform:translate(389px,284px)}5%{opacity:1;transform:translate(389px,368px)}5.278%{opacity:0;transform:translate(389px,368px)}34.722%{opacity:0;transform:translate(389px,284px)}35%{opacity:1;transform:translate(389px,284px)}38.333%{opacity:1;transform:translate(389px,368px)}38.611%{opacity:0;transform:translate(389px,368px)}68.056%{opacity:0;transform:translate(389px,284px)}68.333%{opacity:1;transform:translate(389px,284px)}71.667%{opacity:1;transform:translate(389px,368px)}71.944%{opacity:0;transform:translate(389px,368px)}100%{opacity:0;transform:translate(389px,284px)}}
+@keyframes d-apiAgent{0%{opacity:0;transform:translate(389px,514px)}6.388999999999999%{opacity:0;transform:translate(389px,514px)}6.667000000000001%{opacity:1;transform:translate(389px,514px)}10%{opacity:1;transform:translate(389px,598px)}10.277999999999999%{opacity:0;transform:translate(389px,598px)}45.278%{opacity:0;transform:translate(389px,514px)}45.556000000000004%{opacity:1;transform:translate(389px,514px)}48.888999999999996%{opacity:1;transform:translate(389px,598px)}49.167%{opacity:0;transform:translate(389px,598px)}72.5%{opacity:0;transform:translate(389px,514px)}72.778%{opacity:1;transform:translate(389px,514px)}76.111%{opacity:1;transform:translate(389px,598px)}76.389%{opacity:0;transform:translate(389px,598px)}100%{opacity:0;transform:translate(389px,514px)}}
+@keyframes d-agentTools{0%{opacity:0;transform:translate(530px,668.5px)}10.833%{opacity:0;transform:translate(530px,668.5px)}11.110999999999999%{opacity:1;transform:translate(530px,668.5px)}13.889000000000001%{opacity:1;transform:translate(620px,668.5px)}14.167%{opacity:0;transform:translate(620px,668.5px)}76.944%{opacity:0;transform:translate(530px,668.5px)}77.222%{opacity:1;transform:translate(530px,668.5px)}80%{opacity:1;transform:translate(620px,668.5px)}80.278%{opacity:0;transform:translate(620px,668.5px)}100%{opacity:0;transform:translate(530px,668.5px)}}
+@keyframes d-toolsIndex{0%{opacity:0;transform:translate(689px,767px)}14.167%{opacity:0;transform:translate(689px,767px)}14.444%{opacity:1;transform:translate(689px,767px)}16.667%{opacity:1;transform:translate(689px,851px)}16.944000000000003%{opacity:0;transform:translate(689px,851px)}100%{opacity:0;transform:translate(689px,767px)}}
+@keyframes d-indexTools{0%{opacity:0;transform:translate(741px,851px)}18.055999999999997%{opacity:0;transform:translate(741px,851px)}18.333%{opacity:1;transform:translate(741px,851px)}20.555999999999997%{opacity:1;transform:translate(741px,767px)}20.833000000000002%{opacity:0;transform:translate(741px,767px)}100%{opacity:0;transform:translate(741px,851px)}}
+@keyframes d-toolsAgent{0%{opacity:0;transform:translate(620px,696.5px)}20.833000000000002%{opacity:0;transform:translate(620px,696.5px)}21.111%{opacity:1;transform:translate(620px,696.5px)}23.889%{opacity:1;transform:translate(530px,696.5px)}24.166999999999998%{opacity:0;transform:translate(530px,696.5px)}82.5%{opacity:0;transform:translate(620px,696.5px)}82.77799999999999%{opacity:1;transform:translate(620px,696.5px)}85.556%{opacity:1;transform:translate(530px,696.5px)}85.833%{opacity:0;transform:translate(530px,696.5px)}100%{opacity:0;transform:translate(620px,696.5px)}}
+@keyframes d-agentApi{0%{opacity:0;transform:translate(441px,598px)}26.944000000000003%{opacity:0;transform:translate(441px,598px)}27.221999999999998%{opacity:1;transform:translate(441px,598px)}30%{opacity:1;transform:translate(441px,514px)}30.278000000000002%{opacity:0;transform:translate(441px,514px)}55.278%{opacity:0;transform:translate(441px,598px)}55.556000000000004%{opacity:1;transform:translate(441px,598px)}58.333%{opacity:1;transform:translate(441px,514px)}58.611000000000004%{opacity:0;transform:translate(441px,514px)}89.167%{opacity:0;transform:translate(441px,598px)}89.444%{opacity:1;transform:translate(441px,598px)}92.22200000000001%{opacity:1;transform:translate(441px,514px)}92.5%{opacity:0;transform:translate(441px,514px)}100%{opacity:0;transform:translate(441px,598px)}}
+@keyframes d-apiAsk{0%{opacity:0;transform:translate(441px,368px)}29.721999999999998%{opacity:0;transform:translate(441px,368px)}30%{opacity:1;transform:translate(441px,368px)}32.778%{opacity:1;transform:translate(441px,284px)}33.056%{opacity:0;transform:translate(441px,284px)}58.611000000000004%{opacity:0;transform:translate(441px,368px)}58.888999999999996%{opacity:1;transform:translate(441px,368px)}61.667%{opacity:1;transform:translate(441px,284px)}61.943999999999996%{opacity:0;transform:translate(441px,284px)}92.5%{opacity:0;transform:translate(441px,368px)}92.77799999999999%{opacity:1;transform:translate(441px,368px)}95.556%{opacity:1;transform:translate(441px,284px)}95.833%{opacity:0;transform:translate(441px,284px)}100%{opacity:0;transform:translate(441px,368px)}}
+@keyframes d-storeApi{0%{opacity:0;transform:translate(620px,455px)}40.278%{opacity:0;transform:translate(620px,455px)}40.556%{opacity:1;transform:translate(620px,455px)}43.888999999999996%{opacity:1;transform:translate(530px,455px)}44.167%{opacity:0;transform:translate(530px,455px)}100%{opacity:0;transform:translate(620px,455px)}}
+@keyframes d-apiStore{0%{opacity:0;transform:translate(530px,427px)}58.611000000000004%{opacity:0;transform:translate(530px,427px)}58.888999999999996%{opacity:1;transform:translate(530px,427px)}61.667%{opacity:1;transform:translate(620px,427px)}61.943999999999996%{opacity:0;transform:translate(620px,427px)}100%{opacity:0;transform:translate(530px,427px)}}
+@keyframes d-limitsAgent{0%{opacity:0;transform:translate(210px,668.5px)}85.27799999999999%{opacity:0;transform:translate(210px,668.5px)}85.556%{opacity:1;transform:translate(210px,668.5px)}88.333%{opacity:1;transform:translate(300px,668.5px)}88.611%{opacity:0;transform:translate(300px,668.5px)}100%{opacity:0;transform:translate(210px,668.5px)}}
+.g-ask{animation:g-ask 18s linear infinite}.g-api{animation:g-api 18s linear infinite}.g-agent{animation:g-agent 18s linear infinite}.g-tools{animation:g-tools 18s linear infinite}.g-index{animation:g-index 18s linear infinite}.g-store{animation:g-store 18s linear infinite}.g-limits{animation:g-limits 18s linear infinite}.d-askApi{animation:d-askApi 18s linear infinite}.d-apiAgent{animation:d-apiAgent 18s linear infinite}.d-agentTools{animation:d-agentTools 18s linear infinite}.d-toolsIndex{animation:d-toolsIndex 18s linear infinite}.d-indexTools{animation:d-indexTools 18s linear infinite}.d-toolsAgent{animation:d-toolsAgent 18s linear infinite}.d-agentApi{animation:d-agentApi 18s linear infinite}.d-apiAsk{animation:d-apiAsk 18s linear infinite}.d-storeApi{animation:d-storeApi 18s linear infinite}.d-apiStore{animation:d-apiStore 18s linear infinite}.d-limitsAgent{animation:d-limitsAgent 18s linear infinite}.n-replay{animation:n-replay 18s linear infinite}.n-partly{animation:n-partly 18s linear infinite}.s0{animation:s0 18s linear infinite}.s1{animation:s1 18s linear infinite}.s2{animation:s2 18s linear infinite}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}}</style>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path class="ah" d="M2,1.5 L9,5 L2,8.5"/></marker></defs>
+<rect class="bg" width="830" height="966"/>
+<rect class="story s0" x="14" y="49" width="802" height="24" rx="6"/>
+<rect class="story s1" x="14" y="75" width="802" height="24" rx="6"/>
+<rect class="story s2" x="14" y="101" width="802" height="24" rx="6"/>
+<rect class="bx-new plain" x="300" y="172" width="230" height="112" rx="8"/>
+<rect class="glow g-ask" x="300" y="172" width="230" height="112" rx="8"/>
+<rect class="bx-new plain" x="20" y="368" width="190" height="146" rx="8"/>
+<rect class="glow g-cache" x="20" y="368" width="190" height="146" rx="8"/>
+<rect class="bx-new plain" x="300" y="368" width="230" height="146" rx="8"/>
+<rect class="glow g-api" x="300" y="368" width="230" height="146" rx="8"/>
+<rect class="bx-new" x="620" y="368" width="190" height="146" rx="8"/>
+<rect class="glow g-store" x="620" y="368" width="190" height="146" rx="8"/>
+<rect class="bx-new" x="20" y="598" width="190" height="169" rx="8"/>
+<rect class="glow g-limits" x="20" y="598" width="190" height="169" rx="8"/>
+<rect class="bx-new" x="300" y="598" width="230" height="169" rx="8"/>
+<rect class="glow g-agent" x="300" y="598" width="230" height="169" rx="8"/>
+<rect class="bx" x="620" y="598" width="190" height="169" rx="8"/>
+<rect class="glow g-tools" x="620" y="598" width="190" height="169" rx="8"/>
+<rect class="bx" x="620" y="851" width="190" height="95" rx="8"/>
+<rect class="glow g-index" x="620" y="851" width="190" height="95" rx="8"/>
+<text class="tx" x="20" y="36" font-size="20" font-weight="600" textLength="298.4" lengthAdjust="spacingAndGlyphs">How a question is answered now</text>
+<text class="tx" x="26" y="66" font-size="13" font-weight="600" textLength="101.2" lengthAdjust="spacingAndGlyphs">A new question:</text>
+<text class="qt" x="132.2" y="66" font-size="13" textLength="333.9" lengthAdjust="spacingAndGlyphs">the agent searches and reads until it calls final_answer.</text>
+<text class="tx" x="26" y="92" font-size="13" font-weight="600" textLength="76.8" lengthAdjust="spacingAndGlyphs">A follow-up:</text>
+<text class="qt" x="107.8" y="92" font-size="13" textLength="434.2" lengthAdjust="spacingAndGlyphs">earlier turns are replayed from the prompt cache; often no new tool call.</text>
+<text class="tx" x="26" y="118" font-size="13" font-weight="600" textLength="113" lengthAdjust="spacingAndGlyphs">A limit is reached:</text>
+<text class="qt" x="144" y="118" font-size="13" textLength="397" lengthAdjust="spacingAndGlyphs">the agent is told to answer now; the answer says partly answered.</text>
+<line class="ln" x1="389" y1="284" x2="389" y2="368" marker-end="url(#ah)"/>
+<line class="ln" x1="441" y1="368" x2="441" y2="284" marker-end="url(#ah)"/>
+<text class="qt" x="381" y="322" font-size="12" text-anchor="end" textLength="108.4" lengthAdjust="spacingAndGlyphs">the question, and a</text>
+<text class="qt" x="381" y="338" font-size="12" text-anchor="end" textLength="151.9" lengthAdjust="spacingAndGlyphs">follow-up’s conversation id</text>
+<text class="qt" x="449" y="322" font-size="12" textLength="81.4" lengthAdjust="spacingAndGlyphs">each step live,</text>
+<text class="qt" x="449" y="338" font-size="12" textLength="90.5" lengthAdjust="spacingAndGlyphs">then the answer</text>
+<line class="ln" x1="389" y1="514" x2="389" y2="598" marker-end="url(#ah)"/>
+<line class="ln" x1="441" y1="598" x2="441" y2="514" marker-end="url(#ah)"/>
+<text class="qt" x="381" y="552" font-size="12" text-anchor="end" textLength="94.8" lengthAdjust="spacingAndGlyphs">the question and</text>
+<text class="qt" x="381" y="568" font-size="12" text-anchor="end" textLength="68.2" lengthAdjust="spacingAndGlyphs">earlier turns</text>
+<text class="qt" x="449" y="560" font-size="12" style="font-family:SFMono-Regular, &quot;SF Mono&quot;, Menlo, Consolas, &quot;Liberation Mono&quot;, monospace" textLength="86.7" lengthAdjust="spacingAndGlyphs">final_answer</text>
+<line class="ln" x1="689" y1="767" x2="689" y2="851" marker-end="url(#ah)"/>
+<line class="ln" x1="741" y1="851" x2="741" y2="767" marker-end="url(#ah)"/>
+<text class="qt" x="681" y="813" font-size="12" text-anchor="end" textLength="37.9" lengthAdjust="spacingAndGlyphs">search</text>
+<text class="qt" x="749" y="813" font-size="12" textLength="53.5" lengthAdjust="spacingAndGlyphs">passages</text>
+<line class="ln" x1="300" y1="427" x2="210" y2="427" marker-end="url(#ah)"/>
+<text class="qt" x="255" y="419" font-size="12" text-anchor="middle" textLength="41.4" lengthAdjust="spacingAndGlyphs">look up</text>
+<line class="ln" x1="210" y1="455" x2="300" y2="455" marker-end="url(#ah)"/>
+<text class="qt" x="255" y="475" font-size="12" text-anchor="middle" textLength="36.2" lengthAdjust="spacingAndGlyphs">stored</text>
+<text class="qt" x="255" y="491" font-size="12" text-anchor="middle" textLength="40.2" lengthAdjust="spacingAndGlyphs">answer</text>
+<line class="ln" x1="530" y1="427" x2="620" y2="427" marker-end="url(#ah)"/>
+<text class="qt" x="575" y="419" font-size="12" text-anchor="middle" textLength="47.1" lengthAdjust="spacingAndGlyphs">this turn</text>
+<line class="ln" x1="620" y1="455" x2="530" y2="455" marker-end="url(#ah)"/>
+<text class="qt" x="575" y="475" font-size="12" text-anchor="middle" textLength="35.5" lengthAdjust="spacingAndGlyphs">earlier</text>
+<text class="qt" x="575" y="491" font-size="12" text-anchor="middle" textLength="29.3" lengthAdjust="spacingAndGlyphs">turns</text>
+<line class="ln" x1="530" y1="668.5" x2="620" y2="668.5" marker-end="url(#ah)"/>
+<text class="qt" x="575" y="660.5" font-size="12" text-anchor="middle" textLength="44.3" lengthAdjust="spacingAndGlyphs">tool call</text>
+<line class="ln" x1="620" y1="696.5" x2="530" y2="696.5" marker-end="url(#ah)"/>
+<text class="qt" x="575" y="716.5" font-size="12" text-anchor="middle" textLength="38.1" lengthAdjust="spacingAndGlyphs">results</text>
+<line class="ln" x1="210" y1="668.5" x2="300" y2="668.5" marker-end="url(#ah)"/>
+<text class="qt" x="255" y="660.5" font-size="12" text-anchor="middle" textLength="66.7" lengthAdjust="spacingAndGlyphs">answer now</text>
+<text class="tx" x="312" y="198" font-size="14" font-weight="600" textLength="74.5" lengthAdjust="spacingAndGlyphs">Ask screen</text>
+<text class="qt" x="312" y="223" font-size="13" textLength="157.3" lengthAdjust="spacingAndGlyphs">Sends the question, and a</text>
+<text class="qt" x="312" y="240" font-size="13" textLength="147.9" lengthAdjust="spacingAndGlyphs">follow-up’s conversation</text>
+<text class="qt" x="312" y="257" font-size="13" textLength="164.8" lengthAdjust="spacingAndGlyphs">id. Shows each tool step as</text>
+<text class="qt" x="312" y="274" font-size="13" textLength="67.1" lengthAdjust="spacingAndGlyphs">it happens.</text>
+<rect class="pill" x="452" y="162" width="66" height="20" rx="10"/>
+<text class="bl" x="460" y="176" font-size="12" font-weight="500" textLength="50" lengthAdjust="spacingAndGlyphs">changed</text>
+<text class="tx" x="32" y="394" font-size="14" font-weight="600" textLength="94.5" lengthAdjust="spacingAndGlyphs">Answer cache</text>
+<text class="qt" x="32" y="419" font-size="13" textLength="129.5" lengthAdjust="spacingAndGlyphs">Same question, same</text>
+<text class="qt" x="32" y="436" font-size="13" textLength="139.5" lengthAdjust="spacingAndGlyphs">archive, same settings:</text>
+<text class="qt" x="32" y="453" font-size="13" textLength="140.5" lengthAdjust="spacingAndGlyphs">the stored answer, with</text>
+<text class="qt" x="32" y="470" font-size="13" textLength="84.1" lengthAdjust="spacingAndGlyphs">no model call.</text>
+<rect class="pill" x="132" y="358" width="66" height="20" rx="10"/>
+<text class="bl" x="140" y="372" font-size="12" font-weight="500" textLength="50" lengthAdjust="spacingAndGlyphs">changed</text>
+<text class="tx" x="312" y="394" font-size="14" font-weight="600" textLength="73.7" lengthAdjust="spacingAndGlyphs">Search API</text>
+<text class="qt" x="312" y="419" font-size="13" textLength="171.3" lengthAdjust="spacingAndGlyphs">Checks the key’s daily token</text>
+<text class="qt" x="312" y="436" font-size="13" textLength="158" lengthAdjust="spacingAndGlyphs">quota, looks in the answer</text>
+<text class="qt" x="312" y="453" font-size="13" textLength="184.4" lengthAdjust="spacingAndGlyphs">cache, loads the conversation,</text>
+<text class="qt" x="312" y="470" font-size="13" textLength="130.3" lengthAdjust="spacingAndGlyphs">then starts the agent.</text>
+<rect class="pill" x="452" y="358" width="66" height="20" rx="10"/>
+<text class="bl" x="460" y="372" font-size="12" font-weight="500" textLength="50" lengthAdjust="spacingAndGlyphs">changed</text>
+<text class="tx" x="632" y="394" font-size="14" font-weight="600" textLength="127.7" lengthAdjust="spacingAndGlyphs">Conversation store</text>
+<text class="qt" x="632" y="419" font-size="13" textLength="139.8" lengthAdjust="spacingAndGlyphs">Keeps earlier turns and</text>
+<text class="qt" x="632" y="436" font-size="13" textLength="143.1" lengthAdjust="spacingAndGlyphs">tool results for 30 days,</text>
+<text class="qt" x="632" y="453" font-size="13" textLength="104" lengthAdjust="spacingAndGlyphs">replayed with the</text>
+<text class="qt" x="632" y="470" font-size="13" textLength="142.8" lengthAdjust="spacingAndGlyphs">5-minute prompt cache</text>
+<text class="qt" x="632" y="487" font-size="13" textLength="129.5" lengthAdjust="spacingAndGlyphs">so a follow-up reuses</text>
+<text class="qt" x="632" y="504" font-size="13" textLength="90.9" lengthAdjust="spacingAndGlyphs">what was read.</text>
+<rect class="pill" x="758.3" y="358" width="39.7" height="20" rx="10"/>
+<text class="bl" x="766.3" y="372" font-size="12" font-weight="500" textLength="23.7" lengthAdjust="spacingAndGlyphs">new</text>
+<text class="tx" x="32" y="624" font-size="14" font-weight="600" textLength="40.9" lengthAdjust="spacingAndGlyphs">Limits</text>
+<text class="qt" x="32" y="649" font-size="13" textLength="141" lengthAdjust="spacingAndGlyphs">Steps, characters read,</text>
+<text class="qt" x="32" y="666" font-size="13" textLength="134.4" lengthAdjust="spacingAndGlyphs">seconds and the key’s</text>
+<text class="qt" x="32" y="683" font-size="13" textLength="117.8" lengthAdjust="spacingAndGlyphs">quota. At a limit the</text>
+<text class="qt" x="32" y="700" font-size="13" textLength="137.2" lengthAdjust="spacingAndGlyphs">agent is told to answer</text>
+<text class="qt" x="32" y="717" font-size="13" textLength="121.5" lengthAdjust="spacingAndGlyphs">with what it has; the</text>
+<text class="qt" x="32" y="734" font-size="13" textLength="105.3" lengthAdjust="spacingAndGlyphs">answer is marked</text>
+<text class="qt" x="32" y="751" font-size="13" textLength="100.3" lengthAdjust="spacingAndGlyphs">partly answered.</text>
+<rect class="pill" x="158.3" y="588" width="39.7" height="20" rx="10"/>
+<text class="bl" x="166.3" y="602" font-size="12" font-weight="500" textLength="23.7" lengthAdjust="spacingAndGlyphs">new</text>
+<text class="tx" x="312" y="624" font-size="14" font-weight="600" textLength="113.5" lengthAdjust="spacingAndGlyphs">Answering agent</text>
+<text class="qt" x="312" y="649" font-size="13" textLength="184.9" lengthAdjust="spacingAndGlyphs">One model chosen in Settings,</text>
+<text class="qt" x="312" y="666" font-size="13" textLength="174.9" lengthAdjust="spacingAndGlyphs">Sonnet by default, calls tools</text>
+<text class="qt" x="312" y="683" font-size="13" textLength="123.2" lengthAdjust="spacingAndGlyphs">in a loop until it calls</text>
+<text class="qt" x="312" y="700" font-size="13" textLength="158.2" lengthAdjust="spacingAndGlyphs">final_answer. It answers in</text>
+<text class="qt" x="312" y="717" font-size="13" textLength="139.6" lengthAdjust="spacingAndGlyphs">text, tables, charts or a</text>
+<text class="qt" x="312" y="734" font-size="13" textLength="109.6" lengthAdjust="spacingAndGlyphs">sanitised drawing.</text>
+<rect class="pill" x="478.3" y="588" width="39.7" height="20" rx="10"/>
+<text class="bl" x="486.3" y="602" font-size="12" font-weight="500" textLength="23.7" lengthAdjust="spacingAndGlyphs">new</text>
+<text class="tx" x="632" y="624" font-size="14" font-weight="600" textLength="88.1" lengthAdjust="spacingAndGlyphs">Archive tools</text>
+<text class="tx" x="632" y="649" font-size="12.5" style="font-family:SFMono-Regular, &quot;SF Mono&quot;, Menlo, Consolas, &quot;Liberation Mono&quot;, monospace" textLength="112.9" lengthAdjust="spacingAndGlyphs">semantic_search</text>
+<text class="tx" x="632" y="666" font-size="12.5" style="font-family:SFMono-Regular, &quot;SF Mono&quot;, Menlo, Consolas, &quot;Liberation Mono&quot;, monospace" textLength="105.4" lengthAdjust="spacingAndGlyphs">keyword_search</text>
+<text class="tx" x="632" y="683" font-size="12.5" style="font-family:SFMono-Regular, &quot;SF Mono&quot;, Menlo, Consolas, &quot;Liberation Mono&quot;, monospace" textLength="112.9" lengthAdjust="spacingAndGlyphs">fetch_documents</text>
+<text class="tx" x="632" y="700" font-size="12.5" style="font-family:SFMono-Regular, &quot;SF Mono&quot;, Menlo, Consolas, &quot;Liberation Mono&quot;, monospace" textLength="90.3" lengthAdjust="spacingAndGlyphs">list_filters</text>
+<text class="qt" x="632" y="723" font-size="13" textLength="135.8" lengthAdjust="spacingAndGlyphs">The MCP server’s own</text>
+<text class="qt" x="632" y="740" font-size="13" textLength="126.5" lengthAdjust="spacingAndGlyphs">tools, each bound by</text>
+<text class="qt" x="632" y="757" font-size="13" textLength="101.8" lengthAdjust="spacingAndGlyphs">the user’s filters.</text>
+<text class="tx" x="632" y="877" font-size="14" font-weight="600" textLength="87.1" lengthAdjust="spacingAndGlyphs">Search index</text>
+<text class="qt" x="632" y="902" font-size="13" textLength="108.1" lengthAdjust="spacingAndGlyphs">Every document’s</text>
+<text class="qt" x="632" y="919" font-size="13" textLength="136.8" lengthAdjust="spacingAndGlyphs">passages, for meaning</text>
+<text class="qt" x="632" y="936" font-size="13" textLength="124.9" lengthAdjust="spacingAndGlyphs">and keyword search.</text>
+<text class="tx" x="20" y="877" font-size="14" font-weight="600" textLength="35.4" lengthAdjust="spacingAndGlyphs">Gone</text>
+<text class="qt" x="20" y="902" font-size="13" textLength="457.3" lengthAdjust="spacingAndGlyphs">The old planner, readers and gates. One model’s chain of tool calls replaces</text>
+<text class="qt" x="20" y="919" font-size="13" textLength="198.6" lengthAdjust="spacingAndGlyphs">the many model calls they made.</text>
+<g class="note n-partly"><rect class="pill" x="554" y="217" width="112.7" height="22" rx="11"/><text class="bl" x="564" y="232" font-size="12" font-weight="500" textLength="92.7" lengthAdjust="spacingAndGlyphs">Partly answered</text></g>
+<g class="note n-replay"><rect class="pill" x="604.6" y="544" width="205.4" height="22" rx="11"/><text class="bl" x="614.6" y="559" font-size="12" font-weight="500" textLength="185.4" lengthAdjust="spacingAndGlyphs">replayed from the prompt cache</text></g>
+<circle class="dot d-askApi" r="5" cx="0" cy="0"/>
+<circle class="dot d-apiAgent" r="5" cx="0" cy="0"/>
+<circle class="dot d-agentTools" r="5" cx="0" cy="0"/>
+<circle class="dot d-toolsIndex" r="5" cx="0" cy="0"/>
+<circle class="dot d-indexTools" r="5" cx="0" cy="0"/>
+<circle class="dot d-toolsAgent" r="5" cx="0" cy="0"/>
+<circle class="dot d-agentApi" r="5" cx="0" cy="0"/>
+<circle class="dot d-apiAsk" r="5" cx="0" cy="0"/>
+<circle class="dot d-storeApi" r="5" cx="0" cy="0"/>
+<circle class="dot d-apiStore" r="5" cx="0" cy="0"/>
+<circle class="dot d-limitsAgent" r="5" cx="0" cy="0"/>
+</svg>
