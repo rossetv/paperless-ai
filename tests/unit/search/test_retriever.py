@@ -450,7 +450,7 @@ def test_strict_resolution_keeps_every_spec_inside_the_user_filters() -> None:
     """Strict mode adds no unfiltered twin and no date-guessing spec."""
     from datetime import date
 
-    from search.refinement import raw_rag_plan
+    from search.retriever import raw_rag_plan
     from search.retriever import resolve_specs
     from tests.helpers.factories import make_facet_set
 

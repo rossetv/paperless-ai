@@ -7,12 +7,8 @@ import dataclasses
 import pytest
 
 from search.models import (
-    AnswerOutcome,
-    Answered,
     ClarifyNeeded,
     FilterCandidates,
-    NeedsMore,
-    PlanOutcome,
     PlannedSpec,
     RetrievalPlan,
     RetrievalSignal,
@@ -205,55 +201,6 @@ class TestSearchResult:
             search_result.answer = "changed"  # type: ignore[misc]
 
 
-class TestAnswered:
-    def test_construction(self) -> None:
-        answered = Answered(
-            answer="The warranty expires in 2030.",
-            citations=(7, 12),
-        )
-        assert answered.answer == "The warranty expires in 2030."
-        assert answered.citations == (7, 12)
-
-    def test_is_frozen(self) -> None:
-        answered = Answered(answer="answer", citations=(1,))
-        with pytest.raises(Exception):  # FrozenInstanceError
-            answered.answer = "changed"  # type: ignore[misc]
-
-
-class TestNeedsMore:
-    def test_construction(self) -> None:
-        needs_more = NeedsMore(adjustment="broaden date range to 2018–2025")
-        assert needs_more.adjustment == "broaden date range to 2018–2025"
-
-    def test_is_frozen(self) -> None:
-        needs_more = NeedsMore(adjustment="original")
-        with pytest.raises(Exception):  # FrozenInstanceError
-            needs_more.adjustment = "changed"  # type: ignore[misc]
-
-
-class TestAnswerOutcome:
-    def test_answered_isinstance_narrowing(self) -> None:
-        outcome: AnswerOutcome = Answered(answer="yes", citations=(3,))
-        assert isinstance(outcome, Answered)
-        assert not isinstance(outcome, NeedsMore)
-
-    def test_needs_more_isinstance_narrowing(self) -> None:
-        outcome: AnswerOutcome = NeedsMore(adjustment="try broader terms")
-        assert isinstance(outcome, NeedsMore)
-        assert not isinstance(outcome, Answered)
-
-    def test_answered_carries_correct_payload(self) -> None:
-        outcome: AnswerOutcome = Answered(answer="42", citations=(1, 2, 3))
-        assert isinstance(outcome, Answered)
-        assert outcome.answer == "42"
-        assert outcome.citations == (1, 2, 3)
-
-    def test_needs_more_carries_correct_payload(self) -> None:
-        outcome: AnswerOutcome = NeedsMore(adjustment="include earlier documents")
-        assert isinstance(outcome, NeedsMore)
-        assert outcome.adjustment == "include earlier documents"
-
-
 class TestClarifyNeeded:
     def test_construction(self) -> None:
         cn = ClarifyNeeded(reason="Query is too vague to produce a useful search plan.")
@@ -280,18 +227,6 @@ class TestRetrievalSignal:
         sig = RetrievalSignal(best_vector_similarity=0.5, has_keyword_hit=True)
         with pytest.raises(dataclasses.FrozenInstanceError):
             sig.has_keyword_hit = False  # type: ignore[misc]
-
-
-class TestPlanOutcome:
-    def test_retrieval_plan_is_a_valid_plan_outcome(self) -> None:
-        outcome: PlanOutcome = make_retrieval_plan()
-        assert isinstance(outcome, RetrievalPlan)
-        assert not isinstance(outcome, ClarifyNeeded)
-
-    def test_clarify_needed_is_a_valid_plan_outcome(self) -> None:
-        outcome: PlanOutcome = ClarifyNeeded(reason="too vague")
-        assert isinstance(outcome, ClarifyNeeded)
-        assert not isinstance(outcome, RetrievalPlan)
 
 
 class TestSearchResultOutcomeKind:

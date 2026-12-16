@@ -22,7 +22,6 @@ from tests.helpers.factories import (
     make_indexed_document,
     make_search_settings,
 )
-from tests.helpers.llm import ScriptedLLMClient, planner_response_json
 from tests.unit.search.conftest import build_search_core
 
 TOOLS = {spec.name: spec for spec in AGENT_TOOLS}
@@ -60,9 +59,6 @@ def _core_with_unfiltered_hit():
     reset_search_result_cache()
     core = build_search_core(
         settings=make_search_settings(),
-        llm_client=ScriptedLLMClient(
-            planner_response=planner_response_json(), synthesiser_responses=[]
-        ),
         store_reader=store,
         embedding_client=embedder,
     )

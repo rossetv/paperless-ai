@@ -9,10 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from search.models import (
-    Answered,
     CostSummary,
     FilterCandidates,
-    NeedsMore,
     PlannedSpec,
     RetrievalPlan,
     RetrievedChunk,
@@ -102,28 +100,6 @@ def make_retrieved_chunk(
         rrf_score=rrf_score,
         vector_similarity=vector_similarity,
     )
-
-
-# Synthesiser outcome shapes
-
-
-def make_answered(
-    *,
-    answer: str = "The synthesised answer.",
-    citations: tuple[int, ...] = (1,),
-) -> Answered:
-    """Create an Answered synthesiser outcome with one citation by default."""
-    return Answered(answer=answer, citations=citations)
-
-
-def make_needs_more(
-    *, adjustment: str = "Broaden the search to related documents."
-) -> NeedsMore:
-    """Create a NeedsMore synthesiser outcome with a generic adjustment hint."""
-    return NeedsMore(adjustment=adjustment)
-
-
-# Result shapes
 
 
 def make_source_document(
