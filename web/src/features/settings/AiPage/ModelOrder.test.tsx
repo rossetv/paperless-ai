@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { ModelOrder } from './ModelOrder';
@@ -157,6 +157,13 @@ describe('ModelOrder', () => {
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('combobox', { name: 'Reading scans new backup' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Add a backup' })).toHaveFocus();
+  });
+
+  it('Escape while a word is still being composed leaves the new backup’s picker open', async () => {
+    setup();
+    await userEvent.click(screen.getByRole('button', { name: 'Add a backup' }));
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Reading scans new backup' }), { key: 'Escape', isComposing: true });
+    expect(screen.getByRole('combobox', { name: 'Reading scans new backup' })).toBeInTheDocument();
   });
 
   it('a listed id pasted whole into the new backup’s box becomes a backup with the focus in it', async () => {

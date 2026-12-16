@@ -131,3 +131,64 @@ test('a backup’s own model id typed key by key becomes a backup at once, its b
   await expect(box).toBeFocused();
   await expect(page.getByText('1 unsaved change')).toBeVisible();
 });
+
+test('Save pressed while a model id is still being typed saves it with the other change', async ({ page }, testInfo) => {
+  test.skip(isPhone(testInfo) || !testInfo.project.name.startsWith('chromium'), 'saves the shared stage, so one wide project does it');
+  const target = stage('populated');
+  await signIn(page, target, user(target, 'admin'));
+  await page.goto(`${target.url}/settings/ai`);
+  await page.getByRole('button', { name: /^Sorting and tagging/ }).click();
+  const thinking = page.getByRole('combobox', { name: 'Sorting and tagging thinking' });
+  const backup = page.getByRole('combobox', { name: 'Sorting and tagging backup 1' });
+  const [effort, model] = [await thinking.inputValue(), await backup.inputValue()];
+  const otherEffort = await thinking.locator('option').evaluateAll(
+    (options, current) => (options as HTMLOptionElement[]).map((o) => o.value).find((v) => v !== current),
+    effort,
+  );
+  await thinking.selectOption(otherEffort as string);
+
+  await backup.selectOption('__other__');
+  const box = page.getByRole('textbox', { name: 'Sorting and tagging backup 1, model ID' });
+  await box.fill('');
+  await box.pressSequentially('gpt-own-model');
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  const before = await save.boundingBox();
+  await save.click();
+  await expect(page.getByText('Settings saved.')).toBeVisible();
+  expect(before).not.toBeNull();
+
+  await page.reload();
+  await page.getByRole('button', { name: /^Sorting and tagging/ }).click();
+  await expect(page.getByRole('textbox', { name: 'Sorting and tagging backup 1, model ID' })).toHaveValue('gpt-own-model');
+  await expect(thinking).toHaveValue(otherEffort as string);
+
+  // Put it back, so the shared stage stays as it was.
+  await backup.selectOption(model);
+  await thinking.selectOption(effort);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText(/unsaved change/)).toBeHidden();
+});
+
+test('each provider tile keeps its text inside it, on a wide screen and a narrow one', async ({ page }, testInfo) => {
+  test.skip(isPhone(testInfo), 'the widths are set here');
+  const target = stage('populated');
+  await signIn(page, target, user(target, 'admin'));
+  for (const width of [700, 820, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${target.url}/settings/ai`);
+    const tiles = page.getByRole('radiogroup', { name: 'Provider for every job' }).getByRole('radio');
+    await expect(tiles).toHaveCount(3);
+    const spills = await tiles.evaluateAll((radios) =>
+      radios.flatMap((radio) => {
+        const box = radio.getBoundingClientRect();
+        return Array.from(radio.querySelectorAll('span'))
+          .filter((span) => {
+            const text = span.getBoundingClientRect();
+            return text.width > 0 && (text.left < box.left - 0.5 || text.right > box.right + 0.5);
+          })
+          .map((span) => span.textContent);
+      }),
+    );
+    expect(spills, `at ${width} px`).toEqual([]);
+  }
+});

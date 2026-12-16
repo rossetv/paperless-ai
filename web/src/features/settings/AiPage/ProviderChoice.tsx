@@ -79,7 +79,11 @@ export function ProviderChoice({ label, value, providers, details, onChange, dis
               </span>
               {detail !== undefined && (
                 <span id={`${id}-${provider}-detail`} className={styles['detail']}>
-                  <span className={styles['kind']}>{detail.kind} ·</span> {detail.state}
+                  <span className={styles['kind']}>
+                    {detail.kind}{' '}
+                    <span className={styles['separator']}>·</span>
+                  </span>{' '}
+                  {detail.state}
                 </span>
               )}
             </span>

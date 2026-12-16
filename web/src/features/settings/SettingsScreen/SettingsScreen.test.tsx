@@ -1068,6 +1068,19 @@ describe('SettingsScreen', () => {
       expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
     });
 
+    it('Fix model finds the empty backup after its job has been closed and opened again', async () => {
+      await renderApi();
+      let ocr = await openJob('Reading scans');
+      await userEvent.selectOptions(within(ocr).getByRole('combobox', { name: 'Reading scans backup 1' }), '__other__');
+      await userEvent.clear(within(ocr).getByRole('textbox', { name: 'Reading scans backup 1, model ID' }));
+      const head = screen.getByRole('button', { name: /^Reading scans/ });
+      await userEvent.click(head);
+      await waitFor(() => expect(head).toHaveAttribute('aria-expanded', 'false'));
+      ocr = await openJob('Reading scans');
+      await userEvent.click(screen.getByRole('button', { name: 'Fix model' }));
+      await waitFor(() => expect(within(ocr).getByRole('combobox', { name: 'Reading scans backup 1' })).toHaveFocus());
+    });
+
     it('never locks Ollama: choosing it with no address opens the address and holds the save', async () => {
       await renderApi({ ...SETTINGS, OLLAMA_BASE_URL: '' });
       const ocr = await openJob('Reading scans');
