@@ -52,7 +52,9 @@ _MAX_REFERENCE = 40
 _MIN_REFERENCE_SIGNS = 3
 # Angle brackets (a fence or a tag), control, zero-width and text-direction
 # characters: none belongs in a one-line note.
-_UNSAFE_CHARS = re.compile("[<>\x00-\x1f\x7f-\x9f​-‏ -‮⁦-⁩﻿]")
+_UNSAFE_CHARS = re.compile(
+    "[<>\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]"
+)
 _NOT_SIGN = re.compile(r"\W|_")
 
 
