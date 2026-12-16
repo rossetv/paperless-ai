@@ -397,8 +397,10 @@ def test_a_keyword_in_a_date_range_is_counted_by_its_keyword(
         ],
         _total_reply(gas_2024),
         set_question=True,
-        SEARCH_TOP_K=20,
-        SEARCH_PER_SPEC_K=20,
+        # Room for the fifteen matches; a sixteenth slot would go to the
+        # unfiltered copy's other years, which would then be counted too.
+        SEARCH_TOP_K=15,
+        SEARCH_PER_SPEC_K=15,
     )
 
     assert result.coverage is not None
@@ -478,7 +480,7 @@ def test_a_semantic_search_with_stray_keywords_counts_by_its_date_range(
     assert (result.coverage.matched, result.coverage.read) == (3, 3)
 
 
-def test_a_kind_scoped_keyword_search_is_counted_by_its_kind_alone(
+def test_a_kind_scoped_keyword_search_is_counted_by_its_kind_while_reads_stay_in_it(
     archive: tuple[Any, Any],
 ) -> None:
     result, _prompt = _ask(
@@ -496,7 +498,61 @@ def test_a_kind_scoped_keyword_search_is_counted_by_its_kind_alone(
         ],
         {"outcome": "answered", "answer": "These [x].", "citations": []},
         set_question=True,
+        # One slot, which the scoped search's best match takes: its unfiltered
+        # copy reads nothing outside the kind, so it is not counted.
+        SEARCH_TOP_K=1,
     )
 
     assert result.coverage is not None
     assert result.coverage.matched == 12
+
+
+def test_a_broad_keyword_search_that_brings_in_reads_joins_the_count(
+    archive: tuple[Any, Any],
+) -> None:
+    gas = [bill_id(GAS, 2024, m) for m in range(1, 13)]
+    water = [bill_id(WATER, y, m) for y in (2023, 2024, 2025) for m in range(1, 13)]
+    result, prompt = _ask(
+        archive,
+        "What did gas and water cost me?",
+        [
+            _year_spec(GAS, 2024),
+            _make_spec(mode="keyword", semantic=None, keywords=["water"]),
+        ],
+        _total_reply(gas + water),
+        set_question=True,
+        SEARCH_TOP_K=20,
+        SEARCH_PER_SPEC_K=20,
+    )
+
+    assert _read_ids(prompt) & set(water), "the water search reached the writer"
+    assert result.coverage is not None
+    # The gas year, every water bill and the eight newsletters about water.
+    assert result.coverage.matched == 12 + 36 + 8
+    assert result.coverage.basis == "filters_and_keywords"
+    assert result.answer_status == "partial"
+    table = next(block for block in result.blocks if block["type"] == "table")
+    assert table["total"] is None
+
+
+def test_a_broad_search_that_reads_an_out_of_year_bill_widens_the_count(
+    archive: tuple[Any, Any],
+) -> None:
+    year_ids = [bill_id(ELECTRIC, 2025, m) for m in range(1, 13)]
+    result, prompt = _ask(
+        archive,
+        "What did I pay for electricity in total in 2025?",
+        [
+            _year_spec(ELECTRIC, 2025),
+            _make_spec(mode="keyword", semantic=None, keywords=["electricity", "2023"]),
+        ],
+        _total_reply(year_ids),
+        set_question=True,
+        SEARCH_TOP_K=20,
+        SEARCH_PER_SPEC_K=20,
+    )
+
+    assert _read_ids(prompt) - set(year_ids), "an out-of-year document was read"
+    assert result.coverage is not None
+    assert result.coverage.matched is not None and result.coverage.matched > 12
+    assert result.answer_status == "partial"

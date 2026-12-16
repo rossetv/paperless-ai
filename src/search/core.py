@@ -238,10 +238,16 @@ class _RetrievalPhaseResult:
 
 @dataclass(frozen=True, slots=True)
 class _MatchSet:
-    """Every document in the store the searches were meant for, and how found."""
+    """Every document in the store the searches were meant for, and how found.
+
+    ``broad`` holds the terms of the unfiltered keyword searches left out of
+    ``ids``: they join it only once they bring a document outside it into
+    what the answer reads.
+    """
 
     ids: frozenset[int]
     basis: CoverageBasis
+    broad: tuple[tuple[str, ...], ...] = ()
 
 
 class SearchCore:
@@ -1372,9 +1378,11 @@ class SearchCore:
                 and not defines_set(spec.filters)
             )
         )
+        broad: tuple[tuple[str, ...], ...] = ()
         if filter_sets or any(f != _EMPTY_FILTERS for _, f in keyword_specs):
             # An unfiltered keyword search (a recall copy of a scoped one, or
             # the plan's broad pass) does not say what the question is about.
+            broad = tuple(t for t, f in keyword_specs if f == _EMPTY_FILTERS)
             keyword_specs = [(t, f) for t, f in keyword_specs if f != _EMPTY_FILTERS]
         try:
             ids = (
@@ -1398,21 +1406,33 @@ class SearchCore:
             if filter_sets
             else "keywords"
         )
-        return _MatchSet(ids, basis) if ids else None
+        return _MatchSet(ids, basis, broad) if ids else None
 
-    @staticmethod
     def _coverage(
-        match_set: _MatchSet | None, chunks: list[RetrievedChunk]
+        self, match_set: _MatchSet | None, chunks: list[RetrievedChunk]
     ) -> Coverage:
-        """How many documents matched, and how many of them *chunks* come from."""
+        """How many documents matched, and how many of them *chunks* come from.
+
+        *chunks* are what the answer step reads. A broad keyword search that
+        brought in a document outside the matched set joins it whole, so no
+        document read could be summed without being counted.
+        """
         read_ids = {chunk.document_id for chunk in chunks}
         if match_set is None:
             return Coverage(matched=None, read=len(read_ids), basis=None)
-        return Coverage(
-            matched=len(match_set.ids),
-            read=len(read_ids & match_set.ids),
-            basis=match_set.basis,
-        )
+        ids, basis = match_set.ids, match_set.basis
+        for terms in match_set.broad:
+            outside = read_ids - ids
+            if not outside:
+                break
+            try:
+                found = self._store_reader.keyword_document_ids(terms, _EMPTY_FILTERS)
+            except StoreError as exc:
+                log.warning("search.match_count_failed", error=type(exc).__name__)
+                return Coverage(matched=None, read=len(read_ids), basis=None)
+            if found & outside:
+                ids, basis = ids | found, "filters_and_keywords"
+        return Coverage(matched=len(ids), read=len(read_ids & ids), basis=basis)
 
     def _merge_documents(
         self,
@@ -1631,7 +1651,8 @@ def _union(left: _MatchSet | None, right: _MatchSet | None) -> _MatchSet | None:
     if left is None or right is None:
         return left or right
     basis = left.basis if left.basis == right.basis else "filters_and_keywords"
-    return _MatchSet(left.ids | right.ids, basis)
+    broad = tuple(dict.fromkeys(left.broad + right.broad))
+    return _MatchSet(left.ids | right.ids, basis, broad)
 
 
 def _is_set_question(plan: RetrievalPlan, query: str) -> bool:
@@ -1648,11 +1669,12 @@ def _aggregates_allowed(coverage: Coverage, set_question: bool) -> bool:
     """Whether a total, an average or an aggregate figure may be shown.
 
     Always for a question about one document or value; for a question about
-    a whole set, only when every matching document was read.
+    a whole set, only when every matching document was read. More read than
+    matched means the count missed something read, so it is not complete.
     """
     if not set_question:
         return True
-    return coverage.matched is not None and coverage.read >= coverage.matched
+    return coverage.matched is not None and coverage.read == coverage.matched
 
 
 def _raise_if_out_of_credit(outcomes: list[str]) -> None:

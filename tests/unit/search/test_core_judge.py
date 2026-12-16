@@ -497,3 +497,11 @@ def _core_with(llm_client, store_reader, **overrides):  # type: ignore[no-untype
         store_reader=store_reader,
         embedding_client=_embedding_client(),
     )
+
+
+def test_more_read_than_matched_is_never_a_complete_set() -> None:
+    from search.core import _aggregates_allowed
+    from search.models import Coverage
+
+    assert not _aggregates_allowed(Coverage(matched=3, read=5, basis="filters"), True)
+    assert _aggregates_allowed(Coverage(matched=3, read=3, basis="filters"), True)
