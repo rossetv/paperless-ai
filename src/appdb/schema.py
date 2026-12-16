@@ -6,7 +6,7 @@ import sqlite3
 
 from appdb.migrations import run_migrations
 
-SCHEMA_VERSION: int = 13
+SCHEMA_VERSION: int = 14
 
 # v1: users and sessions. role and status are CHECK-constrained so a bad write
 # fails at the database. sessions.token_hash is the SHA-256 hex of the cookie
@@ -270,6 +270,23 @@ CREATE TABLE IF NOT EXISTS set_plans (
 
 CREATE INDEX IF NOT EXISTS idx_set_plans_asker_created
     ON set_plans (asker, created_at);
+"""
+
+
+# v14: conversations, the agent's running history for one asker: the model
+# items (tool calls and results included) and the question/answer turns.
+SCHEMA_V14: str = """
+CREATE TABLE IF NOT EXISTS conversations (
+    id         TEXT PRIMARY KEY,
+    asker      TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    items_json TEXT NOT NULL,
+    turns_json TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_conversations_asker_updated
+    ON conversations (asker, updated_at);
 """
 
 
