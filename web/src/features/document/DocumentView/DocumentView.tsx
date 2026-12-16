@@ -198,8 +198,13 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
               <Icon name="chevron-up" size="small" />
             </IconButton>
             <span className={styles['count']} aria-live="polite">
-              <span className="visually-hidden">Passage </span>
-              {current + 1} of {marks.length}
+              <span className={styles['count-long']}>
+                <span className="visually-hidden">Passage </span>
+                {current + 1} of {marks.length}
+              </span>
+              <span className={styles['count-short']} aria-hidden="true">
+                {current + 1}/{marks.length}
+              </span>
             </span>
             <IconButton label="Next passage" onClick={() => step(1)} disabled={current === marks.length - 1}>
               <Icon name="chevron-down" size="small" />
