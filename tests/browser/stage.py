@@ -192,6 +192,9 @@ class Stage:
                 # similarity floor tuned for those would turn good questions away;
                 # set here, a wizard-made install starts with it off as well.
                 "SEARCH_GATE_RELEVANCE": "false",
+                # The least a lookup may read whole, so the sample's long insurance
+                # documents overflow it and are noted instead.
+                "SEARCH_LOOKUP_READ_TOKENS": "8000",
             }
         )
         if self.kind == "fresh":
