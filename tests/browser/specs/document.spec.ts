@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { capture } from '../support/capture';
-import { expect, expectNoSidewaysScroll, signIn, test } from '../support/app';
+import { expect, expectNoSidewaysScroll, isPhone, signIn, test } from '../support/app';
 import { stage, user } from '../support/stage';
 
 const TOUCH = 44;
@@ -133,6 +133,8 @@ async function openCited(page: Page, slowText = false): Promise<void> {
   expect(id).toBeDefined();
   await page.goto(`${populated.url}/document/${id}?cite=1`);
   await expect(page.getByRole('heading', { name: /Tenancy agreement/ })).toBeVisible();
+  // A reload that cuts a request short is logged as an error in WebKit.
+  await page.waitForLoadState('networkidle');
   await page.evaluate(
     (passages) => history.replaceState({ usr: { passages }, key: 'cited', idx: 0 }, ''),
     [{ text: clause(5) }, { text: clause(30) }, { text: clause(55) }],
@@ -215,24 +217,38 @@ for (const cited of [false, true]) {
   });
 }
 
-test('with several passages cited the bar fits inside the document’s column, before and after copying', async ({ page, context }, testInfo) => {
-  await openCited(page);
-  await expect(page.getByText('1 of 3')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Copy' })).toBeVisible();
-  const fits = async (): Promise<void> => {
-    const bar = await box(barOf(page));
-    const column = await box(barOf(page).locator('xpath=..'));
-    expect(bar.x).toBeGreaterThanOrEqual(column.x - 0.5);
-    expect(bar.x + bar.width).toBeLessThanOrEqual(column.x + column.width + 0.5);
-  };
-  await capture(page, testInfo, 'cited bar');
-  await fits();
-  await expectNoSidewaysScroll(page);
-
-  if (testInfo.project.name.startsWith('chromium')) {
-    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-    await page.getByRole('button', { name: 'Copy' }).click();
-    await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible();
+// Phones down to the narrowest still sold, and the project's own width.
+for (const narrower of [0, 360, 320]) {
+  test(`with several passages cited the bar fits inside the document’s column, before and after copying (${narrower || 'project'} wide)`, async ({ page, context }, testInfo) => {
+    if (narrower > 0) {
+      test.skip(!isPhone(testInfo), 'Only phones come this narrow.');
+      await page.setViewportSize({ width: narrower, height: page.viewportSize()?.height ?? 852 });
+    }
+    await openCited(page, true);
+    const pill = page.getByRole('radiogroup');
+    await expect(page.getByText('Loading the text')).toBeVisible();
+    const before = await box(pill);
+    await expect(page.getByText('1 of 3')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Copy' })).toBeVisible();
+    const fits = async (): Promise<void> => {
+      const bar = await box(barOf(page));
+      const column = await box(barOf(page).locator('xpath=..'));
+      const now = await box(pill);
+      expect(bar.x).toBeGreaterThanOrEqual(column.x - 0.5);
+      expect(bar.x + bar.width).toBeLessThanOrEqual(column.x + column.width + 0.5);
+      // The switch sits inside the bar, where it stood before the steps and Copy came.
+      expect(now.x + now.width).toBeLessThanOrEqual(bar.x + bar.width + 0.5);
+      expect(Math.abs(now.x - before.x)).toBeLessThan(1);
+    };
+    await capture(page, testInfo, 'cited bar');
     await fits();
-  }
-});
+    await expectNoSidewaysScroll(page);
+
+    if (testInfo.project.name.startsWith('chromium')) {
+      await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+      await page.getByRole('button', { name: 'Copy' }).click();
+      await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible();
+      await fits();
+    }
+  });
+}

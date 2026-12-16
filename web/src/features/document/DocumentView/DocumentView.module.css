@@ -59,6 +59,39 @@
   color: var(--colour-text-secondary);
 }
 
+.count-short {
+  display: none;
+}
+
+/*
+ * The narrowest phones: Copy keeps only its icon and the count its figures,
+ * so the bar with the steps still fits beside the switch.
+ */
+@container (width < 360px) {
+  .view .copy {
+    width: var(--size-control);
+    padding: 0;
+  }
+
+  .copy-label,
+  .count-long {
+    position: absolute;
+    width: var(--space-1);
+    height: var(--space-1);
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .view .count {
+    min-width: var(--space-32);
+  }
+
+  .count-short {
+    display: inline;
+  }
+}
+
 .text {
   white-space: pre-wrap;
 }
