@@ -60,13 +60,18 @@ test.describe('saving a job\'s models', () => {
     const saves = savesToStage(testInfo);
     const target = stage('populated');
     await signIn(page, target, user(target, 'admin'));
-    await page.goto(`${target.url}/settings/ai`);
     const head = page.getByRole('button', { name: new RegExp(`^${job}`) });
-    await head.click();
     const list = page.getByRole('list', { name: `${job} models, in the order they are tried` });
     const rows = list.getByRole('listitem');
-    await expect(rows).toHaveCount(2);
-    await expect(list.getByRole('combobox')).toHaveCount(2);
+    // The typing test below keeps its own model id saved for a few seconds: load again until both
+    // rows are picked from the catalogue, as the stage has them.
+    await expect(async () => {
+      await page.goto(`${target.url}/settings/ai`);
+      await head.click();
+      await expect(rows).toHaveCount(2, { timeout: 2_000 });
+      await expect(list.getByRole('combobox')).toHaveCount(2, { timeout: 2_000 });
+      expect(await picked(list)).not.toContain('__other__');
+    }).toPass({ timeout: 20_000 });
     const [main, backup] = await picked(list);
 
     // The summary that was clicked to open the job is out of sight: dropping must not bring it back.
@@ -294,4 +299,68 @@ test('an empty backup keeps its Backup label beside its handle after its job is 
   expect(label.width, 'the label is drawn, not only there for a screen reader').toBeGreaterThan(20);
   expect(label.x).toBeGreaterThanOrEqual(handle.x + handle.width);
   expect(label.x + label.width).toBeLessThanOrEqual(field.x);
+});
+
+test('a job’s provider pills fit their group without overlapping, from 700 px up', async ({ page }, testInfo) => {
+  test.skip(isPhone(testInfo), 'the widths are set here');
+  const target = stage('populated');
+  await signIn(page, target, user(target, 'admin'));
+  await page.goto(`${target.url}/settings/ai`);
+  await page.getByRole('button', { name: /^Reading scans/ }).click();
+  const group = page.getByRole('radiogroup', { name: 'Reading scans provider' });
+  await expect(group).toBeVisible();
+  for (const width of [700, 720, 740, 760, 780, 800, 820]) {
+    await page.setViewportSize({ width, height: 900 });
+    await settled(page);
+    const fit = await group.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const pills = Array.from(el.querySelectorAll('[role="radio"]')).map((pill) => ({ rect: pill.getBoundingClientRect(), spill: pill.scrollWidth - pill.clientWidth }));
+      return {
+        spill: pills.map((p) => p.spill),
+        outside: pills.filter((p) => p.rect.left < box.left - 0.5 || p.rect.right > box.right + 0.5).length,
+        overlap: pills.slice(1).filter((p, i) => p.rect.left < (pills[i]?.rect.right ?? 0) - 0.5).length,
+      };
+    });
+    expect(fit, `at ${width} px`).toEqual({ spill: [0, 0, 0], outside: 0, overlap: 0 });
+    if (width === 700) await capture(page, testInfo, 'pills 700');
+  }
+});
+
+test('the Backup label column fits the longest label shown and is only reserved while one is', async ({ page }, testInfo) => {
+  test.skip(isPhone(testInfo), 'the label shares the row with its picker on a wide screen only');
+  await page.setViewportSize({ width: 700, height: 900 });
+  const target = stage('populated');
+  await signIn(page, target, user(target, 'admin'));
+  await page.goto(`${target.url}/settings/ai`);
+  await page.getByRole('button', { name: /^Reading scans/ }).click();
+  const list = page.getByRole('list', { name: 'Reading scans models, in the order they are tried' });
+  const rows = list.getByRole('listitem');
+  await expect(rows).toHaveCount(2);
+  const pickerLeft = (row: Locator) => row.locator('select').first().evaluate((el) => Math.round(el.getBoundingClientRect().left));
+  const listLeft = Math.round((await list.boundingBox())?.x ?? 0);
+  // With no label shown, the picker keeps the room it had.
+  expect(await pickerLeft(rows.first()) - listLeft, 'a picker beside no label').toBeLessThanOrEqual(88);
+
+  // Ten empty backups: "Backup 10" is the widest label.
+  for (let n = 2; n <= 10; n += 1) {
+    await page.getByRole('button', { name: 'Add a backup' }).click();
+    await page.getByRole('combobox', { name: 'Reading scans new backup' }).selectOption('__other__');
+    await page.getByRole('textbox', { name: 'Reading scans new backup, model ID' }).pressSequentially('x');
+    await page.getByRole('textbox', { name: `Reading scans backup ${n}, model ID` }).fill('');
+  }
+  await expect(rows).toHaveCount(11);
+  const labels = await rows.evaluateAll((items) =>
+    items.map((item) => {
+      const place = Array.from(item.querySelectorAll('span')).find((span) => /^(Main|Backup \d+)$/.test(span.textContent ?? ''));
+      const picker = item.querySelector('select');
+      if (place === undefined || picker === null) return null;
+      const range = document.createRange();
+      range.selectNodeContents(place);
+      return { text: place.textContent, drawn: range.getBoundingClientRect().right, picker: Math.round(picker.getBoundingClientRect().left) };
+    }),
+  );
+  const empties = labels.filter((l) => l !== null && l.text !== 'Main' && l.text !== 'Backup 1');
+  expect(empties.length).toBeGreaterThan(5);
+  for (const l of empties) expect(l?.drawn, `${l?.text} stays clear of its picker`).toBeLessThanOrEqual((l?.picker ?? 0) - 1);
+  expect(new Set(labels.map((l) => l?.picker)).size, 'every picker starts at the same place').toBe(1);
 });

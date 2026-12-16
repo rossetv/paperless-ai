@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import { capture } from '../support/capture';
 import { ASK, askUrl, expect, isPhone, signIn, test } from '../support/app';
 import { stage, user } from '../support/stage';
@@ -140,7 +140,22 @@ const toastCases = [
   { path: '/settings/sorting', field: 'Tags per document' },
 ].flatMap((page) => [820, 1024, 1100, 1200, 1440].map((width) => ({ ...page, width })));
 
-// Each test raises a setting and puts it back: they take turns, so the last write is always the put-back.
+/** One project writes to the stage's shared settings (the first Chromium width of its kind, phone or wide); the others save nothing. */
+function writesToStage(testInfo: TestInfo): boolean {
+  const width = testInfo.project.use.viewport?.width ?? 0;
+  const widths = (process.env['VIEWPORTS'] ?? '393,1440').split(',').map(Number).filter((w) => (w <= 600) === (width <= 600));
+  return testInfo.project.name.startsWith('chromium') && width === widths[0];
+}
+
+/** The step a stepper still allows: another project may have left the setting at either end. */
+async function allowedStep(page: Page, field: string): Promise<'Increase' | 'Decrease'> {
+  const up = page.getByRole('button', { name: `Increase ${field}` });
+  await expect(up).toBeVisible();
+  return (await up.getAttribute('aria-disabled')) === 'true' ? 'Decrease' : 'Increase';
+}
+
+// Each test raises a setting and puts it back: within one project they take turns, so the last write
+// is always the put-back, and only one project writes.
 test.describe('toast placement', () => {
   test.describe.configure({ mode: 'serial' });
 
@@ -151,15 +166,18 @@ test.describe('toast placement', () => {
       const toast = page.getByRole('status').filter({ hasText: 'Settings saved.' });
       const account = page.getByRole('button', { name: /account menu/ });
       // A long, wrapping message: the wider the toast, the more it has to keep clear of.
+      const writes = writesToStage(testInfo);
       await page.route('**/api/settings', async (route) => {
         if (route.request().method() !== 'PUT') return route.fallback();
-        const response = await route.fetch();
+        // A project that does not write sends the save with nothing changed.
+        const response = await route.fetch(writes ? {} : { postData: JSON.stringify({ changes: {} }) });
         return route.fulfill({ response, json: { ...(await response.json()), reindex_triggered: true } });
       });
       await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 900 });
       await page.goto(`${stage('populated').url}${path}`);
-      // Up then back down, so the stage keeps its setting for other specs.
-      for (const step of ['Increase', 'Decrease']) {
+      // Up then back down, so the stage keeps its setting for other specs. A project that does not
+      // write takes whichever step the setting allows, once.
+      for (const step of writes ? ['Increase', 'Decrease'] : [await allowedStep(page, field)]) {
         await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
         await page.getByRole('button', { name: `${step} ${field}` }).click();
         await save.click();

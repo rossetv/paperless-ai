@@ -165,6 +165,13 @@
   color: var(--colour-text-secondary);
 }
 
+/* The job's settings column is narrow here: the names stay, the marks make way. */
+@media (700px <= width < 800px) {
+  .pills .mark {
+    display: none;
+  }
+}
+
 /* A phone: still three side by side, each a small tile with only whether it is ready. */
 @media (width < 700px) {
   .pills {
