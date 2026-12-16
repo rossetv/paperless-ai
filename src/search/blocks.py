@@ -360,7 +360,8 @@ def _has_total(raw: Mapping[str, object]) -> bool:
 def _strip_markers(text: str) -> tuple[str, list[int]]:
     """*text* without its ``[doc N]`` markers, and the ids they named."""
     ids = [int(n) for m in _MARKER.finditer(text) for n in re.findall(r"\d+", m[1])]
-    clean = _MARKER.sub("", text).strip()
+    clean = " ".join(_MARKER.sub(" ", text).split())
+    clean = re.sub(r"\s+([,.;:!?)])", r"\1", clean)
     return clean, ids
 
 

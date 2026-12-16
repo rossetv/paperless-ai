@@ -955,3 +955,19 @@ def test_a_follow_up_keeps_the_last_turn_even_when_it_alone_is_heavy(
     assert sum(agent._sent_chars(i) for i in kept) <= agent._CONTEXT_CHARS // 4
     read = model.requests[1]["items"][-1]["content"]
     assert agent.CUT_TEXT not in read
+
+
+def test_a_document_cited_only_inside_a_block_is_a_source(tools, monkeypatch) -> None:
+    facts = {"type": "facts", "items": [{"label": "Due", "value": "May [doc 8]"}]}
+    model = FakeModel(
+        _turn("", [_call("semantic_search", "a", query="letter")]),
+        _turn("", [_call("fetch_documents", "b", document_ids=[7])]),
+        _turn(
+            "",
+            [_call("final_answer", "c", answer="Due in May [doc 7].", blocks=[facts])],
+        ),
+    )
+    result = _run(model, monkeypatch)
+
+    assert result.source_ids == [7, 8]
+    assert result.blocks[0]["items"][0] == {"label": "Due", "value": "May", "cite": [8]}
