@@ -13,7 +13,7 @@ from collections.abc import Collection, Sequence
 
 from store.migrations import STEMMED_FTS_TABLE, StoreError, stemmed_fts_exists
 from store.models import ChunkHit, SearchFilters
-from store.reader._filters import build_filters, build_match_expr
+from store.reader._filters import MAX_FTS_TERMS, build_filters, build_match_expr
 from store.reader._ranked import _stemmed_match, _with_match
 
 
@@ -57,11 +57,12 @@ def keyword_document_ids(
 
     A term matches as written or in another word form, as keyword search does,
     in any chunk of the document: the terms need not share one. A term with
-    no letter or digit is ignored, as keyword search ignores it.
+    no letter or digit, or past the first :data:`MAX_FTS_TERMS`, is ignored, as
+    keyword search ignores it.
     """
     distinct = list(
         dict.fromkeys(t.lower() for t in terms if any(c.isalnum() for c in t))
-    )
+    )[:MAX_FTS_TERMS]
     if not distinct:
         return frozenset()
     found = _term_document_ids(conn, query_lock, distinct[0], filters)
@@ -196,6 +197,39 @@ def newest_document_chunks(
             ).fetchall()
     except sqlite3.Error as exc:
         raise StoreError("newest_document_chunks query failed") from exc
+    return [
+        ChunkHit(
+            chunk_id=row["id"],
+            document_id=row["document_id"],
+            text=row["text"],
+            page_hint=row["page_hint"],
+            score=0.0,
+        )
+        for row in rows
+    ]
+
+
+def document_chunks(
+    conn: sqlite3.Connection,
+    query_lock: threading.Lock,
+    document_ids: Collection[int],
+) -> list[ChunkHit]:
+    """Return every chunk of *document_ids*, by document and then in order.
+
+    The ids travel as one JSON parameter, so a set of any size binds.
+    """
+    if not document_ids:
+        return []
+    sql = (
+        "SELECT id, document_id, text, page_hint FROM chunks "
+        "WHERE document_id IN (SELECT value FROM json_each(?)) "
+        "ORDER BY document_id, chunk_index"
+    )
+    try:
+        with query_lock:
+            rows = conn.execute(sql, [json.dumps(sorted(document_ids))]).fetchall()
+    except sqlite3.Error as exc:
+        raise StoreError("document_chunks query failed") from exc
     return [
         ChunkHit(
             chunk_id=row["id"],

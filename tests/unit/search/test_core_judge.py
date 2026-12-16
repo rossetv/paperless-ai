@@ -528,3 +528,23 @@ def test_a_document_counts_as_read_only_when_every_chunk_of_it_was() -> None:
     coverage = core._coverage(_MatchSet(frozenset({1, 2}), "filters"), chunks)
 
     assert (coverage.matched, coverage.read) == (2, 1)
+
+
+def test_an_unreadable_chunk_count_counts_nothing_as_read() -> None:
+    from search.core import _MatchSet
+    from search.models import RetrievedChunk
+    from store import StoreError
+
+    store_reader = _store_reader()
+    store_reader.chunk_counts.side_effect = StoreError("chunk_counts query failed")
+    core = _core(ScriptedLLMClient(planner_response_json(), []))
+    core._store_reader = store_reader
+    chunks = [
+        RetrievedChunk(
+            chunk_id=10, document_id=1, text="", page_hint=None, rrf_score=0.0
+        )
+    ]
+
+    coverage = core._coverage(_MatchSet(frozenset({1}), "filters"), chunks)
+
+    assert (coverage.matched, coverage.read) == (1, 0)

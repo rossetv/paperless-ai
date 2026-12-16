@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING
 import structlog
 
 from common.llm import CALL_OUT_OF_CREDIT
-from search.blocks import read_blocks, states_aggregate
+from search.blocks import aggregate_citations, read_blocks, states_aggregate
 from search.cache import (
     build_cache_key,
     cache_generation,
@@ -628,8 +628,16 @@ class SearchCore:
             isinstance(outcome, Answered) and states_aggregate(list(outcome.blocks))
         )
         set_question = set_question or adds_up
+        # A sum taking in a document outside the counted set (read because
+        # the question did not look like one until the answer added it up)
+        # is not the set's total, however much of the set was read.
+        strays = (
+            isinstance(outcome, Answered)
+            and match_set is not None
+            and not aggregate_citations(list(outcome.blocks)).issubset(match_set.ids)
+        )
         aggregates = not (
-            set_question and (uncounted or history)
+            set_question and (uncounted or history or strays)
         ) and _aggregates_allowed(coverage, set_question)
         blocks = (
             read_blocks(
@@ -1495,14 +1503,70 @@ class SearchCore:
         if not set_question:
             return chunks, match_set
         inside = [chunk for chunk in chunks if chunk.document_id in ids]
-        if inside:
-            return inside, match_set
         try:
-            newest = self._newest_of(ids - rejected, documents_by_id)
+            if not inside:
+                inside = self._newest_of(ids - rejected, documents_by_id)
+            if not inside:
+                return chunks, _DROPPED
+            return self._whole(inside, documents_by_id), match_set
         except StoreError as exc:
             log.warning("search.match_count_failed", error=type(exc).__name__)
             return chunks, _DROPPED
-        return (newest, match_set) if newest else (chunks, _DROPPED)
+
+    def _whole(
+        self,
+        chunks: list[RetrievedChunk],
+        documents_by_id: dict[int, IndexedDocument],
+    ) -> list[RetrievedChunk]:
+        """Every chunk of the documents of *chunks*, newest document first.
+
+        A document read in part may hold an amount the answer never saw, so
+        each one is read whole while the whole fits in what retrieval may hand
+        the answer step (``SEARCH_TOP_K`` documents of
+        ``SEARCH_MAX_CHUNKS_PER_DOC`` chunks); the rest keep the chunks they
+        were found with, in what room is left.
+
+        Raises:
+            StoreError: The store could not be read.
+        """
+        budget = self._settings.SEARCH_TOP_K * max(
+            1, self._settings.SEARCH_MAX_CHUNKS_PER_DOC
+        )
+        found: dict[int, list[RetrievedChunk]] = {}
+        for chunk in chunks:
+            found.setdefault(chunk.document_id, []).append(chunk)
+        full: dict[int, list[RetrievedChunk]] = {}
+        for hit in self._store_reader.document_chunks(found.keys()):
+            full.setdefault(hit.document_id, []).append(
+                RetrievedChunk(
+                    chunk_id=hit.chunk_id,
+                    document_id=hit.document_id,
+                    text=hit.text,
+                    page_hint=hit.page_hint,
+                    rrf_score=max(c.rrf_score for c in found[hit.document_id]),
+                )
+            )
+
+        def created(document_id: int) -> str:
+            indexed = documents_by_id.get(document_id)
+            return (indexed.created if indexed is not None else None) or ""
+
+        # Newest first; an undated document ("" sorts lowest) comes last.
+        order = sorted(found, key=lambda d: (created(d), d), reverse=True)
+        reading: list[RetrievedChunk] = []
+        partial: list[int] = []
+        for document_id in order:
+            whole = full.get(document_id, found[document_id])
+            if len(reading) + len(whole) <= budget:
+                reading += whole
+            else:
+                partial.append(document_id)
+        for document_id in partial:
+            room = budget - len(reading)
+            if room <= 0:
+                break
+            reading += found[document_id][:room]
+        return reading
 
     def _newest_of(
         self, ids: frozenset[int], documents_by_id: dict[int, IndexedDocument]

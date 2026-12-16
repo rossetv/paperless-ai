@@ -20,7 +20,7 @@ from store import StoreError
 from store.reader import StoreReader
 from store.writer import StoreWriter
 from tests.eval.archive import DIMENSIONS, FakeEmbeddingClient, RecordingLLM
-from tests.eval.large_archive import UTILITIES, bill_id, seed_large_archive
+from tests.eval.large_archive import GAS_PAGES, UTILITIES, bill_id, seed_large_archive
 from tests.helpers.factories import make_search_settings
 from tests.helpers.llm import _make_spec, judge_response_json, planner_response_json
 from tests.helpers.search import build_search_core
@@ -1023,3 +1023,76 @@ def test_a_follow_up_never_builds_on_an_earlier_total(
     assert result.coverage is not None
     assert (result.coverage.matched, result.coverage.read) == (6, 6)
     _partial_with_no_total(result)
+
+
+def test_a_lookup_with_two_sources_keeps_its_fact(archive: tuple[Any, Any]) -> None:
+    latest = [bill_id(ELECTRIC, 2025, 12), bill_id(ELECTRIC, 2025, 11)]
+    result, _prompt = _ask(
+        archive,
+        "When does my next electricity bill arrive?",
+        [_make_spec(semantic="electricity bill", correspondent=ELECTRIC.name)],
+        {
+            "outcome": "answered",
+            "answer": "On the 5th, as every month.",
+            "citations": latest,
+            "answer_status": "direct",
+            "blocks": [
+                {
+                    "type": "facts",
+                    "title": "",
+                    "items": [
+                        {
+                            "label": "Arrives on",
+                            "value": "the 5th of each month",
+                            "aggregate": False,
+                            "cite": latest,
+                        }
+                    ],
+                }
+            ],
+        },
+        order="newest",
+        set_question=False,
+    )
+
+    assert [block["type"] for block in result.blocks] == ["facts"]
+    assert result.answer_status == "direct"
+
+
+def test_a_total_citing_a_document_outside_the_set_is_not_complete(
+    archive: tuple[Any, Any],
+) -> None:
+    water_2024 = [bill_id(WATER, 2024, m) for m in range(1, 13)]
+    result, _prompt = _ask(
+        archive,
+        "Water bills 2024",
+        [_year_spec(WATER, 2024)],
+        # The total takes in a 2023 bill as well.
+        _total_reply([*water_2024, bill_id(WATER, 2023, 12)]),
+        set_question=False,
+        SEARCH_TOP_K=20,
+        SEARCH_PER_SPEC_K=20,
+    )
+
+    _partial_with_no_total(result)
+
+
+def test_a_set_of_long_documents_that_fits_is_read_whole(
+    archive: tuple[Any, Any],
+) -> None:
+    quarter = [bill_id(GAS, 2024, m) for m in (1, 2, 3)]
+    result, prompt = _ask(
+        archive,
+        "What did gas cost me in the first quarter of 2024?",
+        [_year_spec(GAS, 2024, date_to="2024-03-31")],
+        _total_reply(quarter),
+        set_question=True,
+    )
+
+    # Every page of all three bills fits in what the answer step reads.
+    assert prompt.count("meter readings, page") == 3 * (GAS_PAGES - 1)
+    assert result.coverage is not None
+    assert (result.coverage.matched, result.coverage.read) == (3, 3)
+    table = next(block for block in result.blocks if block["type"] == "table")
+    assert table["total"] == {"label": "Total"}
+    assert result.answer_status == "direct"

@@ -3,7 +3,8 @@
 Three utilities send a bill on the 5th of every month from January 2023 to
 December 2025 (108 bills), among letters and leaflets that talk about the same
 things, so a question about one utility's year matches more documents than
-retrieval hands the answer step.
+retrieval hands the answer step. A gas bill runs to GAS_PAGES chunks, more than
+retrieval takes from one document; every other document is one chunk.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ MONTHS = (
 )
 FIRST_YEAR = 2023
 YEARS = 3
+GAS_PAGES = 4
 
 
 def bill_id(utility: Utility, year: int, month: int) -> int:
@@ -54,7 +56,7 @@ def bill_id(utility: Utility, year: int, month: int) -> int:
     return utility.first_id + (year - FIRST_YEAR) * 12 + month - 1
 
 
-def _bills() -> list[tuple[DocumentMeta, str]]:
+def _bills() -> list[tuple[DocumentMeta, list[str]]]:
     bills = []
     for utility in UTILITIES:
         for offset in range(YEARS * 12):
@@ -71,11 +73,18 @@ def _bills() -> list[tuple[DocumentMeta, str]]:
                 utility.correspondent_id,
                 BILL_TYPE,
             )
-            bills.append((meta, text))
+            pages = [text]
+            if utility.kind == "gas":
+                pages += [
+                    f"{utility.name} meter readings, page {page}, {MONTHS[month - 1]} "
+                    f"{year}."
+                    for page in range(2, GAS_PAGES + 1)
+                ]
+            bills.append((meta, pages))
     return bills
 
 
-def _noise() -> list[tuple[DocumentMeta, str]]:
+def _noise() -> list[tuple[DocumentMeta, list[str]]]:
     topics = ("electricity", "gas", "water", "library", "parking")
     noise = []
     for n in range(40):
@@ -95,7 +104,7 @@ def _noise() -> list[tuple[DocumentMeta, str]]:
                     sender,
                     LETTER_TYPE,
                 ),
-                text,
+                [text],
             )
         )
     return noise
@@ -132,11 +141,14 @@ def seed_large_archive(writer: StoreWriter) -> None:
             TaxonomyEntry(kind="document_type", id=LETTER_TYPE, name="Newsletter"),
         ]
     )
-    for meta, text in _bills() + _noise():
-        chunk = ChunkInput(
-            chunk_index=0,
-            text=text,
-            page_hint=1,
-            embedding=tuple(fake_embedding(f"{meta.title} {text}")),
-        )
-        writer.upsert_document(meta, [chunk])
+    for meta, pages in _bills() + _noise():
+        chunks = [
+            ChunkInput(
+                chunk_index=index,
+                text=text,
+                page_hint=index + 1,
+                embedding=tuple(fake_embedding(f"{meta.title} {text}")),
+            )
+            for index, text in enumerate(pages)
+        ]
+        writer.upsert_document(meta, chunks)
