@@ -10,18 +10,18 @@ afterEach(() => {
 });
 
 describe('CopyButton', () => {
-  it('tells a refused copy on the button, then offers Copy again after the failure has been read', async () => {
+  it('tells a refused copy for a few seconds, then clears it, with the button always named Copy after the failure has been read', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: () => Promise.reject(new Error('no')) } });
     document.execCommand = () => false;
     render(<CopyButton text="hello" />);
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
     await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(screen.getByRole('button', { name: /^Couldn.t copy/ })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/couldn.t copy/i);
     expect(screen.queryByRole('alert')).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(3000));
-    expect(screen.getByRole('button', { name: /^Couldn.t copy/ })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/couldn.t copy/i);
     await act(() => vi.advanceTimersByTimeAsync(1500));
-    expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 });

@@ -185,14 +185,14 @@ describe('DocumentView', () => {
     renderView({ cited: false, passages: [] });
     fireEvent.click(screen.getByRole('radio', { name: 'Text' }));
     fireEvent.click(await screen.findByRole('button', { name: /copy/i }));
-    const failed = await screen.findByRole('button', { name: /couldn.t copy/i });
-    expect(failed).toHaveTextContent(/couldn.t copy/i);
+    expect(await screen.findByRole('status')).toHaveTextContent(/couldn.t copy/i);
+    expect(screen.getByRole('button', { name: /^copy$/i })).toBeInTheDocument();
     expect(screen.queryByRole('alert')).toBeNull();
     // Nothing is portalled out over the page: the only notice is the one inside the document's bar.
     expect(document.body.children).toHaveLength(1);
 
     await act(() => vi.advanceTimersByTimeAsync(5000));
-    expect(screen.getByRole('button', { name: /^copy$/i })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
     vi.useRealTimers();
   });
 
@@ -205,7 +205,7 @@ describe('DocumentView', () => {
     await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(screen.queryByText(/slow to answer/)).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(1000));
-    expect(screen.getByText(/Paperless is slow to answer/)).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/Loading the text.*Paperless is slow to answer/);
     vi.useRealTimers();
   });
 
