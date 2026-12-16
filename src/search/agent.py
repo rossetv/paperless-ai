@@ -23,7 +23,7 @@ import structlog
 
 from common.tool_chat import AssistantTurn, ToolCall, ToolDef, run_turn
 from search.agent_prompt import AGENT_SYSTEM_PROMPT, user_message
-from search.agent_tools import AGENT_TOOLS, ToolContext
+from search.agent_tools import AGENT_TOOLS, ToolContext, _within_ui_filters
 from search.blocks import validate_agent_blocks
 from search.sources import snippet_for
 from search.trace import _Telemetry
@@ -46,6 +46,7 @@ UNFINISHED_NOTE = (
     "Settings. Try a narrower question, or raise the limits."
 )
 SHORTENED_TEXT = "Earlier result shortened; call the tool again if you need it."
+CUT_TEXT = "\n[Cut here: the most this answer may read was reached.]"
 _ANSWERED_TEXT = "Answer received."
 _NOT_RUN_TEXT = "Not run: the answer was already given."
 
@@ -60,7 +61,13 @@ _TOOL_WORKERS = 4
 _ANSWER_SECONDS = 120
 # How much earlier tool-result text a follow-up replays before the oldest
 # results are shortened, so a long conversation still fits the model's context.
+# Past it they are cut to half of it at once, so the shortened history stays
+# the same, and the cached prompt with it, for the next few follow-ups.
 _EARLIER_RESULTS_CHARS = 300_000
+# The most text the earlier turns and one turn's reading may add up to: a
+# 200k-token context at about 4 characters a token, less room for the prompt,
+# the tools, the answer and text that takes more tokens than that.
+_CONTEXT_CHARS = 560_000
 _SUMMARY_QUERY_CHARS = 80
 _DOC_CITE = re.compile(r"\[doc\s+(\d+)\]", re.IGNORECASE)
 
@@ -130,19 +137,39 @@ class _Run:
 
     max_steps: int
     max_chars: int
+    max_tokens: int | None
     soft_deadline: float
-    seen_ids: set[int]
+    records: list[LlmCallUsage]
+    earlier_ids: set[int]
+    within_filters: Callable[[list[int]], set[int]]
+    seen_ids: set[int] = field(default_factory=set)
     passages: dict[int, tuple[float, str]] = field(default_factory=dict)
     calls: int = 0
     chars: int = 0
     steps: list[AgentStep] = field(default_factory=list)
+    lock: threading.Lock = field(default_factory=threading.Lock)
 
     def over(self) -> bool:
         return (
             self.calls >= self.max_steps
             or self.chars >= self.max_chars
+            or (
+                self.max_tokens is not None
+                and sum(r.total for r in self.records) >= self.max_tokens
+            )
             or time.monotonic() >= self.soft_deadline
         )
+
+    def take(self, result: str) -> tuple[str, int] | None:
+        """*result* as far as the character limit has room, and the characters
+        counted for it; None once there is no room."""
+        with self.lock:
+            left = self.max_chars - self.chars
+            if left <= 0:
+                return None
+            counted = min(len(result), left)
+            self.chars += counted
+        return (result if counted == len(result) else result[:left] + CUT_TEXT), counted
 
 
 def run_agent(
@@ -157,6 +184,7 @@ def run_agent(
     should_stop: Callable[[], bool] | None = None,
     max_seconds: float | None = None,
     answer_seconds: float | None = None,
+    token_allowance: int | None = None,
 ) -> AgentResult:
     """Answer *question*, continuing the conversation in *items*.
 
@@ -169,23 +197,40 @@ def run_agent(
     gone the run ends with no further model call. *max_seconds* replaces the
     time ceiling in Settings, and *answer_seconds* the room after it for the
     turns that write the answer, for a caller that cannot wait as long.
+    *token_allowance* is the most tokens the run's model calls may spend, as
+    their usage counts them; reaching it ends the run like the other limits.
 
     Raises:
         ToolsUnsupported: the answer model cannot call tools.
     """
     started = time.monotonic()
+    convo: list[dict[str, Any]] = [
+        *_shorten_earlier_results(items),
+        {"role": "user", "text": user_message(question, _today())},
+    ]
+    records: list[LlmCallUsage] = usage_sink if usage_sink is not None else []
     run = _Run(
         max_steps=int(getattr(settings, "SEARCH_AGENT_MAX_STEPS", 30)),
-        max_chars=int(getattr(settings, "SEARCH_AGENT_MAX_TOOL_CHARS", 600_000)),
+        max_chars=max(
+            0,
+            min(
+                int(getattr(settings, "SEARCH_AGENT_MAX_TOOL_CHARS", 600_000)),
+                _CONTEXT_CHARS
+                - len(json.dumps(convo, ensure_ascii=False, default=str)),
+            ),
+        ),
+        max_tokens=token_allowance,
+        records=records,
         soft_deadline=started
         + (
             max_seconds
             if max_seconds is not None
             else int(getattr(settings, "SEARCH_AGENT_MAX_SECONDS", 240))
         ),
-        seen_ids=set().union(
+        earlier_ids=set().union(
             *(_result_ids(i["content"]) for i in items if i.get("role") == "tool")
         ),
+        within_filters=lambda ids: _within_filters(core, ids, ui_filters),
     )
     for item in items:
         if item.get("role") == "tool":
@@ -193,16 +238,11 @@ def run_agent(
     deadline = run.soft_deadline + (
         answer_seconds if answer_seconds is not None else _ANSWER_SECONDS
     )
-    convo: list[dict[str, Any]] = [
-        *_shorten_earlier_results(items),
-        {"role": "user", "text": user_message(question, _today())},
-    ]
     tools = [
         *(ToolDef(s.name, s.description, s.input_schema) for s in AGENT_TOOLS),
         FINAL_ANSWER_TOOL,
     ]
     ctx = ToolContext(ui_filters=ui_filters)
-    records: list[LlmCallUsage] = usage_sink if usage_sink is not None else []
     lock = threading.Lock()
 
     def send(step: AgentStep) -> None:
@@ -228,8 +268,12 @@ def run_agent(
                     None,
                     True,
                 )
+            # The last turn is offered only the answer, so it cannot end on a
+            # step it means to take next.
+            last = limited and grace + 1 >= _GRACE_TURNS
+            offered = [FINAL_ANSWER_TOOL] if last else tools
             try:
-                turn = _turn(settings, convo, tools, deadline, records)
+                turn = _turn(settings, convo, offered, deadline, records)
             except Exception:
                 # Past a limit the person is owed an answer from what was
                 # found; before one, the failure is the answer's own.
@@ -314,17 +358,20 @@ def run_agent(
                     run.calls += 1
                 allowed.append(ok)
             futures = [
-                pool.submit(_call_tool, core, ctx, call, ok, send)
+                pool.submit(_call_tool, core, ctx, call, ok, send, run)
                 for call, ok in zip(turn.tool_calls, allowed, strict=True)
             ]
             for call, future in zip(turn.tool_calls, futures, strict=True):
-                result, step = future.result()
+                result, whole, step = future.result()
                 run.steps.append(step)
-                run.chars += step.chars
-                run.seen_ids |= _result_ids(result)
-                _note_passages(run.passages, result)
+                # A cut result no longer parses, so what it found is taken
+                # from the whole of it.
+                run.seen_ids |= _result_ids(whole)
+                _note_passages(run.passages, whole)
                 convo.append(_tool_item(call, result))
-            if not all(allowed):
+            if run.chars >= run.max_chars or any(
+                s.detail.get("not_run") for s in run.steps[-len(futures) :]
+            ):
                 limited = True
 
 
@@ -333,16 +380,19 @@ def _today() -> str:
 
 
 def _shorten_earlier_results(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """*items* with the oldest tool results shortened until the rest fit the budget.
+    """*items* with the oldest tool results shortened once they pass the budget.
 
-    Each call keeps its result item, and every other item is passed through
-    as it is, so the conversation stays well formed. Within the budget
-    nothing changes, so a follow-up still reuses the cached prompt.
+    Past it they are shortened, oldest first, to half of it. Each call keeps
+    its result item, and every other item is passed through as it is, so the
+    conversation stays well formed. Within the budget nothing changes, so a
+    follow-up still reuses the cached prompt.
     """
     total = sum(len(i["content"]) for i in items if i.get("role") == "tool")
+    if total <= _EARLIER_RESULTS_CHARS:
+        return items
     shortened: list[dict[str, Any]] = []
     for item in items:
-        if total > _EARLIER_RESULTS_CHARS and item.get("role") == "tool":
+        if total > _EARLIER_RESULTS_CHARS // 2 and item.get("role") == "tool":
             total -= len(item["content"]) - len(SHORTENED_TEXT)
             item = {**item, "content": SHORTENED_TEXT}
         shortened.append(item)
@@ -382,36 +432,64 @@ def _call_tool(
     call: ToolCall,
     allowed: bool,
     send: Callable[[AgentStep], None],
-) -> tuple[str, AgentStep]:
-    """Run one tool call (or refuse it at a limit), emitting its start and end."""
+    run: _Run,
+) -> tuple[str, str, AgentStep]:
+    """Run one tool call (or refuse it at a limit), emitting its start and end.
+
+    Returns the text the model is sent, the whole result (empty for a refused
+    call) and the finished step. The result is counted against the character
+    limit as it arrives: cut to what is left, or refused once nothing is.
+    """
     args = call.arguments
     detail: dict[str, Any] = {
         key: args[key] for key in ("query", "filters", "document_ids") if key in args
     }
     summary = _summary(call.name, args)
-    if not allowed:
-        summary += " (not run: limit reached)"
-    begun = AgentStep("tool", call.name, summary, detail, 0, time.monotonic())
+    refused = " (not run: limit reached)"
+    begun = AgentStep(
+        "tool",
+        call.name,
+        summary if allowed else summary + refused,
+        detail,
+        0,
+        time.monotonic(),
+    )
     send(begun)
     spec = next((s for s in AGENT_TOOLS if s.name == call.name), None)
-    if not allowed:
-        result = LIMIT_TEXT
-    elif spec is None:
-        result = json.dumps({"error": f"There is no tool named {call.name}."})
-    else:
-        result = spec.run(core, args, ctx)
-    chars = len(result) if allowed else 0
+    whole = ""
+    taken: tuple[str, int] | None = None
+    if allowed and run.chars < run.max_chars:
+        if spec is None:
+            whole = json.dumps({"error": f"There is no tool named {call.name}."})
+        else:
+            whole = spec.run(core, args, ctx)
+        taken = run.take(whole)
+    if taken is None:
+        whole = ""
+        done_detail = {**detail, "results": 0, "chars": 0, "not_run": True}
+        done = AgentStep(
+            "tool",
+            call.name,
+            summary + refused,
+            done_detail,
+            0,
+            begun.started,
+            time.monotonic(),
+        )
+        send(done)
+        return LIMIT_TEXT, whole, done
+    sent, chars = taken
     done = AgentStep(
         "tool",
         call.name,
         summary,
-        {**detail, "results": _result_count(result), "chars": chars},
+        {**detail, "results": _result_count(whole), "chars": chars},
         chars,
         begun.started,
         time.monotonic(),
     )
     send(done)
-    return result, done
+    return sent, whole, done
 
 
 def _summary(tool: str, args: dict[str, Any]) -> str:
@@ -505,13 +583,37 @@ def _note_passages(best: dict[int, tuple[float, str]], text: object) -> None:
                 best[doc_id] = (rank, snippet_for(body, ""))
 
 
-def _source_ids(raw: object, answer: str, seen: set[int]) -> list[int]:
-    """The answer's sources that a tool returned; from its citations when none are given."""
+def _source_ids(
+    raw: object,
+    answer: str,
+    run: _Run,
+) -> list[int]:
+    """The answer's sources that a tool returned; from its citations when none are given.
+
+    A document only an earlier turn returned counts only if it is within the
+    filters set now, which may be narrower than they were then.
+    """
     if isinstance(raw, list) and raw:
         wanted = [i for i in raw if isinstance(i, int) and not isinstance(i, bool)]
     else:
         wanted = [int(m) for m in _DOC_CITE.findall(answer)]
-    return [i for i in dict.fromkeys(wanted) if i in seen]
+    found = [i for i in dict.fromkeys(wanted) if i in run.seen_ids | run.earlier_ids]
+    earlier = [i for i in found if i not in run.seen_ids]
+    kept = run.within_filters(earlier) if earlier else set()
+    return [i for i in found if i in run.seen_ids or i in kept]
+
+
+def _within_filters(
+    core: SearchCore, ids: list[int], ui_filters: SearchFilters | None
+) -> set[int]:
+    """The *ids* within *ui_filters*; none when the index cannot say."""
+    if ui_filters is None:
+        return set(ids)
+    try:
+        return _within_ui_filters(core, ids, ui_filters)
+    except Exception:
+        log.warning("search.agent_source_filter_failed", exc_info=True)
+        return set()
 
 
 def _finish(
@@ -546,7 +648,7 @@ def _finish(
     return AgentResult(
         answer=answer,
         blocks=blocks,
-        source_ids=_source_ids(sources, answer, run.seen_ids),
+        source_ids=_source_ids(sources, answer, run),
         passages={i: text for i, (_, text) in run.passages.items()},
         items=convo,
         steps=run.steps,
