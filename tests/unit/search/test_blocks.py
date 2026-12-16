@@ -466,3 +466,21 @@ def test_a_year_in_brackets_is_not_a_citation() -> None:
     table = _table(rows=[{"cells": ["Policy [2024]", 1.0], "cite": [11]}], total=None)
     [block] = validate_agent_blocks([table], _readable({2024}))
     assert block["rows"][0] == {"cells": ["Policy [2024]", 1.0], "cite": [11]}  # type: ignore[index]
+
+
+def test_a_marker_between_words_leaves_a_space_and_none_before_punctuation() -> None:
+    [facts] = validate_agent_blocks(
+        [
+            _facts(
+                items=[
+                    {
+                        "label": "A",
+                        "value": "Premium[doc 5]paid [doc 5]. ok",
+                        "cite": [],
+                    }
+                ]
+            )
+        ],
+        _readable({5}),
+    )
+    assert facts["items"][0]["value"] == "Premium paid. ok"  # type: ignore[index]

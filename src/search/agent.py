@@ -674,6 +674,30 @@ def _source_ids(
     return [i for i in dict.fromkeys(wanted) if i in readable]
 
 
+def _block_cites(node: object) -> list[int]:
+    """Every document id in a ``cite`` list anywhere inside the blocks, in order."""
+    if isinstance(node, list):
+        return [i for n in node for i in _block_cites(n)]
+    if not isinstance(node, dict):
+        return []
+    found: list[int] = []
+    for key, value in node.items():
+        if key == "cite" and isinstance(value, list):
+            found.extend(v for v in value if isinstance(v, int))
+        else:
+            found.extend(_block_cites(value))
+    return found
+
+
+def _with_block_sources(
+    sources: list[int], blocks: list[dict[str, Any]], run: _Run
+) -> list[int]:
+    """*sources* plus the readable documents only the blocks cite, which the app drops otherwise."""
+    extra = [i for i in dict.fromkeys(_block_cites(blocks)) if i not in sources]
+    readable = _readable_ids(run, extra) if extra else set()
+    return sources + [i for i in extra if i in readable]
+
+
 def _readable_ids(run: _Run, ids: list[int]) -> set[int]:
     """The *ids* the answer may cite: seen this run, or earlier and within the filters."""
     found = [i for i in ids if i in run.seen_ids | run.earlier_ids]
@@ -727,7 +751,7 @@ def _finish(
     return AgentResult(
         answer=answer,
         blocks=blocks,
-        source_ids=_source_ids(sources, answer, run),
+        source_ids=_with_block_sources(_source_ids(sources, answer, run), blocks, run),
         passages={i: text for i, (_, text) in run.passages.items()},
         items=convo,
         steps=run.steps,
