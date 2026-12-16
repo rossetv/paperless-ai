@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -580,6 +580,25 @@ describe('AskScreen', () => {
     await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(3));
     expect(sentBodies()[2]).not.toHaveProperty('conversation_id');
     expect(sentBodies()[2]).not.toHaveProperty('history');
+  });
+
+  it('starts a fresh conversation for a question asked in the moment New question is pressed', async () => {
+    answers(answer({ conversation_id: 'c-1' }), answer({ conversation_id: 'c-2' }));
+    renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+
+    // Typed before the home has taken the thread's place.
+    const button = screen.getByRole('button', { name: 'New question' });
+    const field = screen.getByRole('textbox', { name: 'Ask a follow-up' });
+    await act(async () => {
+      button.click();
+      fireEvent.change(field, { target: { value: 'When does the warranty end?' } });
+      fireEvent.submit(field.closest('form') as HTMLFormElement);
+    });
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(2));
+    expect(sentBodies()[1]).not.toHaveProperty('conversation_id');
+    expect(sentBodies()[1]).not.toHaveProperty('history');
   });
 
   it('keeps the next question to the documents of an answer when asked', async () => {

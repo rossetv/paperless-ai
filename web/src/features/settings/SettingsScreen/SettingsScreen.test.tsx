@@ -23,9 +23,6 @@ const SETTINGS = {
   CLASSIFY_MODELS: ['gpt-5.4-mini', 'gpt-5.4'],
   CLASSIFY_REASONING_EFFORT: 'low',
   SEARCH_TOP_K: 10,
-  SEARCH_MAX_REFINEMENTS: 1,
-  SEARCH_LOOKUP_CANDIDATES: 50,
-  SEARCH_LOOKUP_READ_TOKENS: 48_000,
   SEARCH_ANSWER_MODEL: 'gpt-5.4',
   SEARCH_ANSWER_REASONING_EFFORT: 'medium',
   SEARCH_MAX_CONCURRENT: 4,
@@ -1489,7 +1486,7 @@ describe('SettingsScreen', () => {
     });
   });
 
-  it('renders each of the 76 keys on exactly one page, and every AI choice on the AI page alone', async () => {
+  it('renders each of the 73 keys on exactly one page, and every AI choice on the AI page alone', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     const router = renderScreen('/settings');
     await screen.findByRole('heading', { level: 1, name: 'Overview' });
@@ -1504,7 +1501,7 @@ describe('SettingsScreen', () => {
       expect([...shown].sort()).toEqual([...pageKeys(page)].sort());
       for (const key of shown) homes.set(key, [...(homes.get(key) ?? []), page.id]);
     }
-    expect(homes.size).toBe(76);
+    expect(homes.size).toBe(73);
     for (const [key, pages] of homes) {
       expect(pages, key).toHaveLength(1);
       if (/^(OCR|CLASSIFY|SEARCH_[A-Z]+|EMBEDDING)_(PROVIDER|MODELS?|REASONING_EFFORT)$/.test(key)) expect(pages).toEqual(['ai']);
