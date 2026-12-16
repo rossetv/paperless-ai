@@ -27,7 +27,7 @@ import { ProviderChoice } from './ProviderChoice';
 import { JobSummaryLines } from './ProviderMark';
 import styles from './AiPage.module.css';
 
-const QUESTION_JOBS: readonly Step[] = ['planner', 'notes', 'reader', 'answer'];
+const QUESTION_JOBS: readonly Step[] = ['answer'];
 // Anthropic has no embeddings API.
 const INDEX_PROVIDERS: readonly LlmProvider[] = ['openai', 'ollama'];
 
@@ -52,7 +52,7 @@ interface EditorProps extends PageProps {
 }
 
 /** The provider, models and thinking of one job, edited in place. */
-function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, reindexKeys, unsetKeys, saved, catalogue, catalogueFailed, onChoseOllama }: EditorProps): React.ReactElement {
+function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, reindexKeys, saved, catalogue, catalogueFailed, onChoseOllama }: EditorProps): React.ReactElement {
   const def = jobDef(job);
   const provider = providersByJob(toStrings(values))[job];
   const models = modelIds(values[def.model]);
@@ -104,14 +104,8 @@ function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, re
     onChangeMany({ EMBEDDING_MODEL: next, ...(dimensions === undefined ? {} : { EMBEDDING_DIMENSIONS: String(dimensions) }) });
   };
 
-  // The note writer and the reader follow the answer job's provider until one is chosen for them.
-  const leader = job === 'notes' || job === 'reader' ? 'answer' : undefined;
-  const follows =
-    leader !== undefined && unsetKeys.has(def.provider) && values[def.provider] === saved[def.provider]
-      ? `Follows ${jobDef(leader).label} until you choose one here.`
-      : undefined;
   const locked = catalogue === undefined;
-  const providerHint = locked ? (catalogueFailed ? CATALOGUE_FAILED : CATALOGUE_LOADING) : follows;
+  const providerHint = locked ? (catalogueFailed ? CATALOGUE_FAILED : CATALOGUE_LOADING) : undefined;
   const third = def.third;
   const thinking = third === undefined ? [] : effortOptions(provider, models);
   const dimensions = typeof values['EMBEDDING_DIMENSIONS'] === 'number' ? values['EMBEDDING_DIMENSIONS'] : 0;

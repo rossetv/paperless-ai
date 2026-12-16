@@ -26,7 +26,6 @@ function renderJobs() {
     onReject: vi.fn(),
     reindexKeys: new Set(),
     defaultKeys: new Set(),
-    unsetKeys: new Set(),
     catalogue: CATALOGUE,
     catalogueFailed: false,
     connections: { status: () => ({ tone: 'untested', label: 'Not tested yet' }), test: vi.fn() },
