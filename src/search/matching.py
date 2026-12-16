@@ -16,6 +16,13 @@ top-k. They are the union of three sources:
 An unfiltered keyword search never adds to the set: "gas" matches every letter
 that mentions gas.
 
+A tag named like a year ("2025") is not a kind of document: every document
+carries one, so it would list the whole year. A search with words whose only
+kind is a year tag lists nothing; its keyword hits and similar documents still
+count. One without words lists the year, as a date range alone does.
+With a sender or type, it lists that kind's documents tagged with the year or
+dated in it.
+
 Dates never remove a document the question could be about. A search with
 dates of its own looks :data:`PERIOD_MARGIN_DAYS` either side of them: a bill
 for December is often issued in January, and which documents count is decided
@@ -28,6 +35,7 @@ it are read first.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
@@ -50,6 +58,7 @@ PERIOD_MARGIN_DAYS = 92
 #: How near the planner's dates must come to the period the question names,
 #: at each end, to hold the searches without dates to them.
 _AGREE_DAYS = 31
+_YEAR = re.compile(r"\d{4}")
 
 Period = tuple[str | None, str | None]
 
@@ -83,19 +92,59 @@ def _similarity(store_similarity: float) -> float:
     return 1.0 / (2.0 - store_similarity)
 
 
-def _filter_sets(specs: Sequence[RetrievalSpec]) -> list[SearchFilters]:
-    kinds = [spec.filters for spec in specs if defines_set(spec.filters)]
+def _year_tags(store_reader: StoreReader, today: date) -> dict[int, int]:
+    """The year each tag named like a plausible one names, by tag id."""
+    years: dict[int, int] = {}
+    for entry in store_reader.get_taxonomy("tag"):
+        name = entry.name.strip()
+        # "1099" or "4711" is a form or a product, not a year.
+        if _YEAR.fullmatch(name) and 1900 <= int(name) <= today.year + 5:
+            years[entry.id] = int(name)
+    return years
+
+
+def _kind(filters: SearchFilters, years: Mapping[int, int]) -> SearchFilters:
+    """*filters* without their year tags."""
+    return replace(filters, tag_ids=tuple(t for t in filters.tag_ids if t not in years))
+
+
+def _listings(filters: SearchFilters, years: Mapping[int, int]) -> list[SearchFilters]:
+    """What a search naming a kind lists: with a year tag, that kind's
+    documents tagged with the year or dated in it (or in the search's own
+    dates), since a document's tag and its date can name different years."""
+    named = [years[t] for t in filters.tag_ids if t in years]
+    if not named:
+        return [filters]
+    kind = _kind(filters, years)
+    if not _dated(filters):
+        kind = replace(
+            kind, date_from=f"{min(named)}-01-01", date_to=f"{max(named)}-12-31"
+        )
+    return [filters, kind]
+
+
+def _filter_sets(
+    specs: Sequence[RetrievalSpec], years: Mapping[int, int]
+) -> list[SearchFilters]:
+    kinds = [
+        listing
+        for spec in specs
+        if defines_set(_kind(spec.filters, years))
+        for listing in _listings(spec.filters, years)
+    ]
     if kinds:
         # "Gas bills in 2025" is not every document of 2025.
         return list(dict.fromkeys(kinds))
-    return list(
-        dict.fromkeys(
-            spec.filters
-            for spec in specs
-            if (spec.mode != "keyword" or not spec.keywords)
-            and (spec.filters.date_from is not None or spec.filters.date_to is not None)
-        )
-    )
+    listed: list[SearchFilters] = []
+    for spec in specs:
+        if any(t in years for t in spec.filters.tag_ids):
+            # A year tag says which year, not which documents: a search with
+            # words lists none on it; one without lists the year, as dates do.
+            if not (spec.semantic if spec.mode == "semantic" else spec.keywords):
+                listed.extend(_listings(spec.filters, years))
+        elif (spec.mode != "keyword" or not spec.keywords) and _dated(spec.filters):
+            listed.append(spec.filters)
+    return list(dict.fromkeys(listed))
 
 
 def _day(value: str | None) -> date | None:
@@ -171,7 +220,7 @@ def period_bound(specs: Sequence[RetrievalSpec], named: Period) -> Period | None
 
 
 def _keyword_specs(
-    specs: Sequence[RetrievalSpec],
+    specs: Sequence[RetrievalSpec], years: Mapping[int, int]
 ) -> list[tuple[tuple[str, ...], SearchFilters]]:
     return list(
         dict.fromkeys(
@@ -181,7 +230,7 @@ def _keyword_specs(
             and spec.keywords
             and spec.filters != _EMPTY_FILTERS
             # Its kind already counts every document it could hold.
-            and not defines_set(spec.filters)
+            and not defines_set(_kind(spec.filters, years))
         )
     )
 
@@ -194,16 +243,19 @@ def _gather(
     floor: float,
     margin: float,
     bound: Period | None,
+    years: Mapping[int, int],
 ) -> tuple[frozenset[int], frozenset[int], dict[int, float]]:
     """The filtered listing, the keyword hits and the similar documents."""
-    filter_sets = list(dict.fromkeys(_looked_at(f, bound) for f in _filter_sets(specs)))
+    filter_sets = list(
+        dict.fromkeys(_looked_at(f, bound) for f in _filter_sets(specs, years))
+    )
     found_f = (
         store_reader.matching_document_ids(filter_sets) if filter_sets else frozenset()
     )
     found_k: frozenset[int] = frozenset().union(
         *(
             store_reader.keyword_document_ids(terms, _looked_at(filters, bound))
-            for terms, filters in _keyword_specs(specs)
+            for terms, filters in _keyword_specs(specs, years)
         )
     )
     similarity: dict[int, float] = {}
@@ -235,6 +287,7 @@ def find_candidates(
     floor: float,
     margin: float = MARGIN,
     period: Period = (None, None),
+    today: date | None = None,
 ) -> Candidates | None:
     """Find every candidate of *specs* in the store, or ``None`` when none.
 
@@ -243,21 +296,39 @@ def find_candidates(
     search when its closeness is at least ``max(floor, best - margin)``,
     *best* being the search's closest document. *period* is the
     ``(date_from, date_to)`` the question names; see the module docstring for
-    what it may hold the searches to.
+    what it may hold the searches to. *today* (by default the real one)
+    bounds which tag names count as years.
 
     Raises:
         StoreError: The store could not be read.
     """
+    years = (
+        _year_tags(store_reader, today or date.today())
+        if any(spec.filters.tag_ids for spec in specs)
+        else {}
+    )
     bound = period_bound(specs, period)
     found_f, found_k, similarity = _gather(
-        store_reader, specs, embeddings, floor=floor, margin=margin, bound=bound
+        store_reader,
+        specs,
+        embeddings,
+        floor=floor,
+        margin=margin,
+        bound=bound,
+        years=years,
     )
     found_s = frozenset(similarity)
     ids = found_f | found_k | found_s
     outside = 0
     if bound is not None:
         free_f, free_k, free_s = _gather(
-            store_reader, specs, embeddings, floor=floor, margin=margin, bound=None
+            store_reader,
+            specs,
+            embeddings,
+            floor=floor,
+            margin=margin,
+            bound=None,
+            years=years,
         )
         outside = len((free_f | free_k | frozenset(free_s)) - ids)
     if not ids:
