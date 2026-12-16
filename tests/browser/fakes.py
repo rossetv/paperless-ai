@@ -4,8 +4,8 @@
 and filters, thumbnails, PDFs, taxonomy, edits). :class:`FakeAI` serves the
 OpenAI API under ``/v1``, the Anthropic API at its root (told apart by the
 ``anthropic-version`` header) and an Ollama-style OpenAI-compatible API under
-``/ollama/v1``, answering the search pipeline's planner, scanner, note and answer calls
-deterministically. Both are stdlib only and reach nothing beyond loopback.
+``/ollama/v1``. Their chat calls play the answering agent's tool loop
+deterministically: search, read the documents it will cite, then answer. Both are stdlib only and reach nothing beyond loopback.
 """
 
 from __future__ import annotations
@@ -20,7 +20,6 @@ import struct
 import threading
 import time
 import zlib
-from collections.abc import Iterator
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -30,7 +29,6 @@ from tests.browser.sample import (
     CLARIFY_QUESTIONS,
     FOLLOW_UPS,
     KNOWN_ANSWERS,
-    SET_QUESTIONS,
     UNANSWERABLE_QUESTIONS,
     UNREADABLE_MARKER,
     Archive,
@@ -45,7 +43,7 @@ EMBEDDING_MODEL = "text-embedding-stage"
 ANTHROPIC_MODEL = "claude-stage"
 DEFAULT_DIMENSIONS = 64
 
-# Seconds each fact-reader call takes, so a set question's progress can be seen.
+# Seconds the fake model takes to ask for documents, so the reading step shows.
 READ_DELAY = 0.15
 
 _Response = tuple[int, Any, str]
@@ -428,15 +426,18 @@ class FakeAI:
                 },
             )
         if path == "/v1/chat/completions":
-            messages = request.get("messages", [])
-            system = _text(messages[0].get("content")) if messages else ""
-            user = "\n".join(
-                _text(m.get("content")) for m in messages if m.get("role") == "user"
-            )
-            schema = (
-                (request.get("response_format") or {}).get("json_schema") or {}
-            ).get("name")
-            content = json.dumps(chat_reply(system, user, schema))
+            messages = [_openai_message(m) for m in request.get("messages", [])]
+            text, calls = _play(messages, bool(request.get("tools")))
+            message: dict[str, Any] = {"role": "assistant", "content": text or None}
+            if calls:
+                message["tool_calls"] = [
+                    {
+                        "id": call_id,
+                        "type": "function",
+                        "function": {"name": name, "arguments": json.dumps(args)},
+                    }
+                    for call_id, name, args in calls
+                ]
             return _json(
                 200,
                 {
@@ -447,8 +448,8 @@ class FakeAI:
                     "choices": [
                         {
                             "index": 0,
-                            "finish_reason": "stop",
-                            "message": {"role": "assistant", "content": content},
+                            "finish_reason": "tool_calls" if calls else "stop",
+                            "message": message,
                         }
                     ],
                     "usage": {
@@ -479,12 +480,15 @@ class FakeAI:
             )
         if path == "/v1/messages":
             request = json.loads(body or b"{}")
-            user = "\n".join(
-                _text(m.get("content"))
-                for m in request.get("messages", [])
-                if m.get("role") == "user"
+            messages = _anthropic_messages(request.get("messages", []))
+            text, calls = _play(messages, bool(request.get("tools")))
+            content: list[dict[str, Any]] = (
+                [{"type": "text", "text": text}] if text else []
             )
-            text = json.dumps(chat_reply(_text(request.get("system")), user, None))
+            content.extend(
+                {"type": "tool_use", "id": call_id, "name": name, "input": args}
+                for call_id, name, args in calls
+            )
             return _json(
                 200,
                 {
@@ -492,8 +496,8 @@ class FakeAI:
                     "type": "message",
                     "role": "assistant",
                     "model": request.get("model", ANTHROPIC_MODEL),
-                    "content": [{"type": "text", "text": text}],
-                    "stop_reason": "end_turn",
+                    "content": content or [{"type": "text", "text": "{}"}],
+                    "stop_reason": "tool_use" if calls else "end_turn",
                     "stop_sequence": None,
                     "usage": {"input_tokens": 1200, "output_tokens": 80},
                 },
@@ -540,266 +544,153 @@ def embed(text: str, dims: int = DEFAULT_DIMENSIONS) -> list[float]:
 
 
 _MONTH = re.compile(r"\b(?:from|in) ([A-Z][a-z]+) (\d{4})\b")
+_TODAY_LINE = re.compile(r"\AToday's date is [^\n]*\n\n")
+_DOC_MARK = re.compile(r"\[(\d+)\]")
+
+# One model turn the fake plays: its text and the tool calls it makes.
+_Turn = tuple[str, list[tuple[str, dict[str, Any]]]]
 
 
-def _question(user: str) -> str:
-    match = re.search(r"^User query: (.*)$", user, re.M) or re.search(
-        r"^Question: (.*)$", user, re.M
-    )
-    return (match.group(1) if match else user).strip()
+def _openai_message(message: dict[str, Any]) -> dict[str, Any]:
+    """A chat-completions message in the shape :func:`_agent_turn` reads."""
+    role = message.get("role")
+    if role == "assistant":
+        calls = [
+            (c["id"], c["function"]["name"]) for c in message.get("tool_calls") or []
+        ]
+        return {"role": "assistant", "calls": calls}
+    if role == "tool":
+        return {"role": "tool", "content": _text(message.get("content"))}
+    return {"role": str(role), "text": _text(message.get("content"))}
 
 
-def _kind(system: str, schema: str | None) -> str:
-    if schema:
-        return schema
-    if "document note writer" in system:
-        return "search_document_note"
-    if "candidate scanner" in system:
-        return "search_candidate_scan"
-    if "search-query planning engine" in system:
-        return "search_query_plan"
-    if "answer-synthesis engine" in system:
-        return "search_answer_outcome"
-    if "document fact reader" in system:
-        return "search_document_facts"
-    if "set-answer writer" in system:
-        return "search_set_answer"
-    if "set membership judge" in system:
-        return "search_set_members"
-    return ""
+def _anthropic_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Messages-API messages in the shape :func:`_agent_turn` reads."""
+    out: list[dict[str, Any]] = []
+    for message in messages:
+        content = message.get("content")
+        blocks = (
+            [{"type": "text", "text": content}] if isinstance(content, str) else content
+        )
+        if message.get("role") == "assistant":
+            calls = [
+                (b["id"], b["name"]) for b in blocks if b.get("type") == "tool_use"
+            ]
+            out.append({"role": "assistant", "calls": calls})
+            continue
+        for block in blocks:
+            if block.get("type") == "tool_result":
+                out.append({"role": "tool", "content": _text(block.get("content"))})
+            elif block.get("type") == "text":
+                out.append({"role": "user", "text": block.get("text", "")})
+    return out
 
 
-def chat_reply(system: str, user: str, schema: str | None) -> dict:
-    """The JSON object a chat call returns, chosen by its schema name or system prompt."""
-    question = _question(user)
-    follow_up = FOLLOW_UPS.get(normalise_question(question))
+def _play(
+    messages: list[dict[str, Any]], with_tools: bool
+) -> tuple[str, list[tuple[str, str, dict[str, Any]]]]:
+    """The fake model's next turn: its text and its tool calls as (id, name, input).
+
+    A call without tools is not the answering agent's, and gets an empty object.
+    """
+    if not with_tools:
+        return "{}", []
+    text, calls = _agent_turn(messages)
+    made = sum(len(m["calls"]) for m in messages if m["role"] == "assistant")
+    return text, [
+        (f"call_{made + n}", name, args) for n, (name, args) in enumerate(calls)
+    ]
+
+
+def _question(text: str) -> str:
+    """The question of a user message: the text after its date line."""
+    return _TODAY_LINE.sub("", text, count=1).strip()
+
+
+def _tool_json(content: str) -> dict:
+    try:
+        value = json.loads(content)
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _documents(messages: list[dict[str, Any]]) -> dict[int, tuple[str, str]]:
+    """Each document the tool results name, in the order met: id to (title, date)."""
+    found: dict[int, tuple[str, str]] = {}
+    for message in messages:
+        if message["role"] != "tool":
+            continue
+        result = _tool_json(message["content"])
+        for row in result.get("sources", []) + result.get("documents", []):
+            ident = row.get("document_id", row.get("id"))
+            if not isinstance(ident, int):
+                continue
+            title, date = found.get(ident, ("", ""))
+            found[ident] = (
+                row.get("title") or title,
+                str(row.get("created") or date)[:10],
+            )
+    return found
+
+
+def _agent_turn(messages: list[dict[str, Any]]) -> _Turn:
+    """The turn the fake model plays next in the answering agent's tool loop.
+
+    *messages* are ``{"role": "user", "text"}``, ``{"role": "assistant",
+    "calls": [(id, name)]}`` and ``{"role": "tool", "content"}``. A new question
+    searches, reads the documents it will cite, then gives its answer; a
+    follow-up answers from the documents the earlier turns already hold.
+    """
+    last = max(i for i, m in enumerate(messages) if m["role"] == "user")
+    asked = _question(messages[last]["text"])
+    this_turn = messages[last + 1 :]
+    key = normalise_question(asked)
+    if key in CLARIFY_QUESTIONS:
+        return CLARIFY_QUESTIONS[key], [
+            ("final_answer", {"answer": CLARIFY_QUESTIONS[key]})
+        ]
+    follow_up = FOLLOW_UPS.get(key)
     if follow_up is not None:
-        question = follow_up
-    key = normalise_question(question)
-    ids: list[int] = []
-    for found in re.findall(r"^\[(\d+)\]", user, re.M):
-        if int(found) not in ids:
-            ids.append(int(found))
-    titles: dict[int, str] = {}
-    dates: dict[int, str] = {}
-    # A chunk header reads "[id] title (date) | from: ..", a note line's
-    # "[id] title: .. | date: .. | from: ..".
-    for i, t, d1, d2 in re.findall(
-        r"^\[(\d+)\] (?:title: )?(.+?)(?: \((\d{4}-\d\d-\d\d)\))?"
-        r"(?: \|(?: date: (\d{4}-\d\d-\d\d)\S*)?.*)?$",
-        user,
-        re.M,
-    ):
-        titles[int(i)] = t.strip()
-        if d1 or d2:
-            dates[int(i)] = d1 or d2
-    month = _MONTH.search(question)
+        # The earlier answer may have come from the cache, with none of its tool
+        # results kept; then the question is searched afresh.
+        key = normalise_question(follow_up)
+        earlier = _final_answer(key, _documents(messages[:last]), None)
+        if earlier["sources"]:
+            return "", [("final_answer", earlier)]
+        asked = follow_up
+    month = _MONTH.search(asked)
     asked_month = None
     if month:
         try:
             asked_month = datetime.strptime(f"{month[1]} {month[2]}", "%B %Y")  # noqa: DTZ007
         except ValueError:
             pass
-    kind = _kind(system, schema)
-    if kind == "search_query_plan":
-        if key in CLARIFY_QUESTIONS:
-            return {"specs": [], "clarify": {"reason": CLARIFY_QUESTIONS[key]}}
-        guess: dict[str, Any] = {
-            "correspondent": None,
-            "document_type": None,
-            "tags": [],
-            "date_from": None,
-            "date_to": None,
-        }
+    docs = _documents(this_turn)
+    called = [
+        name for m in this_turn if m["role"] == "assistant" for _, name in m["calls"]
+    ]
+    if not called:
+        args: dict[str, Any] = {"query": asked}
         if asked_month:
-            last = calendar.monthrange(asked_month.year, asked_month.month)[1]
-            guess["date_from"] = asked_month.strftime("%Y-%m-01")
-            guess["date_to"] = asked_month.strftime(f"%Y-%m-{last}")
-            # The month is carried by the filter, so the search text drops it.
-            question = _MONTH.sub("", question).strip()
-        known = KNOWN_ANSWERS.get(key)
-        if known:
-            guess["tags"] = list(known.tags)
-        is_set = key in SET_QUESTIONS
-        if is_set:
-            guess["document_type"] = "Receipt"
-        plan = {
-            "specs": [
-                {
-                    "mode": "semantic",
-                    "semantic": question[:200],
-                    "keywords": [],
-                    "filter_guess": guess,
-                    "rationale": "Look up the question.",
-                },
-                {
-                    "mode": "keyword",
-                    "semantic": None,
-                    "keywords": _words(question)[:6],
-                    "filter_guess": guess,
-                    "rationale": "Match the question's words.",
-                },
-            ],
-            "clarify": None,
-            # A follow-up already stands on its own; joining it to the earlier
-            # question would hide the scripted answer.
-            "standalone_query": question if "Earlier turns of this" in user else None,
-        }
-        if is_set:
-            plan.update(
-                intent="total",
-                criteria=f"A receipt showing an amount paid in EUR. Asked: {question}",
-                fields=[
-                    {
-                        "name": "amount",
-                        "kind": "money",
-                        "description": "The amount paid, as shown in EUR.",
-                    }
-                ],
-                measure="amount",
-                group_by="",
-            )
-        return plan
-    if kind == "search_document_facts":
+            last_day = calendar.monthrange(asked_month.year, asked_month.month)[1]
+            args["query"] = _MONTH.sub("", asked).strip()
+            args["filters"] = {
+                "date_from": asked_month.strftime("%Y-%m-01"),
+                "date_to": asked_month.strftime(f"%Y-%m-{last_day}"),
+            }
+        return "", [("semantic_search", args)]
+    known = KNOWN_ANSWERS.get(key)
+    held = {title for title, _ in docs.values()}
+    missing = [title for title in known.titles if title not in held] if known else []
+    if missing and called.count("semantic_search") < 3:
+        # The first search missed a document the answer needs; look for it by name.
+        return "", [("semantic_search", {"query": missing[0]})]
+    answer = _final_answer(key, docs, asked_month)
+    if called[-1] == "semantic_search" and answer["sources"]:
         time.sleep(READ_DELAY)
-        return _read_facts(user)
-    if kind == "search_document_note":
-        time.sleep(READ_DELAY)
-        return _notes(user)
-    if kind == "search_candidate_scan":
-        return _scan(question, user)
-    if kind == "search_set_answer":
-        return _set_answer(ids)
-    if kind == "search_set_members":
-        return _members(user)
-    if kind == "search_answer_outcome":
-        return _answer(key, ids, titles, dates, asked_month)
-    return {}
-
-
-_ENTRY_HEADER = re.compile(
-    r"^\[(\d+)\] .*? \(\d{4}-\d\d-\d\d\) \| from: .*? \| type: (.*)$", re.M
-)
-_PART_LINE = re.compile(r"\A\n\(part \d+ of \d+\)")
-_AMOUNT = re.compile(r"(\d+\.\d\d) EUR")
-
-
-def _read_facts(user: str) -> dict:
-    """The fact reader's reply: an entry whose header's type is Receipt is a
-    receipt, with its EUR total quoted; anything else is a letter."""
-    documents = []
-    for header, text in _entries(user):
-        receipt = header[2].strip() == "Receipt"
-        amount = _AMOUNT.search(text) if receipt else None
-        documents.append(
-            {
-                "document_id": int(header[1]),
-                "kind": "receipt" if receipt else "letter",
-                "issuer": "",
-                "issued": "",
-                "period_from": "",
-                "period_to": "",
-                "amounts": (
-                    [
-                        {
-                            "label": "total",
-                            "value": amount[1],
-                            "currency": "EUR",
-                            "quote": amount[0],
-                        }
-                    ]
-                    if amount
-                    else []
-                ),
-            }
-        )
-    return {"documents": documents}
-
-
-def _entries(user: str) -> Iterator[tuple[re.Match[str], str]]:
-    """Each fenced document of a reader's turn: its label match and its text."""
-    body = re.split(r"^<<<END DATA [^>]*>>>$", user, flags=re.M)[0]
-    for entry in re.split(r"^<<<ENTRY [^>]*>>>$", body, flags=re.M)[1:]:
-        header = _ENTRY_HEADER.search(entry)
-        if header is not None:
-            yield header, _PART_LINE.sub("", entry[header.end() :]).strip()
-
-
-def _notes(user: str) -> dict:
-    """The note writer's reply: a receipt is noted with its EUR total, anything
-    else as a letter, and the first line of the text is its contents."""
-    notes = []
-    for header, text in _entries(user):
-        receipt = header[2].strip() == "Receipt"
-        amount = _AMOUNT.search(text) if receipt else None
-        notes.append(
-            {
-                "document_id": int(header[1]),
-                "kind": "receipt" if receipt else "letter",
-                "issuer": "",
-                "issued": "",
-                "period_from": "",
-                "period_to": "",
-                "amounts": (
-                    [
-                        {
-                            "label": "total",
-                            "value": amount[1],
-                            "currency": "EUR",
-                            "unit": "",
-                            "quote": amount[0],
-                        }
-                    ]
-                    if amount
-                    else []
-                ),
-                "references": [],
-                "contents": (text.splitlines() or [""])[0][:200],
-            }
-        )
-    return {"notes": notes}
-
-
-def _scan(question: str, user: str) -> dict:
-    """The candidate scanner's reply: each document is scored by the share of
-    the question's words it holds, with the first line that has one as its quote."""
-    words = set(_words(question))
-    candidates = []
-    for header, text in _entries(user):
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
-        quote = next((ln for ln in lines if words & set(_words(ln))), "")
-        held = words & set(_words(text))
-        candidates.append(
-            {
-                "document_id": int(header[1]),
-                "score": round(len(held) / len(words), 2) if words else 0.0,
-                "quote": quote[:80],
-            }
-        )
-    return {"candidates": candidates}
-
-
-def _members(user: str) -> dict:
-    """The membership judge's reply: a receipt counts, by its total."""
-    rows = re.findall(r"^\[(\d+)\].*\|\| read as: ([a-z ]+?) \|", user, re.M)
-    return {
-        "subject": "receipts",
-        "excluded": [int(i) for i, kind in rows if kind != "receipt"],
-        "amounts": [{"field": "amount", "kind": "receipt", "labels": ["total"]}],
-        "dates": [],
-    }
-
-
-def _set_answer(ids: list[int]) -> dict:
-    cited = ids[:3]
-    marks = "".join(f" [{i}]" for i in cited)
-    return {
-        "answer": (f"Your receipts come to {{{{total}}}}, from {{{{count}}}}.{marks}"),
-        "citations": cited,
-        "answer_status": "direct",
-        "request_ids": [],
-        "partial_reason": "",
-    }
+        return "", [("fetch_documents", {"document_ids": answer["sources"][:5]})]
+    return "", [("final_answer", answer)]
 
 
 def _long_date(iso: str) -> str:
@@ -807,46 +698,36 @@ def _long_date(iso: str) -> str:
     return f"{day.day} {day:%B}"
 
 
-def _answer(
-    key: str,
-    ids: list[int],
-    titles: dict[int, str],
-    dates: dict[int, str],
-    month: datetime | None,
-) -> dict:
+def _final_answer(
+    key: str, docs: dict[int, tuple[str, str]], month: datetime | None
+) -> dict[str, Any]:
+    """The arguments of ``final_answer`` for *key*, given the documents found."""
     known = KNOWN_ANSWERS.get(key)
+    titles = {i: t for i, (t, _) in docs.items()}
+    dates = {i: d for i, (_, d) in docs.items() if d}
     if key in UNANSWERABLE_QUESTIONS:
         return {
-            "outcome": "answered",
             "answer": "Nothing in your documents answers that.",
-            "citations": [],
-            "adjustment": "",
-            "answer_status": "not_found",
-            "request_ids": [],
-            "partial_reason": "",
+            "sources": [],
+            "status": "not_found",
         }
     by_title = {t: i for i, t in titles.items()}
     if known and all(t in by_title for t in known.titles):
         cited = [by_title[t] for t in known.titles]
         return {
-            "outcome": "answered",
-            "answer": known.text.format(*cited),
-            "citations": cited,
-            "adjustment": "",
-            "answer_status": known.status,
+            "answer": _DOC_MARK.sub(r"[doc \1]", known.text.format(*cited)),
             "blocks": [_cite_ids(block, cited) for block in known.blocks],
-            "request_ids": [],
-            "partial_reason": known.partial_reason,
+            "sources": cited,
+            "status": "answered",
         }
-    elif month and (
-        in_month := [i for i in ids if dates.get(i, "").startswith(f"{month:%Y-%m}")]
+    if month and (
+        in_month := [i for i in docs if dates.get(i, "").startswith(f"{month:%Y-%m}")]
     ):
         # A question about a month is a listing: name each document dated in it
         # and its day, earliest first.
         cited = sorted(in_month, key=lambda i: dates[i])
         items = [
-            f"**{titles.get(i, 'a document')}** [{i}]"
-            + (f" on {_long_date(dates[i])}" if i in dates else "")
+            f"**{titles.get(i) or 'a document'}** [doc {i}] on {_long_date(dates[i])}"
             for i in cited
         ]
         listed = (
@@ -854,24 +735,22 @@ def _answer(
         )
         count = f"{len(items)} document{'s' if len(items) > 1 else ''}"
         text = f"You have {count} dated {month:%B %Y}: {listed}."
-    elif ids:
-        cited = ids[:2]
-        names = " and ".join(f"**{titles.get(i, 'a document')}** [{i}]" for i in cited)
+    elif docs:
+        cited = list(docs)[:2]
+        names = " and ".join(
+            f"**{titles.get(i) or 'a document'}** [doc {i}]" for i in cited
+        )
         text = (
             f"The closest matches in your documents are {names}. Open a source to read "
             "the amounts, dates and references in full."
         )
     else:
-        cited = []
-        text = "Nothing in your documents answers that."
-    return {
-        "outcome": "answered",
-        "answer": text,
-        "citations": cited,
-        "adjustment": "",
-        "request_ids": [],
-        "partial_reason": "",
-    }
+        return {
+            "answer": "Nothing in your documents answers that.",
+            "sources": [],
+            "status": "answered",
+        }
+    return {"answer": text, "sources": cited, "status": "answered"}
 
 
 def _cite_ids(value: Any, cited: list[int]) -> Any:

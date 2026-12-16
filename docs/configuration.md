@@ -36,22 +36,16 @@ Each step can use its own provider: `openai`, `anthropic` or `ollama`. A step's 
 |:---|:---|:---|
 | `LLM_PROVIDER` | `openai` | `openai`, `anthropic` or `ollama`. In **Settings → AI**, the **Provider** switch sets this and every job's provider at once, with that provider's recommended models and thinking; the search index stays where it is. Nothing changes until saved. |
 | `OCR_PROVIDER`, `CLASSIFY_PROVIDER` | `LLM_PROVIDER` | Override the provider for one daemon. |
-| `SEARCH_PLANNER_PROVIDER`, `SEARCH_ANSWER_PROVIDER` | `LLM_PROVIDER` | Override the provider for one search stage. |
-| `SEARCH_NOTES_PROVIDER` | `SEARCH_ANSWER_PROVIDER` | Writes a one-line note on each candidate of a lookup ("what is the last payment on my car insurance"), so the answer model sees every candidate, not just the ones it reads in full. |
-| `SEARCH_READER_PROVIDER` | `SEARCH_ANSWER_PROVIDER` | Reads every document a question about a whole set covers ("how much did I spend on gas in 2025"). |
+| `SEARCH_ANSWER_PROVIDER` | `LLM_PROVIDER` | Override the provider for the answering agent. |
 | `OPENAI_API_KEY` | | Required while any step, or embeddings, uses OpenAI. Until the provider's key is set, here or in the first-run setup, the daemons wait. |
 | `ANTHROPIC_API_KEY` | | Required while any step uses Anthropic. Create one in the Claude Console, under *API keys*. Seeds the setting on first start only; after that, paste or change it in **Settings → AI**, under *Keys and addresses*. Stored like `OPENAI_API_KEY`. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1/` | Must end in `/v1/`. |
 | `OPENAI_FLEX_TIER` | `true` | Run OCR and classification on OpenAI's Flex tier: about half price, slower. Search always uses the standard tier. Steps on Anthropic ignore it. |
 | `OCR_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain, tried in order. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b,gemma3:12b`. |
 | `CLASSIFY_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b,gemma3:12b`. |
-| `SEARCH_PLANNER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:12b`. |
-| `SEARCH_NOTES_MODEL` | `gpt-6-luna` | Anthropic: `claude-haiku-5-5`. Ollama: the answer model. It only describes documents; it never removes one. |
-| `SEARCH_READER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b`. It only describes each document; the answer model decides which ones count. |
-| `SEARCH_ANSWER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-opus-5-5`. Ollama: `gemma3:27b`. |
+| `SEARCH_ANSWER_MODEL` | `gpt-6.1-terra` | The answering agent: the one model that searches, reads and writes every answer. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b`, which must support tool calls. |
 | `OCR_REASONING_EFFORT` | `none` | Each effort is one of `none`, `low`, `medium`, `high`, `xhigh`, or `max` (Anthropic only). Models that don't take the parameter ignore it. On Claude, `none` means low effort with thinking off. |
 | `CLASSIFY_REASONING_EFFORT` | `low` | |
-| `SEARCH_PLANNER_REASONING_EFFORT` | `medium` | |
 | `SEARCH_ANSWER_REASONING_EFFORT` | `medium` | |
 
 Any Claude model id can be entered in a model field; the Anthropic entries above are the defaults.
@@ -133,23 +127,18 @@ Changing the embedding provider or model, or the chunk size or overlap, needs a 
 | `SEARCH_KEY_DAILY_TOKEN_QUOTA` | `0` | LLM tokens one API key may spend per UTC day on answered searches (`/api/search` and the MCP `deep_search` tool). `0`, the default, is no limit: a lookup notes up to 50 documents, so any fixed default would cut a key off mid-day. A key that never had a value set is now unlimited; one set by hand keeps its value. A question about a whole set reads up to 300 documents at about 800 tokens each, so about 250,000 tokens. When reading would pass what the key has left today, it stops and answers from what it read. Signed-in users are never limited. |
 | `SEARCH_CACHE_TTL_SECONDS` | `14400` | How long answers stay in memory; `0` turns answer caching off. Answers are also saved, so a repeat question is answered after a restart, until the index or an answer setting changes (or 30 days pass). |
 | `SEARCH_TOP_K` | `10` | Documents the answer is written from. |
-| `SEARCH_MAX_REFINEMENTS` | `1` | Extra retrieve-and-answer rounds when the first answer falls short. Each round costs several LLM calls. |
 | `SEARCH_IDENTITY_AWARE` | `true` | Tell the models who is asking, so "my passport" means yours. |
 | `SEARCH_MIN_QUERY_CHARS` | `2` | Shorter queries are rejected before any LLM call. |
-| `SEARCH_SKIP_PLANNER_FOR_TRIVIAL` | `false` | Skip the planner for short plain keyword queries. |
-| `SEARCH_GATE_ADEQUACY` | `true` | Let the planner ask for a clearer question. |
 | `SEARCH_RELEVANCE_MIN_SIMILARITY` | `0.60` | Similarity below which, with no keyword hit, nothing counts as close. |
-| `SEARCH_LOOKUP_CANDIDATES` | `50` | Candidates a lookup gathers and notes, from 10 to 200. |
-| `SEARCH_LOOKUP_READ_TOKENS` | `48000` | Tokens of full text a lookup reads before answering, from 8,000 to 100,000. What does not fit is listed by its note, and the answer can ask for more. |
-| `SEARCH_LOOKUP_SCAN` | `off` | Internal, not in Settings. `on` orders a lookup's candidates by a question-aware scan instead of retrieval order. |
-| `SEARCH_JUDGE_*`, `SEARCH_GATE_JUDGE`, `SEARCH_GATE_RELEVANCE` | | No longer used and not shown in Settings. A value still set is accepted and ignored: no cheap step removes a document, and a weak match never ends a search by itself. |
+| `SEARCH_JUDGE_*`, `SEARCH_GATE_JUDGE`, `SEARCH_GATE_RELEVANCE`, `SEARCH_PLANNER_*`, `SEARCH_READER_*`, `SEARCH_NOTES_*`, `SEARCH_LOOKUP_*`, `SEARCH_MAX_REFINEMENTS`, `SEARCH_SKIP_PLANNER_FOR_TRIVIAL`, `SEARCH_GATE_ADEQUACY` | | No longer used and not shown in Settings. A value still set is accepted and ignored: one agent answers every question, no cheap step removes a document, and a weak match never ends a search by itself. |
 | `SEARCH_RELEVANCE_TIER_STRONG` | `0.70` | Similarity for a "Strong match" badge. |
 | `SEARCH_RELEVANCE_TIER_GOOD` | `0.66` | Similarity for "Good match". |
 | `SEARCH_RELEVANCE_TIER_PARTIAL` | `0.60` | Similarity for "Partial match"; below it, "Weak match". |
-| `SEARCH_PLANNER_MAX_SPECS` | `8` | Most sub-queries the planner may split a question into. |
-| `SEARCH_PLANNER_TAXONOMY_LIMIT` | `100` | Tag, type and correspondent names shown to the planner; `0` for all. |
 | `SEARCH_PER_SPEC_K` | `SEARCH_TOP_K` | Chunks retrieved per sub-query. |
 | `SEARCH_MAX_CHUNKS_PER_DOC` | `3` | Most chunks one document may contribute to an answer. |
+| `SEARCH_AGENT_MAX_STEPS` | `30` | Most tool calls the agent makes for one question. Past it, it answers from what it found. |
+| `SEARCH_AGENT_MAX_TOOL_CHARS` | `600000` | Most characters of tool results the agent reads for one question. Past it, it answers from what it found. |
+| `SEARCH_AGENT_MAX_SECONDS` | `240` | Most seconds the agent spends searching before it writes its answer. |
 
 ## Pricing
 

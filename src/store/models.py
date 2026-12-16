@@ -185,6 +185,7 @@ class DocumentBrowseQuery:
     descending: bool
     offset: int
     limit: int
+    document_ids: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -14,11 +14,6 @@ const SAVED: SettingsDraft = {
   CLASSIFY_PROVIDER: 'openai',
   CLASSIFY_MODELS: ['gpt-6-luna', 'gpt-6.1-terra'],
   CLASSIFY_REASONING_EFFORT: 'low',
-  SEARCH_PLANNER_PROVIDER: 'openai',
-  SEARCH_PLANNER_MODEL: 'gpt-6.1-terra',
-  SEARCH_PLANNER_REASONING_EFFORT: 'medium',
-  SEARCH_NOTES_PROVIDER: 'openai',
-  SEARCH_NOTES_MODEL: 'gpt-6-luna',
   SEARCH_ANSWER_PROVIDER: 'openai',
   SEARCH_ANSWER_MODEL: 'gpt-6.1-terra',
   SEARCH_ANSWER_REASONING_EFFORT: 'medium',
@@ -34,12 +29,8 @@ const ON_ANTHROPIC: SettingsDraft = {
   OCR_MODELS: ['claude-sonnet-5-5'],
   CLASSIFY_PROVIDER: 'anthropic',
   CLASSIFY_MODELS: ['claude-sonnet-5-5'],
-  SEARCH_PLANNER_PROVIDER: 'anthropic',
-  SEARCH_PLANNER_MODEL: 'claude-sonnet-5-5',
-  SEARCH_NOTES_PROVIDER: 'anthropic',
-  SEARCH_NOTES_MODEL: 'claude-haiku-5-5',
   SEARCH_ANSWER_PROVIDER: 'anthropic',
-  SEARCH_ANSWER_MODEL: 'claude-opus-5-5',
+  SEARCH_ANSWER_MODEL: 'claude-sonnet-5-5',
 };
 
 function renderSwitch(values: SettingsDraft = SAVED, extra: Partial<PageProps> = {}) {
@@ -54,7 +45,6 @@ function renderSwitch(values: SettingsDraft = SAVED, extra: Partial<PageProps> =
     onReject: vi.fn(),
     reindexKeys: new Set(),
     defaultKeys: new Set(),
-    unsetKeys: new Set(),
     catalogue: CATALOGUE,
     catalogueFailed: false,
     connections: { status: () => ({ tone: 'untested', label: 'Not tested yet' }), test: vi.fn() },
@@ -77,7 +67,7 @@ describe('ProviderSwitch', () => {
     await userEvent.click(screen.getByRole('radio', { name: 'Anthropic' }));
     expect(onChangeMany).toHaveBeenCalledTimes(1);
     const changes = onChangeMany.mock.calls[0]![0] as Record<string, string>;
-    expect(changes).toMatchObject({ LLM_PROVIDER: 'anthropic', OCR_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' });
+    expect(changes).toMatchObject({ LLM_PROVIDER: 'anthropic', OCR_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-sonnet-5-5' });
     expect(Object.keys(changes).some((key) => key.startsWith('EMBEDDING_'))).toBe(false);
   });
 
@@ -116,13 +106,17 @@ describe('ProviderSwitch', () => {
   it('lists each job now and after saving, with the price of the new model', () => {
     renderSwitch(ON_ANTHROPIC);
     expect(rowCells('Reading scans')).toEqual(['gpt-6-luna → gpt-6.1-terra', 'Claude Sonnet 5.5', '$2 / $10']);
-    expect(rowCells('Writing answers')).toEqual(['gpt-6.1-terra', 'Claude Opus 5.5', '$4 / $20']);
+    expect(rowCells('Answering agent')).toEqual(['gpt-6.1-terra', 'Claude Sonnet 5.5', '$2 / $10']);
     expect(rowCells('Search index')).toEqual(['OpenAI · text-embedding-3-small', 'Stays on OpenAI, nothing rebuilt', 'Unchanged']);
   });
 
-  it('lists a model change that keeps the provider, and says when a price is not known', () => {
-    renderSwitch({ ...ON_ANTHROPIC, SEARCH_NOTES_MODEL: 'claude-3-old', SEARCH_PLANNER_PROVIDER: 'openai', SEARCH_PLANNER_MODEL: 'gpt-6-luna' });
-    expect(rowCells('Understanding questions')).toEqual(['gpt-6.1-terra', 'gpt-6-luna', '$0.25 / $2']);
-    expect(rowCells('Noting documents')[2]).toBe('Not known');
+  it('lists a model change that keeps the provider', () => {
+    renderSwitch({ ...ON_ANTHROPIC, SEARCH_ANSWER_PROVIDER: 'openai', SEARCH_ANSWER_MODEL: 'gpt-6-luna' });
+    expect(rowCells('Answering agent')).toEqual(['gpt-6.1-terra', 'gpt-6-luna', '$0.25 / $2']);
+  });
+
+  it('says when a price is not known', () => {
+    renderSwitch({ ...ON_ANTHROPIC, SEARCH_ANSWER_MODEL: 'claude-3-old' });
+    expect(rowCells('Answering agent')[2]).toBe('Not known');
   });
 });

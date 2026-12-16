@@ -4,8 +4,8 @@ and the reconcile trigger."""
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 import threading
+import sqlite3
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -24,7 +24,8 @@ from appdb.connection import connect
 from search.appstate import AppState, get_app_state
 from search.core import TokenTally
 from search.deps import Caller, get_app_db, resolve_caller
-from search.errors import LlmBudgetExceededError, ProviderOutOfCreditError
+from common.tool_chat import ToolsUnsupported
+from search.errors import ProviderOutOfCreditError
 from search.identity import resolve_asker
 from search.offload import LazySemaphore, run_blocking
 from search.sessions import CurrentUser
@@ -57,9 +58,6 @@ from search.wire.search import (
     DATE_RANGE_MESSAGE,
     FILTER_ID_MAX,
     FILTER_ID_MIN,
-    STREAM_READ_DEADLINE_S,
-    SYNC_READ_DEADLINE_S,
-    SYNC_TOTAL_DEADLINE_S,
     FilterId,
     LibraryDate,
     date_range_is_reversed,
@@ -90,6 +88,12 @@ _QUOTA_EXCEEDED_MESSAGE = (
 # proxy or tunnel would close the connection. A blank NDJSON line keeps it open;
 # the client skips blank lines.
 _STREAM_KEEPALIVE_SECONDS = 15.0
+# A plain search has no live progress to keep its caller waiting, so it ends
+# well before the agent's own ceiling: searching, then room for the answer.
+_PLAIN_SEARCH_SECONDS = 60
+_PLAIN_SEARCH_ANSWER_SECONDS = 40
+# How long the worker waits for the loop to say whether the caller has gone.
+_DISCONNECT_CHECK_SECONDS = 5.0
 
 IndexHealthState = Literal["ok", "index-not-ready", "index-corrupt"]
 
@@ -227,6 +231,7 @@ def build_api_router(
     @router.post("/api/search")
     async def search(
         body: SearchRequest,
+        request: Request,
         state: AppState = Depends(get_app_state),
         caller: Caller = Depends(resolve_caller),
         _role: object = Depends(require_reader),
@@ -258,6 +263,8 @@ def build_api_router(
             app_db_path=state.app_db_path,
             api_key_id=caller.api_key_id,
             quota=quota,
+            owner=_owner(user),
+            is_disconnected=request.is_disconnected,
         )
         await run_blocking(lambda: _record_recent_search(app_db, user, body.query))
         return result
@@ -426,15 +433,19 @@ async def _search(
     app_db_path: str,
     api_key_id: int | None,
     quota: int,
+    owner: str | None = None,
+    is_disconnected: Callable[[], Coroutine[Any, Any, bool]] | None = None,
 ) -> SearchResponse:
     """Run ``core.answer`` off the loop under the concurrency bound.
 
+    The agent gets a shorter time than its own ceiling, and asks
+    *is_disconnected* before each model call so a caller who has gone stops it.
+
     The quota is checked again once the slot is held, since requests that
-    passed the early check together may have spent it while waiting; what is
-    left of it is the search's token allowance. The search's tokens are then
-    charged to the API key; a cached answer is free, and a failed one is
-    charged for every token its LLM calls spent. A set question reads for at
-    most :data:`SYNC_READ_DEADLINE_S`, then answers from what it read.
+    passed the early check together may have spent it while waiting. The
+    search's tokens are then charged to the API key; a cached answer is free,
+    and a failed one is charged for every token its LLM calls spent. The
+    conversation is kept for *owner*.
 
     A search during an index rebuild hits a missing schema; that becomes a 503
     like the other index-not-ready endpoints, not a 500.
@@ -443,6 +454,19 @@ async def _search(
     history = _history_pairs(body)
     cache_hits: list[None] = []
     spent = TokenTally()
+    loop = asyncio.get_running_loop()
+
+    def caller_gone() -> bool:
+        if is_disconnected is None:
+            return False
+        try:
+            return asyncio.run_coroutine_threadsafe(is_disconnected(), loop).result(
+                timeout=_DISCONNECT_CHECK_SECONDS
+            )
+        except Exception:
+            # Not knowing is not a reason to stop a paid search half-way.
+            log.warning("api.search_disconnect_check_failed", exc_info=True)
+            return False
 
     async with semaphore.acquire():
         allowance = await _remaining_tokens_or_429(
@@ -457,10 +481,13 @@ async def _search(
                     history=history,
                     on_cache_hit=lambda: cache_hits.append(None),
                     on_usage=spent,
-                    read_limit=body.read_limit,
+                    conversation_id=body.conversation_id,
+                    owner=owner,
+                    app_db_path=app_db_path,
+                    should_stop=caller_gone,
+                    max_seconds=_PLAIN_SEARCH_SECONDS,
+                    answer_seconds=_PLAIN_SEARCH_ANSWER_SECONDS,
                     token_allowance=allowance,
-                    deadline_s=SYNC_READ_DEADLINE_S,
-                    total_deadline_s=SYNC_TOTAL_DEADLINE_S,
                 )
             )
         except Exception as exc:
@@ -476,7 +503,7 @@ async def _search(
                 raise HTTPException(
                     status_code=503, detail="The search index is not ready"
                 ) from exc
-            if isinstance(exc, ProviderOutOfCreditError):
+            if isinstance(exc, (ProviderOutOfCreditError, ToolsUnsupported)):
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             raise
         # Recorded before the slot is freed so the next waiter's check sees it.
@@ -487,6 +514,11 @@ async def _search(
             app_db_path=app_db_path,
         )
     return to_search_response(result)
+
+
+def _owner(user: CurrentUser | None) -> str | None:
+    """Whose conversations a request may continue: the signed-in account."""
+    return None if user is None else f"user:{user.id}"
 
 
 def _history_pairs(body: SearchRequest) -> tuple[tuple[str, str], ...]:
@@ -529,10 +561,9 @@ async def _search_stream(
     charged for every token its LLM calls spent.
 
     The search slot is released when the worker ends, not when the client
-    goes. An abandoned set question stops reading at its next step, through
-    ``should_stop``; any other pipeline runs to its end. Once the slot is held
-    the quota is checked again; a refusal is a ``quota`` error frame, and what
-    is left is the search's token allowance.
+    goes. A client that goes tells the agent to stop, through
+    ``should_stop``: it makes no further model call. Once the slot is held
+    the quota is checked again; a refusal is a ``quota`` error frame.
     """
     ui_filters = to_search_filters(body.filters)
     history = _history_pairs(body)
@@ -540,12 +571,14 @@ async def _search_stream(
     queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
     sentinel = object()
     client_gone = threading.Event()
+    # What is left of the key's quota, read once the slot is held.
+    allowance: int | None = None
 
     def on_event(event: object) -> None:
         """Forward one live phase event from the worker thread to the queue."""
         loop.call_soon_threadsafe(queue.put_nowait, ("event", event))
 
-    def run(allowance: int | None) -> None:
+    def run() -> None:
         """Run the blocking pipeline on a worker thread, feeding the queue."""
         cache_hits: list[None] = []
         spent = TokenTally()
@@ -559,10 +592,11 @@ async def _search_stream(
                 on_event=on_event,
                 on_cache_hit=lambda: cache_hits.append(None),
                 on_usage=spent,
-                read_limit=body.read_limit,
+                conversation_id=body.conversation_id,
+                owner=_owner(user),
+                app_db_path=app_db_path,
+                should_stop=client_gone.is_set,
                 token_allowance=allowance,
-                should_stop=client_gone,
-                deadline_s=STREAM_READ_DEADLINE_S,
             )
             answered = True
             loop.call_soon_threadsafe(queue.put_nowait, ("result", result))
@@ -582,9 +616,7 @@ async def _search_stream(
                     tokens=0 if cache_hits else result.stats.cost.tokens.total,
                     app_db_path=app_db_path,
                 )
-        except LlmBudgetExceededError as exc:
-            loop.call_soon_threadsafe(queue.put_nowait, ("error", ("budget", str(exc))))
-        except ProviderOutOfCreditError as exc:
+        except (ProviderOutOfCreditError, ToolsUnsupported) as exc:
             loop.call_soon_threadsafe(
                 queue.put_nowait, ("error", ("provider", str(exc)))
             )
@@ -613,17 +645,15 @@ async def _search_stream(
 
     async def frames() -> AsyncIterator[str]:
         """Drain the queue into ordered NDJSON lines until the sentinel."""
+        nonlocal allowance
         slot = semaphore.acquire()
         await slot.__aenter__()
         try:
-            allowance = (
-                await remaining_tokens(
+            if app_db_path is not None:
+                allowance = await remaining_tokens(
                     api_key_id=api_key_id, quota=quota, app_db_path=app_db_path
                 )
-                if app_db_path is not None
-                else None
-            )
-            worker = loop.run_in_executor(None, run, allowance)
+            worker = loop.run_in_executor(None, run)
         except BaseException as exc:
             await slot.__aexit__(None, None, None)
             if isinstance(exc, QuotaExceededError):
@@ -671,7 +701,7 @@ async def _search_stream(
                     yield error_line(kind_msg[0], kind_msg[1], seq)  # type: ignore[index]
         finally:
             # Reached early only when the client went away and the body was
-            # closed; after the sentinel the pipeline has already ended.
+            # closed; after the sentinel the agent has already ended.
             client_gone.set()
 
     return StreamingResponse(frames(), media_type="application/x-ndjson")

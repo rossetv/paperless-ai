@@ -18,22 +18,26 @@ export interface PickerOption {
 
 /**
  * The models a picker offers for one provider, each with its price where the catalogue has one;
- * the recommended one is marked. Chat models, or the search index's models with `index`.
+ * the recommended one is marked (an Ollama answering model only once it is known to call tools). Chat models, or the search index's models with `index`. With
+ * `answering`, a model that cannot call tools is marked as unable to answer questions.
  */
 export function modelOptions(
   catalogue: ProviderCatalogue | undefined,
   provider: LlmProvider,
   recommended: string | undefined,
   index = false,
+  answering = false,
 ): PickerOption[] {
   const entry = catalogue?.providers[provider];
   if (entry === undefined) return [];
   const local = provider === 'ollama';
-  const describe = (id: string, label: string, price: string | null): PickerOption => {
+  const describe = (id: string, label: string, price: string | null, canAnswer?: boolean | null): PickerOption => {
     const parts = [label.replace(/^Claude (?=[A-Za-z])/, '')];
     if (local) parts.push('Local, no charge');
     else if (price !== null) parts.push(price);
-    if (id === recommended) parts.push('recommended');
+    if (answering && canAnswer === false) parts.push('cannot answer questions (no tool support)');
+    // An Ollama model is no recommended answerer until it is known to call tools.
+    if (id === recommended && !(answering && local && canAnswer !== true)) parts.push('recommended');
     return { id, label: parts.join(' · ') };
   };
   if (index) {
@@ -49,13 +53,15 @@ export function modelOptions(
       m.input_per_mtok === null || m.output_per_mtok === null
         ? null
         : `${dollars(m.input_per_mtok)} / ${dollars(m.output_per_mtok)}`,
+      m.can_answer,
     ),
   );
   // A switch to the provider picks its defaults, so they are offered even where a live list
   // (an Ollama's installed models, the models a key can see) leaves them out. With no list at
   // all the id is typed.
   if (ordered.length === 0) return [];
-  const defaults = Object.values(entry.defaults).flatMap((d) => ('models' in d ? d.models : [d.model]));
+  const { ocr, classify, answer } = entry.defaults;
+  const defaults = [...ocr.models, ...classify.models, answer.model];
   const missing = [...new Set(defaults)].filter((id) => !ordered.some((m) => m.id === id));
   return [...missing.map((id) => describe(id, id, null)), ...listed];
 }

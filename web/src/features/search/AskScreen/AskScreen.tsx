@@ -244,9 +244,11 @@ export function AskScreen(): React.ReactElement {
     if (answering) return;
     setDraft('');
     const ids = scopeIds(scope);
-    if (idle) {
+    // Pressing New question is a fresh start even before the home has taken the thread's place.
+    if (idle || forgetThread) {
       reset();
-      setQuery(question, { documentIds: ids });
+      setForgetThread(false);
+      setQuery(question, { ...(idle ? {} : { filters: EMPTY_FILTERS }), documentIds: ids });
     } else {
       // Always a new turn, even for the question just asked.
       run(question, filters, { documentIds: ids, earlier: finishedTurns(), again: true });

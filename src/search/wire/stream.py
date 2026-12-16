@@ -1,7 +1,6 @@
 """NDJSON line builders for ``POST /api/search/stream``.
 
-A stream is a ``phase_start`` and a ``phase_done`` per phase, with any number
-of ``phase_progress`` lines between them, then a terminal ``result`` or
+A stream is a ``phase_start`` and a ``phase_done`` per phase, then a terminal ``result`` or
 ``error``. Each line ends in exactly one newline; ``seq`` is a
 per-stream counter the client uses to order and de-duplicate frames.
 """
@@ -10,7 +9,7 @@ from __future__ import annotations
 
 import json
 
-from search.models import Cost, PhaseProgress, PhaseRecord, TokenUsage
+from search.models import Cost, PhaseRecord, TokenUsage
 from search.trace import PhaseEvent, PhaseStart
 from search.wire.search import SearchResponse
 
@@ -36,28 +35,17 @@ def _cost_dict(cost: Cost | None) -> dict[str, object] | None:
     return {"usd": cost.usd, "local": cost.local, "saved_usd": cost.saved_usd}
 
 
-def event_line(event: PhaseEvent | PhaseProgress, seq: int) -> str:
-    """Serialise a phase start, progress or done record to a ``phase_*`` line.
-
-    Progress is ``done`` of ``total`` items of a running phase: ``match``,
-    ``read``, ``note`` while a lookup notes its candidates, or ``wait`` while
-    a set question waits for a free slot.
-    """
-    if isinstance(event, PhaseProgress):
+def event_line(event: PhaseEvent, seq: int) -> str:
+    """Serialise a phase start or done record to a ``phase_*`` line."""
+    if isinstance(event, PhaseStart):
         payload: dict[str, object] = {
-            "type": "phase_progress",
-            "seq": seq,
-            "phase": event.phase,
-            "done": event.done,
-            "total": event.total,
-        }
-    elif isinstance(event, PhaseStart):
-        payload = {
             "type": "phase_start",
             "seq": seq,
             "phase": event.phase,
             "label": event.label,
         }
+        if event.detail is not None:
+            payload["detail"] = event.detail
     else:
         record: PhaseRecord = event
         payload = {
@@ -86,7 +74,7 @@ def error_line(kind: str, message: str, seq: int) -> str:
     """Serialise a terminal error to an ``error`` NDJSON line.
 
     Once the body has begun, a failure can no longer be an HTTP status.
-    ``kind`` is a category such as ``"budget"``; ``message`` is safe to show.
+    ``kind`` is a category such as ``"provider"``; ``message`` is safe to show.
     """
     payload = {"type": "error", "seq": seq, "kind": kind, "message": message}
     return json.dumps(payload) + "\n"

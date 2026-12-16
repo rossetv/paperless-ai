@@ -5,26 +5,16 @@ from __future__ import annotations
 import json
 import re
 import threading
-import time
 import urllib.error
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import anthropic
 import openai
 import pytest
 
-from search.blocks import read_blocks
-from search.fact_prompts import FactDocument, build_fact_user_parts
-from search.note_prompts import NOTE_SYSTEM_PROMPT
-from search.scan import SCAN_SYSTEM_PROMPT
-from search.prompts import (
-    PLANNER_SYSTEM_PROMPT,
-    SYNTHESISER_SYSTEM_PROMPT,
-    build_planner_user_message,
-    build_synthesiser_user_message,
-)
+from search.blocks import validate_agent_blocks
 from tests.browser.fakes import (
     ANTHROPIC_KEY,
     OPENAI_KEY,
@@ -36,7 +26,6 @@ from tests.browser import fakes
 from tests.browser.sample import (
     DOCUMENT_TYPES,
     KNOWN_ANSWERS,
-    SET_QUESTIONS,
     UNREADABLE_MARKER,
     build_archive,
 )
@@ -162,33 +151,96 @@ def test_a_wrong_openai_key_is_refused(ai: FakeAI) -> None:
         _openai(ai, key="sk-wrong").models.list()
 
 
-def _chat(client: openai.OpenAI, system: str, user: str) -> dict:
-    reply = client.chat.completions.create(
-        model="m",
-        messages=[
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
-    )
-    return json.loads(reply.choices[0].message.content or "{}")
+_TOOLS = [
+    {"type": "function", "function": {"name": name, "parameters": {"type": "object"}}}
+    for name in ("semantic_search", "fetch_documents", "final_answer")
+]
+_TODAY = "Today's date is 2026-12-15.\n\n"
 
 
-def test_a_known_question_is_answered_citing_its_document(ai: FakeAI) -> None:
-    question = "How much was the electricity bill in March 2026?"
-    user = build_synthesiser_user_message(
-        question,
-        [(7, "Total due 120.00 EUR."), (1, "Total due 120.00 EUR."), (9, "Meter.")],
-        documents_by_id={
-            1: ("Electricity bill March 2026", "2026-03-01"),
-            7: ("Payslip March 2024", "2024-03-01"),
-            9: ("Other", None),
-        },
-    )
+@pytest.fixture(autouse=True)
+def _quick_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fakes, "READ_DELAY", 0)
 
-    reply = _chat(_openai(ai), SYNTHESISER_SYSTEM_PROMPT, user)
 
-    assert reply["citations"] == [1]
-    assert "120.00 EUR" in reply["answer"]
+def _row(ident: int, title: str, created: str = "2026-01-01") -> dict:
+    return {"document_id": ident, "title": title, "created": created}
+
+
+class _Conversation:
+    """Plays the answering agent's loop against the fake model through the real SDK."""
+
+    def __init__(self, client: openai.OpenAI) -> None:
+        self.client = client
+        self.messages: list[dict] = [{"role": "system", "content": "agent"}]
+
+    def ask(
+        self,
+        question: str,
+        found: list[dict] | Callable[[str], list[dict]] | None = None,
+    ) -> list[tuple[str, dict]]:
+        """Ask *question*; the search returns *found*. Returns the calls made."""
+        self.messages.append({"role": "user", "content": _TODAY + question})
+        calls: list[tuple[str, dict]] = []
+        titles: dict[int, str] = {}
+        while not calls or calls[-1][0] != "final_answer":
+            reply = self.client.chat.completions.create(
+                model="m", messages=self.messages, tools=_TOOLS
+            )
+            message = reply.choices[0].message
+            assert message.tool_calls, "the fake model must call a tool"
+            self.messages.append(message.model_dump(exclude_none=True))
+            for call in message.tool_calls:
+                args = json.loads(call.function.arguments)
+                calls.append((call.function.name, args))
+                if call.function.name == "semantic_search":
+                    rows = found(args["query"]) if callable(found) else found
+                    result = {"sources": rows or []}
+                    titles.update({r["document_id"]: r["title"] for r in rows or []})
+                elif call.function.name == "fetch_documents":
+                    ids = args["document_ids"]
+                    result = {
+                        "documents": [
+                            {"document_id": i, "title": titles.get(i, "")} for i in ids
+                        ]
+                    }
+                else:
+                    result = {}
+                self.messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call.id,
+                        "content": json.dumps(result),
+                    }
+                )
+        return calls
+
+
+def _agent(ai: FakeAI, base: str | None = None, key: str = OPENAI_KEY) -> _Conversation:
+    return _Conversation(_openai(ai, base=base, key=key))
+
+
+def test_a_known_question_searches_reads_and_answers_citing_its_document(
+    ai: FakeAI,
+) -> None:
+    found = [
+        _row(7, "Payslip March 2024", "2024-03-01"),
+        _row(1, "Electricity bill March 2026", "2026-03-01"),
+        _row(9, "Other"),
+    ]
+
+    calls = _agent(ai).ask("How much was the electricity bill in March 2026?", found)
+
+    assert [name for name, _ in calls] == [
+        "semantic_search",
+        "fetch_documents",
+        "final_answer",
+    ]
+    assert calls[1][1] == {"document_ids": [1]}
+    final = calls[2][1]
+    assert final["sources"] == [1]
+    assert "120.00 EUR" in final["answer"]
+    assert "[doc 1]" in final["answer"]
 
 
 @pytest.mark.parametrize(
@@ -198,170 +250,157 @@ def test_a_known_answers_blocks_pass_the_servers_checks_citing_its_documents(
     ai: FakeAI, question: str
 ) -> None:
     titles = KNOWN_ANSWERS[question].titles
-    ids = list(range(40, 40 + len(titles)))
-    user = build_synthesiser_user_message(
-        question,
-        [(i, "Text.") for i in ids],
-        documents_by_id={
-            i: (t, "2026-01-01") for i, t in zip(ids, titles, strict=True)
-        },
-    )
+    found = [_row(40 + n, t) for n, t in enumerate(titles)]
 
-    reply = _chat(_openai(ai), SYNTHESISER_SYSTEM_PROMPT, user)
+    final = _agent(ai).ask(question, found)[-1][1]
 
-    assert len(read_blocks(reply["blocks"], ids)) == len(reply["blocks"])
-    assert reply["answer_status"] == KNOWN_ANSWERS[question].status
+    assert final["sources"] == [r["document_id"] for r in found]
+    assert len(validate_agent_blocks(final["blocks"])) == len(final["blocks"])
+    assert final["status"] == "answered"
 
 
-def test_a_known_question_is_answered_when_the_header_names_sender_and_type(
+def test_the_agent_is_asked_for_the_month_it_names_as_a_date_filter(
     ai: FakeAI,
 ) -> None:
-    user = build_synthesiser_user_message(
-        "When does the boiler warranty end?",
-        [(4, "Warranty until 12 October 2026.")],
-        documents_by_id={4: ("Boiler service and warranty", "2025-10-12")},
-        doc_labels={4: ("Hartley Plumbing", "Warranty")},
-    )
+    first = _agent(ai).ask("What came in April 2026?", [])[0]
 
-    reply = _chat(_openai(ai), SYNTHESISER_SYSTEM_PROMPT, user)
-
-    assert reply["citations"] == [4]
-    assert "12 October 2026" in reply["answer"]
-    assert "2025-10-12" not in reply["answer"]
+    assert first[0] == "semantic_search"
+    assert first[1]["filters"] == {"date_from": "2026-04-01", "date_to": "2026-04-30"}
+    assert "April" not in first[1]["query"]
 
 
-def test_the_answer_finds_nothing_for_an_unanswerable_question(ai: FakeAI) -> None:
-    user = build_synthesiser_user_message(
-        "What is the wifi password at the beach house?",
-        [(3, "Router delivery.")],
-        documents_by_id={3: ("Broadband", "2026-03-02")},
-    )
-
-    reply = _chat(
-        _openai(ai, base=ai.ollama_base_url, key="ollama"),
-        SYNTHESISER_SYSTEM_PROMPT,
-        user,
-    )
-
-    assert reply["answer_status"] == "not_found"
-    assert reply["citations"] == []
-
-
-def test_the_planner_asks_for_more_on_a_too_broad_question(ai: FakeAI) -> None:
-    user = build_planner_user_message("stuff", "2026-12-15")
-
-    reply = _chat(_openai(ai), PLANNER_SYSTEM_PROMPT, user)
-
-    assert reply["specs"] == []
-    assert reply["clarify"]["reason"]
-
-
-def test_the_planner_gives_a_follow_up_as_its_own_question(ai: FakeAI) -> None:
-    user = build_planner_user_message(
-        "When does the boiler warranty end?",
-        "2026-12-15",
-        history=(("How much was the electricity bill?", "120.00 EUR [1]."),),
-    )
-
-    reply = _chat(_openai(ai), PLANNER_SYSTEM_PROMPT, user)
-
-    assert reply["standalone_query"] == "When does the boiler warranty end?"
-
-
-def test_the_planner_rewrites_a_scripted_follow_up_to_stand_alone(ai: FakeAI) -> None:
-    user = build_planner_user_message(
-        "And on the car?",
-        "2026-12-15",
-        history=(("What is the excess on the home insurance?", "250 EUR [1]."),),
-    )
-
-    reply = _chat(_openai(ai), PLANNER_SYSTEM_PROMPT, user)
-
-    assert "car insurance" in reply["standalone_query"]
-    assert "car insurance" in reply["specs"][0]["semantic"]
-
-
-def test_the_planner_sets_a_date_filter_for_a_scripted_month(ai: FakeAI) -> None:
-    user = build_planner_user_message("Show me my bills from April 2026", "2026-12-15")
-
-    reply = _chat(_openai(ai), PLANNER_SYSTEM_PROMPT, user)
-
-    for spec in reply["specs"]:
-        assert spec["filter_guess"]["date_from"] == "2026-04-01"
-        assert spec["filter_guess"]["date_to"] == "2026-04-30"
-
-
-def test_the_planner_sets_a_date_filter_for_a_month_asked_with_in(ai: FakeAI) -> None:
-    user = build_planner_user_message("What came in April 2026?", "2026-12-15")
-
-    reply = _chat(_openai(ai), PLANNER_SYSTEM_PROMPT, user)
-
-    for spec in reply["specs"]:
-        assert spec["filter_guess"]["date_from"] == "2026-04-01"
-        assert spec["filter_guess"]["date_to"] == "2026-04-30"
-
-
-def test_a_month_question_is_answered_with_every_document_dated_in_it(
+def test_a_month_answer_lists_only_documents_dated_in_it_earliest_first(
     ai: FakeAI,
 ) -> None:
-    user = build_synthesiser_user_message(
-        "What came in April 2026?",
-        [(2, "Total due 98.40 EUR."), (15, "Fund value.")],
-        documents_by_id={
-            2: ("Electricity bill April 2026", "2026-04-01"),
-            15: ("Pension annual statement 2025", "2026-04-20"),
-        },
-        doc_labels={2: ("Acme Energy", "Bill"), 15: ("Summit Pensions", None)},
-    )
+    found = [
+        _row(15, "Pension statement", "2026-04-25"),
+        _row(2, "Electricity bill", "2026-04-01"),
+        _row(1, "Electricity bill March", "2026-03-01"),
+        _row(9, "Gas bill", "2026-04-16"),
+    ]
 
-    reply = _chat(_openai(ai), SYNTHESISER_SYSTEM_PROMPT, user)
+    calls = _agent(ai).ask("What came in April 2026?", found)
 
-    assert reply["citations"] == [2, 15]
-    answer = reply["answer"]
-    assert "closest matches" not in answer
-    assert "April 2026" in answer
-    for cited in (
-        "Electricity bill April 2026** [2]",
-        "Pension annual statement 2025** [15]",
-    ):
-        assert cited in answer
-    assert "20 April" in answer
-
-
-def test_a_month_answer_lists_the_documents_earliest_first(ai: FakeAI) -> None:
-    user = build_synthesiser_user_message(
-        "What came in April 2026?",
-        [(15, "Fund value."), (2, "Total due."), (9, "Meter.")],
-        documents_by_id={
-            15: ("Pension statement", "2026-04-25"),
-            2: ("Electricity bill", "2026-04-01"),
-            9: ("Gas bill", "2026-04-16"),
-        },
-    )
-
-    reply = _chat(_openai(ai), SYNTHESISER_SYSTEM_PROMPT, user)
-
-    assert reply["citations"] == [2, 9, 15]
-    answer = reply["answer"]
+    assert calls[1][1] == {"document_ids": [2, 9, 15]}
+    final = calls[-1][1]
+    assert final["sources"] == [2, 9, 15]
+    answer = final["answer"]
     assert answer.index("1 April") < answer.index("16 April") < answer.index("25 April")
+    assert "March" not in answer
+    assert "**Pension statement** [doc 15]" in answer
 
 
-def test_a_month_answer_cites_only_documents_dated_in_the_month_asked(
+def test_an_unanswerable_question_is_not_found_without_reading_anything(
     ai: FakeAI,
 ) -> None:
-    user = build_synthesiser_user_message(
-        "What came in April 2026?",
-        [(2, "Total due 98.40 EUR."), (1, "Total due 120.00 EUR."), (4, "Text.")],
-        documents_by_id={
-            2: ("Electricity bill April 2026", "2026-04-01"),
-            1: ("Electricity bill March 2026", "2026-03-01"),
-        },
+    calls = _agent(ai, base=ai.ollama_base_url, key="ollama").ask(
+        "What is the wifi password at the beach house?", [_row(3, "Broadband")]
     )
 
-    reply = _chat(_openai(ai), SYNTHESISER_SYSTEM_PROMPT, user)
+    assert [name for name, _ in calls] == ["semantic_search", "final_answer"]
+    assert calls[-1][1]["status"] == "not_found"
+    assert calls[-1][1]["sources"] == []
 
-    assert reply["citations"] == [2]
-    assert "March" not in reply["answer"]
+
+def test_a_too_broad_question_asks_for_more_without_searching(ai: FakeAI) -> None:
+    calls = _agent(ai).ask("stuff")
+
+    assert [name for name, _ in calls] == ["final_answer"]
+    assert calls[0][1]["answer"]
+
+
+def test_a_follow_up_is_answered_from_the_earlier_turn_with_no_new_search(
+    ai: FakeAI,
+) -> None:
+    conversation = _agent(ai)
+    found = [
+        _row(5, "Home insurance policy renewal"),
+        _row(6, "Car insurance certificate"),
+    ]
+    conversation.ask("What is the excess on the home insurance?", found)
+
+    calls = conversation.ask("And on the car?")
+
+    assert [name for name, _ in calls] == ["final_answer"]
+    assert calls[0][1]["sources"] == [6]
+    assert "400 EUR" in calls[0][1]["answer"]
+
+
+def test_a_search_that_misses_a_document_the_answer_needs_looks_for_it_by_name(
+    ai: FakeAI,
+) -> None:
+    conversation = _agent(ai)
+    question = "How has the broadband bill changed month by month?"
+    first = _row(6, "Broadband contract confirmation")
+
+    notice = _row(7, "Broadband price rise notice")
+    calls = conversation.ask(
+        question, lambda query: [notice] if "rise" in query else [first]
+    )
+
+    searches = [args["query"] for name, args in calls if name == "semantic_search"]
+    assert searches == [question, "Broadband price rise notice"]
+    assert calls[-1][1]["sources"] == [6, 7]
+
+
+def test_a_follow_up_whose_earlier_results_are_gone_searches_again(ai: FakeAI) -> None:
+    conversation = _agent(ai)
+    conversation.messages.append({"role": "user", "content": _TODAY + "Earlier."})
+    conversation.messages.append({"role": "assistant", "content": "Answered."})
+    found = [_row(6, "Car insurance certificate")]
+
+    calls = conversation.ask("And on the car?", found)
+
+    assert [name for name, _ in calls] == [
+        "semantic_search",
+        "fetch_documents",
+        "final_answer",
+    ]
+    assert calls[0][1]["query"] == "What is the excess on the car insurance?"
+    assert calls[-1][1]["sources"] == [6]
+
+
+def test_anthropic_messages_play_the_same_loop_with_tool_use_blocks(
+    ai: FakeAI,
+) -> None:
+    claude = anthropic.Anthropic(api_key=ANTHROPIC_KEY, base_url=ai.url, max_retries=0)
+    tools = [
+        {"name": n, "description": n, "input_schema": {"type": "object"}}
+        for n in ("semantic_search", "fetch_documents", "final_answer")
+    ]
+    messages: list[dict] = [{"role": "user", "content": _TODAY + "tax"}]
+
+    first = claude.messages.create(
+        model="m", max_tokens=100, system="agent", tools=tools, messages=messages
+    )
+    (use,) = [b for b in first.content if b.type == "tool_use"]
+    messages += [
+        {"role": "assistant", "content": [b.model_dump() for b in first.content]},
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": use.id,
+                    "content": json.dumps({"sources": []}),
+                }
+            ],
+        },
+    ]
+    second = claude.messages.create(
+        model="m", max_tokens=100, system="agent", tools=tools, messages=messages
+    )
+
+    assert first.stop_reason == "tool_use" and use.name == "semantic_search"
+    assert [b.name for b in second.content if b.type == "tool_use"] == ["final_answer"]
+
+
+def test_a_chat_call_without_tools_gets_an_empty_object(ai: FakeAI) -> None:
+    reply = _openai(ai).chat.completions.create(
+        model="m", messages=[{"role": "user", "content": "classify"}]
+    )
+
+    assert json.loads(reply.choices[0].message.content or "") == {}
 
 
 def test_a_fresh_install_answers_without_the_similarity_gate(tmp_path: Path) -> None:
@@ -390,38 +429,6 @@ def test_quota_exhaustion_hits_openai_and_anthropic_but_not_ollama(ai: FakeAI) -
     assert _openai(ai, base=ai.ollama_base_url, key="ollama").models.list().data
 
 
-def test_anthropic_messages_answer_with_the_same_json(ai: FakeAI) -> None:
-    claude = anthropic.Anthropic(api_key=ANTHROPIC_KEY, base_url=ai.url, max_retries=0)
-
-    reply = claude.messages.create(
-        model="m",
-        max_tokens=100,
-        system=PLANNER_SYSTEM_PROMPT,
-        messages=[
-            {"role": "user", "content": build_planner_user_message("tax", "2026-12-15")}
-        ],
-    )
-
-    assert json.loads(reply.content[0].text)["specs"]
-
-
-_READER_SYSTEM = "You are a document fact reader. Copy the values you are asked for."
-_WRITER_SYSTEM = "You are a set-answer writer. Write the answer from the figures."
-
-
-def _reader_turn(entries: list[tuple[int, str, str, str]]) -> str:
-    body = "".join(
-        f"<<<ENTRY n0nce>>>\n[{i}] {title} (2026-02-03) | from: Shop | type: {kind}\n{text}\n"
-        for i, title, kind, text in entries
-    )
-    return f"Question: add up all my receipts\nCriteria: A receipt.\n{body}"
-
-
-@pytest.fixture
-def quick_reads(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(fakes, "READ_DELAY", 0)
-
-
 def test_the_bulk_holds_more_than_300_receipts_each_with_an_amount() -> None:
     receipt = next(i for i, name in DOCUMENT_TYPES if name == "Receipt")
     amounts = [
@@ -431,228 +438,3 @@ def test_the_bulk_holds_more_than_300_receipts_each_with_an_amount() -> None:
     ]
 
     assert len(amounts) >= 480
-
-
-@pytest.mark.parametrize("question", sorted(SET_QUESTIONS))
-def test_a_set_question_is_planned_as_a_total_over_receipts(question: str) -> None:
-    reply = fakes.chat_reply(
-        PLANNER_SYSTEM_PROMPT, build_planner_user_message(question, "2026-12-15"), None
-    )
-
-    assert reply["intent"] == "total"
-    assert reply["measure"] == "amount"
-    assert [f["name"] for f in reply["fields"]] == ["amount"]
-    assert question in reply["criteria"].lower()
-    assert reply["specs"][0]["filter_guess"]["document_type"] == "Receipt"
-
-
-def test_there_are_eight_phrasings_and_each_plans_its_own_criteria() -> None:
-    criteria = {
-        fakes.chat_reply(
-            PLANNER_SYSTEM_PROMPT, build_planner_user_message(q, "2026-12-15"), None
-        )["criteria"]
-        for q in SET_QUESTIONS
-    }
-
-    assert len(SET_QUESTIONS) == 8
-    assert len(criteria) == 8
-
-
-def test_a_lookup_plan_carries_no_set_fields() -> None:
-    reply = fakes.chat_reply(
-        PLANNER_SYSTEM_PROMPT,
-        build_planner_user_message("When does the boiler warranty end?", "2026-12-15"),
-        None,
-    )
-
-    assert "intent" not in reply
-
-
-def test_the_fact_reader_names_a_receipt_by_the_headers_type_and_quotes_its_total(
-    quick_reads: None,
-) -> None:
-    user = _reader_turn(
-        [
-            (11, "Vet visit", "Receipt", "Paid 42.50 EUR on the day."),
-            (12, "Gas bill", "Bill", "Total 99.99 EUR."),
-            (13, "Blank receipt", "Receipt", "Thank you."),
-        ]
-    )
-
-    reply = fakes.chat_reply(_READER_SYSTEM, user, "search_document_facts")
-
-    by_id = {d["document_id"]: d for d in reply["documents"]}
-    assert by_id[11]["kind"] == "receipt"
-    assert by_id[11]["amounts"] == [
-        {"label": "total", "value": "42.50", "currency": "EUR", "quote": "42.50 EUR"}
-    ]
-    assert (by_id[12]["kind"], by_id[12]["amounts"]) == ("letter", [])
-    assert (by_id[13]["kind"], by_id[13]["amounts"]) == ("receipt", [])
-
-
-def test_the_membership_judge_counts_receipts_by_their_total() -> None:
-    user = (
-        "Question: q\n<<<DATA x>>>\n"
-        "[11] Vet visit (2025-01-02) | from: Vet | type: Receipt || read as: "
-        "receipt | amounts: total 42.50 EUR\n"
-        "[12] Gas bill (2025-01-03) | from: Gas | type: Bill || read as: letter "
-        "| amounts: none found\n<<<END DATA x>>>"
-    )
-
-    reply = fakes.chat_reply(
-        "You are a set membership judge.", user, "search_set_members"
-    )
-
-    assert reply["excluded"] == [12]
-    assert reply["amounts"] == [
-        {"field": "amount", "kind": "receipt", "labels": ["total"]}
-    ]
-    assert reply["dates"] == []
-
-
-def test_the_fact_reader_is_found_by_its_prompt_when_no_schema_is_named(
-    quick_reads: None,
-) -> None:
-    user = _reader_turn([(5, "Rent receipt", "Receipt", "Received 10.00 EUR.")])
-
-    reply = fakes.chat_reply(_READER_SYSTEM, user, None)
-
-    assert reply["documents"][0]["document_id"] == 5
-
-
-def test_each_fact_reader_call_takes_a_moment() -> None:
-    started = time.monotonic()
-    fakes.chat_reply(_READER_SYSTEM, _reader_turn([]), None)
-
-    assert time.monotonic() - started >= 0.14
-
-
-def test_the_set_answer_uses_placeholders_and_cites_listed_documents() -> None:
-    user = "Question: add up all my receipts\n[7] Vet visit (2026-02-03)\n[9] Rent\n"
-
-    reply = fakes.chat_reply(_WRITER_SYSTEM, user, "search_set_answer")
-
-    assert "{{total}}" in reply["answer"]
-    assert "{{count}}" in reply["answer"]
-    assert reply["citations"] == [7, 9]
-    assert "[7]" in reply["answer"]
-    assert reply["answer_status"] == "direct"
-
-
-def test_the_fakes_serve_a_fact_reader_call_over_http(ai: FakeAI) -> None:
-    user = _reader_turn([(21, "Vet visit", "Receipt", "Paid 8.25 EUR.")])
-
-    reply = _chat(_openai(ai), _READER_SYSTEM, user)
-
-    assert reply["documents"][0]["amounts"][0]["value"] == "8.25"
-
-
-def test_the_note_writer_notes_each_document_and_quotes_a_receipts_total(
-    quick_reads: None,
-) -> None:
-    user = _reader_turn(
-        [
-            (11, "Vet visit", "Receipt", "Vet visit, paid 42.50 EUR.\nThank you."),
-            (12, "Boiler letter", "Letter", "Your service is due."),
-        ]
-    )
-
-    reply = fakes.chat_reply(NOTE_SYSTEM_PROMPT, user, None)
-
-    by_id = {n["document_id"]: n for n in reply["notes"]}
-    assert by_id[11]["kind"] == "receipt"
-    assert by_id[11]["amounts"] == [
-        {
-            "label": "total",
-            "value": "42.50",
-            "currency": "EUR",
-            "unit": "",
-            "quote": "42.50 EUR",
-        }
-    ]
-    assert by_id[11]["contents"] == "Vet visit, paid 42.50 EUR."
-    assert (by_id[12]["kind"], by_id[12]["amounts"]) == ("letter", [])
-    assert set(by_id[12]) == set(by_id[11])
-
-
-def test_the_scanner_answers_the_turn_the_real_scanner_sends(
-    quick_reads: None,
-) -> None:
-    stable, documents = build_fact_user_parts(
-        [
-            FactDocument(
-                5,
-                "Intro.\nThe boiler warranty ends in 2026.",
-                "Renewal",
-                "2026-02-03",
-                "Shop",
-                "Policy",
-                part=2,
-                parts=3,
-            ),
-            FactDocument(
-                6, "Nothing relevant.", "Other", "2026-02-03", "Shop", "Letter"
-            ),
-        ]
-    )
-    user = f"Question: when does the boiler warranty end\n\n{stable}{documents}"
-
-    reply = fakes.chat_reply(SCAN_SYSTEM_PROMPT, user, None)
-
-    by_id = {c["document_id"]: c for c in reply["candidates"]}
-    assert by_id[5]["quote"] == "The boiler warranty ends in 2026."
-    assert by_id[5]["score"] > by_id[6]["score"]
-    assert by_id[6]["quote"] == ""
-
-
-def test_the_scanner_is_found_by_its_prompt_when_no_schema_is_named() -> None:
-    reply = fakes.chat_reply(
-        SCAN_SYSTEM_PROMPT, _reader_turn([(5, "A", "Letter", "x")]), None
-    )
-
-    assert [c["document_id"] for c in reply["candidates"]] == [5]
-
-
-def test_the_note_writer_is_served_over_http(ai: FakeAI, quick_reads: None) -> None:
-    user = _reader_turn([(21, "Vet visit", "Receipt", "Paid 8.25 EUR.")])
-
-    reply = _chat(_openai(ai), NOTE_SYSTEM_PROMPT, user)
-
-    assert reply["notes"][0]["amounts"][0]["value"] == "8.25"
-
-
-@pytest.mark.parametrize("question", list(KNOWN_ANSWERS))
-def test_every_answer_asks_for_no_documents_and_gives_its_partial_reason(
-    ai: FakeAI, question: str
-) -> None:
-    known = KNOWN_ANSWERS[question]
-    ids = list(range(40, 40 + len(known.titles)))
-    user = build_synthesiser_user_message(
-        question,
-        [(i, "Text.") for i in ids],
-        documents_by_id={
-            i: (t, "2026-01-01") for i, t in zip(ids, known.titles, strict=True)
-        },
-    )
-
-    reply = _chat(_openai(ai), SYNTHESISER_SYSTEM_PROMPT, user)
-
-    assert reply["request_ids"] == []
-    assert reply["partial_reason"] == known.partial_reason
-
-
-def test_one_scripted_lookup_is_partial_with_a_reason() -> None:
-    known = KNOWN_ANSWERS["did i pay the home insurance renewal in 2025"]
-
-    assert known.status == "partial"
-    assert known.partial_reason == "no receipt found for the 2025 renewal"
-
-
-def test_an_unscripted_answer_asks_for_no_documents_and_gives_no_reason() -> None:
-    user = build_synthesiser_user_message(
-        "something unscripted", [(3, "Text.")], documents_by_id={3: ("Doc", None)}
-    )
-
-    reply = fakes.chat_reply(SYNTHESISER_SYSTEM_PROMPT, user, None)
-
-    assert (reply["request_ids"], reply["partial_reason"]) == ([], "")

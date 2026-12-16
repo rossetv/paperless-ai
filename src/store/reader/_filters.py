@@ -150,6 +150,7 @@ def build_browse_where(
         correspondent_id=query.correspondent_id,
         document_type_id=query.document_type_id,
         tag_ids=query.tag_ids,
+        document_ids=query.document_ids,
     )
     base_clause, params = build_filters(shared)
 

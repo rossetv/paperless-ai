@@ -267,3 +267,72 @@ class TestOutOfCredit:
 
         assert calls == 1
         mock_sleep.assert_not_called()
+
+
+class _Clock:
+    """A monotonic clock that only moves when the code sleeps."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class _TimingOut:
+    """Each try takes its whole timeout, then times out."""
+
+    def __init__(self, clock: _Clock) -> None:
+        self.settings = _FakeSettings(max_retries=5, max_backoff=30)
+        self.clock = clock
+        self.timeouts: list[float] = []
+
+    @retry(retryable_exceptions=(TimeoutError,))
+    def call(self, timeout: float) -> str:
+        self.timeouts.append(timeout)
+        self.clock.now += timeout
+        raise TimeoutError
+
+
+def test_retries_end_by_the_deadline_when_the_provider_keeps_timing_out():
+    clock = _Clock()
+    client = _TimingOut(clock)
+    deadline = clock.now + 15
+
+    with (
+        patch("common.retry.time", clock),
+        patch("common.retry.random.uniform", return_value=1.0),
+        pytest.raises(TimeoutError),
+    ):
+        client.call(timeout=6, deadline=deadline)
+
+    assert clock.now <= deadline
+    assert len(client.timeouts) > 1
+    assert all(t <= 6 for t in client.timeouts)
+
+
+def test_no_retry_starts_with_under_the_floor_left():
+    clock = _Clock()
+    client = _TimingOut(clock)
+
+    with patch("common.retry.time", clock), pytest.raises(TimeoutError):
+        client.call(timeout=0.5, deadline=clock.now + 1.2)
+
+    assert client.timeouts == [0.5]
+
+
+def test_without_a_deadline_every_retry_keeps_its_own_timeout():
+    clock = _Clock()
+    client = _TimingOut(clock)
+
+    with (
+        patch("common.retry.time", clock),
+        patch("common.retry.random.uniform", return_value=1.0),
+        pytest.raises(TimeoutError),
+    ):
+        client.call(timeout=60)
+
+    assert client.timeouts == [60] * 5

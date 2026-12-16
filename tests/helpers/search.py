@@ -1,60 +1,25 @@
-"""Helpers for building search-pipeline objects and authenticated clients in tests."""
+"""Helpers for building search objects and authenticated clients in tests."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from search.core import SearchCore
-from search.fact_reader import FactReader
-from search.membership import MembershipJudge
-from search.note_reader import NoteReader
-from search.planner import QueryPlanner
 from search.retriever import Retriever
-from search.scan import CandidateScanner
-from search.synthesizer import Synthesizer
-
-if TYPE_CHECKING:
-    from tests.helpers.llm import ScriptedLLMClient
 
 
 def build_search_core(
     *,
     settings: Any,
-    llm_client: ScriptedLLMClient,
     store_reader: Any,
     embedding_client: Any,
 ) -> SearchCore:
-    """Assemble a SearchCore with real pipeline stages over the given collaborators.
+    """Assemble a SearchCore over a real retriever on the given collaborators.
 
-    Every LLM stage's ``_create_completion`` is routed to *llm_client*; the
-    store reader and embedding client may be mocks or real objects.
+    The store reader and embedding client may be mocks or real objects.
     """
-    planner = QueryPlanner(settings)
-    planner._create_completion = llm_client.route  # type: ignore[method-assign]
-    retriever = Retriever(settings, store_reader, embedding_client)
-    synthesizer = Synthesizer(settings)
-    synthesizer._create_completion = llm_client.route  # type: ignore[method-assign]
-    fact_reader = FactReader(settings)
-    fact_reader._create_completion = llm_client.route  # type: ignore[method-assign]
-    strong_reader = FactReader(settings, strong=True)
-    strong_reader._create_completion = llm_client.route  # type: ignore[method-assign]
-    membership_judge = MembershipJudge(settings)
-    membership_judge._create_completion = llm_client.route  # type: ignore[method-assign]
-    note_reader = NoteReader(settings)
-    note_reader._create_completion = llm_client.route  # type: ignore[method-assign]
-    scanner = CandidateScanner(settings)
-    scanner._create_completion = llm_client.route  # type: ignore[method-assign]
     return SearchCore(
-        settings=settings,
-        store_reader=store_reader,
-        planner=planner,
-        retriever=retriever,
-        synthesizer=synthesizer,
-        fact_reader=fact_reader,
-        strong_reader=strong_reader,
-        membership_judge=membership_judge,
-        note_reader=note_reader,
-        scanner=scanner,
+        settings, store_reader, Retriever(settings, store_reader, embedding_client)
     )
 
 

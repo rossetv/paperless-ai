@@ -14,6 +14,7 @@ _STEP_KEYS = (
     "SEARCH_JUDGE_PROVIDER",
     "SEARCH_ANSWER_PROVIDER",
 )
+_KEYED_STEPS = ("OCR_PROVIDER", "CLASSIFY_PROVIDER", "SEARCH_ANSWER_PROVIDER")
 
 _BASE = {"PAPERLESS_TOKEN": "tok", "OPENAI_API_KEY": "sk-openai"}
 _ANTHROPIC = {**_BASE, "ANTHROPIC_API_KEY": "sk-ant", "LLM_PROVIDER": "anthropic"}
@@ -25,7 +26,7 @@ class TestProviderSelection:
         assert s.LLM_PROVIDER == "anthropic"
         assert [getattr(s, k) for k in _STEP_KEYS] == ["anthropic"] * 5
 
-    @pytest.mark.parametrize("key", _STEP_KEYS)
+    @pytest.mark.parametrize("key", [k for k in _STEP_KEYS if "PLANNER" not in k])
     def test_each_step_accepts_anthropic_alone(self, key: str) -> None:
         s = build_settings({**_BASE, "ANTHROPIC_API_KEY": "sk-ant", key: "anthropic"})
         assert getattr(s, key) == "anthropic"
@@ -50,9 +51,7 @@ class TestAnthropicKey:
 
         assert APPDB_SECRET_KEYS == SECRET_KEYS
 
-    @pytest.mark.parametrize(
-        "key", [k for k in _STEP_KEYS if k != "SEARCH_JUDGE_PROVIDER"]
-    )
+    @pytest.mark.parametrize("key", _KEYED_STEPS)
     def test_missing_key_names_the_step_that_needs_it(self, key: str) -> None:
         with pytest.raises(ValueError, match=f"ANTHROPIC_API_KEY.*{key}"):
             build_settings({**_BASE, key: "anthropic"})
@@ -60,6 +59,23 @@ class TestAnthropicKey:
     def test_blank_key_counts_as_missing(self) -> None:
         with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
             build_settings({**_ANTHROPIC, "ANTHROPIC_API_KEY": "  "})
+
+    @pytest.mark.parametrize(
+        "key",
+        ["SEARCH_PLANNER_PROVIDER", "SEARCH_READER_PROVIDER", "SEARCH_NOTES_PROVIDER"],
+    )
+    def test_a_retired_step_on_a_provider_asks_for_no_key(self, key: str) -> None:
+        s = build_settings(
+            {"PAPERLESS_TOKEN": "tok", "OPENAI_API_KEY": "k", key: "anthropic"}
+        )
+        assert s.ANTHROPIC_API_KEY == ""
+        env = {
+            **_ANTHROPIC,
+            "EMBEDDING_PROVIDER": "ollama",
+            "OPENAI_API_KEY": "",
+            key: "openai",
+        }
+        assert build_settings(env).OPENAI_API_KEY == ""
 
     def test_key_is_optional_when_no_step_uses_anthropic(self) -> None:
         assert build_settings(_BASE).ANTHROPIC_API_KEY == ""
@@ -87,7 +103,7 @@ class TestDefaults:
         assert d.classify_models == ["claude-sonnet-5-5"]
         assert d.planner_model == "claude-sonnet-5-5"
         assert d.judge_model == "claude-sonnet-5-5"
-        assert d.answer_model == "claude-opus-5-5"
+        assert d.answer_model == "claude-sonnet-5-5"
 
     def test_openai_and_ollama_models_are_unchanged(self) -> None:
         o = default_models_for("openai")
@@ -120,8 +136,8 @@ class TestDefaults:
         assert s.SEARCH_JUDGE_MODEL == "claude-sonnet-5-5"
         assert s.SEARCH_ANSWER_MODEL == "gpt-6.1-terra"
 
-    def test_anthropic_answer_defaults_to_opus(self) -> None:
-        assert build_settings(_ANTHROPIC).SEARCH_ANSWER_MODEL == "claude-opus-5-5"
+    def test_anthropic_answer_defaults_to_sonnet(self) -> None:
+        assert build_settings(_ANTHROPIC).SEARCH_ANSWER_MODEL == "claude-sonnet-5-5"
 
     def test_explicit_models_override_the_provider_default(self) -> None:
         s = build_settings({**_ANTHROPIC, "OCR_MODELS": "m1,m2"})
@@ -141,7 +157,6 @@ class TestDefaults:
 _EFFORT_KEYS = (
     ("OCR_REASONING_EFFORT", "OCR_PROVIDER"),
     ("CLASSIFY_REASONING_EFFORT", "CLASSIFY_PROVIDER"),
-    ("SEARCH_PLANNER_REASONING_EFFORT", "SEARCH_PLANNER_PROVIDER"),
     ("SEARCH_ANSWER_REASONING_EFFORT", "SEARCH_ANSWER_PROVIDER"),
 )
 
@@ -177,9 +192,20 @@ class TestMaxEffort:
 
         assert s.SEARCH_JUDGE_PROVIDER == s.SEARCH_PLANNER_PROVIDER
 
+    def test_a_stale_retired_key_never_fails_building_settings(self) -> None:
+        s = build_settings(
+            {
+                **_BASE,
+                "SEARCH_PLANNER_REASONING_EFFORT": "max",
+                "SEARCH_PLANNER_PROVIDER": "gemini",
+                "SEARCH_READER_PROVIDER": "gemini",
+                "SEARCH_NOTES_PROVIDER": "gemini",
+            }
+        )
+        assert s.LLM_PROVIDER == "openai"
+
     def test_max_follows_the_step_not_the_deployment(self) -> None:
         env = {**_ANTHROPIC, "SEARCH_ANSWER_PROVIDER": "openai"}
-        build_settings({**env, "SEARCH_PLANNER_REASONING_EFFORT": "max"})
         with pytest.raises(ValueError, match="SEARCH_ANSWER_REASONING_EFFORT"):
             build_settings({**env, "SEARCH_ANSWER_REASONING_EFFORT": "max"})
 

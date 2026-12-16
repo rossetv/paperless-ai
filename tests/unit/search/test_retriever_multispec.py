@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from store.models import ChunkHit
 from search.models import RetrievalSignal, RetrievalSpec
-from search.core import _is_irrelevant
 from search.retriever import Retriever
 from store.reader import SearchFilters
 from tests.helpers.factories import make_chunk_hit, make_search_settings
@@ -30,8 +29,6 @@ class _FakeStoreReader:
         self._keyword_results = keyword_results or {}
         self._any_word_results = any_word_results or {}
         self.keyword_ks: list[int] = []
-        self.date_limits: list[int] = []
-        self.dated: list[tuple[int, str]] = []
         self.calls: list[tuple[str, object, SearchFilters]] = []
 
     def vector_search(
@@ -42,12 +39,6 @@ class _FakeStoreReader:
         text = _TEXT_BY_VECTOR.get(tuple(embedding), "")
         self.calls.append(("vector", text, filters))
         return self._vector_results.get(text, [])
-
-    def documents_by_date(
-        self, filters: SearchFilters, limit: int, *, newest: bool
-    ) -> list[tuple[int, str]]:
-        self.date_limits.append(limit)
-        return sorted(self.dated, key=lambda d: d[1], reverse=newest)[:limit]
 
     def keyword_search(
         self,
@@ -369,7 +360,6 @@ def test_a_hit_on_any_one_word_is_not_a_keyword_hit() -> None:
     )
 
     assert signal.has_keyword_hit is False
-    assert _is_irrelevant(signal, min_similarity=0.5)
 
 
 def test_any_word_search_is_skipped_when_every_word_search_fills_its_chunk_limit() -> (
@@ -443,31 +433,3 @@ def test_a_limit_smaller_than_per_spec_k_does_not_narrow_the_fetch() -> None:
     )
 
     assert store.keyword_ks == [12]
-
-
-def test_a_dated_search_with_a_limit_gives_half_the_limit_to_the_newest() -> None:
-    kind = SearchFilters(
-        date_from=None,
-        date_to=None,
-        correspondent_id=None,
-        document_type_id=3,
-        tag_ids=(),
-    )
-    store = _FakeStoreReader(
-        vector_results={
-            "q": [
-                make_chunk_hit(chunk_id=cid, document_id=cid, score=0.01 * cid)
-                for cid in range(1, 7)
-            ]
-        }
-    )
-    store.dated = [(5, "2026-05-01"), (6, "2026-06-01"), (4, "2026-04-01")]
-    retriever = _retriever(store, SEARCH_TOP_K=10, SEARCH_PER_SPEC_K=10)
-
-    chunks, _ = retriever.retrieve(
-        (_spec(semantic="q", filters=kind),), order="newest", limit=4
-    )
-
-    assert store.date_limits == [2]
-    # Two slots go to the newest documents, the other two to the best matches.
-    assert {c.document_id for c in chunks} == {6, 5, 1, 2}

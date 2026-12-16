@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 
+from common.tool_chat import AssistantTurn, ToolCall, Usage
 from store.models import ChunkInput, DocumentMeta, TaxonomyEntry
 from store.reader import StoreReader
 from store.writer import StoreWriter
@@ -17,12 +18,6 @@ from tests.helpers.factories import (
     make_search_result,
     make_search_settings,
     make_source_document,
-)
-from tests.helpers.llm import (
-    ScriptedLLMClient,
-    _make_spec,
-    answered_response_json,
-    planner_response_json,
 )
 from tests.helpers.search import build_search_core, mint_api_key
 
@@ -35,6 +30,12 @@ def _make_settings(tmp_path: Path) -> MagicMock:
     return make_search_settings(
         INDEX_DB_PATH=str(tmp_path / "index.db"),
         EMBEDDING_DIMENSIONS=_DIMENSIONS,
+        SEARCH_ANSWER_PROVIDER="anthropic",
+        SEARCH_ANSWER_MODEL="claude-test",
+        SEARCH_ANSWER_REASONING_EFFORT="high",
+        SEARCH_AGENT_MAX_STEPS=30,
+        SEARCH_AGENT_MAX_TOOL_CHARS=600_000,
+        SEARCH_AGENT_MAX_SECONDS=240,
     )
 
 
@@ -418,15 +419,10 @@ def _make_schemaless_index(tmp_path: Path) -> None:
 
 def _real_core(settings: MagicMock, store_reader: StoreReader) -> object:
     """Build a real SearchCore so a schema-less store raises SchemaNotReadyError."""
-    llm_client = ScriptedLLMClient(
-        planner_response=planner_response_json(specs=[_make_spec(semantic="anything")]),
-        synthesiser_responses=[answered_response_json("unused", citations=[])],
-    )
     embedding_client = MagicMock()
     embedding_client.embed.return_value = [[1.0, 0.0, 0.0, 0.0]]
     return build_search_core(
         settings=settings,
-        llm_client=llm_client,
         store_reader=store_reader,
         embedding_client=embedding_client,
     )
@@ -615,19 +611,23 @@ def _real_core_over_seeded_store(
 
     The price-book tests need a real cost summary, which a mock core lacks.
     """
-    llm_client = ScriptedLLMClient(
-        planner_response=planner_response_json(specs=[_make_spec(semantic="gas bill")]),
-        synthesiser_responses=[
-            answered_response_json("The bill is £198.", citations=[100])
-        ],
-    )
     embedding_client = MagicMock()
     embedding_client.embed.return_value = [list(_AXIS_A)]
     return build_search_core(
         settings=settings,
-        llm_client=llm_client,
         store_reader=store_reader,
         embedding_client=embedding_client,
+    )
+
+
+def _answer_at_once(**_kwargs: object) -> AssistantTurn:
+    """A model that answers on its first turn, without any tool call."""
+    return AssistantTurn(
+        text="",
+        tool_calls=[ToolCall("a", "final_answer", {"answer": "The bill is £198."})],
+        stop="tool",
+        usage=Usage(),
+        raw={"provider": "anthropic", "content": []},
     )
 
 
@@ -670,11 +670,12 @@ class TestPriceBookWiring:
             app, raise_server_exceptions=False, base_url="https://testserver"
         )
         raw_key = _seed_api_key(settings)
-        response = client.post(
-            "/api/search",
-            json={"query": "gas bill amount"},
-            headers=_bearer(raw_key),
-        )
+        with patch("search.agent.run_turn", _answer_at_once):
+            response = client.post(
+                "/api/search",
+                json={"query": "gas bill amount"},
+                headers=_bearer(raw_key),
+            )
         assert response.status_code == 200
         return response.json()
 

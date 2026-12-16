@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import dataclasses
-import json
 
 import pytest
 from pydantic import ValidationError
 
-from search.models import Continuation, Coverage, PhaseProgress
+from search.models import Continuation, Coverage
 from search.wire import SearchRequest, to_search_response
-from search.wire.stream import event_line
 from tests.helpers.factories import make_search_result
 
 
@@ -78,16 +76,3 @@ def test_a_partial_lookup_carries_its_reason_and_noted_count_on_the_wire() -> No
 
     assert body["status_reason"] == "no receipt found for the 2026 renewal"
     assert body["coverage"]["noted"] == 13
-
-
-def test_progress_is_a_phase_progress_line() -> None:
-    line = event_line(PhaseProgress(phase="read", done=140, total=300), 12)
-
-    assert line.endswith("\n")
-    assert json.loads(line) == {
-        "type": "phase_progress",
-        "seq": 12,
-        "phase": "read",
-        "done": 140,
-        "total": 300,
-    }

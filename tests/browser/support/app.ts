@@ -105,7 +105,6 @@ export const ASK = {
   boiler: 'When does the boiler warranty end?',
   insurance: 'What is the excess on the home insurance?',
   notFound: 'What is the wifi password at the beach house?',
-  vague: 'stuff',
 } as const;
 
 export const askUrl = (question: string): string => `${stage('populated').url}/?q=${encodeURIComponent(question)}`;

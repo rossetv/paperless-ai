@@ -31,7 +31,6 @@ from ._parsers import (
     _resolve_ocr_image_detail,
     _resolve_pricing_refresh_url,
     _resolve_relevance_tiers,
-    _resolve_search_max_refinements,
     _resolve_reasoning_effort,
     _resolve_search_tls_files,
     _resolve_self_hosted_tls_min_version,
@@ -113,7 +112,7 @@ def default_models_for(
             ocr_models=["claude-sonnet-5-5"],
             classify_models=["claude-sonnet-5-5"],
             planner_model="claude-sonnet-5-5",
-            answer_model="claude-opus-5-5",
+            answer_model="claude-sonnet-5-5",
             judge_model="claude-sonnet-5-5",
             reader_model="claude-sonnet-5-5",
             notes_model="claude-haiku-5-5",
@@ -297,7 +296,6 @@ class Settings:
     CHUNK_OVERLAP: int
 
     SEARCH_TOP_K: int
-    SEARCH_MAX_REFINEMENTS: int
     SEARCH_PLANNER_MODEL: str
     SEARCH_ANSWER_MODEL: str
     SEARCH_SERVER_HOST: str
@@ -344,7 +342,6 @@ class Settings:
     SEARCH_PLANNER_REASONING_EFFORT: str
     SEARCH_ANSWER_REASONING_EFFORT: str
     SEARCH_CACHE_TTL_SECONDS: int
-    SEARCH_SKIP_PLANNER_FOR_TRIVIAL: bool
 
     SEARCH_GATE_JUDGE: bool
     """Accepted and ignored: search no longer runs a relevance judge. Kept so an
@@ -366,26 +363,16 @@ class Settings:
     what"), reading it whole. Defaults per provider to ``claude-haiku-5-5``
     (Anthropic), ``gpt-6-luna`` (OpenAI) or the answer model (Ollama). It only
     describes documents; it never removes one."""
-    SEARCH_LOOKUP_CANDIDATES: int
-    """How many candidates a lookup gathers and notes (10 to 200, default 50)."""
-    SEARCH_LOOKUP_READ_TOKENS: int
-    """The token budget for the documents a lookup reads in full
-    (8,000 to 200,000, default 48,000)."""
-    SEARCH_LOOKUP_SCAN: bool
-    """Order a lookup's candidates by a question-aware scan instead of by
-    retrieval order. Internal: it has no Settings row."""
+    SEARCH_AGENT_MAX_STEPS: int
+    """The most searches and reads one answer may make (5 to 100, default 30)."""
+    SEARCH_AGENT_MAX_TOOL_CHARS: int
+    """The most text, in characters, the searches and reads of one answer may
+    return in all (50,000 to 3,000,000, default 600,000)."""
+    SEARCH_AGENT_MAX_SECONDS: int
+    """The longest one answer may take, in seconds (30 to 900, default 240)."""
     SEARCH_JUDGE_REASONING_EFFORT: str
     """Accepted and ignored: search no longer runs a relevance judge. Kept so an
     existing ``.env`` or saved setting still loads."""
-    # Fail-fast gates.
-    SEARCH_GATE_ADEQUACY: bool
-    """Enable the query-adequacy gate (Layer 1, folded into the planner call).
-
-    When ``True`` (the default), a planner response signalling an inadequate
-    query is returned as a clarify outcome before retrieval and synthesis.
-    Set to ``False`` to restore today's unconditional-plan behaviour, e.g.
-    during incident response when the adequacy prompt has regressed.
-    """
     SEARCH_GATE_RELEVANCE: bool
     """Enable the post-retrieval relevance gate (Layer 2, absolute similarity).
 
@@ -462,21 +449,6 @@ class Settings:
     the pre-identity behaviour. Inert until an account has a display name.
     """
 
-    # Multi-spec retrieval.
-    SEARCH_PLANNER_MAX_SPECS: int
-    """Cap on the number of :class:`~search.models.PlannedSpec`\\s per plan.
-
-    The planner is instructed to emit at most this many specs. A value of 1
-    degrades to the legacy single-spec path. Clamped to >= 1.
-    Default ``8``.
-    """
-    SEARCH_PLANNER_TAXONOMY_LIMIT: int
-    """Max names per taxonomy list fed to the planner prompt.
-
-    Correspondents, document types, and tags are listed (alphabetically) in the
-    planner's cacheable prefix so it picks real names instead of guessing. A
-    value of ``<= 0`` means no cap. Default ``100``.
-    """
     SEARCH_PER_SPEC_K: int
     """Candidate chunks pulled from the store per :class:`~search.models.RetrievalSpec`.
 
@@ -677,9 +649,9 @@ def _build_settings_reporting_missing(
     classify_provider = _resolve_step_provider(
         source, "CLASSIFY_PROVIDER", llm_provider
     )
-    planner_provider = _resolve_step_provider(
-        source, "SEARCH_PLANNER_PROVIDER", llm_provider
-    )
+    # The planner, reader and notes steps are retired: their keys are accepted
+    # and ignored, never read, so a stale value in them cannot fail the load.
+    planner_provider = llm_provider
     # Accepted and ignored: a stored value that is not a provider must not
     # fail building the settings.
     try:
@@ -691,21 +663,13 @@ def _build_settings_reporting_missing(
     answer_provider = _resolve_step_provider(
         source, "SEARCH_ANSWER_PROVIDER", llm_provider
     )
-    reader_provider = _resolve_step_provider(
-        source, "SEARCH_READER_PROVIDER", answer_provider
-    )
-    notes_provider = _resolve_step_provider(
-        source, "SEARCH_NOTES_PROVIDER", answer_provider
-    )
+    reader_provider = notes_provider = answer_provider
 
     # One shared Ollama connection, resolved if any step uses Ollama.
     any_ollama = "ollama" in (
         ocr_provider,
         classify_provider,
-        planner_provider,
         answer_provider,
-        reader_provider,
-        notes_provider,
         embedding_provider,
     )
     ollama_base_url = (
@@ -721,15 +685,6 @@ def _build_settings_reporting_missing(
     default_judge_model = default_models_for(judge_provider).judge_model
     default_reader_model = default_models_for(reader_provider).reader_model
     default_notes_model = default_models_for(notes_provider).notes_model
-    if reader_provider == "ollama" and answer_provider == "ollama":
-        # A local install runs the models it has pulled: the answer job's.
-        default_reader_model = _get_str_env(
-            source, "SEARCH_ANSWER_MODEL", default_answer_model
-        )
-    if notes_provider == "ollama" and answer_provider == "ollama":
-        default_notes_model = _get_str_env(
-            source, "SEARCH_ANSWER_MODEL", default_answer_model
-        )
 
     def effort(var_name: str, provider: str, default: str) -> str:
         return _resolve_reasoning_effort(source, var_name, default, provider)
@@ -742,11 +697,7 @@ def _build_settings_reporting_missing(
         classify_provider,
         default_efforts_for(classify_provider).classify,
     )
-    planner_effort = effort(
-        "SEARCH_PLANNER_REASONING_EFFORT",
-        planner_provider,
-        default_efforts_for(planner_provider).planner,
-    )
+    planner_effort = default_efforts_for(planner_provider).planner
     # Ignored, so kept as written: a hidden key must not refuse a save.
     judge_effort = _get_str_env(
         source,
@@ -762,10 +713,7 @@ def _build_settings_reporting_missing(
     step_providers = {
         "OCR_PROVIDER": ocr_provider,
         "CLASSIFY_PROVIDER": classify_provider,
-        "SEARCH_PLANNER_PROVIDER": planner_provider,
         "SEARCH_ANSWER_PROVIDER": answer_provider,
-        "SEARCH_READER_PROVIDER": reader_provider,
-        "SEARCH_NOTES_PROVIDER": notes_provider,
     }
     anthropic_steps = [k for k, v in step_providers.items() if v == "anthropic"]
 
@@ -968,10 +916,7 @@ def _build_settings_reporting_missing(
         CHUNK_SIZE=chunk_size,
         CHUNK_OVERLAP=_resolve_chunk_overlap(source, chunk_size),
         SEARCH_TOP_K=search_top_k,
-        SEARCH_MAX_REFINEMENTS=_resolve_search_max_refinements(source),
-        SEARCH_PLANNER_MODEL=_get_str_env(
-            source, "SEARCH_PLANNER_MODEL", default_planner_model
-        ),
+        SEARCH_PLANNER_MODEL=default_planner_model,
         SEARCH_ANSWER_MODEL=_get_str_env(
             source, "SEARCH_ANSWER_MODEL", default_answer_model
         ),
@@ -1011,36 +956,32 @@ def _build_settings_reporting_missing(
         SEARCH_CACHE_TTL_SECONDS=max(
             0, _get_int_env(source, "SEARCH_CACHE_TTL_SECONDS", 14400)
         ),
-        SEARCH_SKIP_PLANNER_FOR_TRIVIAL=_get_bool_env(
-            source, "SEARCH_SKIP_PLANNER_FOR_TRIVIAL", False
-        ),
         SEARCH_GATE_JUDGE=_get_bool_env(source, "SEARCH_GATE_JUDGE", True),
         SEARCH_JUDGE_RATIONALES=_get_bool_env(source, "SEARCH_JUDGE_RATIONALES", True),
         SEARCH_JUDGE_MODEL=_get_str_env(
             source, "SEARCH_JUDGE_MODEL", default_judge_model
         ),
-        SEARCH_READER_MODEL=_get_str_env(
-            source, "SEARCH_READER_MODEL", default_reader_model
+        SEARCH_READER_MODEL=default_reader_model,
+        SEARCH_NOTES_MODEL=default_notes_model,
+        SEARCH_AGENT_MAX_STEPS=_require_at_least_one(
+            "SEARCH_AGENT_MAX_STEPS",
+            _get_int_env(source, "SEARCH_AGENT_MAX_STEPS", 30),
+            minimum=5,
+            maximum=100,
         ),
-        SEARCH_NOTES_MODEL=_get_str_env(
-            source, "SEARCH_NOTES_MODEL", default_notes_model
+        SEARCH_AGENT_MAX_TOOL_CHARS=_require_at_least_one(
+            "SEARCH_AGENT_MAX_TOOL_CHARS",
+            _get_int_env(source, "SEARCH_AGENT_MAX_TOOL_CHARS", 600_000),
+            minimum=50_000,
+            maximum=3_000_000,
         ),
-        SEARCH_LOOKUP_CANDIDATES=_require_at_least_one(
-            "SEARCH_LOOKUP_CANDIDATES",
-            _get_int_env(source, "SEARCH_LOOKUP_CANDIDATES", 50),
-            minimum=10,
-            maximum=200,
+        SEARCH_AGENT_MAX_SECONDS=_require_at_least_one(
+            "SEARCH_AGENT_MAX_SECONDS",
+            _get_int_env(source, "SEARCH_AGENT_MAX_SECONDS", 240),
+            minimum=30,
+            maximum=900,
         ),
-        SEARCH_LOOKUP_READ_TOKENS=_require_at_least_one(
-            "SEARCH_LOOKUP_READ_TOKENS",
-            # What the answer step can be given is search.lookup_path.MAX_READ_TOKENS;
-            # a larger stored value is cut to it, and only a save is refused.
-            min(_get_int_env(source, "SEARCH_LOOKUP_READ_TOKENS", 48_000), 100_000),
-            minimum=8_000,
-        ),
-        SEARCH_LOOKUP_SCAN=_get_bool_env(source, "SEARCH_LOOKUP_SCAN", False),
         SEARCH_JUDGE_REASONING_EFFORT=judge_effort,
-        SEARCH_GATE_ADEQUACY=_get_bool_env(source, "SEARCH_GATE_ADEQUACY", True),
         SEARCH_GATE_RELEVANCE=_get_bool_env(source, "SEARCH_GATE_RELEVANCE", True),
         # A negative floor rejects nothing, same as 0.0, so clamp rather than
         # raise.
@@ -1056,12 +997,6 @@ def _build_settings_reporting_missing(
             0, _get_int_env(source, "SEARCH_MIN_QUERY_CHARS", 2)
         ),
         SEARCH_IDENTITY_AWARE=_get_bool_env(source, "SEARCH_IDENTITY_AWARE", True),
-        SEARCH_PLANNER_MAX_SPECS=max(
-            1, _get_int_env(source, "SEARCH_PLANNER_MAX_SPECS", 8)
-        ),
-        SEARCH_PLANNER_TAXONOMY_LIMIT=max(
-            0, _get_int_env(source, "SEARCH_PLANNER_TAXONOMY_LIMIT", 100)
-        ),
         SEARCH_PER_SPEC_K=max(
             1, _get_int_env(source, "SEARCH_PER_SPEC_K", search_top_k)
         ),

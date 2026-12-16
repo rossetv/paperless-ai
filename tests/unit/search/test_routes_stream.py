@@ -8,6 +8,7 @@ JSON. Tests run under ``anyio`` because the queue bridge relies on
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import contextlib
 import json
 import threading
@@ -18,8 +19,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from search.errors import LlmBudgetExceededError
-from search.models import PhaseProgress
 from search.offload import LazySemaphore
 from search.routes import _search_stream
 from search.trace import PhaseStart
@@ -258,21 +257,6 @@ async def test_disconnect_keeps_the_slot_until_the_pipeline_ends(
 
 
 @pytest.mark.anyio
-async def test_stream_emits_budget_error_frame() -> None:
-    """A budget breach is surfaced as a 'budget' error frame, not 'internal'."""
-    core = MagicMock()
-    core.answer.side_effect = LlmBudgetExceededError("budget of 3 calls exceeded")
-
-    resp = await _search_stream(_request(), core, _noop_semaphore(), asker=None)
-    lines = await _lines(resp)
-
-    assert lines[-1]["type"] == "error"
-    assert lines[-1]["kind"] == "budget"
-    # The budget message is the exception's own text (safe to surface).
-    assert "budget" in lines[-1]["message"]
-
-
-@pytest.mark.anyio
 async def test_stream_records_recent_search_on_success(tmp_path: Path) -> None:
     """On success the body records the caller's recent search via the worker.
 
@@ -342,54 +326,8 @@ async def test_stream_recording_failure_does_not_break_the_stream(
 
 
 @pytest.mark.anyio
-async def test_stream_sends_reading_progress_between_the_phases() -> None:
-    core = MagicMock()
-
-    def _answer(*, on_event: Any, **_kwargs: Any) -> Any:
-        on_event(PhaseStart("read", "Checking documents"))
-        on_event(PhaseProgress(phase="read", done=140, total=300))
-        return make_search_result()
-
-    core.answer.side_effect = _answer
-
-    resp = await _search_stream(_request(), core, _noop_semaphore(), asker=None)
-    lines = await _lines(resp)
-
-    assert [line["type"] for line in lines] == [
-        "phase_start",
-        "phase_progress",
-        "result",
-    ]
-    assert lines[1] == {
-        "type": "phase_progress",
-        "seq": 2,
-        "phase": "read",
-        "done": 140,
-        "total": 300,
-    }
-
-
-@pytest.mark.anyio
-async def test_stream_passes_the_read_limit_and_the_long_reading_deadline() -> None:
-    core = _emitting_core()
-
-    resp = await _search_stream(
-        SearchRequest(query="how much did I spend on fuel", read_limit=812),
-        core,
-        _noop_semaphore(),
-        asker=None,
-    )
-    await _lines(resp)
-
-    kwargs = core.answer.call_args.kwargs
-    assert kwargs["read_limit"] == 812
-    assert kwargs["deadline_s"] == 600
-    assert kwargs["token_allowance"] is None
-
-
-@pytest.mark.anyio
-async def test_a_client_that_goes_away_tells_the_pipeline_to_stop() -> None:
-    seen_stop: list[threading.Event] = []
+async def test_a_client_that_goes_away_tells_the_agent_to_stop() -> None:
+    seen_stop: list[Any] = []
     finish_pipeline = threading.Event()
 
     def _long_answer(*, on_event: Any, should_stop: Any, **_kwargs: Any) -> Any:
@@ -405,10 +343,119 @@ async def test_a_client_that_goes_away_tells_the_pipeline_to_stop() -> None:
     try:
         async with asyncio.timeout(5.0):
             await body.__anext__()  # type: ignore[attr-defined]
-        assert not seen_stop[0].is_set()
+        assert not seen_stop[0]()
 
         await body.aclose()  # type: ignore[attr-defined]
 
-        assert seen_stop[0].is_set()
+        assert seen_stop[0]()
     finally:
         finish_pipeline.set()
+
+
+def _agent_core() -> MagicMock:
+    """A stub core that runs like the answering agent: one tool step, then the answer."""
+    from search.models import Cost, PhaseRecord, TokenUsage
+
+    search = PhaseRecord(
+        phase="keyword_search",
+        label='Searched for "lease"',
+        detail={"query": "lease", "filters": {}, "results": 4, "chars": 812},
+        tokens=None,
+        cost=None,
+        ms=40,
+    )
+    answer = PhaseRecord(
+        phase="answer",
+        label="Wrote the answer",
+        detail={"chars": 20},
+        tokens=TokenUsage(900, 100, 0, 1000),
+        cost=Cost(0.02, False),
+        ms=900,
+    )
+    core = MagicMock()
+
+    def _answer(*, on_event: Any, **_kwargs: Any) -> Any:
+        on_event(
+            PhaseStart("keyword_search", 'Searched for "lease"', {"query": "lease"})
+        )
+        on_event(search)
+        on_event(PhaseStart("answer", "Wrote the answer", {}))
+        on_event(answer)
+        return dataclasses.replace(
+            make_search_result(answer="The lease ends in May."),
+            conversation_id="c0ffee",
+            steps=(search, answer),
+        )
+
+    core.answer.side_effect = _answer
+    return core
+
+
+@pytest.mark.anyio
+async def test_the_stream_sends_each_agent_step_and_the_conversation() -> None:
+    resp = await _search_stream(
+        _request(), _agent_core(), _noop_semaphore(), asker=None
+    )
+    lines = await _lines(resp)
+
+    starts = [line for line in lines if line["type"] == "phase_start"]
+    dones = [line for line in lines if line["type"] == "phase_done"]
+    assert [s["phase"] for s in starts] == ["keyword_search", "answer"]
+    assert starts[0]["detail"] == {"query": "lease"}
+    assert dones[0]["phase"] == "keyword_search"
+    assert dones[0]["detail"]["results"] == 4
+    assert dones[0]["detail"]["chars"] == 812
+    assert dones[1]["phase"] == "answer"
+    assert dones[1]["cost"]["usd"] == 0.02
+    result = lines[-1]["result"]
+    assert result["conversation_id"] == "c0ffee"
+    steps = result["steps"]
+    assert [s["phase"] for s in steps] == ["keyword_search", "answer"]
+    assert set(steps[0]) >= {"phase", "label", "detail", "tokens", "cost", "ms"}
+    assert steps[0]["detail"]["query"] == "lease"
+    assert steps[1]["tokens"]["total"] == 1000
+    # Every field older clients read is still there.
+    for key in ("answer", "sources", "plan", "stats", "trace", "cost", "answer_status"):
+        assert key in result
+
+
+@pytest.mark.anyio
+async def test_the_stream_continues_the_callers_own_conversation(
+    tmp_path: Path,
+) -> None:
+    core = _agent_core()
+    user = MagicMock()
+    user.id = 7
+
+    resp = await _search_stream(
+        SearchRequest(query="and the deposit?", conversation_id="c0ffee"),
+        core,
+        _noop_semaphore(),
+        asker=None,
+        app_db_path=str(tmp_path / "app.db"),
+        user=user,
+    )
+    await _lines(resp)
+
+    kwargs = core.answer.call_args.kwargs
+    assert kwargs["conversation_id"] == "c0ffee"
+    assert kwargs["owner"] == "user:7"
+    assert kwargs["app_db_path"] == str(tmp_path / "app.db")
+
+
+@pytest.mark.anyio
+async def test_a_model_without_tool_calling_ends_the_stream_in_plain_words() -> None:
+    from common.tool_chat import ToolsUnsupported
+
+    core = MagicMock()
+    core.answer.side_effect = ToolsUnsupported(
+        "The model tiny cannot use tools, so it cannot answer here."
+    )
+
+    lines = await _lines(
+        await _search_stream(_request(), core, _noop_semaphore(), asker=None)
+    )
+
+    assert lines[-1]["type"] == "error"
+    assert lines[-1]["kind"] == "provider"
+    assert "cannot use tools" in lines[-1]["message"]

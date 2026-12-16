@@ -36,19 +36,7 @@ FilterId = Annotated[int, Field(ge=FILTER_ID_MIN, le=FILTER_ID_MAX)]
 # REST and MCP.
 MAX_READ_LIMIT = 2000
 
-# Seconds a set question may spend reading before it answers from what it has.
-# The clock starts once planning has finished. A synchronous call gets less
-# than the stream, since MCP clients give up sooner; what was read is cached,
-# so asking again carries on.
-STREAM_READ_DEADLINE_S = 600.0
-SYNC_READ_DEADLINE_S = 45.0
-# Seconds a whole synchronous request may take, planning and writing included,
-# before it answers from what it has: a call must not hang, and most MCP
-# clients give up at about two minutes. It covers a lookup too, which has no
-# reading clock. Writing the answer may run a little past it.
-SYNC_TOTAL_DEADLINE_S = 100.0
-
-# A turn is context for the planner, not a transcript; bounds the prompt size.
+# A turn is context for the answer, not a transcript; bounds the prompt size.
 MAX_HISTORY_QUESTION_LENGTH = MAX_QUERY_LENGTH
 MAX_HISTORY_ANSWER_LENGTH = 8000
 
@@ -150,8 +138,10 @@ class SearchRequest(BaseModel):
         default_factory=list, max_length=MAX_HISTORY_TURNS
     )
     read_limit: int | None = Field(default=None, ge=1, le=MAX_READ_LIMIT)
-    """How many of a set question's matching documents to read; ``None``
-    reads the server's default number. Ignored by other questions."""
+    """Accepted for older clients and ignored."""
+    conversation_id: str | None = Field(default=None, max_length=64)
+    """The conversation a follow-up continues, from an earlier response.
+    Without it, ``history`` seeds a new conversation."""
 
     @model_validator(mode="after")
     def _check_date_range(self) -> SearchRequest:
@@ -391,6 +381,12 @@ class SearchResponse(BaseModel):
     continuation: ContinuationResponse | None = None
     """How to read what a set question left unread; ``None`` when nothing
     was left, and for every other question."""
+    conversation_id: str | None = None
+    """Send it back with a follow-up to continue this conversation; ``None``
+    when none is kept."""
+    steps: list[PhaseRecordResponse] = Field(default_factory=list)
+    """The answering agent's steps in order: each tool call (``phase`` is the
+    tool's name), then ``"answer"`` with the run's tokens and cost."""
 
 
 def to_search_filters(filters: FilterRequest | None) -> SearchFilters | None:
@@ -539,4 +535,6 @@ def to_search_response(result: SearchResult) -> SearchResponse:
             if result.continuation is not None
             else None
         ),
+        conversation_id=result.conversation_id,
+        steps=[_to_phase_record(step) for step in result.steps],
     )
