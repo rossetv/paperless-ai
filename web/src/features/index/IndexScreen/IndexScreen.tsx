@@ -33,6 +33,8 @@ const CHECK_POLL_MS = 3_000;
 /** What the cycle a check brought about found. */
 function checkResult(cycle: ReconcileCycle): string {
   const ok = cycleOk(cycle);
+  if (!ok && cycle.detail.includes('Paperless is not answering')) return 'Paperless is still not answering.';
+  if (!ok && cycle.detail.includes('the AI provider is not answering')) return 'The AI provider is still not answering.';
   return `${cycleTitle(cycle)}.${!ok && cycle.detail ? ` ${cycle.detail}` : ''}`;
 }
 

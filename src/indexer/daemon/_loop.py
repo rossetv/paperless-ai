@@ -140,7 +140,7 @@ def _run_loop(
                 cycle_recorder=cycle_recorder,
             ):
                 log.info("indexer.manual_trigger_consumed")
-                state = replace(state, sweep_pending=True)
+                state = replace(state, sweep_pending=True, manual=True)
     finally:
         stop_ticker.set()
         if ticker is not None:
@@ -161,12 +161,15 @@ class _LoopState:
             ``deletion_sweep()`` returns. An aborted sweep (Paperless
             enumeration failed) returns normally and so clears it too; the
             abort is recorded ``ok=False`` for the operator to re-trigger.
+        manual: The cycle about to run was woken by a manual trigger, so an
+            outage it meets is recorded for the person who asked.
     """
 
     reconciler: Reconciler
     settings: Settings
     last_sweep_at: float
     sweep_pending: bool = False
+    manual: bool = False
 
 
 def _run_one_cycle(
@@ -207,8 +210,10 @@ def _run_one_cycle(
     if _consume_sentinel(sentinel_path):
         log.info("indexer.manual_trigger_consumed")
         sweep_pending = True
+        manual = True
     else:
         sweep_pending = state.sweep_pending
+        manual = state.manual
 
     # A rebuild wipes the index before this cycle's sync, so the sync
     # re-indexes the whole archive.
@@ -259,7 +264,7 @@ def _run_one_cycle(
                 if paperless_failure(reconciler.paperless) is not None:
                     service = "paperless"
             if service is not None:
-                cycle_recorder.record_outage(service)
+                cycle_recorder.record_outage(service, manual=manual)
 
     return _LoopState(
         reconciler=reconciler,

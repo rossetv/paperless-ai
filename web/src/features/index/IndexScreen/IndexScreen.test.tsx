@@ -429,6 +429,17 @@ describe('IndexScreen', () => {
       expect(screen.getByText('Sync finished.')).toBeInTheDocument();
     });
 
+    it('says Paperless is still not answering when the cycle it brought about met an outage', () => {
+      const refresh = start();
+      mocks.activity = {
+        isError: false,
+        data: { cycles: [{ ...REBUILD_CYCLE, id: 6, ok: false, summary: {}, detail: 'retrying after error: Paperless is not answering' }, { ...REBUILD_CYCLE, id: 5 }] },
+        refetch: vi.fn(),
+      };
+      refresh();
+      expect(screen.getByText('Paperless is still not answering.')).toBeInTheDocument();
+    });
+
     it('says the check is still running, with no verdict, when no cycle comes in time', () => {
       start();
       act(() => vi.advanceTimersByTime(61_000));
