@@ -9,6 +9,7 @@ from decimal import Decimal
 
 from appdb.connection import connect
 from appdb.migrations import run_migrations
+from search import fact_cache
 from search.fact_cache import FactCache, fact_key, facts_to_json
 from search.facts import DocumentFacts, FactField, FactValue
 from store.models import DocumentStamp, IndexedDocument
@@ -119,3 +120,12 @@ def test_a_row_that_does_not_read_for_these_fields_is_a_miss(tmp_path) -> None:
     conn.close()
 
     assert cache.get_many({4: "k4"}, _FIELDS) == {}
+
+
+def test_the_key_changes_when_the_value_checks_change(monkeypatch) -> None:
+    before = _key()
+    monkeypatch.setattr(
+        fact_cache, "FACT_CHECK_VERSION", fact_cache.FACT_CHECK_VERSION + 1
+    )
+
+    assert _key() != before
