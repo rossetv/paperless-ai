@@ -31,6 +31,10 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
+#: Part of every fact key: bump it when :func:`search.facts.read_value`'s
+#: rules change, so values confirmed under the old rules are not served.
+FACT_CHECK_VERSION = 2
+
 
 def fact_key(
     document: IndexedDocument,
@@ -41,7 +45,11 @@ def fact_key(
     fields: Sequence[FactField],
     settings: Settings,
 ) -> str:
-    """The cache key of *document*'s facts for one question's criteria and fields."""
+    """The cache key of *document*'s facts for one question's criteria and fields.
+
+    The question and today's date are left out: the criteria the reader judges
+    by stand alone, so rewording a question with the same plan reuses facts.
+    """
     identity = [
         document.id,
         stamp.content_hash,
@@ -56,6 +64,7 @@ def fact_key(
         settings.SEARCH_JUDGE_MODEL,
         settings.SEARCH_JUDGE_REASONING_EFFORT,
         FACT_PROMPT_VERSION,
+        FACT_CHECK_VERSION,
     ]
     encoded = json.dumps(identity, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()
