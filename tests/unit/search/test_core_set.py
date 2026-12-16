@@ -373,6 +373,51 @@ def test_a_latest_question_reads_newest_first_and_answers_from_the_first_match(
     assert result.continuation is None
 
 
+NEWEST_BILL = max(BILLS, key=lambda i: (f"2025-{i % 12 + 1:02d}-0{i % 9 + 1}", i))
+
+
+def _answered(answer: str, citations: list[int], status: str) -> str:
+    return json.dumps(
+        {
+            "outcome": "answered",
+            "answer": answer,
+            "citations": citations,
+            "answer_status": status,
+        }
+    )
+
+
+def test_a_certain_latest_is_answered_however_the_model_rates_its_own_answer(
+    reader: StoreReader,
+) -> None:
+    client = _Client(
+        _plan("latest"),
+        synthesiser=[
+            _answered(f"Your latest is [{NEWEST_BILL}].", [NEWEST_BILL], "partial")
+        ],
+    )
+
+    result = _ask(reader, client)
+
+    assert result.answer_status == "direct"
+    assert result.answer.startswith("Your latest is")
+
+
+def test_a_certain_latest_the_model_calls_not_found_is_answered_from_the_facts(
+    reader: StoreReader,
+) -> None:
+    client = _Client(
+        _plan("latest"),
+        synthesiser=[_answered("No bill was found.", [], "not_found")],
+    )
+
+    result = _ask(reader, client)
+
+    assert result.answer_status == "direct"
+    assert "No bill was found" not in result.answer
+    assert NEWEST_BILL in {source.document_id for source in result.sources}
+
+
 def test_a_set_question_that_matches_nothing_takes_the_lookup_path(
     reader: StoreReader,
 ) -> None:
