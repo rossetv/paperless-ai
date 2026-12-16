@@ -6,12 +6,13 @@ indexed query over ``documents`` (plus the FTS indexes for keywords).
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 from store.migrations import STEMMED_FTS_TABLE, StoreError, stemmed_fts_exists
-from store.models import SearchFilters
+from store.models import ChunkHit, SearchFilters
 from store.reader._filters import build_filters, build_match_expr
 from store.reader._ranked import _stemmed_match, _with_match
 
@@ -119,3 +120,45 @@ def documents_by_date(
     except sqlite3.Error as exc:
         raise StoreError("documents_by_date query failed") from exc
     return [(int(row[0]), str(row[1])) for row in rows]
+
+
+def newest_document_chunks(
+    conn: sqlite3.Connection,
+    query_lock: threading.Lock,
+    document_ids: Collection[int],
+    documents: int,
+    per_doc: int,
+) -> list[ChunkHit]:
+    """Return the first *per_doc* chunks of the *documents* newest of *document_ids*.
+
+    The ids travel as one JSON parameter, so a set of any size binds.
+    """
+    if not document_ids or documents <= 0 or per_doc <= 0:
+        return []
+    sql = (
+        "WITH newest AS ("
+        "  SELECT d.id FROM documents d"
+        "  WHERE d.id IN (SELECT value FROM json_each(?))"
+        "  ORDER BY d.created IS NULL, d.created DESC, d.id DESC LIMIT ?"
+        ") "
+        "SELECT c.id, c.document_id, c.text, c.page_hint FROM chunks c "
+        "JOIN newest n ON n.id = c.document_id "
+        "WHERE c.chunk_index < ? ORDER BY c.document_id DESC, c.chunk_index"
+    )
+    try:
+        with query_lock:
+            rows = conn.execute(
+                sql, [json.dumps(sorted(document_ids)), documents, per_doc]
+            ).fetchall()
+    except sqlite3.Error as exc:
+        raise StoreError("newest_document_chunks query failed") from exc
+    return [
+        ChunkHit(
+            chunk_id=row["id"],
+            document_id=row["document_id"],
+            text=row["text"],
+            page_hint=row["page_hint"],
+            score=0.0,
+        )
+        for row in rows
+    ]

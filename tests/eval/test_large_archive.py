@@ -21,7 +21,7 @@ from store.writer import StoreWriter
 from tests.eval.archive import DIMENSIONS, FakeEmbeddingClient, RecordingLLM
 from tests.eval.large_archive import UTILITIES, bill_id, seed_large_archive
 from tests.helpers.factories import make_search_settings
-from tests.helpers.llm import _make_spec, planner_response_json
+from tests.helpers.llm import _make_spec, judge_response_json, planner_response_json
 from tests.helpers.search import build_search_core
 
 ELECTRIC, GAS, WATER = UTILITIES
@@ -52,6 +52,7 @@ def _ask(
     synth: dict[str, object],
     order: str | None = None,
     set_question: bool | None = None,
+    judge: str | None = None,
     **overrides: Any,
 ) -> tuple[SearchResult, str]:
     """Answer *query* with a scripted plan and reply; return the result and prompt.
@@ -64,7 +65,7 @@ def _ask(
     plan["order"] = order
     if set_question is not None:
         plan["set_question"] = set_question
-    llm = RecordingLLM(json.dumps(plan), [json.dumps(synth)])
+    llm = RecordingLLM(json.dumps(plan), [json.dumps(synth)], judge_response=judge)
     if overrides:
         settings = make_search_settings(
             INDEX_DB_PATH=settings.INDEX_DB_PATH,
@@ -397,10 +398,9 @@ def test_a_keyword_in_a_date_range_is_counted_by_its_keyword(
         ],
         _total_reply(gas_2024),
         set_question=True,
-        # Room for the fifteen matches; a sixteenth slot would go to the
-        # unfiltered copy's other years, which would then be counted too.
-        SEARCH_TOP_K=15,
-        SEARCH_PER_SPEC_K=15,
+        # More slots than matches: the spare ones must not go to other years.
+        SEARCH_TOP_K=20,
+        SEARCH_PER_SPEC_K=20,
     )
 
     assert result.coverage is not None
@@ -480,7 +480,7 @@ def test_a_semantic_search_with_stray_keywords_counts_by_its_date_range(
     assert (result.coverage.matched, result.coverage.read) == (3, 3)
 
 
-def test_a_kind_scoped_keyword_search_is_counted_by_its_kind_while_reads_stay_in_it(
+def test_a_kind_scoped_keyword_search_is_counted_by_its_kind(
     archive: tuple[Any, Any],
 ) -> None:
     result, _prompt = _ask(
@@ -496,15 +496,16 @@ def test_a_kind_scoped_keyword_search_is_counted_by_its_kind_while_reads_stay_in
                 date_to="2025-12-31",
             )
         ],
-        {"outcome": "answered", "answer": "These [x].", "citations": []},
+        _total_reply([bill_id(ELECTRIC, 2025, m) for m in range(1, 13)]),
         set_question=True,
-        # One slot, which the scoped search's best match takes: its unfiltered
-        # copy reads nothing outside the kind, so it is not counted.
-        SEARCH_TOP_K=1,
+        SEARCH_TOP_K=20,
+        SEARCH_PER_SPEC_K=20,
     )
 
     assert result.coverage is not None
-    assert result.coverage.matched == 12
+    assert (result.coverage.matched, result.coverage.read) == (12, 12)
+    table = next(block for block in result.blocks if block["type"] == "table")
+    assert table["total"] == {"label": "Total"}
 
 
 def test_a_broad_keyword_search_that_brings_in_reads_joins_the_count(
@@ -556,3 +557,61 @@ def test_a_broad_search_that_reads_an_out_of_year_bill_widens_the_count(
     assert result.coverage is not None
     assert result.coverage.matched is not None and result.coverage.matched > 12
     assert result.answer_status == "partial"
+
+
+def _recalled(
+    archive: tuple[Any, Any], set_question: bool
+) -> tuple[SearchResult, set[int]]:
+    year_ids = [bill_id(ELECTRIC, 2025, m) for m in range(1, 13)]
+    result, prompt = _ask(
+        archive,
+        "What did my electricity bills in 2025 come to?",
+        [_year_spec(ELECTRIC, 2025)],
+        _total_reply(year_ids),
+        set_question=set_question,
+        SEARCH_TOP_K=20,
+        SEARCH_PER_SPEC_K=20,
+    )
+    return result, _read_ids(prompt) - set(year_ids)
+
+
+def test_a_set_question_reads_nothing_the_recall_copy_brings_from_outside(
+    archive: tuple[Any, Any],
+) -> None:
+    result, outside = _recalled(archive, set_question=True)
+
+    assert outside == set()
+    assert result.coverage is not None
+    assert (result.coverage.matched, result.coverage.read) == (12, 12)
+    assert {s.document_id for s in result.sources} <= {
+        bill_id(ELECTRIC, 2025, m) for m in range(1, 13)
+    }
+
+
+def test_a_lookup_keeps_what_the_recall_copy_brings(archive: tuple[Any, Any]) -> None:
+    _result, outside = _recalled(archive, set_question=False)
+
+    assert outside, "documents outside the year still reach the writer"
+
+
+def test_a_set_question_left_with_nothing_inside_reads_the_set_s_newest(
+    archive: tuple[Any, Any],
+) -> None:
+    year_ids = [bill_id(ELECTRIC, 2025, m) for m in range(1, 13)]
+    result, prompt = _ask(
+        archive,
+        "What did my electricity bills in 2025 come to?",
+        [_year_spec(ELECTRIC, 2025)],
+        _total_reply(year_ids),
+        set_question=True,
+        # The judge drops every bill of the year and keeps what recall found.
+        judge=judge_response_json(dropped_document_ids=year_ids),
+        SEARCH_GATE_JUDGE=True,
+        SEARCH_TOP_K=20,
+        SEARCH_PER_SPEC_K=20,
+    )
+
+    read = _read_ids(prompt)
+    assert read and read <= set(year_ids)
+    assert bill_id(ELECTRIC, 2025, 12) in read
+    assert result.coverage is not None and result.coverage.matched == 12

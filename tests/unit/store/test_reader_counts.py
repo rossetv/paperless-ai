@@ -115,3 +115,14 @@ def test_documents_by_date_returns_the_oldest_and_skips_undated(
     ids = [doc_id for doc_id, _ in found]
     assert ids[:2] == [1, 13]
     assert 7 not in ids and len(ids) == 24
+
+
+def test_newest_document_chunks_reads_the_newest_of_the_ids(
+    reader: StoreReader,
+) -> None:
+    hits = reader.newest_document_chunks({1, 7, 12, 24}, documents=2, per_doc=1)
+    # 24 (24 December) and 12 (12 December); 7 has no date and comes last.
+    assert [(h.document_id, h.text) for h in hits] == [
+        (24, "gas meter reading part 0"),
+        (12, "gas meter reading part 0"),
+    ]
