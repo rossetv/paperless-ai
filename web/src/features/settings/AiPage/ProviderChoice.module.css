@@ -165,15 +165,11 @@
   color: var(--colour-text-secondary);
 }
 
-/* The job's settings column is narrow here: the names stay, the marks make way. */
-@media (700px <= width < 800px) {
-  .pills .mark {
-    display: none;
-  }
-}
-
-/* A phone: still three side by side, each a small tile with only whether it is ready. */
-@media (width < 700px) {
+/*
+ * Until the window is 800px wide the control's column is too narrow for three pills with their
+ * marks: the pills take a line of their own under "Provider", as on a phone, marks and all.
+ */
+@media (width < 800px) {
   .pills {
     display: flex;
     width: 100%;
@@ -185,7 +181,23 @@
     height: auto;
     padding: 0 var(--space-8);
   }
+}
 
+@media (700px <= width < 800px) {
+  div:has(> div > .pills) {
+    grid-template:
+      'head'
+      'control'
+      'hint' / minmax(0, 1fr);
+  }
+
+  div:has(> div > .pills) > :first-child {
+    padding-top: 0;
+  }
+}
+
+/* A phone: still three side by side, each a small tile with only whether it is ready. */
+@media (width < 700px) {
   .cards {
     display: grid;
     grid-auto-columns: minmax(0, 1fr);

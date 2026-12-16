@@ -322,7 +322,9 @@ test('a job’s provider pills fit their group without overlapping, from 700 px 
       };
     });
     expect(fit, `at ${width} px`).toEqual({ spill: [0, 0, 0], outside: 0, overlap: 0 });
-    if (width === 700) await capture(page, testInfo, 'pills 700');
+    await expect(group.getByRole('radio').locator('svg'), `the provider marks stay at ${width} px`).toHaveCount(3);
+    for (const mark of await group.getByRole('radio').locator('svg').all()) await expect(mark).toBeVisible();
+    if (width === 700 || width === 760) await capture(page, testInfo, `pills ${width}`);
   }
 });
 
@@ -340,6 +342,13 @@ test('the Backup label column fits the longest label shown and is only reserved 
   const listLeft = Math.round((await list.boundingBox())?.x ?? 0);
   // With no label shown, the picker keeps the room it had.
   expect(await pickerLeft(rows.first()) - listLeft, 'a picker beside no label').toBeLessThanOrEqual(88);
+
+  // The picker for a new backup starts where the rows' pickers do, with and without a label.
+  await page.getByRole('button', { name: 'Add a backup' }).click();
+  const fresh = page.getByRole('combobox', { name: 'Reading scans new backup' });
+  const freshLeft = () => fresh.evaluate((el) => Math.round(el.getBoundingClientRect().left));
+  expect(await freshLeft(), 'a new backup\'s picker lines up with the rows\'').toBe(await pickerLeft(rows.first()));
+  await page.getByRole('button', { name: 'Cancel' }).click();
 
   // Ten empty backups: "Backup 10" is the widest label.
   for (let n = 2; n <= 10; n += 1) {
@@ -363,4 +372,6 @@ test('the Backup label column fits the longest label shown and is only reserved 
   expect(empties.length).toBeGreaterThan(5);
   for (const l of empties) expect(l?.drawn, `${l?.text} stays clear of its picker`).toBeLessThanOrEqual((l?.picker ?? 0) - 1);
   expect(new Set(labels.map((l) => l?.picker)).size, 'every picker starts at the same place').toBe(1);
+  await page.getByRole('button', { name: 'Add a backup' }).click();
+  expect(await freshLeft(), 'a new backup\'s picker lines up with the rows\' beside labels').toBe(labels[0]?.picker);
 });
