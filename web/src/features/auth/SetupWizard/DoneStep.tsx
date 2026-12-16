@@ -183,7 +183,11 @@ export function DoneStep({
   const reading = data !== undefined && data.items.some((item) => INDEX_ITEMS.has(item.key) && !item.ok);
   const ready = setUp && !reading;
   // A check that failed says so; an empty list must not pass for "nothing is left".
-  const unchecked = data === undefined && readiness.isError;
+  // It stays so while the retry runs, which would otherwise swap the whole step for the spinner.
+  const [checkFailed, setCheckFailed] = React.useState(false);
+  if (readiness.isError && !checkFailed) setCheckFailed(true);
+  if (data !== undefined && checkFailed) setCheckFailed(false);
+  const unchecked = data === undefined && (readiness.isError || checkFailed);
   // Once the read was on view it stays, to say when it is over.
   const [readSeen, setReadSeen] = React.useState(false);
   if (reading && !readSeen) setReadSeen(true);
@@ -193,10 +197,10 @@ export function DoneStep({
   return (
     <>
       <h1 className={entry['title']} tabIndex={-1}>
-        {readiness.isPending
-          ? 'Checking your setup'
-          : unchecked
-            ? 'Couldn’t check your setup'
+        {unchecked
+          ? 'Couldn’t check your setup'
+          : readiness.isPending
+            ? 'Checking your setup'
             : ready
             ? 'Paperless AI is ready'
             : setUp
@@ -215,9 +219,9 @@ export function DoneStep({
         </p>
       )}
       <div className={entry['form']}>
-        {readiness.isPending && <LoadingState label="Checking each connection" layout="inline" />}
+        {readiness.isPending && !unchecked && <LoadingState label="Checking each connection" layout="inline" />}
         {unchecked && (
-          <div role="alert" className={entry['lede']}>
+          <div role="alert" className={`${entry['lede']} ${styles['retry']}`}>
             <p>The setup check did not answer. You can start now; what is still to do is on the Settings page.</p>
             <Button variant="secondary" onClick={recheck} disabled={readiness.isFetching}>
               {readiness.isFetching ? 'Checking…' : 'Try again'}

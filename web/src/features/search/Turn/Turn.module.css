@@ -156,7 +156,10 @@
   text-align: left;
 }
 
+/* Above what follows it, so a notice that hangs below a button is not painted over by the next row; below the screen's fades. */
 .actions {
+  position: relative;
+  z-index: calc(var(--z-base) + 1);
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-8);

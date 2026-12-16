@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { queryKeys } from '../../../api/hooks';
 import { ADMIN, FRESH_SETTINGS, bodiesOf, type Call, fakeServer, readiness, renderWizard, setting } from './testServer';
@@ -456,7 +456,16 @@ describe('SetupWizard: tags', () => {
     expect(screen.queryByRole('heading', { name: 'A few things are left' })).not.toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(/did not answer.*Settings page/);
     failing = false;
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    // Hold the retry's answer back, to see the step while it runs.
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const answer = fetch;
+    vi.stubGlobal('fetch', (...args: Parameters<typeof fetch>) => held.then(() => answer(...args)));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Checking…' })).toBeDisabled();
+    expect(screen.getByRole('heading', { name: 'Couldn’t check your setup' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Checking your setup' })).not.toBeInTheDocument();
+    release();
     expect(await screen.findByRole('heading', { name: 'A few things are left' })).toBeInTheDocument();
   });
 

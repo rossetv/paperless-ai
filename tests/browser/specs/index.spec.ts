@@ -87,3 +87,44 @@ test('a member sees the index but none of its controls or error details', async 
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'member');
 });
+
+for (const state of ['populated', 'paperless-down'] as const) {
+  test(`on a wide window the answer to Check Paperless now (${state}) leaves the button uncovered`, async ({ page }, testInfo) => {
+    const width = testInfo.project.use.viewport?.width ?? 0;
+    test.skip(width < 1240, 'the answer rises at the foot of a narrower window');
+    const where = stage(state);
+    await signIn(page, where, user(where, 'admin'));
+    // The indexer's next cycle is slow to come, so once the check is asked a newer sync row is fed in.
+    let asked = false;
+    await page.route('**/api/index/activity', async (route) => {
+      const real = await route.fetch();
+      const body = (await real.json()) as { cycles: { id: number }[] };
+      if (!asked) return route.fulfill({ response: real, json: body });
+      const down = state === 'paperless-down';
+      const now = new Date().toISOString();
+      const sync = {
+        id: Math.max(0, ...body.cycles.map((cycle) => cycle.id)) + 1000,
+        kind: 'sync',
+        started_at: now,
+        finished_at: now,
+        ok: !down,
+        summary: down ? {} : { indexed: 2 },
+        detail: down ? 'retrying after error: Paperless is not answering' : 'indexed 2, 0 failed',
+      };
+      return route.fulfill({ response: real, json: { ...body, cycles: [sync, ...body.cycles] } });
+    });
+    await page.goto(`${where.url}/index`);
+
+    const button = page.getByRole('button', { name: 'Check Paperless now' });
+    await button.click();
+    asked = true;
+    const answer = page.getByRole('status').filter({ hasText: /^(Checked Paperless|Paperless is still|The AI provider is still)/ });
+    await expect(answer).toBeVisible({ timeout: 20_000 });
+    // The button is back to its own name once the answer is in, and the answer sits clear of it.
+    const [buttonBox, answerBox] = await Promise.all([button.boundingBox(), answer.boundingBox()]);
+    expect(buttonBox).not.toBeNull();
+    expect(answerBox).not.toBeNull();
+    expect(answerBox!.y, 'the answer starts below the button').toBeGreaterThanOrEqual(buttonBox!.y + buttonBox!.height);
+    await capture(page, testInfo, `answer-${state}`);
+  });
+}

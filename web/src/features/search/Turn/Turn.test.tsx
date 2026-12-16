@@ -116,8 +116,22 @@ describe('Turn', () => {
     vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
     renderTurn();
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t copy/i);
+    expect(await screen.findByRole('status')).toHaveTextContent(/couldn.t copy/i);
     expect(screen.queryByRole('button', { name: 'Copied' })).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it('tells a failed copy beside the button, with no notice floating over the page, then offers Copy again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
+    renderTurn();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/couldn.t copy.*select the text/i);
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
