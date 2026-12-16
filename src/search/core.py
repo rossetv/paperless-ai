@@ -424,7 +424,7 @@ class SearchCore:
             # Building the key costs a get_stats() round-trip, so only do it
             # when the cache is on.
             cache_key = self._cache_key(
-                query, ui_filters, asker, history, read_limit=read_limit
+                query, ui_filters, asker, history, read_limit=read_limit_of(read_limit)
             )
         if cache is not None and cache_key is not None:
             cached = cache.get(cache_key)

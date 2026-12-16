@@ -13,11 +13,20 @@ Reading stops early, leaving a partial answer that a re-ask resumes, when:
 - the next pack would spend past the caller's token allowance (``quota``);
 - the caller goes away (``cancelled``, never shown to anyone).
 
+Packs still being read when time runs out or the caller goes are waited for,
+up to :data:`IN_FLIGHT_GRACE_S`, so their tokens are charged; one still
+running after that is charged its estimate.
+
 Only the thread that calls :meth:`SetReader.read` touches the usage sink, the
 request's call outcomes and the progress callback; the workers hand theirs
 back. That is what keeps an out-of-credit read on a worker thread visible to
-the request. At most :data:`READING_SLOTS` questions read at once in the
-process; a lookup never waits for one.
+the request.
+
+At most :data:`READING_SLOTS` questions read at once in the process
+(:class:`ReadingSlots`). Another one waits for a slot, but only while that
+leaves a search slot (``SEARCH_MAX_CONCURRENT``) free for a lookup; otherwise
+it stops at once, for time. A wait ends within a second of the caller going.
+A lookup never takes a reading slot.
 """
 
 from __future__ import annotations
@@ -36,7 +45,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from appdb import set_reads
 from appdb.connection import connect
-from common.llm import CALL_OUT_OF_CREDIT
+from common.llm import CALL_OUT_OF_CREDIT, LlmCallUsage
 from search.fact_cache import fact_key
 from search.fact_prompts import FactDocument
 from search.fact_reader import pack_documents
@@ -46,7 +55,6 @@ from store import StoreError
 
 if TYPE_CHECKING:
     from common.config import Settings
-    from common.llm import LlmCallUsage
     from search.fact_cache import FactCache
     from search.fact_reader import FactReader
     from search.facts import DocumentFacts, FactField
@@ -70,6 +78,10 @@ ANSWER_TOKENS = 20_000
 READING_SLOTS = 2
 #: Workers per question when ``LLM_MAX_CONCURRENT`` is 0 (unbounded).
 UNBOUNDED_WORKERS = 6
+#: How long packs still being read are waited for once reading stops.
+IN_FLIGHT_GRACE_S = 5.0
+#: The longest a wait for a reading slot goes without checking for a cancel.
+_WAIT_STEP_S = 0.5
 
 _PROMPT_TOKENS = 1_300
 _OUTPUT_TOKENS_PER_DOCUMENT = 60
@@ -78,7 +90,61 @@ _TEXT_BATCH = 32
 
 StopReason = Literal["time", "errors", "quota", "cancelled"]
 
-_reading_slots = threading.BoundedSemaphore(READING_SLOTS)
+
+class ReadingSlots:
+    """The slots set questions read in, and how many questions wait for one."""
+
+    def __init__(self, slots: int) -> None:
+        self._slots = slots
+        self._free = slots
+        self._waiting = 0
+        self._changed = threading.Condition()
+
+    def take(
+        self,
+        *,
+        room: int,
+        deadline: float,
+        should_stop: Callable[[], bool] | None,
+        on_wait: Callable[[], None] = lambda: None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> bool:
+        """Take a slot, waiting for one until *deadline*; whether one was taken.
+
+        *room* is how many searches may run at once (0: no limit). A question
+        waits only while the questions holding or waiting for a slot, it
+        included, leave one of them for a lookup. *on_wait* is called once
+        when the question starts to wait. A wait ends when *should_stop*
+        says so.
+        """
+        with self._changed:
+            if self._free > 0:
+                self._free -= 1
+                return True
+            busy = self._slots - self._free + self._waiting + 1
+            if room > 0 and busy >= room:
+                return False
+            self._waiting += 1
+            try:
+                on_wait()
+                while self._free == 0:
+                    left = deadline - clock()
+                    if left <= 0 or (should_stop is not None and should_stop()):
+                        return False
+                    self._changed.wait(min(left, _WAIT_STEP_S))
+                self._free -= 1
+                return True
+            finally:
+                self._waiting -= 1
+
+    def give_back(self) -> None:
+        """Free a slot taken with :meth:`take`."""
+        with self._changed:
+            self._free += 1
+            self._changed.notify()
+
+
+_reading_slots = ReadingSlots(READING_SLOTS)
 
 
 def read_limit_of(requested: int | None) -> int:
@@ -151,14 +217,16 @@ class SetReader:
         store_reader: StoreReader,
         fact_reader: FactReader,
         *,
-        slots: threading.Semaphore | None = None,
+        slots: ReadingSlots | None = None,
         clock: Callable[[], float] = time.monotonic,
+        grace_s: float = IN_FLIGHT_GRACE_S,
     ) -> None:
         self._settings = settings
         self._store_reader = store_reader
         self._fact_reader = fact_reader
         self._slots = slots if slots is not None else _reading_slots
         self._clock = clock
+        self._grace_s = grace_s
 
     def read(
         self,
@@ -214,12 +282,17 @@ class SetReader:
         if not to_read or (first_match and _settled(order, read, tally.attempted)):
             return SetRead(read, from_cache, tally.failed, None)
 
-        if not self._slots.acquire(blocking=False):
-            progress("wait", 0, 0)
-            if not self._slots.acquire(
-                timeout=max(0.0, bounds.deadline - self._clock())
-            ):
-                return SetRead(read, from_cache, tally.failed, "time")
+        if not self._slots.take(
+            room=self._settings.SEARCH_MAX_CONCURRENT,
+            deadline=bounds.deadline,
+            should_stop=bounds.should_stop,
+            on_wait=lambda: progress("wait", 0, 0),
+            clock=self._clock,
+        ):
+            gone = bounds.should_stop is not None and bounds.should_stop()
+            return SetRead(
+                read, from_cache, tally.failed, "cancelled" if gone else "time"
+            )
         try:
             stopped = self._read_packs(
                 order,
@@ -239,7 +312,7 @@ class SetReader:
                 spent=spent,
             )
         finally:
-            self._slots.release()
+            self._slots.give_back()
         return SetRead(read, from_cache, tally.failed, stopped)
 
     def _read_packs(
@@ -266,6 +339,21 @@ class SetReader:
         failures_in_a_row = 0
         stopped: StopReason | None = None
         exhausted = False
+
+        def handle(future: Future[_PackResult]) -> bool:
+            """Take in one finished pack; whether it read anything."""
+            pack, _ = pending.pop(future)
+            found, pack_outcomes, usage = future.result()
+            for call in usage:
+                usage_sink.append(call)
+            outcomes.extend(pack_outcomes)
+            read.update(found)
+            tally.attempted.update(d.document_id for d in pack)
+            tally.failed += len(pack) - len(found)
+            tally.done += len(pack)
+            progress("read", tally.done, len(order))
+            return bool(found)
+
         executor = ThreadPoolExecutor(
             max_workers=workers, thread_name_prefix="set-read"
         )
@@ -310,23 +398,35 @@ class SetReader:
                     stopped = "time"
                     break
                 for future in finished:
-                    pack, _ = pending.pop(future)
-                    found, pack_outcomes, usage = future.result()
-                    for call in usage:
-                        usage_sink.append(call)
-                    outcomes.extend(pack_outcomes)
-                    read.update(found)
-                    tally.attempted.update(d.document_id for d in pack)
-                    tally.failed += len(pack) - len(found)
-                    tally.done += len(pack)
-                    failures_in_a_row = 0 if found else failures_in_a_row + 1
-                    progress("read", tally.done, len(order))
+                    failures_in_a_row = 0 if handle(future) else failures_in_a_row + 1
                 if first_match and _settled(order, read, tally.attempted):
                     break
+            if pending:
+                # Packs already sent are paid for: wait a little to charge
+                # what they spent, and charge the estimate of any still out.
+                finished, unfinished = wait(pending, timeout=self._grace_s)
+                for future in finished:
+                    handle(future)
+                for future in unfinished:
+                    pack, estimate = pending[future]
+                    usage_sink.append(self._estimated_usage(pack, estimate))
         finally:
-            # A pack still running when reading stops caches its own facts.
+            # A pack still running past the grace caches its own facts.
             executor.shutdown(wait=False, cancel_futures=True)
         return stopped
+
+    def _estimated_usage(
+        self, pack: Sequence[FactDocument], estimate: int
+    ) -> LlmCallUsage:
+        output = min(estimate, _OUTPUT_TOKENS_PER_DOCUMENT * len(pack))
+        return LlmCallUsage(
+            model=self._settings.SEARCH_JUDGE_MODEL,
+            provider=self._settings.SEARCH_JUDGE_PROVIDER,
+            prompt=estimate - output,
+            completion=output,
+            reasoning=0,
+            total=estimate,
+        )
 
     def _stop_reason(
         self, bounds: ReadBounds, failures_in_a_row: int, outcomes: list[str]
