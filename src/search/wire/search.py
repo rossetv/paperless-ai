@@ -356,8 +356,9 @@ class SearchResponse(BaseModel):
     """Why the result is a no-match — ``None`` for ``"answered"`` and ``"clarify"`` results.
 
     ``"empty_retrieval"`` — the retriever found no chunks at all.
-    ``"weak_relevance"`` — the Layer-2 gate rejected the retrieved chunks.
-    ``"judge_rejected"`` — the Layer-3 judge dropped every candidate.
+    ``"index_building"`` — nothing is indexed yet.
+    ``"weak_relevance"`` and ``"judge_rejected"`` are no longer sent; a weak
+    match goes to the answer step. They stay in the type for older clients.
     """
     answer_status: Literal["direct", "partial", "not_found"] = "direct"
     """How fully the answer is backed by the documents."""
