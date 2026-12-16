@@ -1,4 +1,4 @@
-"""The wire shapes a set question adds: read limit, continuation, progress."""
+"""The wire shapes set questions and lookups add: read limit, continuation, reason, progress."""
 
 from __future__ import annotations
 
@@ -51,6 +51,7 @@ def test_a_set_answer_carries_its_continuation_and_basis_on_the_wire() -> None:
         "excluded": 12,
         "excluded_as": "receipts",
         "outside_period": 3,
+        "noted": 0,
     }
     assert body["continuation"] == {
         "read_limit": 812,
@@ -63,6 +64,20 @@ def test_a_lookup_answer_has_no_continuation() -> None:
     body = to_search_response(make_search_result()).model_dump()
 
     assert body["continuation"] is None
+
+
+def test_a_partial_lookup_carries_its_reason_and_noted_count_on_the_wire() -> None:
+    result = dataclasses.replace(
+        make_search_result(),
+        answer_status="partial",
+        status_reason="no receipt found for the 2026 renewal",
+        coverage=Coverage(matched=19, read=6, basis="filters", noted=13),
+    )
+
+    body = to_search_response(result).model_dump()
+
+    assert body["status_reason"] == "no receipt found for the 2026 renewal"
+    assert body["coverage"]["noted"] == 13
 
 
 def test_progress_is_a_phase_progress_line() -> None:

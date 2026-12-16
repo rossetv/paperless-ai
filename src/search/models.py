@@ -287,7 +287,9 @@ class Coverage:
     ``excluded`` how many documents read were judged not to be what it asks
     about (``excluded_as``, in a few words, "receipts"), and
     ``outside_period`` how many found far outside the period it names were
-    left unread; all ``None`` for any other question.
+    left unread; all ``None`` for any other question. ``noted`` is how many
+    more of the set the answer step saw only as a short note, not read
+    whole, so ``read + noted >= matched`` means no match went unseen.
     """
 
     matched: int | None
@@ -298,6 +300,7 @@ class Coverage:
     excluded: int | None = None
     excluded_as: str | None = None
     outside_period: int | None = None
+    noted: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -382,6 +385,9 @@ class SearchResult:
     continuation: Continuation | None = None
     """How to read the candidates a set question left unread; ``None`` when
     every candidate was read, and for every lookup."""
+    status_reason: str | None = None
+    """Why a ``"partial"`` answer is partial, in a few words written by the
+    model ("no receipt found for the 2026 renewal"); ``None`` otherwise."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -393,6 +399,11 @@ class Answered:
     answer_status: AnswerStatus = "direct"
     blocks: tuple[object, ...] = ()
     """The model's ``blocks`` as it wrote them, unchecked; see :mod:`search.blocks`."""
+    request_ids: tuple[int, ...] = ()
+    """Ids of candidates the model asked to read whole before answering again;
+    empty when it asked for none."""
+    partial_reason: str = ""
+    """Why the answer is partial, in a few words; ``""`` when it is not."""
 
 
 @dataclass(frozen=True, slots=True)

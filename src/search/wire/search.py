@@ -304,7 +304,9 @@ class CoverageResponse(BaseModel):
     confirmed, and ``excluded`` how many documents read were judged not to be
     what it asks about (``excluded_as`` says what, in a few words), and
     ``outside_period`` how many found far outside the period it names were
-    left unread; all ``None`` for any other question.
+    left unread; all ``None`` for any other question. ``noted`` is how many
+    more of those documents the answer saw only as a short note, not read
+    whole; ``read + noted < matched`` means some match went unseen.
     """
 
     matched: int | None
@@ -315,6 +317,7 @@ class CoverageResponse(BaseModel):
     excluded: int | None = None
     excluded_as: str | None = None
     outside_period: int | None = None
+    noted: int = 0
 
 
 class ContinuationResponse(BaseModel):
@@ -358,6 +361,9 @@ class SearchResponse(BaseModel):
     """
     answer_status: Literal["direct", "partial", "not_found"] = "direct"
     """How fully the answer is backed by the documents."""
+    status_reason: str | None = None
+    """Why a ``"partial"`` answer is partial, in a few words written by the
+    model from the documents; ``None`` otherwise."""
     standalone_query: str | None = None
     """The follow-up rewritten to stand alone, when history was given."""
     candidate_count: int | None = None
@@ -498,6 +504,7 @@ def to_search_response(result: SearchResult) -> SearchResponse:
         outcome_kind=result.outcome_kind,
         no_match_reason=result.no_match_reason,
         answer_status=result.answer_status,
+        status_reason=result.status_reason,
         standalone_query=result.plan.standalone_query,
         candidate_count=result.candidate_count,
         blocks=list(result.blocks),
@@ -511,6 +518,7 @@ def to_search_response(result: SearchResult) -> SearchResponse:
                 excluded=result.coverage.excluded,
                 excluded_as=result.coverage.excluded_as,
                 outside_period=result.coverage.outside_period,
+                noted=result.coverage.noted,
             )
             if result.coverage is not None
             else None

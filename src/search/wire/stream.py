@@ -40,7 +40,8 @@ def event_line(event: PhaseEvent | PhaseProgress, seq: int) -> str:
     """Serialise a phase start, progress or done record to a ``phase_*`` line.
 
     Progress is ``done`` of ``total`` items of a running phase: ``match``,
-    ``read``, or ``wait`` while a set question waits for a free slot.
+    ``read``, ``note`` while a lookup notes its candidates, or ``wait`` while
+    a set question waits for a free slot.
     """
     if isinstance(event, PhaseProgress):
         payload: dict[str, object] = {
