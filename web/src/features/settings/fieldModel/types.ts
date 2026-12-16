@@ -100,7 +100,7 @@ export interface SettingsGroup {
 }
 
 /** A job the AI does; each has its own provider and model, chosen on the AI page. */
-export type Job = 'ocr' | 'classify' | 'planner' | 'judge' | 'reader' | 'answer' | 'index';
+export type Job = 'ocr' | 'classify' | 'planner' | 'notes' | 'reader' | 'answer' | 'index';
 
 /** The pages that edit settings, and share one set of unsaved edits. */
 export type FieldPageId = 'paperless' | 'ai' | 'reading' | 'sorting' | 'search' | 'system';
