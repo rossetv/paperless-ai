@@ -789,3 +789,11 @@ def test_a_source_carries_the_passage_the_agent_saw(core, app_db, monkeypatch) -
     result = _ask(core, app_db, "What is the excess?")
 
     assert result.sources[0].snippet == "Excess 250 EUR"
+
+
+def test_a_source_hands_its_passage_to_the_document_view(core, app_db, monkeypatch) -> None:
+    _fake(monkeypatch, "Three [doc 7].")
+
+    result = _ask(core, app_db, "What is the excess?")
+
+    assert [p.text for p in result.sources[0].passages] == ["Excess 250 EUR"]
