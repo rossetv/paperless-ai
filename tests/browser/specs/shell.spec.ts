@@ -1,6 +1,6 @@
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import { capture } from '../support/capture';
-import { ASK, askUrl, expect, isPhone, signIn, test } from '../support/app';
+import { ASK, apiAs, askUrl, expect, isPhone, signIn, test } from '../support/app';
 import { stage, user } from '../support/stage';
 
 type Box = { left: number; right: number } | null;
@@ -140,24 +140,69 @@ const toastCases = [
   { path: '/settings/sorting', field: 'Tags per document' },
 ].flatMap((page) => [820, 1024, 1100, 1200, 1440].map((width) => ({ ...page, width })));
 
-/** One project writes to the stage's shared settings (the first Chromium width of its kind, phone or wide); the others save nothing. */
+/** One project writes to the stage's shared settings (the first Chromium width of its kind, phone or wide, and its first run); the others save nothing. */
 function writesToStage(testInfo: TestInfo): boolean {
   const width = testInfo.project.use.viewport?.width ?? 0;
   const widths = (process.env['VIEWPORTS'] ?? '393,1440').split(',').map(Number).filter((w) => (w <= 600) === (width <= 600));
-  return testInfo.project.name.startsWith('chromium') && width === widths[0];
+  return testInfo.project.name.startsWith('chromium') && width === widths[0] && testInfo.repeatEachIndex === 0;
 }
 
-/** The step a stepper still allows: another project may have left the setting at either end. */
-async function allowedStep(page: Page, field: string): Promise<'Increase' | 'Decrease'> {
+/**
+ * Answers every save with the re-index notice. A project that does not write answers it itself,
+ * from the settings as the stage has them with the change applied, and sends nothing to the stage.
+ */
+async function answerSaves(page: Page, writes: boolean): Promise<void> {
+  // What this page has "saved" without the stage: shown again whenever the page reads the settings.
+  const saved: Record<string, string> = {};
+  await page.route('**/api/settings', async (route) => {
+    const request = route.request();
+    if (writes) {
+      if (request.method() !== 'PUT') return route.fallback();
+      const response = await route.fetch();
+      return route.fulfill({ response, json: { ...(await response.json()), reindex_triggered: true } });
+    }
+    if (request.method() === 'PUT') Object.assign(saved, (request.postDataJSON() as { changes: Record<string, string> }).changes);
+    const current = await route.fetch({ method: 'GET', postData: '' });
+    const body = (await current.json()) as { settings: { key: string; value: string | null }[] };
+    const settings = body.settings.map((item) => (item.key in saved ? { ...item, value: saved[item.key] ?? item.value } : item));
+    return route.fulfill({ response: current, json: { settings, reindex_triggered: request.method() === 'PUT' } });
+  });
+}
+
+/** Up then back down, so a project that writes leaves the stage's setting as it was. Another project may have left it at either end: those that do not write start on the step still allowed. */
+async function stepsFor(page: Page, field: string, writes: boolean): Promise<('Increase' | 'Decrease')[]> {
+  if (writes) return ['Increase', 'Decrease'];
   const up = page.getByRole('button', { name: `Increase ${field}` });
   await expect(up).toBeVisible();
-  return (await up.getAttribute('aria-disabled')) === 'true' ? 'Decrease' : 'Increase';
+  return (await up.getAttribute('aria-disabled')) === 'true' ? ['Decrease', 'Increase'] : ['Increase', 'Decrease'];
 }
 
-// Each test raises a setting and puts it back: within one project they take turns, so the last write
-// is always the put-back, and only one project writes.
+// The wide checks step "Pages at once" and "Tags per document"; the phone check steps its own, so the two writers never meet.
+const RAISED = (testInfo: TestInfo): string[] => (testInfo.title.startsWith('on a phone') ? ['OCR_DPI'] : ['PAGE_WORKERS', 'CLASSIFY_TAG_LIMIT']);
+
+// Each test raises a setting and puts it back: within the project that writes they take turns, and
+// whatever a test leaves is set back to what the stage had.
 test.describe('toast placement', () => {
   test.describe.configure({ mode: 'serial' });
+
+  const started = new Map<string, string>();
+
+  test.beforeEach(async ({ playwright }, testInfo) => {
+    if (!writesToStage(testInfo)) return;
+    const admin = await apiAs(playwright, stage('populated'), user(stage('populated'), 'admin'));
+    const { settings } = (await (await admin.get('/api/settings')).json()) as { settings: { key: string; value: string | null; default_value: string | null }[] };
+    for (const item of settings) if (RAISED(testInfo).includes(item.key)) started.set(item.key, item.value ?? item.default_value ?? '');
+    await admin.dispose();
+  });
+
+  test.afterEach(async ({ playwright }, testInfo) => {
+    if (started.size === 0 || !writesToStage(testInfo)) return;
+    const admin = await apiAs(playwright, stage('populated'), user(stage('populated'), 'admin'));
+    const put = await admin.put('/api/settings', { data: { changes: Object.fromEntries(started) } });
+    expect(put.ok()).toBe(true);
+    await admin.dispose();
+    started.clear();
+  });
 
   for (const { path, field, width } of toastCases) {
     test(`a toast never covers the page title, the nav, the top row or the account button, on ${path} at ${width}px`, async ({ page }, testInfo) => {
@@ -167,17 +212,10 @@ test.describe('toast placement', () => {
       const account = page.getByRole('button', { name: /account menu/ });
       // A long, wrapping message: the wider the toast, the more it has to keep clear of.
       const writes = writesToStage(testInfo);
-      await page.route('**/api/settings', async (route) => {
-        if (route.request().method() !== 'PUT') return route.fallback();
-        // A project that does not write sends the save with nothing changed.
-        const response = await route.fetch(writes ? {} : { postData: JSON.stringify({ changes: {} }) });
-        return route.fulfill({ response, json: { ...(await response.json()), reindex_triggered: true } });
-      });
+      await answerSaves(page, writes);
       await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 900 });
       await page.goto(`${stage('populated').url}${path}`);
-      // Up then back down, so the stage keeps its setting for other specs. A project that does not
-      // write takes whichever step the setting allows, once.
-      for (const step of writes ? ['Increase', 'Decrease'] : [await allowedStep(page, field)]) {
+      for (const step of await stepsFor(page, field, writes)) {
         await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
         await page.getByRole('button', { name: `${step} ${field}` }).click();
         await save.click();
@@ -234,47 +272,43 @@ test.describe('toast placement', () => {
       }
     });
   }
-});
 
-test('on a phone a toast covers no fixed control, the wordmark or the way back, with or without the save bar up', async ({ page }, testInfo) => {
-  test.skip(!isPhone(testInfo), 'the wide layouts are checked above');
-  const save = page.getByRole('button', { name: 'Save', exact: true });
-  const toast = page.getByRole('status').filter({ hasText: 'Settings saved.' });
-  const field = 'Pages at once';
-  await page.route('**/api/settings', async (route) => {
-    if (route.request().method() !== 'PUT') return route.fallback();
-    const response = await route.fetch();
-    return route.fulfill({ response, json: { ...(await response.json()), reindex_triggered: true } });
-  });
-  await page.goto(`${stage('populated').url}/settings/reading`);
-  const settled = async () => {
-    await expect.poll(() => toast.evaluate((el) => el.getAnimations().filter((a) => a.playState === 'running').length)).toBe(0);
-    const shown = await toast.boundingBox();
-    if (shown === null) throw new Error('the toast is not on view');
-    return shown;
-  };
-  for (const width of [320, 360, 393, 430]) {
-    await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 852 });
-    // Up then back down, so the stage keeps its setting for other specs.
-    for (const step of ['Increase', 'Decrease']) {
-      await page.getByRole('button', { name: `${step} ${field}` }).click();
-      await save.click();
-      await expect(toast).toContainText('Re-indexing every document');
-      // From the top of the page, where its title and the way back sit.
-      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-      const shown = await settled();
-      expect(await covered(toast), `toast at ${JSON.stringify(shown)}, ${width}px`).toEqual([]);
-      // An edit while the toast is up brings the save bar: the toast keeps clear of it too.
-      await page.getByRole('button', { name: `${step === 'Increase' ? 'Decrease' : 'Increase'} ${field}` }).click();
-      await expect(save).toBeVisible();
-      const raised = await settled();
-      expect(await covered(toast), `toast at ${JSON.stringify(raised)}, ${width}px, save bar up`).toEqual([]);
-      await page.getByRole('button', { name: 'Discard' }).click();
-      await capture(page, testInfo, `toast ${width} ${step}`);
-      await page.getByRole('button', { name: /^Dismiss/ }).click();
-      await expect(toast).toBeHidden();
+  test('on a phone a toast covers no fixed control, the wordmark or the way back, with or without the save bar up', async ({ page }, testInfo) => {
+    test.skip(!isPhone(testInfo), 'the wide layouts are checked above');
+    const save = page.getByRole('button', { name: 'Save', exact: true });
+    const toast = page.getByRole('status').filter({ hasText: 'Settings saved.' });
+    const field = 'Scan resolution';
+    const writes = writesToStage(testInfo);
+    await answerSaves(page, writes);
+    await page.goto(`${stage('populated').url}/settings/reading`);
+    const settled = async () => {
+      await expect.poll(() => toast.evaluate((el) => el.getAnimations().filter((a) => a.playState === 'running').length)).toBe(0);
+      const shown = await toast.boundingBox();
+      if (shown === null) throw new Error('the toast is not on view');
+      return shown;
+    };
+    for (const width of [320, 360, 393, 430]) {
+      await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 852 });
+      for (const step of await stepsFor(page, field, writes)) {
+        await page.getByRole('button', { name: `${step} ${field}` }).click();
+        await save.click();
+        await expect(toast).toContainText('Re-indexing every document');
+        // From the top of the page, where its title and the way back sit.
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+        const shown = await settled();
+        expect(await covered(toast), `toast at ${JSON.stringify(shown)}, ${width}px`).toEqual([]);
+        // An edit while the toast is up brings the save bar: the toast keeps clear of it too.
+        await page.getByRole('button', { name: `${step === 'Increase' ? 'Decrease' : 'Increase'} ${field}` }).click();
+        await expect(save).toBeVisible();
+        const raised = await settled();
+        expect(await covered(toast), `toast at ${JSON.stringify(raised)}, ${width}px, save bar up`).toEqual([]);
+        await page.getByRole('button', { name: 'Discard' }).click();
+        await capture(page, testInfo, `toast ${width} ${step}`);
+        await page.getByRole('button', { name: /^Dismiss/ }).click();
+        await expect(toast).toBeHidden();
+      }
     }
-  }
+  });
 });
 
 test("the account menu's glass hides the page behind it even where no blur is drawn", async ({ page }) => {
