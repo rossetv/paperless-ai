@@ -56,6 +56,7 @@
     gap: var(--space-20);
     align-self: start;
     padding-top: var(--space-6);
+
     /* In a short window the list scrolls inside its own box, so it never outgrows the room under the top bar and the page's end never pushes it up under it. */
     max-height: calc(100dvh - var(--safe-top) - var(--space-96) - var(--space-28) - var(--safe-bottom));
     overflow-y: auto;
