@@ -436,7 +436,7 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
             key: 'SEARCH_LOOKUP_READ_TOKENS',
             label: 'Reading in full',
             hint: 'How much text, in tokens, a question reads word for word; the rest it knows from their notes. Default 48,000.',
-            control: { kind: 'number', min: 8_000, max: 200_000, suffix: 'tokens' },
+            control: { kind: 'number', min: 8_000, max: 100_000, suffix: 'tokens' },
           },
         ],
       },

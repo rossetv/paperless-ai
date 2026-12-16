@@ -50,7 +50,11 @@ from search.wire import (
     to_search_filters,
 )
 from search.set_path import READ_LIMIT
-from search.wire.search import MAX_READ_LIMIT, SYNC_READ_DEADLINE_S
+from search.wire.search import (
+    MAX_READ_LIMIT,
+    SYNC_READ_DEADLINE_S,
+    SYNC_TOTAL_DEADLINE_S,
+)
 from store import SearchFilters
 
 if TYPE_CHECKING:
@@ -601,6 +605,7 @@ def _register_search_tools(
                     read_limit=read_limit,
                     token_allowance=allowance,
                     deadline_s=SYNC_READ_DEADLINE_S,
+                    total_deadline_s=SYNC_TOTAL_DEADLINE_S,
                 )
             ),
             error_event="mcp.deep_search_error",

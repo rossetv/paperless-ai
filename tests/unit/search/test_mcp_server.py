@@ -17,6 +17,7 @@ from starlette.testclient import TestClient
 from search.mcp_server import build_mcp_app as _real_build_mcp_app
 from search.models import Continuation, Coverage, SearchResult
 from search.offload import LazySemaphore
+from search.wire.search import SYNC_TOTAL_DEADLINE_S
 from tests.helpers.factories import (
     make_search_result,
     make_search_settings,
@@ -866,6 +867,7 @@ async def test_deep_search_reads_as_many_as_asked_within_the_short_deadline() ->
     assert kwargs["read_limit"] == 812
     # MCP clients give up waiting well before the stream's reading deadline.
     assert kwargs["deadline_s"] == 45
+    assert kwargs["total_deadline_s"] == SYNC_TOTAL_DEADLINE_S
 
 
 @pytest.mark.anyio

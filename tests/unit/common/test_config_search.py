@@ -563,7 +563,6 @@ class TestLookupSettings:
             ("SEARCH_LOOKUP_CANDIDATES", "9"),
             ("SEARCH_LOOKUP_CANDIDATES", "201"),
             ("SEARCH_LOOKUP_READ_TOKENS", "7999"),
-            ("SEARCH_LOOKUP_READ_TOKENS", "200001"),
         ],
     )
     def test_a_value_outside_its_range_is_refused(self, mocker, key, value) -> None:
@@ -574,12 +573,19 @@ class TestLookupSettings:
         "key, low, high",
         [
             ("SEARCH_LOOKUP_CANDIDATES", 10, 200),
-            ("SEARCH_LOOKUP_READ_TOKENS", 8_000, 200_000),
+            ("SEARCH_LOOKUP_READ_TOKENS", 8_000, 100_000),
         ],
     )
     def test_the_range_ends_are_accepted(self, mocker, key, low, high) -> None:
         assert getattr(_build(mocker, {**_MINIMAL_ENV, key: str(low)}), key) == low
         assert getattr(_build(mocker, {**_MINIMAL_ENV, key: str(high)}), key) == high
+
+    def test_a_stored_read_budget_above_the_answer_step_s_room_loads_cut_to_it(
+        self, mocker
+    ) -> None:
+        loaded = _build(mocker, {**_MINIMAL_ENV, "SEARCH_LOOKUP_READ_TOKENS": "150000"})
+
+        assert loaded.SEARCH_LOOKUP_READ_TOKENS == 100_000
 
     def test_the_scan_switch_reads_on_and_off(self, mocker) -> None:
         on = _build(mocker, {**_MINIMAL_ENV, "SEARCH_LOOKUP_SCAN": "on"})

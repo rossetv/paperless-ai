@@ -49,6 +49,7 @@ from search.facts import (
     fill_placeholders,
     placeholder_values,
 )
+from search.own_reading import without_own_reading
 from search.models import (
     Answered,
     AnswerOutcome,
@@ -81,6 +82,7 @@ log = structlog.get_logger(__name__)
 # Per OpenAI attempt: a hung call is retried while the person is still waiting.
 _ANSWER_TIMEOUT_SECONDS = 120
 
+
 _CITATION_PATTERN = re.compile(r"-?[0-9]+")
 
 # Shown to the person beside a partial answer, so it is kept to a short line.
@@ -110,6 +112,8 @@ _FALLBACK_EXPLORATORY_ADJUSTMENT = (
 )
 
 _INLINE_CITATION = re.compile(r"\[(\d+)\]")
+
+
 _PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_]+)\s*\}\}")
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
@@ -231,6 +235,7 @@ class Synthesizer(OpenAIChatMixin):
         notes: Sequence[DocumentNote] = (),
         allow_requests: bool = False,
         weak_match: float | None = None,
+        deadline: float | None = None,
     ) -> AnswerOutcome:
         """Synthesise an answer for *query* from *chunks*. Never raises.
 
@@ -281,6 +286,7 @@ class Synthesizer(OpenAIChatMixin):
             response_format=_synthesiser_response_format(self.settings),
             usage_sink=usage_sink,
             cache_key="search-answer",
+            deadline=deadline,
         )
         if raw_content is None:
             if CALL_OUT_OF_CREDIT in outcomes:
@@ -325,6 +331,7 @@ class Synthesizer(OpenAIChatMixin):
         response_format: dict[str, object] | None,
         usage_sink: list[LlmCallUsage] | None,
         cache_key: str,
+        deadline: float | None = None,
     ) -> tuple[str | None, list[str]]:
         """One answer-step call; returns the raw reply (``None`` when every
         model failed) and the outcome of each attempt."""
@@ -366,6 +373,7 @@ class Synthesizer(OpenAIChatMixin):
                     if self.settings.SEARCH_ANSWER_PROVIDER == "anthropic"
                     else None
                 ),
+                deadline=deadline,
                 usage_sink=usage_sink,
                 cache_key=cache_key,
             )
@@ -379,15 +387,15 @@ class Synthesizer(OpenAIChatMixin):
         asker: str | None = None,
         history: tuple[tuple[str, str], ...] = (),
         usage_sink: list[LlmCallUsage] | None = None,
+        deadline: float | None = None,
     ) -> SetAnswer:
         """Write the prose for a set question whose figures *facts* holds.
 
         The model writes placeholders and code fills them. A failed call, an
         unreadable reply, and a reply that writes a number of its own all give
         the answer code builds from the same values (``written=False``). How
-        many documents were judged not to count is always said, added by code
-        when the model left it out. The
-        status is always the one *facts* gives, never the model's.
+        many documents were judged not to count is said only when the
+        question asks what was left out. The status is always the one *facts* gives, never the model's.
 
         Raises:
             ProviderOutOfCreditError: the answer step's account is out of credit.
@@ -410,6 +418,7 @@ class Synthesizer(OpenAIChatMixin):
             response_format=set_answer_response_format(self.settings),
             usage_sink=usage_sink,
             cache_key="search-set-answer",
+            deadline=deadline,
         )
         rows = {row.id for row in facts.rows}
         prose = self._set_prose(query, raw_content, outcomes, rows)
@@ -421,7 +430,7 @@ class Synthesizer(OpenAIChatMixin):
             answer = ""
         written = bool(answer)
         answer = answer or fallback_answer(facts)
-        # Documents left out are never left unsaid, whatever the model wrote.
+        # Said only when asked: the count is not a figure the person wanted.
         excluded = placeholder_values(facts).get("excluded")
         if excluded and excluded not in answer:
             answer = f"{answer} {excluded}."
@@ -492,7 +501,7 @@ class Synthesizer(OpenAIChatMixin):
                     mode,
                     reason=f"answered payload 'answer' is not a string: {type(raw_answer).__name__}",
                 )
-            answer = raw_answer.strip()
+            answer = without_own_reading(raw_answer.strip())
             raw_citations = data.get("citations")
             cit_list = raw_citations if isinstance(raw_citations, list) else []
             # Skip citations that are not ints (e.g. "n/a", null): one junk

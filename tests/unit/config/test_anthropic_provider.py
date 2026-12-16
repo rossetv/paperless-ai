@@ -172,6 +172,11 @@ class TestMaxEffort:
         s = build_settings({**_BASE, "SEARCH_JUDGE_PROVIDER": "ollama"})
         assert s.OLLAMA_BASE_URL is None
 
+    def test_an_invalid_judge_provider_never_fails_building_settings(self) -> None:
+        s = build_settings({**_BASE, "SEARCH_JUDGE_PROVIDER": "gemini"})
+
+        assert s.SEARCH_JUDGE_PROVIDER == s.SEARCH_PLANNER_PROVIDER
+
     def test_max_follows_the_step_not_the_deployment(self) -> None:
         env = {**_ANTHROPIC, "SEARCH_ANSWER_PROVIDER": "openai"}
         build_settings({**env, "SEARCH_PLANNER_REASONING_EFFORT": "max"})
