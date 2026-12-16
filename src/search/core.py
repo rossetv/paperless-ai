@@ -1188,6 +1188,7 @@ class SearchCore:
                 asker=asker,
                 history=history,
                 usage_sink=write_sink,
+                deadline=_answer_deadline(request.cap),
             )
             tele.done(
                 "synthesise",
@@ -2238,7 +2239,7 @@ class SearchCore:
             notes=lookup.listed,
             allow_requests=lookup.can_ask,
             weak_match=lookup.weak,
-            timeout_s=_answer_time_left(lookup.cap),
+            deadline=_answer_deadline(lookup.cap),
             in_part=frozenset(reading.in_part),
         )
 
@@ -2259,7 +2260,7 @@ class SearchCore:
         allow_requests: bool = False,
         weak_match: float | None = None,
         in_part: frozenset[int] = frozenset(),
-        timeout_s: float | None = None,
+        deadline: float | None = None,
     ) -> AnswerOutcome:
         """Run one synthesiser LLM call, emit the ``synthesise`` phase, budget it.
 
@@ -2291,7 +2292,7 @@ class SearchCore:
             notes=notes,
             allow_requests=allow_requests,
             weak_match=weak_match,
-            timeout_s=timeout_s,
+            deadline=deadline,
         )
         tele.done(
             "synthesise",
@@ -2974,7 +2975,8 @@ def _union(left: _MatchSet | None, right: _MatchSet | None) -> _MatchSet | None:
     return _MatchSet(left.ids | right.ids, basis, broad)
 
 
-#: Seconds an answer call may still take once the request's cap has passed.
+#: Seconds an answer call may still take, all its tries together, once the
+#: request's cap has passed.
 _ANSWER_FLOOR_S = 15.0
 _TIMED_OUT_REASON = "time ran out before every document could be checked"
 
@@ -2983,13 +2985,13 @@ def _past(cap: float | None) -> bool:
     return cap is not None and time.monotonic() >= cap
 
 
-def _answer_time_left(cap: float | None) -> float | None:
-    """How long the answer call may take under the request's *cap*: what is
-    left of it, never less than a floor, so the answer is still written from
-    what was gathered."""
+def _answer_deadline(cap: float | None) -> float | None:
+    """The :func:`time.monotonic` time by which every try of one answer call
+    must be over: the request's *cap*, never less than a floor from now, so
+    the answer is still written from what was gathered."""
     if cap is None:
         return None
-    return max(cap - time.monotonic(), _ANSWER_FLOOR_S)
+    return max(cap, time.monotonic() + _ANSWER_FLOOR_S)
 
 
 def _reading_from_now(request: _SetRequest) -> ReadBounds:
