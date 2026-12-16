@@ -7,23 +7,52 @@
   display: flex;
   align-items: center;
   gap: var(--space-10);
-  width: min(var(--width-column), calc(100% - var(--space-24) * 2));
+  width: calc(min(var(--width-column), calc(100% - var(--space-24) * 2)) + var(--bar-grow, 0%));
   height: var(--size-bar);
-  padding: 0 var(--space-8) 0 var(--space-20);
+  padding: 0 var(--space-8) 0 var(--bar-inset, var(--space-20));
   border-radius: calc(var(--size-bar) / 2);
   translate: -50% var(--lift, 0);
-  transition: box-shadow var(--duration-quick) var(--easing-out);
+
+  /* Each shadow list has the same insets in the same places, so the ring and the lift ease between them. */
+  box-shadow: var(--glass-edge), inset 0 0 0 0 transparent, 0 0 0 0 transparent, var(--elevation-float);
+  transform: translateY(var(--bar-raise, 0));
+  transition:
+    width var(--duration-standard) var(--easing-spring),
+    left var(--duration-standard) var(--easing-spring),
+    right var(--duration-standard) var(--easing-spring),
+    padding var(--duration-standard) var(--easing-spring),
+    transform var(--duration-standard) var(--easing-spring),
+    box-shadow var(--duration-standard) var(--easing-out);
 }
 
-.bar:has(.input:focus-visible) {
-  box-shadow: var(--edge-field-focus), var(--elevation-float);
+/* Fixed to the screen, so growing moves nothing around it. A touch screen gets only the focused state. */
+@media (hover: hover) {
+  .bar:hover {
+    --bar-grow: var(--space-8);
+    --bar-raise: calc(var(--space-1) * -1);
+
+    box-shadow: var(--glass-edge), inset 0 0 0 0 transparent, 0 0 0 0 transparent, var(--elevation-lifted);
+  }
+}
+
+.bar:focus-within {
+  --bar-grow: var(--space-24);
+  --bar-inset: var(--space-24);
+  --bar-raise: calc(var(--space-2) * -1);
+
+  box-shadow: var(--glass-edge), var(--edge-field-focus), var(--elevation-lifted);
 }
 
 /* Docking down from the idle column, or rising back into it. */
 .moving {
   transition:
     translate var(--duration-sheet) var(--easing-spring),
-    box-shadow var(--duration-quick) var(--easing-out);
+    width var(--duration-standard) var(--easing-spring),
+    left var(--duration-standard) var(--easing-spring),
+    right var(--duration-standard) var(--easing-spring),
+    padding var(--duration-standard) var(--easing-spring),
+    transform var(--duration-standard) var(--easing-spring),
+    box-shadow var(--duration-standard) var(--easing-out);
 }
 
 .input {
@@ -57,15 +86,26 @@
   color: var(--colour-on-accent);
   cursor: pointer;
   transition:
-    background-color var(--duration-quick) var(--easing-out),
-    color var(--duration-quick) var(--easing-out),
+    background-color var(--duration-standard) var(--easing-out),
+    color var(--duration-standard) var(--easing-out),
+    scale var(--duration-sheet) var(--easing-spring),
     transform var(--duration-quick) var(--easing-out);
 }
 
+.send svg {
+  transition: translate var(--duration-sheet) var(--easing-spring);
+}
+
+/* Asleep until there is something to send: smaller, quiet, its arrow resting low. It wakes with the first word. */
 .send:disabled {
   background-color: var(--colour-fill);
   color: var(--colour-text-tertiary);
   cursor: default;
+  scale: 0.86;
+}
+
+.send:disabled svg {
+  translate: 0 var(--space-2);
 }
 
 .send:focus-visible {
@@ -73,8 +113,10 @@
   outline-offset: var(--focus-offset);
 }
 
-.send:hover:not(:disabled) {
-  background-color: var(--colour-accent-hover);
+@media (hover: hover) {
+  .send:hover:not(:disabled) {
+    background-color: var(--colour-accent-hover);
+  }
 }
 
 .send:active:not(:disabled) {
@@ -126,9 +168,13 @@
   }
 }
 
+/* Reduced motion: every state is reached at once. */
 @media (prefers-reduced-motion: reduce) {
-  .moving {
-    transition: box-shadow var(--duration-quick) var(--easing-out);
+  .bar,
+  .moving,
+  .send,
+  .send svg {
+    transition: none;
   }
 }
 
@@ -142,14 +188,18 @@
   }
 
   .bar {
-    right: var(--space-12);
+    right: calc(var(--space-12) - var(--bar-spread, 0%));
     bottom: calc(var(--safe-bottom) + var(--space-10) * 2 + var(--size-touch) + var(--space-16));
-    left: var(--space-12);
+    left: calc(var(--space-12) - var(--bar-spread, 0%));
     width: auto;
     height: var(--size-bar-phone);
-    padding: 0 var(--space-6) 0 var(--space-20);
+    padding: 0 var(--space-6) 0 var(--bar-inset, var(--space-20));
     border-radius: calc(var(--size-bar-phone) / 2);
     translate: 0 var(--lift, 0);
+  }
+
+  .bar:focus-within {
+    --bar-spread: var(--space-6);
   }
 
   .input {
@@ -167,8 +217,10 @@
   color: var(--colour-text-primary);
 }
 
-.stop:hover:not(:disabled) {
-  background-color: var(--colour-fill-pressed);
+@media (hover: hover) {
+  .stop:hover:not(:disabled) {
+    background-color: var(--colour-fill-pressed);
+  }
 }
 
 .stop-glyph {
