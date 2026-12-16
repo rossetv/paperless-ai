@@ -61,7 +61,7 @@ export function ProviderSwitch({
     const after = { ...now, ...changes };
     const jobsAsSaved = STEPS.every((step) => {
       const def = jobDef(step);
-      return [def.provider, def.model, def.third].every((key) => after[key] === before[key]);
+      return [def.provider, def.model, def.third ?? def.model].every((key) => after[key] === before[key]);
     });
     if (jobsAsSaved && before['LLM_PROVIDER'] !== undefined) changes['LLM_PROVIDER'] = before['LLM_PROVIDER'];
     onChangeMany(changes);

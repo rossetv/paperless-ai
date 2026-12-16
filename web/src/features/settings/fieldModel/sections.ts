@@ -215,6 +215,8 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
           provider('SEARCH_JUDGE_PROVIDER'),
           oneModel('SEARCH_JUDGE_MODEL'),
           effort('SEARCH_JUDGE_REASONING_EFFORT'),
+          provider('SEARCH_READER_PROVIDER'),
+          oneModel('SEARCH_READER_MODEL'),
           provider('SEARCH_ANSWER_PROVIDER'),
           oneModel('SEARCH_ANSWER_MODEL'),
           effort('SEARCH_ANSWER_REASONING_EFFORT'),
@@ -398,7 +400,7 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
     path: '/settings/search',
     title: 'Search and answers',
     lede: 'Which documents an answer draws on, how it is made, and how the search index is kept.',
-    jobs: ['planner', 'judge', 'answer', 'index'],
+    jobs: ['planner', 'judge', 'reader', 'answer', 'index'],
     groups: [
       {
         id: 'retrieval',

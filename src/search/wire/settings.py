@@ -157,6 +157,12 @@ class StepModelResponse(BaseModel):
     effort: str
 
 
+class ReaderStepResponse(BaseModel):
+    """The set-question reader: a model only, as it has no thinking setting."""
+
+    model: str
+
+
 class ProviderStepDefaults(BaseModel):
     """The model and effort a step gets when it is switched to a provider."""
 
@@ -164,6 +170,7 @@ class ProviderStepDefaults(BaseModel):
     classify: StepModelsResponse
     planner: StepModelResponse
     judge: StepModelResponse
+    reader: ReaderStepResponse
     answer: StepModelResponse
 
 
