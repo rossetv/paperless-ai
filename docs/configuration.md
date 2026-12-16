@@ -131,9 +131,9 @@ Changing the embedding provider or model, or the chunk size or overlap, needs a 
 | `SEARCH_MIN_QUERY_CHARS` | `2` | Shorter queries are rejected before any LLM call. |
 | `SEARCH_RELEVANCE_MIN_SIMILARITY` | `0.60` | Unused by answering; still accepted. |
 | `SEARCH_JUDGE_*`, `SEARCH_GATE_JUDGE`, `SEARCH_GATE_RELEVANCE`, `SEARCH_PLANNER_*`, `SEARCH_READER_*`, `SEARCH_NOTES_*`, `SEARCH_LOOKUP_*`, `SEARCH_MAX_REFINEMENTS`, `SEARCH_SKIP_PLANNER_FOR_TRIVIAL`, `SEARCH_GATE_ADEQUACY` | | No longer used and not shown in Settings. A value still set is accepted and ignored: one agent answers every question, no cheap step removes a document, and a weak match never ends a search by itself. |
-| `SEARCH_RELEVANCE_TIER_STRONG` | `0.70` | Score at or above which `semantic_search` labels a result `relevance_tier: strong`. Not on the Settings page; set in `.env` or the API. |
-| `SEARCH_RELEVANCE_TIER_GOOD` | `0.66` | Score at or above which `semantic_search` labels a result `good`. Not on the Settings page; set in `.env` or the API. |
-| `SEARCH_RELEVANCE_TIER_PARTIAL` | `0.60` | Score at or above which `semantic_search` labels a result `partial`; below it, `weak`. Not on the Settings page; set in `.env` or the API. |
+| `SEARCH_RELEVANCE_TIER_STRONG` | `0.70` | Vector similarity at or above which `semantic_search` labels a result `relevance_tier: strong`. Not on the Settings page; set in `.env` or the API. |
+| `SEARCH_RELEVANCE_TIER_GOOD` | `0.66` | Vector similarity at or above which `semantic_search` labels a result `good`. A keyword-only hit has no similarity and is always labelled `good`. Not on the Settings page; set in `.env` or the API. |
+| `SEARCH_RELEVANCE_TIER_PARTIAL` | `0.60` | Vector similarity at or above which `semantic_search` labels a result `partial`; below it, `weak`. Not on the Settings page; set in `.env` or the API. |
 | `SEARCH_PER_SPEC_K` | `SEARCH_TOP_K` | Documents' worth read per pass: each pass (semantic, keyword) fetches this many × `SEARCH_MAX_CHUNKS_PER_DOC` chunks. |
 | `SEARCH_MAX_CHUNKS_PER_DOC` | `3` | Most chunks one document may contribute to one search call. |
 | `SEARCH_AGENT_MAX_STEPS` | `30` | Most tool calls the agent makes for one question. Past it, it answers from what it found. |
