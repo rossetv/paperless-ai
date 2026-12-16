@@ -18,21 +18,24 @@ export interface PickerOption {
 
 /**
  * The models a picker offers for one provider, each with its price where the catalogue has one;
- * the recommended one is marked. Chat models, or the search index's models with `index`.
+ * the recommended one is marked. Chat models, or the search index's models with `index`. With
+ * `answering`, a model that cannot call tools is marked as unable to answer questions.
  */
 export function modelOptions(
   catalogue: ProviderCatalogue | undefined,
   provider: LlmProvider,
   recommended: string | undefined,
   index = false,
+  answering = false,
 ): PickerOption[] {
   const entry = catalogue?.providers[provider];
   if (entry === undefined) return [];
   const local = provider === 'ollama';
-  const describe = (id: string, label: string, price: string | null): PickerOption => {
+  const describe = (id: string, label: string, price: string | null, canAnswer?: boolean | null): PickerOption => {
     const parts = [label.replace(/^Claude (?=[A-Za-z])/, '')];
     if (local) parts.push('Local, no charge');
     else if (price !== null) parts.push(price);
+    if (answering && canAnswer === false) parts.push('cannot answer questions (no tool support)');
     if (id === recommended) parts.push('recommended');
     return { id, label: parts.join(' · ') };
   };
@@ -49,6 +52,7 @@ export function modelOptions(
       m.input_per_mtok === null || m.output_per_mtok === null
         ? null
         : `${dollars(m.input_per_mtok)} / ${dollars(m.output_per_mtok)}`,
+      m.can_answer,
     ),
   );
   // A switch to the provider picks its defaults, so they are offered even where a live list

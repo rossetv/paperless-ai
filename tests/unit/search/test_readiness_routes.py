@@ -154,14 +154,18 @@ def test_an_anthropic_step_needs_its_own_key(app_db: sqlite3.Connection) -> None
     assert items["openai_key"][0] is True
 
 
-def test_a_notes_step_alone_on_anthropic_needs_its_key(
-    app_db: sqlite3.Connection,
+@pytest.mark.parametrize(
+    "key",
+    ["SEARCH_PLANNER_PROVIDER", "SEARCH_READER_PROVIDER", "SEARCH_NOTES_PROVIDER"],
+)
+def test_a_retired_step_on_anthropic_does_not_ask_for_its_key(
+    app_db: sqlite3.Connection, key: str
 ) -> None:
-    config_store.set_many(app_db, {**_SECRETS, "SEARCH_NOTES_PROVIDER": "anthropic"})
+    config_store.set_many(app_db, {**_SECRETS, key: "anthropic"})
 
     _, items = _check(app_db, _built_index(), _paperless())
 
-    assert items["anthropic_key"][0] is False
+    assert "anthropic_key" not in items
 
 
 def test_a_hidden_judge_on_anthropic_does_not_ask_for_its_key(

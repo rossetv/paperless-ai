@@ -769,10 +769,7 @@ def _build_settings_reporting_missing(
     step_providers = {
         "OCR_PROVIDER": ocr_provider,
         "CLASSIFY_PROVIDER": classify_provider,
-        "SEARCH_PLANNER_PROVIDER": planner_provider,
         "SEARCH_ANSWER_PROVIDER": answer_provider,
-        "SEARCH_READER_PROVIDER": reader_provider,
-        "SEARCH_NOTES_PROVIDER": notes_provider,
     }
     anthropic_steps = [k for k, v in step_providers.items() if v == "anthropic"]
 
