@@ -29,6 +29,7 @@ from tests.browser.sample import (
     CLARIFY_QUESTIONS,
     FOLLOW_UPS,
     KNOWN_ANSWERS,
+    SET_QUESTIONS,
     UNANSWERABLE_QUESTIONS,
     UNREADABLE_MARKER,
     Archive,
@@ -42,6 +43,9 @@ CHAT_MODEL = "gpt-stage"
 EMBEDDING_MODEL = "text-embedding-stage"
 ANTHROPIC_MODEL = "claude-stage"
 DEFAULT_DIMENSIONS = 64
+
+# Seconds each fact-reader call takes, so a set question's progress can be seen.
+READ_DELAY = 0.15
 
 _Response = tuple[int, Any, str]
 
@@ -553,6 +557,10 @@ def _kind(system: str, schema: str | None) -> str:
         return "search_relevance_verdict"
     if "answer-synthesis engine" in system:
         return "search_answer_outcome"
+    if "document fact reader" in system:
+        return "search_document_facts"
+    if "set-answer writer" in system:
+        return "search_set_answer"
     return ""
 
 
@@ -607,7 +615,10 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
         known = KNOWN_ANSWERS.get(key)
         if known:
             guess["tags"] = list(known.tags)
-        return {
+        is_set = key in SET_QUESTIONS
+        if is_set:
+            guess["document_type"] = "Receipt"
+        plan = {
             "specs": [
                 {
                     "mode": "semantic",
@@ -629,6 +640,22 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
             # question would hide the scripted answer.
             "standalone_query": question if "Earlier turns of this" in user else None,
         }
+        if is_set:
+            plan.update(
+                intent="total",
+                # The asked question is part of the criteria, so each phrasing is read afresh.
+                criteria=f"A receipt showing an amount paid in EUR. Asked: {question}",
+                fields=[
+                    {
+                        "name": "amount",
+                        "kind": "money",
+                        "description": "The amount paid, as shown in EUR.",
+                    }
+                ],
+                measure="amount",
+                group_by="",
+            )
+        return plan
     if kind == "search_relevance_verdict":
         known = KNOWN_ANSWERS.get(key)
         targets = {i for i, t in titles.items() if known and t in known.titles}
@@ -656,11 +683,66 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
                 }
             )
         return {"verdicts": verdicts}
+    if kind == "search_document_facts":
+        time.sleep(READ_DELAY)
+        return _read_facts(user)
+    if kind == "search_set_answer":
+        return _set_answer(ids)
     if kind == "search_answer_outcome":
         return _answer(
             key, ids, titles, dates, f"{asked_month:%B %Y}" if asked_month else None
         )
     return {}
+
+
+_ENTRY_HEADER = re.compile(
+    r"^\[(\d+)\] .*? \(\d{4}-\d\d-\d\d\) \| from: .*? \| type: (.*)$", re.M
+)
+_AMOUNT = re.compile(r"(\d+\.\d\d) EUR")
+
+
+def _read_facts(user: str) -> dict:
+    """The fact reader's reply: each entry matches when its header's type is Receipt."""
+    documents = []
+    for entry in re.split(r"^<<<ENTRY [^>]*>>>$", user, flags=re.M)[1:]:
+        header = _ENTRY_HEADER.search(entry)
+        if header is None:
+            continue
+        matches = header[2].strip() == "Receipt"
+        amount = _AMOUNT.search(entry[header.end() :]) if matches else None
+        documents.append(
+            {
+                "document_id": int(header[1]),
+                "matches": matches,
+                "reason": "" if matches else "Not a receipt.",
+                "values": (
+                    [
+                        {
+                            "field": "amount",
+                            "value": amount[1],
+                            "currency": "EUR",
+                            "quote": amount[0],
+                        }
+                    ]
+                    if amount
+                    else []
+                ),
+            }
+        )
+    return {"documents": documents}
+
+
+def _set_answer(ids: list[int]) -> dict:
+    cited = ids[:3]
+    marks = "".join(f" [{i}]" for i in cited)
+    return {
+        "answer": (
+            "Your receipts come to {{total}}, from {{count}} of the {{matched}} "
+            f"matching documents ({{{{checked}}}} checked).{marks}"
+        ),
+        "citations": cited,
+        "answer_status": "direct",
+    }
 
 
 def _long_date(iso: str) -> str:

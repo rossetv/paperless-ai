@@ -53,6 +53,7 @@ In the setup wizard, point Paperless at the printed fake URL with token `stage-p
 - "How has the broadband bill changed month by month?" draws a bar chart of the monthly price, cites two documents side by side in its prose and in one table row.
 - "What is the wifi password at the beach house?" finds nothing.
 - "stuff" asks for more detail.
+- Eight phrasings of "add up all my receipts" (for example "What is the total of all my receipts?") are a set question: the planner reads every Receipt document, 480 in the bulk, which is more than one read covers. The fake reader takes each document's amount from its `NN.NN EUR` text, matches by the type in the header, and takes 0.15 s a call so the progress shows. The answer is written with placeholders the app fills.
 
 The first five answers also carry blocks (a figure, a table, a chart, a timeline, facts); the insurance answer's facts hold Markdown and an HTML entity, which the app must show as typed.
 

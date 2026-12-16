@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
@@ -30,7 +32,14 @@ from tests.browser.fakes import (
     FakeAI,
     FakePaperless,
 )
-from tests.browser.sample import KNOWN_ANSWERS, UNREADABLE_MARKER, build_archive
+from tests.browser import fakes
+from tests.browser.sample import (
+    DOCUMENT_TYPES,
+    KNOWN_ANSWERS,
+    SET_QUESTIONS,
+    UNREADABLE_MARKER,
+    build_archive,
+)
 from tests.browser.stage import Stage
 
 
@@ -422,3 +431,127 @@ def test_anthropic_messages_answer_with_the_same_json(ai: FakeAI) -> None:
     )
 
     assert json.loads(reply.content[0].text)["specs"]
+
+
+_READER_SYSTEM = "You are a document fact reader. Copy the values you are asked for."
+_WRITER_SYSTEM = "You are a set-answer writer. Write the answer from the figures."
+
+
+def _reader_turn(entries: list[tuple[int, str, str, str]]) -> str:
+    body = "".join(
+        f"<<<ENTRY n0nce>>>\n[{i}] {title} (2026-02-03) | from: Shop | type: {kind}\n{text}\n"
+        for i, title, kind, text in entries
+    )
+    return f"Question: add up all my receipts\nCriteria: A receipt.\n{body}"
+
+
+@pytest.fixture
+def quick_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fakes, "READ_DELAY", 0)
+
+
+def test_the_bulk_holds_more_than_300_receipts_each_with_an_amount() -> None:
+    receipt = next(i for i, name in DOCUMENT_TYPES if name == "Receipt")
+    amounts = [
+        d
+        for d in build_archive().documents
+        if d["document_type"] == receipt and re.search(r"\d+\.\d\d EUR", d["content"])
+    ]
+
+    assert len(amounts) >= 480
+
+
+@pytest.mark.parametrize("question", sorted(SET_QUESTIONS))
+def test_a_set_question_is_planned_as_a_total_over_receipts(question: str) -> None:
+    reply = fakes.chat_reply(
+        PLANNER_SYSTEM_PROMPT, build_planner_user_message(question, "2026-12-15"), None
+    )
+
+    assert reply["intent"] == "total"
+    assert reply["measure"] == "amount"
+    assert [f["name"] for f in reply["fields"]] == ["amount"]
+    assert question in reply["criteria"].lower()
+    assert reply["specs"][0]["filter_guess"]["document_type"] == "Receipt"
+
+
+def test_there_are_eight_phrasings_and_each_plans_its_own_criteria() -> None:
+    criteria = {
+        fakes.chat_reply(
+            PLANNER_SYSTEM_PROMPT, build_planner_user_message(q, "2026-12-15"), None
+        )["criteria"]
+        for q in SET_QUESTIONS
+    }
+
+    assert len(SET_QUESTIONS) == 8
+    assert len(criteria) == 8
+
+
+def test_a_lookup_plan_carries_no_set_fields() -> None:
+    reply = fakes.chat_reply(
+        PLANNER_SYSTEM_PROMPT,
+        build_planner_user_message("When does the boiler warranty end?", "2026-12-15"),
+        None,
+    )
+
+    assert "intent" not in reply
+
+
+def test_the_fact_reader_matches_by_the_headers_type_and_quotes_the_amount(
+    quick_reads: None,
+) -> None:
+    user = _reader_turn(
+        [
+            (11, "Vet visit", "Receipt", "Paid 42.50 EUR on the day."),
+            (12, "Gas bill", "Bill", "Total 99.99 EUR."),
+            (13, "Blank receipt", "Receipt", "Thank you."),
+        ]
+    )
+
+    reply = fakes.chat_reply(_READER_SYSTEM, user, "search_document_facts")
+
+    by_id = {d["document_id"]: d for d in reply["documents"]}
+    assert by_id[11]["matches"] is True
+    assert by_id[11]["values"] == [
+        {"field": "amount", "value": "42.50", "currency": "EUR", "quote": "42.50 EUR"}
+    ]
+    assert by_id[12]["matches"] is False
+    assert by_id[12]["values"] == []
+    assert by_id[13]["matches"] is True
+    assert by_id[13]["values"] == []
+
+
+def test_the_fact_reader_is_found_by_its_prompt_when_no_schema_is_named(
+    quick_reads: None,
+) -> None:
+    user = _reader_turn([(5, "Rent receipt", "Receipt", "Received 10.00 EUR.")])
+
+    reply = fakes.chat_reply(_READER_SYSTEM, user, None)
+
+    assert reply["documents"][0]["document_id"] == 5
+
+
+def test_each_fact_reader_call_takes_a_moment() -> None:
+    started = time.monotonic()
+    fakes.chat_reply(_READER_SYSTEM, _reader_turn([]), None)
+
+    assert time.monotonic() - started >= 0.14
+
+
+def test_the_set_answer_uses_placeholders_and_cites_listed_documents() -> None:
+    user = "Question: add up all my receipts\n[7] Vet visit (2026-02-03)\n[9] Rent\n"
+
+    reply = fakes.chat_reply(_WRITER_SYSTEM, user, "search_set_answer")
+
+    assert "{{total}}" in reply["answer"]
+    assert "{{count}}" in reply["answer"]
+    assert reply["citations"] == [7, 9]
+    assert "[7]" in reply["answer"]
+    assert reply["answer_status"] == "direct"
+
+
+def test_the_fakes_serve_a_fact_reader_call_over_http(ai: FakeAI) -> None:
+    user = _reader_turn([(21, "Vet visit", "Receipt", "Paid 8.25 EUR.")])
+
+    reply = _chat(_openai(ai), _READER_SYSTEM, user)
+
+    assert reply["documents"][0]["values"][0]["value"] == "8.25"
