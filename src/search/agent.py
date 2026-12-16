@@ -141,6 +141,8 @@ class AgentResult:
     usage: CostSummary
     budget_reached: bool
     not_found: bool = False
+    # Only the model's reply was cut off; no search limit was reached.
+    cut_off: bool = False
     passages: dict[int, str] = field(default_factory=dict)
 
 
@@ -331,6 +333,7 @@ def run_agent(
                     [],
                     None,
                     limited or cut,
+                    cut_off=cut and not limited,
                 )
             final = next((c for c in turn.tool_calls if c.name == FINAL_ANSWER), None)
             if final is not None:
@@ -360,6 +363,7 @@ def run_agent(
                     final.arguments.get("sources"),
                     limited or cut,
                     not_found=final.arguments.get("status") == "not_found",
+                    cut_off=cut and not limited,
                 )
             if limited and grace >= _GRACE_TURNS:
                 for call in turn.tool_calls:
@@ -776,6 +780,7 @@ def _finish(
     budget_reached: bool,
     *,
     not_found: bool = False,
+    cut_off: bool = False,
 ) -> AgentResult:
     begun = AgentStep("answer", FINAL_ANSWER, "Wrote the answer", {}, 0, started)
     send(begun)
@@ -803,4 +808,5 @@ def _finish(
         usage=telemetry.cost_summary(),
         budget_reached=budget_reached,
         not_found=not_found,
+        cut_off=cut_off,
     )

@@ -47,6 +47,7 @@ class FakeAgent:
         self,
         *answers: str,
         budget_reached: bool = False,
+        cut_off: bool = False,
         not_found: bool = False,
         tool_results: tuple[str, ...] = (),
         during: Any = None,
@@ -55,6 +56,7 @@ class FakeAgent:
         self.answers = list(answers)
         self.calls: list[dict[str, Any]] = []
         self.budget_reached = budget_reached
+        self.cut_off = cut_off
         self.not_found = not_found
         self.tool_results = tool_results
         self.during = during
@@ -119,6 +121,7 @@ class FakeAgent:
                 llm_calls=2,
             ),
             budget_reached=self.budget_reached,
+            cut_off=self.cut_off,
             not_found=self.not_found,
             passages={7: "Excess 250 EUR"},
         )
@@ -516,6 +519,20 @@ def test_a_reached_limit_gives_a_partial_answer_that_is_not_cached(
 
     assert first.answer_status == "partial"
     assert first.status_reason
+    assert len(fake.calls) == 2
+
+
+def test_a_cut_off_answer_is_partial_and_does_not_blame_the_search_limits(
+    core, app_db, monkeypatch
+) -> None:
+    fake = _fake(monkeypatch, "Cut", "Cut again", budget_reached=True, cut_off=True)
+
+    first = _ask(core, app_db, "Everything?")
+    _ask(core, app_db, "Everything?")
+
+    assert first.answer_status == "partial"
+    assert "cut off" in first.status_reason
+    assert "Settings" not in first.status_reason
     assert len(fake.calls) == 2
 
 
