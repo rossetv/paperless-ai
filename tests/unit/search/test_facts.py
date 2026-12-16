@@ -93,6 +93,37 @@ def test_a_money_value_its_document_does_not_show_is_dropped(value, quote):
     assert read_value(AMOUNT, value, currency="EUR", quote=quote, text=TEXT) is None
 
 
+@pytest.mark.parametrize(
+    ("value", "quote"),
+    [
+        ("12.84", "£1,284.00"),  # decimal point in the wrong place
+        ("100", "1,000.00"),
+        ("-1284", "£1,284.00"),  # a charge read as a credit
+        ("1284.00", "-£1,284.00"),  # a credit read as a charge
+    ],
+)
+def test_a_number_must_equal_one_in_its_quote_sign_and_point_included(value, quote):
+    assert read_value(AMOUNT, value, currency="GBP", quote=quote, text=quote) is None
+
+
+@pytest.mark.parametrize(
+    ("value", "quote"),
+    [
+        ("1284.00", "Total £1,284.00"),
+        ("1284.00", "Summe 1.284,00 EUR"),
+        ("1284.00", "Total 1 284,00 €"),
+        ("-1284.00", "Refund -£1,284.00"),
+        ("-1284.00", "Balance £1,284.00 CR"),
+        ("-12.50", "Amount 12.50 credit"),
+        ("1284", "Total 1,284"),
+    ],
+)
+def test_a_number_is_read_from_its_quote_in_each_common_layout(value, quote):
+    found = read_value(AMOUNT, value, currency="GBP", quote=quote, text=quote)
+
+    assert found is not None and found.value == Decimal(value)
+
+
 def test_a_whole_amount_matches_a_quote_without_its_zero_cents():
     text = "Amount paid: 12 GBP"
     value = read_value(AMOUNT, "12.00", currency="GBP", quote="paid: 12 GBP", text=text)
@@ -415,3 +446,29 @@ def test_a_compare_groups_by_sender_largest_first():
         ("Calder Gas", Decimal("5.00")),
         ("No sender", Decimal("1.00")),
     ]
+
+
+def test_a_certain_latest_states_its_document_but_qualifies_figures_over_the_set():
+    read = [_bill(4, None, "2025-04-01", matches=False), _bill(3, None, "2025-03-01")]
+
+    facts = aggregate([4, 3, 2, 1], read, intent="latest", fields=())
+    text = fill_placeholders("{{latest}}|{{count}}|{{earliest}}", facts)
+
+    assert answer_status(facts) == "direct"
+    latest, count, earliest = text.split("|")
+    assert latest == "1 March 2025 [3]"
+    assert "checked so far" in count and "checked so far" in earliest
+
+
+def test_the_average_of_a_plain_number_is_rounded():
+    kwh = FactField("kwh", "number", "units used")
+    read = [
+        ReadDocument(
+            DocumentFacts(i, True, values={"kwh": FactValue(Decimal(v), "", v)})
+        )
+        for i, v in ((1, "1"), (2, "2"), (3, "7"))
+    ]
+
+    facts = aggregate([1, 2, 3], read, intent="total", fields=(kwh,), measure="kwh")
+
+    assert fill_placeholders("{{average}}", facts) == "3.33 per document"
