@@ -1,6 +1,6 @@
 """Hybrid retrieval with Reciprocal Rank Fusion.
 
-:func:`resolve_specs` turns the planner's free-text filter guesses into
+:func:`resolve_specs` turns free-text filter guesses into
 taxonomy ids and ISO dates; :class:`Retriever` searches each spec and fuses the
 ranked lists.
 """
@@ -19,6 +19,7 @@ from common.embeddings import EMBEDDING_FAILURE_EXCEPTIONS
 from common.redaction import describe_error
 from search.dates import extract_date_range, normalise_iso_date
 from search.models import (
+    EMPTY_FILTER_CANDIDATES,
     DateOrder,
     FilterCandidates,
     PlannedSpec,
@@ -279,6 +280,48 @@ def _union_ids(left: tuple[int, ...], right: tuple[int, ...]) -> tuple[int, ...]
             seen.add(tag_id)
             union.append(tag_id)
     return tuple(union)
+
+
+def broaden_plan(plan: RetrievalPlan) -> RetrievalPlan:
+    """Return a copy of *plan* with every spec's filter guess cleared."""
+    return RetrievalPlan(
+        specs=tuple(
+            replace(spec, filter_guess=EMPTY_FILTER_CANDIDATES) for spec in plan.specs
+        ),
+        clarify=plan.clarify,
+    )
+
+
+def raw_rag_plan(query: str) -> RetrievalPlan:
+    """Return a deterministic hybrid (vector + FTS) RetrievalPlan — no LLM call.
+
+    Two specs on the raw *query*: one ``semantic`` spec (the retriever's vector
+    pass) and one ``keyword`` spec (its FTS/BM25 pass). The retriever runs the
+    vector pass only for semantic specs and the FTS pass only for keyword specs,
+    so genuine hybrid retrieval needs both spelled out. Backs
+    :meth:`~search.core.SearchCore.retrieve`, which must cost zero chat LLM calls.
+    """
+    # Naive whitespace tokens: FTS5/BM25 already down-weights common terms, so
+    # a stopword strip waits until recall measurably suffers.
+    return RetrievalPlan(
+        specs=(
+            PlannedSpec(
+                mode="semantic",
+                semantic=query,
+                keywords=(),
+                filter_guess=EMPTY_FILTER_CANDIDATES,
+                rationale="raw RAG: vector pass on the raw query",
+            ),
+            PlannedSpec(
+                mode="keyword",
+                semantic=None,
+                keywords=tuple(query.split()),
+                filter_guess=EMPTY_FILTER_CANDIDATES,
+                rationale="raw RAG: FTS pass on the raw query",
+            ),
+        ),
+        clarify=None,
+    )
 
 
 def resolve_specs(
