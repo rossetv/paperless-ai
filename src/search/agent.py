@@ -45,6 +45,10 @@ UNFINISHED_NOTE = (
     "The answer could not be finished within the search limits set in "
     "Settings. Try a narrower question, or raise the limits."
 )
+LAST_TURN_TEXT = (
+    f"{LIMIT_TEXT} This is the last turn: call {FINAL_ANSWER} now; "
+    "any other tool call is not run."
+)
 SHORTENED_TEXT = "Earlier result shortened; call the tool again if you need it."
 CUT_TEXT = "\n[Cut here: the most this answer may read was reached.]"
 _ANSWERED_TEXT = "Answer received."
@@ -268,12 +272,8 @@ def run_agent(
                     None,
                     True,
                 )
-            # The last turn is offered only the answer, so it cannot end on a
-            # step it means to take next.
-            last = limited and grace + 1 >= _GRACE_TURNS
-            offered = [FINAL_ANSWER_TOOL] if last else tools
             try:
-                turn = _turn(settings, convo, offered, deadline, records)
+                turn = _turn(settings, convo, tools, deadline, records)
             except Exception:
                 # Past a limit the person is owed an answer from what was
                 # found; before one, the failure is the answer's own.
@@ -339,7 +339,9 @@ def run_agent(
                 )
             if limited and grace >= _GRACE_TURNS:
                 for call in turn.tool_calls:
-                    convo.append(_tool_item(call, LIMIT_TEXT))
+                    result, _, step = _call_tool(core, ctx, call, False, send, run)
+                    run.steps.append(step)
+                    convo.append(_tool_item(call, result))
                 return _finish(
                     run,
                     convo,
@@ -361,18 +363,24 @@ def run_agent(
                 pool.submit(_call_tool, core, ctx, call, ok, send, run)
                 for call, ok in zip(turn.tool_calls, allowed, strict=True)
             ]
-            for call, future in zip(turn.tool_calls, futures, strict=True):
-                result, whole, step = future.result()
+            results = [future.result() for future in futures]
+            for _, whole, step in results:
                 run.steps.append(step)
                 # A cut result no longer parses, so what it found is taken
                 # from the whole of it.
                 run.seen_ids |= _result_ids(whole)
                 _note_passages(run.passages, whole)
-                convo.append(_tool_item(call, result))
             if run.chars >= run.max_chars or any(
-                s.detail.get("not_run") for s in run.steps[-len(futures) :]
+                step.detail.get("not_run") for _, _, step in results
             ):
                 limited = True
+            # Before the last turn the model is told that only an answer is
+            # left; the tools stay offered so the cached prompt holds.
+            answer_next = limited and grace + 1 >= _GRACE_TURNS
+            for call, (result, _, _) in zip(turn.tool_calls, results, strict=True):
+                if answer_next and result == LIMIT_TEXT:
+                    result = LAST_TURN_TEXT
+                convo.append(_tool_item(call, result))
 
 
 def _today() -> str:
