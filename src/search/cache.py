@@ -396,6 +396,27 @@ def reset_search_result_cache() -> None:
         _cache_generation += 1
 
 
+def tidy_answer_store(app_db_path: str, *, ttl_seconds: int, fingerprint: str) -> None:
+    """Delete stored answers that must not be served under these settings.
+
+    With caching off (*ttl_seconds* of 0) every stored answer goes, so turning
+    it back on cannot serve old ones; otherwise rows that can no longer match
+    go. Saves prune too, but nothing saves while caching is off. A database
+    failure is logged, never raised.
+    """
+    try:
+        conn = connect(app_db_path)
+        try:
+            if ttl_seconds == 0:
+                answer_cache.clear(conn)
+            else:
+                answer_cache.prune(conn, fingerprint=fingerprint)
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        log.warning("search.cache_tidy_failed", error=type(exc).__name__)
+
+
 def configure_answer_store(app_db_path: str, fingerprint: str) -> None:
     """Persist answers built from now on in *app_db_path* under *fingerprint*.
 

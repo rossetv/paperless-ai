@@ -80,3 +80,31 @@ def save(
             ")",
             (asker, asker, MAX_PER_ASKER),
         )
+
+
+def clear(conn: sqlite3.Connection) -> None:
+    """Delete every stored answer."""
+    with conn:
+        conn.execute("DELETE FROM answer_cache")
+
+
+def prune(
+    conn: sqlite3.Connection, *, fingerprint: str, now: datetime | None = None
+) -> None:
+    """Delete rows that can no longer be served, without storing anything.
+
+    Rows under another *fingerprint* or past :data:`MAX_AGE` go, and so do rows
+    from any index version but that of the newest row: the index only moves on.
+    """
+    now = now or datetime.now(timezone.utc)
+    with conn:
+        conn.execute(
+            "DELETE FROM answer_cache WHERE fingerprint != ? OR created_at < ?",
+            (fingerprint, _cutoff(now)),
+        )
+        conn.execute(
+            "DELETE FROM answer_cache WHERE index_version != ("
+            "    SELECT index_version FROM answer_cache "
+            "    ORDER BY created_at DESC, rowid DESC LIMIT 1"
+            ")"
+        )
