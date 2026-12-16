@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from search import lookup_path
+from search import fact_reader, lookup_path, note_reader
 from search.cache import reset_search_result_cache
 from search.core import SearchCore
 from search.models import SearchResult
@@ -381,6 +381,27 @@ def test_a_document_too_long_for_the_room_left_is_read_in_part_and_noted(
     assert "(read in part)" in read.splitlines()[0]
     assert len(read) < len(ARCHIVE.by_id(booklet).text)
     assert booklet in _noted(prompt)
+
+
+def test_a_booklet_of_many_parts_is_noted_in_a_few_calls_and_still_listed(
+    store: StoreReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = CASES["evidence-on-part-six"]
+    (booklet,) = case.truth(ARCHIVE).ids
+    monkeypatch.setattr(fact_reader, "LONG_DOCUMENT_CHARS", 600)
+    monkeypatch.setattr(fact_reader, "WINDOW_OVERLAP", 50)
+    whole = len(ARCHIVE.by_id(booklet).text)
+    assert whole > 600 * 6
+
+    _result, llm = _ask(
+        store, case, [_answer(booklet)], SEARCH_LOOKUP_READ_TOKENS=TIGHT
+    )
+
+    (prompt,) = llm.synthesiser_prompts
+    assert booklet in _noted(prompt)
+    assert note_reader.PARTIAL_NOTE in _noted(prompt)[booklet]
+    booklet_calls = [p for p in llm.note_prompts if f"[{booklet}]" in p]
+    assert 0 < len(booklet_calls) <= lookup_path.MAX_NOTE_PARTS
 
 
 def test_a_weak_match_is_answered_by_the_model_with_at_most_twenty_notes(

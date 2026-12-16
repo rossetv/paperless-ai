@@ -58,6 +58,12 @@ NOTE_DEADLINE_S = 20.0
 MAX_NOTE_WORKERS = 6
 #: The most candidates a weak search notes; the rest are listed by a snippet.
 MAX_WEAK_NOTES = 20
+#: The most parts of one long document that are noted: its first, and the
+#: ones holding what retrieval found.
+MAX_NOTE_PARTS = 3
+#: The most note calls one lookup makes; a pack that would pass it is not sent
+#: and its documents are listed by a snippet.
+MAX_NOTE_CALLS = 40
 #: The most the fetch round reads, in tokens.
 FETCH_TOKENS = 30_000
 
@@ -156,9 +162,17 @@ def note_workers(settings: Settings) -> int:
 def _fact_document(
     candidate: Candidate, document: IndexedDocument | None
 ) -> FactDocument:
+    starts: dict[int, int] = {}
+    offset = 0
+    for chunk in candidate.chunks:
+        starts.setdefault(chunk.chunk_id, offset)
+        offset += len(chunk.text) + 1
+    best_first = sorted(candidate.found, key=lambda c: -c.rrf_score)
+    focus = tuple(starts[c.chunk_id] for c in best_first if c.chunk_id in starts)
     return FactDocument(
         document_id=candidate.document_id,
         text=candidate.text,
+        focus=focus,
         title=document.title if document else None,
         created=document.created if document else None,
         correspondent=document.correspondent if document else None,
@@ -245,6 +259,20 @@ def _estimated_usage(pack: Sequence[FactDocument], run: PackRun) -> LlmCallUsage
     )
 
 
+def _within_calls(
+    packs: Sequence[list[FactDocument]], limit: int
+) -> list[list[FactDocument]]:
+    """The leading *packs* that together take at most *limit* calls."""
+    kept: list[list[FactDocument]] = []
+    calls = 0
+    for pack in packs:
+        calls += calls_for(pack)
+        if calls > limit:
+            break
+        kept.append(pack)
+    return kept
+
+
 @dataclass(frozen=True, slots=True)
 class Noted:
     """Every candidate's note (one not noted has ``noted`` off), how many
@@ -298,12 +326,16 @@ def note(
         progress(done, total)
 
     _run_packs(
-        pack_documents(
-            [
-                _fact_document(candidate, documents.get(candidate.document_id))
-                for candidate in candidates
-                if candidate.document_id not in notes
-            ]
+        _within_calls(
+            pack_documents(
+                [
+                    _fact_document(candidate, documents.get(candidate.document_id))
+                    for candidate in candidates
+                    if candidate.document_id not in notes
+                ],
+                MAX_NOTE_PARTS,
+            ),
+            MAX_NOTE_CALLS,
         ),
         work,
         run,
