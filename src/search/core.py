@@ -32,7 +32,7 @@ import re
 import time
 from dataclasses import dataclass, replace
 from datetime import date
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import structlog
 
@@ -52,6 +52,8 @@ from search.models import (
     ClarifyNeeded,
     Cost,
     CostSummary,
+    Coverage,
+    DateOrder,
     FilterCandidates,
     JudgeCandidate,
     JudgeVerdict,
@@ -73,7 +75,7 @@ from search.refinement import (
     trivial_plan,
 )
 from search.prompts import build_planner_taxonomy_block
-from search.retriever import NameMatch, _match_name, resolve_specs
+from search.retriever import NameMatch, _match_name, defines_set, resolve_specs
 from search.relevance import RelevanceThresholds
 from search.sources import _paperless_url, assemble_sources, snippet_for
 from search.text import (
@@ -86,7 +88,7 @@ from store import StoreError
 from store.models import DocumentBrowseQuery, KeywordHit, KeywordPage, SearchFilters
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from common.config import Settings
     from common.llm import LlmCallUsage
@@ -124,6 +126,14 @@ _KEYWORD_ONLY_WARNING = (
 # Fixed answer for the planner's adequacy gate. The model's reason is never shown
 # (only its length is logged), so the message is stable whichever model phrased
 # the rejection.
+# A question about a whole set: a total, an average, a count or a list. Read
+# only when the store could not count the matching documents.
+_SET_QUESTION = re.compile(
+    r"\b(?:total|totals|sum|average|mean|how many|count|every|all|list|each|"
+    r"altogether|combined|overall|spend|spent)\b",
+    re.IGNORECASE,
+)
+
 _CLARIFY_ANSWER = (
     "That search is a bit too broad for me to answer well. "
     "Add a detail or two to your question, such as the sender, "
@@ -216,6 +226,20 @@ class _RetrievalPhaseResult:
     specs: tuple[RetrievalSpec, ...]
     facets: FacetSet
     documents_by_id: dict[int, IndexedDocument]
+    broadened: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _MatchSet:
+    """The largest countable set of documents the searches were meant for.
+
+    ``keywords`` is empty for a set counted by its metadata filters.
+    """
+
+    count: int
+    filters: SearchFilters
+    keywords: tuple[str, ...]
+    basis: Literal["filters", "keywords"]
 
 
 class SearchCore:
@@ -511,6 +535,8 @@ class SearchCore:
                 candidate_count=len({c.document_id for c in chunks}),
             )
         chunks = filtered
+        # A broadened retrieval dropped the filters the counts would rest on.
+        match_set = None if retrieved.broadened else self._match_set(current_specs)
 
         max_refinements = self._settings.SEARCH_MAX_REFINEMENTS
         # Every synthesis adds its documents here, the ones a later pass's
@@ -528,6 +554,7 @@ class SearchCore:
             documents_by_id=documents_by_id,
             synthesised_ids=synthesised_ids,
             history=history,
+            match_set=match_set,
         )
 
         # Intermediate passes stay "exploratory" (may ask for more); the last
@@ -536,7 +563,7 @@ class SearchCore:
         refinements = 0
         while isinstance(outcome, NeedsMore) and refinements < max_refinements:
             is_last = refinements + 1 >= max_refinements
-            outcome, chunks, current_specs = self._refine(
+            outcome, chunks, current_specs, match_set = self._refine(
                 asked,
                 outcome,
                 chunks,
@@ -552,6 +579,8 @@ class SearchCore:
                 synthesised_ids=synthesised_ids,
                 judge_on=judge_on,
                 history=history,
+                order=plan.order,
+                match_set=match_set,
             )
             refinements += 1
         refined = refinements > 0
@@ -565,9 +594,12 @@ class SearchCore:
             answer=outcome.answer if isinstance(outcome, Answered) else "",
         )
         answer_text, sources = _cited_sources(sources, outcome)
+        coverage = self._coverage(match_set, chunks)
         blocks = (
             read_blocks(
-                list(outcome.blocks), [source.document_id for source in sources]
+                list(outcome.blocks),
+                [source.document_id for source in sources],
+                aggregates=_aggregates_allowed(coverage, asked),
             )
             if isinstance(outcome, Answered)
             else ()
@@ -585,6 +617,7 @@ class SearchCore:
                 outcome.answer_status if isinstance(outcome, Answered) else "direct"
             ),
             blocks=blocks,
+            coverage=coverage,
         )
 
     def _cache_key(
@@ -875,6 +908,7 @@ class SearchCore:
             specs=specs,
             facets=facets,
             documents_by_id=documents_by_id,
+            broadened=broadened,
         )
 
     @staticmethod
@@ -965,7 +999,7 @@ class SearchCore:
             ``(chunks, signal, broadened)``; *broadened* is True iff the
             filter-dropped pass ran.
         """
-        chunks, signal = self._retriever.retrieve(specs)
+        chunks, signal = self._retriever.retrieve(specs, plan.order)
         if (
             chunks
             or signal.embedding_out_of_credit
@@ -977,7 +1011,7 @@ class SearchCore:
             broaden_plan(plan), facets, ui_filters=None, today=today
         )
         log.info("search.retrieval_broadened")
-        chunks, signal = self._retriever.retrieve(broadened_specs)
+        chunks, signal = self._retriever.retrieve(broadened_specs, plan.order)
         return chunks, signal, True
 
     def _judge_candidates(
@@ -1114,11 +1148,13 @@ class SearchCore:
         documents_by_id: dict[int, IndexedDocument],
         synthesised_ids: set[int],
         history: tuple[tuple[str, str], ...] = (),
+        match_set: _MatchSet | None = None,
     ) -> Answered | NeedsMore:
         """Run one synthesiser LLM call, emit the ``synthesise`` phase, budget it.
 
         Emitted once per call: the exploratory pass and each refinement pass.
-        The documents of *chunks* are added to *synthesised_ids* in place.
+        The documents of *chunks* are added to *synthesised_ids* in place. The
+        model is told how many documents of *match_set* it is reading.
         """
         tele.start("synthesise", "Synthesising the answer")
         started = time.monotonic()
@@ -1134,6 +1170,7 @@ class SearchCore:
             documents_by_id=_synth_metadata(chunks, documents_by_id),
             doc_labels=_synth_labels(chunks, documents_by_id),
             history=history,
+            coverage=self._coverage(match_set, chunks),
         )
         tele.done(
             "synthesise",
@@ -1162,7 +1199,14 @@ class SearchCore:
         synthesised_ids: set[int],
         judge_on: bool = True,
         history: tuple[tuple[str, str], ...] = (),
-    ) -> tuple[Answered | NeedsMore, list[RetrievedChunk], tuple[RetrievalSpec, ...]]:
+        order: DateOrder | None = None,
+        match_set: _MatchSet | None = None,
+    ) -> tuple[
+        Answered | NeedsMore,
+        list[RetrievedChunk],
+        tuple[RetrievalSpec, ...],
+        _MatchSet | None,
+    ]:
         """Run one refinement pass driven by the synthesiser's gap hint.
 
         The pass re-plans: the planner is asked for different specs targeting
@@ -1176,9 +1220,10 @@ class SearchCore:
         *mode*.
 
         Returns:
-            The synthesiser outcome, the chunks used as its context, and the
+            The synthesiser outcome, the chunks used as its context, the
             specs now in effect (*prior_specs* on a no-op or clarify), so the
-            next pass re-plans against what was actually tried.
+            next pass re-plans against what was actually tried, and the
+            largest matching set counted so far.
         """
         log.info(
             "search.refined",
@@ -1211,8 +1256,9 @@ class SearchCore:
                 documents_by_id=documents_by_id,
                 synthesised_ids=synthesised_ids,
                 history=history,
+                match_set=match_set,
             )
-            return outcome, previous_chunks, prior_specs
+            return outcome, previous_chunks, prior_specs, match_set
 
         new_specs = resolve_specs(
             replan_outcome,
@@ -1236,10 +1282,12 @@ class SearchCore:
                 documents_by_id=documents_by_id,
                 synthesised_ids=synthesised_ids,
                 history=history,
+                match_set=match_set,
             )
-            return outcome, previous_chunks, prior_specs
+            return outcome, previous_chunks, prior_specs, match_set
 
-        new_chunks, _signal = self._retriever.retrieve(new_specs)
+        new_chunks, _signal = self._retriever.retrieve(new_specs, order)
+        match_set = _larger(match_set, self._match_set(new_specs))
         merged = merge_chunks(previous_chunks, new_chunks)
         self._merge_documents(documents_by_id, new_chunks)
         self._emit_refine_marker(
@@ -1278,8 +1326,79 @@ class SearchCore:
             documents_by_id=documents_by_id,
             synthesised_ids=synthesised_ids,
             history=history,
+            match_set=match_set,
         )
-        return outcome, kept, new_specs
+        return outcome, kept, new_specs, match_set
+
+    def _match_set(self, specs: tuple[RetrievalSpec, ...]) -> _MatchSet | None:
+        """Count, in the whole store, the documents each search was meant for.
+
+        A search whose filters name a kind of document counts every document
+        matching them; failing any such, a keyword search counts every
+        document holding its terms. The largest count wins, which overstates
+        the set rather than passing part of it off as all of it. ``None``
+        when nothing could be counted, or nothing matched.
+        """
+        by_filters = self._largest_count(
+            _MatchSet(0, spec.filters, (), "filters")
+            for spec in specs
+            if defines_set(spec.filters)
+        )
+        if by_filters is not None:
+            return by_filters
+        # Full-text counts cost more, so they run only when no filter counted.
+        return self._largest_count(
+            _MatchSet(0, spec.filters, spec.keywords, "keywords")
+            for spec in specs
+            if spec.mode == "keyword" and spec.keywords
+        )
+
+    def _largest_count(self, candidates: Iterable[_MatchSet]) -> _MatchSet | None:
+        """Count each distinct candidate set; return the largest non-empty one."""
+        best: _MatchSet | None = None
+        seen: set[tuple[SearchFilters, tuple[str, ...]]] = set()
+        for candidate in candidates:
+            key = (candidate.filters, candidate.keywords)
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                count = (
+                    self._store_reader.count_keyword_documents(
+                        candidate.keywords, candidate.filters
+                    )
+                    if candidate.keywords
+                    else self._store_reader.count_documents(candidate.filters)
+                )
+            except StoreError as exc:
+                log.warning("search.match_count_failed", error=type(exc).__name__)
+                continue
+            if count > 0:
+                best = _larger(best, replace(candidate, count=count))
+        return best
+
+    def _coverage(
+        self, match_set: _MatchSet | None, chunks: list[RetrievedChunk]
+    ) -> Coverage:
+        """How many documents matched, and how many of them *chunks* come from."""
+        read_ids = {chunk.document_id for chunk in chunks}
+        if match_set is None:
+            return Coverage(matched=None, read=len(read_ids), basis=None)
+        scope = match_set.filters.document_ids
+        ids = tuple(sorted(read_ids & set(scope) if scope else read_ids))
+        if not ids:
+            return Coverage(matched=match_set.count, read=0, basis=match_set.basis)
+        within = replace(match_set.filters, document_ids=ids)
+        try:
+            read = (
+                self._store_reader.count_keyword_documents(match_set.keywords, within)
+                if match_set.keywords
+                else self._store_reader.count_documents(within)
+            )
+        except StoreError as exc:
+            log.warning("search.match_count_failed", error=type(exc).__name__)
+            return Coverage(matched=None, read=len(read_ids), basis=None)
+        return Coverage(matched=match_set.count, read=read, basis=match_set.basis)
 
     def _merge_documents(
         self,
@@ -1385,6 +1504,7 @@ class SearchCore:
         synthesised_document_ids: tuple[int, ...] = (),
         answer_status: AnswerStatus = "direct",
         blocks: tuple[dict[str, object], ...] = (),
+        coverage: Coverage | None = None,
     ) -> SearchResult:
         """Assemble the final SearchResult with execution statistics.
 
@@ -1406,6 +1526,7 @@ class SearchCore:
             answer_status=answer_status,
             synthesised_document_ids=synthesised_document_ids,
             blocks=blocks,
+            coverage=coverage,
         )
 
     def _no_match_result(
@@ -1489,6 +1610,26 @@ class SearchCore:
             stats=stats,
             outcome_kind="clarify",
         )
+
+
+def _larger(left: _MatchSet | None, right: _MatchSet | None) -> _MatchSet | None:
+    """The matching set with the higher count; *left* on a tie."""
+    if left is None:
+        return right
+    if right is None or right.count <= left.count:
+        return left
+    return right
+
+
+def _aggregates_allowed(coverage: Coverage, query: str) -> bool:
+    """Whether a total, an average or an aggregate figure may be shown.
+
+    Only when every matching document was read; when the count is unknown,
+    only for a question that is not about a whole set.
+    """
+    if coverage.matched is None:
+        return not _SET_QUESTION.search(query)
+    return coverage.read >= coverage.matched
 
 
 def _raise_if_out_of_credit(outcomes: list[str]) -> None:

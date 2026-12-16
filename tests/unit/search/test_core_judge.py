@@ -39,6 +39,8 @@ def _store_reader() -> MagicMock:
     store_reader.get_stats.return_value = make_index_stats(
         document_count=3, chunk_count=10
     )
+    store_reader.count_documents.return_value = 1
+    store_reader.count_keyword_documents.return_value = 1
     return store_reader
 
 

@@ -21,7 +21,7 @@ from store.models import (
     SearchFilters,
     TaxonomyEntry,
 )
-from store.reader import _browse, _lookups, _ranked
+from store.reader import _browse, _counts, _lookups, _ranked
 from store.reader._filters import fold_text
 from store.schema import connect
 
@@ -107,6 +107,35 @@ class StoreReader:
             snippet = " ".join(text.split())[:280]
             hits.append(KeywordHit(document=summary, snippet=snippet, rank=rank))
         return KeywordPage(hits=tuple(hits), total=total, offset=offset, limit=limit)
+
+    def count_documents(self, filters: SearchFilters) -> int:
+        """Return how many documents match *filters*, with no top-k.
+
+        See :func:`store.reader._counts.count_documents`.
+        """
+        return _counts.count_documents(self._conn, self._query_lock, filters)
+
+    def count_keyword_documents(
+        self, terms: Sequence[str], filters: SearchFilters
+    ) -> int:
+        """Return how many documents matching *filters* hold every term.
+
+        See :func:`store.reader._counts.count_keyword_documents`.
+        """
+        return _counts.count_keyword_documents(
+            self._conn, self._query_lock, terms, filters
+        )
+
+    def documents_by_date(
+        self, filters: SearchFilters, limit: int, *, newest: bool
+    ) -> list[tuple[int, str]]:
+        """Return ``(id, created)`` of the newest (or oldest) matching documents.
+
+        See :func:`store.reader._counts.documents_by_date`.
+        """
+        return _counts.documents_by_date(
+            self._conn, self._query_lock, filters, limit, newest=newest
+        )
 
     def get_documents(self, ids: Iterable[int]) -> list[IndexedDocument]:
         """Return IndexedDocument objects for the given document ids.

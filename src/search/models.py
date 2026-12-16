@@ -25,6 +25,9 @@ NoMatchReason = Literal[
 #: ``"partial"`` (some of it), ``"not_found"`` (the documents do not hold it).
 AnswerStatus = Literal["direct", "partial", "not_found"]
 
+#: The planner's date order for a question about the newest or oldest document.
+DateOrder = Literal["newest", "oldest"]
+
 
 #: Most earlier turns a search request carries and the planner prompt shows.
 MAX_HISTORY_TURNS = 3
@@ -89,11 +92,13 @@ class RetrievalPlan:
 
     ``standalone_query`` is a follow-up question rewritten to stand on its own
     (earlier turns folded in); ``None`` when there was no history to fold.
+    ``order`` is set when the question asks for the newest or oldest document.
     """
 
     specs: tuple[PlannedSpec, ...]
     clarify: ClarifyNeeded | None = None
     standalone_query: str | None = None
+    order: DateOrder | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +239,24 @@ class SearchStats:
 
 
 @dataclass(frozen=True, slots=True)
+class Coverage:
+    """How much of the matching set an answer was written from.
+
+    ``matched`` is the largest whole-store count of documents matching one of
+    the searches' metadata filters (``basis`` ``"filters"``) or, when no
+    search had such a filter, its keywords (``"keywords"``); ``None`` with a
+    ``None`` basis when nothing could be counted. ``read`` is how many
+    documents the answer step read: when ``matched`` is known, only those
+    within that matching set, so ``read >= matched`` means every match was
+    read.
+    """
+
+    matched: int | None
+    read: int
+    basis: Literal["filters", "keywords"] | None
+
+
+@dataclass(frozen=True, slots=True)
 class SearchResult:
     """The complete output of core.answer().
 
@@ -284,6 +307,9 @@ class SearchResult:
 
     For the web app only: the answer text stands without them.
     """
+    coverage: Coverage | None = None
+    """How many documents matched and how many the answer read; ``None`` when
+    no answer was written."""
 
 
 @dataclass(frozen=True, slots=True)

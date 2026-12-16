@@ -49,6 +49,8 @@ def _store_reader(
     store_reader.get_documents.return_value = (
         documents if documents is not None else [_indexed()]
     )
+    store_reader.count_documents.return_value = 1
+    store_reader.count_keyword_documents.return_value = 1
     return store_reader
 
 
