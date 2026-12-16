@@ -17,6 +17,7 @@ from tests.eval.set_archive import (
     CREDIT,
     FOOD_SHOPS,
     GenDoc,
+    build_archive,
 )
 from tests.helpers.llm import _make_spec, planner_response_json
 
@@ -88,6 +89,7 @@ class LookupQuestion:
     sender: str | None = None
     document_type: str | None = None
     keywords: tuple[str, ...] = ()
+    order: str | None = None
 
     @property
     def plan_json(self) -> str:
@@ -109,7 +111,7 @@ def _plan_json(q: SetQuestion | LookupQuestion) -> str:
     if isinstance(q, LookupQuestion):
         plan.update(
             intent="lookup", criteria="", fields=[], measure="", group_by="",
-            set_question=False, order=None,
+            set_question=False, order=q.order,
         )  # fmt: skip
         return json.dumps(plan)
     plan.update(
@@ -538,6 +540,17 @@ SET_QUESTIONS: tuple[SetQuestion, ...] = (
 )
 
 
+# The first purchase is the earliest-dated receipt, whatever its number says.
+_FIRST_HOLLIN = min(
+    (
+        d
+        for d in build_archive().docs
+        if d.sender == HOLLIN and d.family == "receipt" and d.duplicate_of is None
+    ),
+    key=lambda d: (d.created, d.id),
+)
+
+
 def _titled(title: str) -> Select:
     return lambda d: d.title == title and d.duplicate_of is None
 
@@ -599,12 +612,12 @@ LOOKUP_QUESTIONS: tuple[LookupQuestion, ...] = (
     LookupQuestion(
         "lookup-receipt-number",
         "What is the receipt number of my first Hollin Hardware purchase?",
-        "Hollin Hardware receipt no. HO-0000",
-        lambda d: d.sender == HOLLIN and "receipt no. HO-0000" in d.text,
-        "receipt no. HO-0000",
+        "Hollin Hardware receipt",
+        lambda d: d.id == _FIRST_HOLLIN.id,
+        _FIRST_HOLLIN.text.split(",")[0].removeprefix("Hollin Hardware "),
         sender=HOLLIN,
         document_type="Receipt",
-        keywords=("HO-0000",),
+        order="oldest",
     ),
     LookupQuestion(
         "lookup-netlark-bill-dec-2025",

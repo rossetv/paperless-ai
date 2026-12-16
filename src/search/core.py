@@ -73,6 +73,7 @@ from search.matching import (
 from search.membership import Membership, MembershipJudge
 from search.models import (
     Answered,
+    AnswerOutcome,
     AnswerStatus,
     ClarifyNeeded,
     Cost,
@@ -1254,7 +1255,14 @@ class SearchCore:
     ) -> SearchResult | None:
         """Answer a latest or earliest question from the chosen document,
         read whole, as a lookup is answered; ``None`` when its text cannot be
-        read. Not certain (an earlier document unread) means partial."""
+        read.
+
+        Code decides the status, as it does a total's: certain (every
+        document before the chosen one read) is direct, whatever the model
+        said; not certain is partial. A certain answer that does not cite
+        the chosen document, or calls it not found, is replaced by one code
+        writes from the facts.
+        """
         try:
             hits = self._store_reader.document_chunks([chosen])
             chunks = self._whole(
@@ -1294,8 +1302,10 @@ class SearchCore:
             self._relevance_thresholds(),
             answer=outcome.answer if isinstance(outcome, Answered) else "",
         )
-        answer_text, sources = _cited_sources(sources, outcome)
         certain = set_facts.complete
+        if certain and not _answers_from(outcome, chosen):
+            outcome = Answered(fallback_answer(set_facts), (chosen,), "direct")
+        answer_text, sources = _cited_sources(sources, outcome)
         blocks = (
             read_blocks(
                 list(outcome.blocks),
@@ -1308,7 +1318,9 @@ class SearchCore:
         status: AnswerStatus = (
             outcome.answer_status if isinstance(outcome, Answered) else "direct"
         )
-        if status == "direct" and not certain:
+        if certain:
+            status = "direct"
+        elif status == "direct":
             status = "partial"
         return self._build_result(
             answer_text,
@@ -2575,6 +2587,16 @@ def _measure_missing(
             dates={},
         ).values
     ]
+
+
+def _answers_from(outcome: AnswerOutcome, chosen: int) -> bool:
+    """Whether *outcome* is an answer drawn from the *chosen* document: it
+    cites it, and does not call the answer not found."""
+    return (
+        isinstance(outcome, Answered)
+        and outcome.answer_status != "not_found"
+        and (chosen in outcome.citations or f"[{chosen}]" in outcome.answer)
+    )
 
 
 def _not_again_note(count: int, *, again: bool) -> str:
