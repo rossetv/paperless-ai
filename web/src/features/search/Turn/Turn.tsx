@@ -7,7 +7,9 @@ import { CopyButton } from '../../../components/patterns/CopyButton/CopyButton';
 import type { PhaseRecord, SearchPhase } from '../../../api/types';
 import { cn } from '../../../lib/cn';
 import { readDurationToken } from '../../../lib/motion';
+import { AnswerBlocks, AnswerFigure, lastBlockDelay } from '../AnswerBlocks/AnswerBlocks';
 import { AnswerText, revealStep } from '../AnswerText/AnswerText';
+import { readBlocks } from '../blocks';
 import { IndexNotReadyScreen } from '../IndexNotReadyScreen/IndexNotReadyScreen';
 import { SourceNotes } from '../SourceNotes/SourceNotes';
 import { TracePanel } from '../TracePanel/TracePanel';
@@ -84,6 +86,16 @@ function statusLine(outcome: TurnOutcome, result: AskResponse, sourceCount: numb
   }
 }
 
+/** How much of the matching set a partial answer read, or null when it read all of it or the set was not counted. */
+function coverageLine(result: AskResponse): string | null {
+  if (result.answer_status !== 'partial') return null;
+  // Read off the wire unchecked: anything but two finite counts draws no line.
+  const { read, matched } = (result.coverage ?? {}) as { read?: unknown; matched?: unknown };
+  if (typeof read !== 'number' || !Number.isFinite(read)) return null;
+  if (typeof matched !== 'number' || !Number.isFinite(matched) || read >= matched) return null;
+  return `Read ${read.toLocaleString('en-GB')} of ${plural(matched, 'matching document')}`;
+}
+
 /** By when a new answer's actions are fully in, however long the answer takes to reveal. */
 const ACTIONS_IN_MS = 400;
 
@@ -151,13 +163,26 @@ export function Turn({
 
   const result = state.status === 'done' ? state.result : null;
   const outcome = result !== null ? turnOutcome(result) : null;
-  const sources = result !== null ? shownSources(result) : [];
+  const sources = React.useMemo(() => (result !== null ? shownSources(result) : []), [result]);
+  const blocks = React.useMemo(
+    () => (result !== null && (outcome === 'direct' || outcome === 'partial') ? readBlocks(result.blocks, sources) : []),
+    [result, outcome, sources],
+  );
+  const figure = blocks.find((block) => block.type === 'figure');
 
-  // The actions wait until the last word is in, so nothing moves under the reader.
+  // The actions wait until the answer is in, so nothing moves under the reader.
   const words = result !== null && live ? readAnswer(result.answer, sources).reduce((n, units) => n + units.length, 0) : 0;
-  // A long answer would otherwise hold them back so long they read as disabled.
-  const settle = Math.min(words * revealStep(words), ACTIONS_IN_MS - readDurationToken('--duration-standard', 240));
+  const proseMs = Math.round(words * revealStep(words));
+  const fade = readDurationToken('--duration-standard', 240);
+  const lastBlock = lastBlockDelay(blocks, proseMs);
+  // Prose alone: a long answer would otherwise hold them back so long they read as disabled.
+  const settle = lastBlock !== null ? lastBlock + fade : Math.min(proseMs, ACTIONS_IN_MS - fade);
   const settleStyle = live ? ({ '--settle': `${Math.max(0, Math.round(settle))}ms` } as React.CSSProperties) : undefined;
+
+  const openCite = (n: number): void => {
+    const source = sources[n - 1];
+    if (source !== undefined) onOpenSource(source, n);
+  };
 
   function body(): React.ReactNode {
     if (state.status === 'streaming') {
@@ -228,26 +253,39 @@ export function Turn({
 
     const done = state.result;
     const kind = outcome ?? 'direct';
+    const coverage = coverageLine(done);
     return (
       <>
         <p className={cn(styles['status'], styles[kind])}>
           <Icon name={STATUS_ICON[kind]} size="small" />
           {statusLine(kind, done, sources.length)}
         </p>
+        {coverage !== null && <p className={styles['coverage']}>{coverage}</p>}
         {done.outcome_kind === 'no_match' ? (
           <p className={styles['note']}>{noMatchLine(done, narrowed, indexWork, asksAgain)}</p>
         ) : (
-          <AnswerText
-            answer={done.answer}
-            sources={sources}
-            dropCitations={kind === 'not_found' || kind === 'clarify'}
-            reveal={live}
-            onCite={(n) => {
-              const source = sources[n - 1];
-              if (source !== undefined) onOpenSource(source, n);
-            }}
-            onPointCite={setPointed}
-          />
+          <>
+            {figure !== undefined && (
+              <div className={cn(live && styles['rise'])}>
+                <AnswerFigure block={figure} sources={sources} onCite={openCite} onPointCite={setPointed} />
+              </div>
+            )}
+            <AnswerText
+              answer={done.answer}
+              sources={sources}
+              dropCitations={kind === 'not_found' || kind === 'clarify'}
+              reveal={live}
+              onCite={openCite}
+              onPointCite={setPointed}
+            />
+            <AnswerBlocks
+              blocks={blocks}
+              sources={sources}
+              revealAfter={live ? proseMs : null}
+              onCite={openCite}
+              onPointCite={setPointed}
+            />
+          </>
         )}
         {kind === 'clarify' && !ASKS_FOR_DETAIL.test(done.answer) && <p className={styles['hint']}>Ask again with a date, a sender or a kind of document in the question.</p>}
         <div className={cn(styles['actions'], live && styles['settle'])}>

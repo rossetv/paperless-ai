@@ -25,6 +25,12 @@ NoMatchReason = Literal[
 #: ``"partial"`` (some of it), ``"not_found"`` (the documents do not hold it).
 AnswerStatus = Literal["direct", "partial", "not_found"]
 
+#: How a coverage count was made: by metadata filters, by keywords, or both.
+CoverageBasis = Literal["filters", "keywords", "filters_and_keywords"]
+
+#: The planner's date order for a question about the newest or oldest document.
+DateOrder = Literal["newest", "oldest"]
+
 
 #: Most earlier turns a search request carries and the planner prompt shows.
 MAX_HISTORY_TURNS = 3
@@ -89,11 +95,17 @@ class RetrievalPlan:
 
     ``standalone_query`` is a follow-up question rewritten to stand on its own
     (earlier turns folded in); ``None`` when there was no history to fold.
+    ``order`` is set when the question asks for the newest or oldest document.
+    ``set_question`` is whether answering needs every matching document (a
+    total, a count, a list, a comparison over a period); ``None`` when the
+    planner did not say.
     """
 
     specs: tuple[PlannedSpec, ...]
     clarify: ClarifyNeeded | None = None
     standalone_query: str | None = None
+    order: DateOrder | None = None
+    set_question: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +246,26 @@ class SearchStats:
 
 
 @dataclass(frozen=True, slots=True)
+class Coverage:
+    """How much of the matching set an answer was written from.
+
+    ``matched`` counts, in the whole store, the union of the documents the
+    searches were meant for: those matching each search's sender, type, tag
+    or chosen-documents filter, each semantic search's date range, and each
+    filtered keyword search's terms. ``basis`` says which kinds went in:
+    ``"filters"``, ``"keywords"`` or ``"filters_and_keywords"``. With nothing
+    else to count, an unfiltered keyword search counts alone. ``None``, with
+    a ``None`` basis, when nothing could be counted. ``read`` is how many
+    documents of that set the answer step read, so ``read >= matched`` means
+    every match was read; every document read when ``matched`` is ``None``.
+    """
+
+    matched: int | None
+    read: int
+    basis: CoverageBasis | None
+
+
+@dataclass(frozen=True, slots=True)
 class SearchResult:
     """The complete output of core.answer().
 
@@ -279,6 +311,14 @@ class SearchResult:
     Covers each pass, so it names documents the answer does not cite; empty
     when no synthesiser ran. Kept for the access log and sent to no client.
     """
+    blocks: tuple[dict[str, object], ...] = ()
+    """Typed parts of the answer beside its prose, checked by :mod:`search.blocks`.
+
+    For the web app only: the answer text stands without them.
+    """
+    coverage: Coverage | None = None
+    """How many documents matched and how many the answer read; ``None`` when
+    no answer was written."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,6 +328,8 @@ class Answered:
     answer: str
     citations: tuple[int, ...]
     answer_status: AnswerStatus = "direct"
+    blocks: tuple[object, ...] = ()
+    """The model's ``blocks`` as it wrote them, unchecked; see :mod:`search.blocks`."""
 
 
 @dataclass(frozen=True, slots=True)
