@@ -156,30 +156,19 @@ def test_the_users_filters_reach_the_vector_search() -> None:
     store = _store()
     ui = _filters(correspondent_id=55)
 
-    _core(store).retrieve("a query", ui_filters=ui, strict=True)
+    _core(store).retrieve("a query", ui_filters=ui)
 
     assert store.vector_search.call_args[0][2] == ui
 
 
-def test_an_empty_filtered_search_is_retried_without_filters_unless_strict() -> None:
-    hit = make_chunk_hit(chunk_id=1, document_id=1)
-    store = _store()
-    store.vector_search.side_effect = [[], [hit]]
+def test_an_empty_filtered_search_is_never_retried_without_the_filters() -> None:
+    store = _store(vector_hits=[])
 
-    loose = _core(store).retrieve("a query", ui_filters=_filters(correspondent_id=5))
+    result = _core(store).retrieve("a query", ui_filters=_filters(correspondent_id=5))
 
-    assert [s.document_id for s in loose.sources] == [1]
-
-    strict_store = _store(vector_hits=[])
-    strict = _core(strict_store).retrieve(
-        "a query", ui_filters=_filters(correspondent_id=5), strict=True
-    )
-
-    assert strict.sources == ()
-    assert all(
-        call.args[2].correspondent_id == 5
-        for call in strict_store.vector_search.call_args_list
-    )
+    assert result.sources == ()
+    assert store.vector_search.call_count == 1
+    assert store.vector_search.call_args.args[2].correspondent_id == 5
 
 
 def test_a_search_of_chosen_documents_is_never_retried_past_them() -> None:

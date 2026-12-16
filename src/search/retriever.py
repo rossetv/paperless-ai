@@ -1,14 +1,11 @@
 """Hybrid retrieval with Reciprocal Rank Fusion.
 
-:func:`resolve_specs` turns free-text filter guesses into
-taxonomy ids and ISO dates; :class:`Retriever` searches each spec and fuses the
-ranked lists.
+:func:`resolve_specs` binds each planned search to the user's filters;
+:class:`Retriever` searches each spec and fuses the ranked lists.
 """
 
 from __future__ import annotations
 
-import unicodedata
-from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -17,22 +14,19 @@ import structlog
 
 from common.embeddings import EMBEDDING_FAILURE_EXCEPTIONS
 from common.redaction import describe_error
-from search.dates import extract_date_range, normalise_iso_date
+from search.dates import normalise_iso_date
 from search.models import (
     EMPTY_FILTER_CANDIDATES,
-    FilterCandidates,
     PlannedSpec,
     RetrievalPlan,
     RetrievalSignal,
     RetrievalSpec,
     RetrievedChunk,
 )
-from store.models import ChunkHit, FacetSet, TaxonomyEntry
+from store.models import ChunkHit
 from store.reader import SearchFilters, StoreReader
 
 if TYPE_CHECKING:
-    from datetime import date
-
     from common.config import Settings
     from common.embeddings import EmbeddingClient
 
@@ -40,255 +34,6 @@ log = structlog.get_logger(__name__)
 
 # The standard RRF smoothing constant (Cormack, Clarke, Buettcher 2009).
 _RRF_K = 60
-
-
-# Marks are dropped only on these scripts. In others (Indic, Thai, ...) they
-# carry vowels, so dropping them splits or merges words. Arabic harakat and Hebrew
-# niqqud are optional in writing, so they are dropped too.
-_ACCENT_SCRIPTS = ("LATIN", "GREEK", "CYRILLIC", "ARABIC", "HEBREW")
-
-# Letters by category, but written as apostrophes: they fold like "'" and "’".
-_MODIFIER_APOSTROPHES = "\u02bc\u02bb"
-
-
-def _fold(text: str) -> str:
-    """Lower-case, strip Latin/Greek/Cyrillic accents, map non-word chars to space.
-
-    Combining marks on other scripts stay as part of their word.
-    """
-    out: list[str] = []
-    base_is_accentable = False
-    for ch in unicodedata.normalize("NFKD", text).casefold():
-        if unicodedata.category(ch).startswith("M"):
-            if not base_is_accentable:
-                out.append(ch)
-            continue
-        base_is_accentable = unicodedata.name(ch, "").startswith(_ACCENT_SCRIPTS)
-        out.append(ch if ch.isalnum() and ch not in _MODIFIER_APOSTROPHES else " ")
-    return "".join(out)
-
-
-def _normalise(text: str) -> str:
-    """Normalise for fuzzy taxonomy matching: "Gas-Bill." == "gas bill" == "gasbill"."""
-    return "".join(_fold(text).split())
-
-
-# Connectives ignored when comparing word sets. "a"/"an" are left out on purpose:
-# stripping them would make "Schedule A" equal "Schedule B".
-_STOPWORDS = frozenset({"of", "the", "and", "for", "to"})
-
-
-@dataclass(frozen=True, slots=True)
-class NameMatch:
-    """Outcome of resolving one planner name guess against a taxonomy.
-
-    ``method`` is one of ``exact``, ``normalised``, ``loose`` (unique equal word
-    set), ``ambiguous``, ``near_miss`` or ``none``; only the first three set
-    ``id``. ``candidates`` lists the competing names for ``ambiguous`` and the
-    overlapping names for ``near_miss``, for the trace.
-    """
-
-    id: int | None
-    method: str
-    candidates: tuple[str, ...] = ()
-
-
-def _tokenise(text: str) -> frozenset[str]:
-    """Split *text* into normalised whole-word tokens, so "ID" never matches "Video"."""
-    return frozenset(_fold(text).split())
-
-
-def _content_tokens(text: str) -> frozenset[str]:
-    """Whole-word tokens of *text* without connectives.
-
-    "Employment Contract" then matches "Contract of Employment" but not
-    "Contract".
-    """
-    return _tokenise(text) - _STOPWORDS
-
-
-def _match_name(
-    candidate: str,
-    entries: Sequence[TaxonomyEntry],
-) -> NameMatch:
-    """Resolve *candidate* against *entries*: exact, normalised, then word set.
-
-    The word-set pass needs exactly the candidate's content words. A broader or
-    narrower name does not resolve: a wrong filter is worse than none, since
-    text retrieval still runs.
-    """
-    for entry in entries:
-        if entry.name == candidate:
-            return NameMatch(id=entry.id, method="exact")
-
-    normalised_candidate = _normalise(candidate)
-    if normalised_candidate:
-        for entry in entries:
-            if _normalise(entry.name) == normalised_candidate:
-                return NameMatch(id=entry.id, method="normalised")
-
-    candidate_tokens = _content_tokens(candidate)
-    if candidate_tokens:
-        equal = [
-            entry
-            for entry in entries
-            if _content_tokens(entry.name) == candidate_tokens
-        ]
-        if len(equal) == 1:
-            return NameMatch(id=equal[0].id, method="loose")
-        if len(equal) > 1:
-            return NameMatch(
-                id=None,
-                method="ambiguous",
-                candidates=tuple(entry.name for entry in equal),
-            )
-        # Near-misses are reported for the trace, never applied.
-        near = sorted(
-            (e for e in entries if _content_tokens(e.name) & candidate_tokens),
-            key=lambda e: len(_content_tokens(e.name) & candidate_tokens),
-            reverse=True,
-        )
-        if near:
-            return NameMatch(
-                id=None,
-                method="near_miss",
-                candidates=tuple(entry.name for entry in near[:5]),
-            )
-
-    return NameMatch(id=None, method="none")
-
-
-def _resolve_dates(
-    filter_guess: FilterCandidates,
-    today: date,
-) -> tuple[str | None, str | None]:
-    """Resolve a spec's date guesses into a validated ``(date_from, date_to)`` pair.
-
-    Each bound resolves on its own: a valid ISO date wins, a period ("2024",
-    "2024-03", "last month") gives its first day as a start and its last as an
-    end, and an unreadable one is dropped, so a hallucinated date never narrows
-    the search. Bounds given in the wrong order ("last month" to "2024-03") are
-    read as the two periods swapped: from the earlier one's start to the later
-    one's end.
-    """
-    date_from = _resolve_bound(filter_guess.date_from, today, start=True)
-    date_to = _resolve_bound(filter_guess.date_to, today, start=False)
-    if date_from is not None and date_to is not None and date_from > date_to:
-        return (
-            _resolve_bound(filter_guess.date_to, today, start=True),
-            _resolve_bound(filter_guess.date_from, today, start=False),
-        )
-    # A lone period in date_from ("April 2025") names the whole period; a lone
-    # date_to means only "up to".
-    if date_to is None and not filter_guess.date_to and date_from is not None:
-        raw = filter_guess.date_from or ""
-        if normalise_iso_date(raw) is None:
-            date_to = extract_date_range(raw, today)[1]
-    return date_from, date_to
-
-
-def _resolve_bound(raw: str | None, today: date, *, start: bool) -> str | None:
-    """Resolve one bound: ISO as is, else the start or end of the period it names."""
-    if not raw:
-        return None
-    iso = normalise_iso_date(raw)
-    if iso:
-        return iso
-    return extract_date_range(raw, today)[0 if start else 1]
-
-
-def _intersect(
-    spec_filters: SearchFilters,
-    ui_filters: SearchFilters | None,
-) -> SearchFilters:
-    """Intersect a spec's filters with the user's UI filters, which only narrow.
-
-    The date window shrinks to the overlap, a UI correspondent or document type
-    overrides the spec's, tags are the union since all are required, and the
-    document scope keeps the documents in both (see :func:`_narrow_scope`).
-    """
-    if ui_filters is None:
-        return spec_filters
-
-    ui_from = normalise_iso_date(ui_filters.date_from) if ui_filters.date_from else None
-    date_from = _later_iso(spec_filters.date_from, ui_from)
-    ui_to = normalise_iso_date(ui_filters.date_to) if ui_filters.date_to else None
-    date_to = _earlier_iso(spec_filters.date_to, ui_to)
-
-    correspondent_id = (
-        ui_filters.correspondent_id
-        if ui_filters.correspondent_id is not None
-        else spec_filters.correspondent_id
-    )
-    document_type_id = (
-        ui_filters.document_type_id
-        if ui_filters.document_type_id is not None
-        else spec_filters.document_type_id
-    )
-
-    return SearchFilters(
-        date_from=date_from,
-        date_to=date_to,
-        correspondent_id=correspondent_id,
-        document_type_id=document_type_id,
-        tag_ids=_union_ids(spec_filters.tag_ids, ui_filters.tag_ids),
-        document_ids=_narrow_scope(spec_filters.document_ids, ui_filters.document_ids),
-    )
-
-
-def _narrow_scope(
-    spec_ids: tuple[int, ...], ui_ids: tuple[int, ...]
-) -> tuple[int, ...]:
-    """Return the UI's document ids that the spec's scope also holds.
-
-    An empty tuple means no scope, so a spec scope with nothing in common falls
-    back to the user's rather than widening to every document.
-    """
-    if not spec_ids:
-        return ui_ids
-    if not ui_ids:
-        return spec_ids
-    in_spec = set(spec_ids)
-    return tuple(doc_id for doc_id in ui_ids if doc_id in in_spec) or ui_ids
-
-
-def _later_iso(left: str | None, right: str | None) -> str | None:
-    """Return the later of two ISO date bounds; ``None`` means unbounded."""
-    if left is None:
-        return right
-    if right is None:
-        return left
-    return max(left, right)
-
-
-def _earlier_iso(left: str | None, right: str | None) -> str | None:
-    """Return the earlier of two ISO date bounds; ``None`` means unbounded."""
-    if left is None:
-        return right
-    if right is None:
-        return left
-    return min(left, right)
-
-
-def _union_ids(left: tuple[int, ...], right: tuple[int, ...]) -> tuple[int, ...]:
-    """Return the order-stable, de-duplicated union of two id tuples."""
-    seen: set[int] = set()
-    union: list[int] = []
-    for tag_id in (*left, *right):
-        if tag_id not in seen:
-            seen.add(tag_id)
-            union.append(tag_id)
-    return tuple(union)
-
-
-def broaden_plan(plan: RetrievalPlan) -> RetrievalPlan:
-    """Return a copy of *plan* with every spec's filter guess cleared."""
-    return RetrievalPlan(
-        specs=tuple(
-            replace(spec, filter_guess=EMPTY_FILTER_CANDIDATES) for spec in plan.specs
-        ),
-        clarify=plan.clarify,
-    )
 
 
 def raw_rag_plan(query: str) -> RetrievalPlan:
@@ -325,52 +70,24 @@ def raw_rag_plan(query: str) -> RetrievalPlan:
 
 def resolve_specs(
     plan: RetrievalPlan,
-    facets: FacetSet,
     *,
     ui_filters: SearchFilters | None,
-    today: date,
-    query: str = "",
-    max_specs: int | None = None,
-    strict: bool = False,
 ) -> tuple[RetrievalSpec, ...]:
-    """Resolve every planned spec's filter guesses into store filters.
+    """Turn every planned spec into a store search bound by *ui_filters* alone.
 
-    Names that do not match the taxonomy are dropped, never guessed at an id,
-    and every spec is intersected with *ui_filters*.
-
-    Date safety net: when *query* names a period but no spec got a date filter
-    (a degraded or fallback plan), a date-scoped copy of the first semantic spec
-    is appended; the unbound originals stay for recall. An empty *query*
-    disables it.
-
-    *max_specs* enables unfiltered twins of filtered specs. Only twins count
-    against it, so the total can reach ``max_specs + 1`` with the safety net.
-
-    *strict* adds neither the twins nor the safety net: every spec is bound by
-    *ui_filters* and nothing else widens or narrows it.
+    Nothing widens or narrows the user's filters: no unfiltered twin, no guessed
+    date. A date that is not ISO is dropped rather than applied.
     """
-    resolved: list[RetrievalSpec] = []
-    for spec in plan.specs:
-        resolved.append(_resolve_one_spec(spec, facets, ui_filters, today))
-
-    if query and not strict and not _any_has_date(resolved):
-        date_from, date_to = extract_date_range(query, today)
-        if date_from is not None or date_to is not None:
-            resolved.append(
-                _make_safety_net_spec(resolved, query, date_from, date_to, ui_filters)
-            )
-
-    if max_specs is not None and not strict:
-        resolved = _append_unfiltered_twins(resolved, max_specs)
-
-    return tuple(resolved)
-
-
-def _any_has_date(specs: list[RetrievalSpec]) -> bool:
-    """Return True when at least one spec already carries a date filter."""
-    return any(
-        spec.filters.date_from is not None or spec.filters.date_to is not None
-        for spec in specs
+    filters = _EMPTY_FILTERS if ui_filters is None else _normalised(ui_filters)
+    return tuple(
+        RetrievalSpec(
+            mode=spec.mode,
+            semantic=spec.semantic,
+            keywords=spec.keywords,
+            filters=filters,
+            rationale=spec.rationale,
+        )
+        for spec in plan.specs
     )
 
 
@@ -384,138 +101,12 @@ _EMPTY_FILTERS = SearchFilters(
 )
 
 
-def _has_filter(f: SearchFilters) -> bool:
-    """True when the spec carries any resolved filter (so a twin would differ)."""
-    return (
-        f.correspondent_id is not None
-        or f.document_type_id is not None
-        or bool(f.tag_ids)
-        or f.date_from is not None
-        or f.date_to is not None
-    )
-
-
-def _retrieval_key(spec: RetrievalSpec) -> tuple[object, ...]:
-    """Identity that affects retrieval — excludes rationale so twins dedup on it."""
-    return (spec.mode, spec.semantic, spec.keywords, spec.filters)
-
-
-def _append_unfiltered_twins(
-    resolved: list[RetrievalSpec], max_specs: int
-) -> list[RetrievalSpec]:
-    """Append a filter-stripped twin of each filtered spec (deduped, capped).
-
-    A wrong filter silently excludes the answer; the twin re-admits it, and if
-    the filter was right RRF rewards the document both found. Originals always
-    survive the cap. The twin of a spec scoped to chosen documents keeps that
-    scope: it is the user's, never a guess.
-    """
-    out = list(resolved)
-    seen = {_retrieval_key(spec) for spec in resolved}
-    for spec in resolved:
-        if len(out) >= max_specs:
-            break
-        if not _has_filter(spec.filters):
-            continue
-        twin = replace(
-            spec,
-            filters=replace(_EMPTY_FILTERS, document_ids=spec.filters.document_ids),
-        )
-        key = _retrieval_key(twin)
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(twin)
-    return out
-
-
-def _broad_semantic_base(query: str) -> RetrievalSpec:
-    """Build a broad, unfiltered semantic spec on the raw *query*."""
-    return RetrievalSpec(
-        mode="semantic",
-        semantic=query,
-        keywords=(),
-        filters=_EMPTY_FILTERS,
-        rationale="fallback: broad semantic search",
-    )
-
-
-def _make_safety_net_spec(
-    resolved: list[RetrievalSpec],
-    query: str,
-    date_from: str | None,
-    date_to: str | None,
-    ui_filters: SearchFilters | None,
-) -> RetrievalSpec:
-    """Build the safety-net spec: a date-scoped copy of the most relevant spec.
-
-    The base is the first semantic spec, else the first spec, else (for an
-    empty plan) a broad semantic spec on *query*. Its other filters are kept.
-    """
-    base = next(
-        (s for s in resolved if s.mode == "semantic"),
-        resolved[0] if resolved else _broad_semantic_base(query),
-    )
-
-    date_scoped_filters = SearchFilters(
-        date_from=_later_iso(base.filters.date_from, date_from),
-        date_to=_earlier_iso(base.filters.date_to, date_to),
-        correspondent_id=base.filters.correspondent_id,
-        document_type_id=base.filters.document_type_id,
-        tag_ids=base.filters.tag_ids,
-        document_ids=base.filters.document_ids,
-    )
-    final_filters = _intersect(date_scoped_filters, ui_filters)
-
-    return RetrievalSpec(
-        mode=base.mode,
-        semantic=base.semantic,
-        keywords=base.keywords,
-        filters=final_filters,
-        rationale="deterministic date safety net: query names an explicit period",
-    )
-
-
-def _resolve_one_spec(
-    spec: PlannedSpec,
-    facets: FacetSet,
-    ui_filters: SearchFilters | None,
-    today: date,
-) -> RetrievalSpec:
-    """Resolve one planned spec into a ready-for-store RetrievalSpec."""
-    guess = spec.filter_guess
-
-    correspondent_id = (
-        _match_name(guess.correspondent, facets.correspondents).id
-        if guess.correspondent is not None
-        else None
-    )
-    document_type_id = (
-        _match_name(guess.document_type, facets.document_types).id
-        if guess.document_type is not None
-        else None
-    )
-    tag_ids = tuple(
-        match.id
-        for tag_candidate in guess.tags
-        if (match := _match_name(tag_candidate, facets.tags)).id is not None
-    )
-    date_from, date_to = _resolve_dates(guess, today)
-
-    spec_filters = SearchFilters(
-        date_from=date_from,
-        date_to=date_to,
-        correspondent_id=correspondent_id,
-        document_type_id=document_type_id,
-        tag_ids=tag_ids,
-    )
-
-    return RetrievalSpec(
-        mode=spec.mode,
-        semantic=spec.semantic,
-        keywords=spec.keywords,
-        filters=_intersect(spec_filters, ui_filters),
-        rationale=spec.rationale,
+def _normalised(filters: SearchFilters) -> SearchFilters:
+    """Return *filters* with each date as ``YYYY-MM-DD``, or None when unreadable."""
+    return replace(
+        filters,
+        date_from=normalise_iso_date(filters.date_from) if filters.date_from else None,
+        date_to=normalise_iso_date(filters.date_to) if filters.date_to else None,
     )
 
 
