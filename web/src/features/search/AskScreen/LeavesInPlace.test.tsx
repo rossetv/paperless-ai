@@ -75,6 +75,16 @@ describe('LeavesInPlace', () => {
     expect(Element.prototype.animate).not.toHaveBeenCalled();
   });
 
+  it('builds no copy when the whole screen goes, not just the view', async () => {
+    motion(false);
+    const clone = vi.spyOn(Node.prototype, 'cloneNode');
+    const { unmount } = render(<Screen shown="home" />);
+    unmount();
+    await act(async () => undefined);
+
+    expect(clone).not.toHaveBeenCalled();
+  });
+
   it('leaves no copy when the view is mounted twice in development', async () => {
     motion(false);
     const { container } = render(

@@ -176,6 +176,10 @@
   .send svg {
     transition: none;
   }
+
+  .chip {
+    animation: none;
+  }
 }
 
 /* On a phone the bar spans the screen above the nav. Docked there, it gives its top edge as

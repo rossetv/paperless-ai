@@ -110,6 +110,25 @@ test('under reduced motion the home and the bar change at once', async ({ page }
   const moving = await bar(page).evaluate((el) => el.getAnimations().length);
   expect(moving, 'the bar does not ease into focus').toBe(0);
   expect((await box(bar(page))).width).toBeGreaterThan(rest.width);
+
+  await rows(page).first().click();
+  await expect(page.getByRole('article')).toHaveCount(1);
+  await page.evaluate(() => {
+    (window as unknown as { before: Set<Animation> }).before = new Set(document.getAnimations());
+  });
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Ask your documents' })).toBeVisible();
+  // What the Ask screen starts coming home; the light behind every screen is the shell's, not the screen's.
+  const started = await page.evaluate(() => {
+    const before = (window as unknown as { before: Set<Animation> }).before;
+    return document
+      .getAnimations()
+      .filter((a) => !before.has(a) && a.effect?.getTiming().iterations !== Infinity)
+      .map((a) => (a.effect instanceof KeyframeEffect ? a.effect.target : null))
+      .filter((target) => target !== null && target.closest('[data-testid="background"]') === null)
+      .map((target) => `${target?.tagName.toLowerCase()}.${String(target?.className)}`);
+  });
+  expect(started, 'coming home, nothing on the Ask screen moves').toEqual([]);
 });
 
 test('asking hands the bar over to its docked place, and going back brings it home', async ({ page }, testInfo) => {
@@ -254,4 +273,107 @@ test('a long thread read far down fades where it is read, without sliding', asyn
   await expect.poll(() => page.evaluate(() => (window as unknown as { drift: number[] }).drift.length)).toBe(1);
   const [drift] = await page.evaluate(() => (window as unknown as { drift: number[] }).drift);
   expect(Math.abs(drift ?? Infinity), 'what was being read stays where it was read').toBeLessThanOrEqual(2);
+});
+
+/** Notes, for every view copy that starts fading, how far it is through the fade at each moment the arriving view shows. */
+async function watchArrival(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const overlap: number[][] = [];
+    (window as unknown as { overlap: number[][] }).overlap = overlap;
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (!(node instanceof HTMLElement && node.inert)) continue;
+          const [fade] = node.getAnimations();
+          const arrival = document
+            .getAnimations()
+            .find((a) => a.effect instanceof KeyframeEffect && a.effect.target !== node && String((a as CSSAnimation).animationName).includes('arrive'));
+          if (fade === undefined || arrival === undefined) continue;
+          const target = (arrival.effect as KeyframeEffect).target as Element;
+          fade.pause();
+          arrival.pause();
+          for (let t = 0; t <= 400; t += 10) {
+            fade.currentTime = t;
+            arrival.currentTime = t;
+            overlap.push([t, Number(getComputedStyle(node).opacity), Number(getComputedStyle(target).opacity)]);
+          }
+          fade.play();
+          arrival.play();
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+}
+
+test('the arriving view shows only once the one leaving is all but gone', async ({ page }, testInfo) => {
+  test.skip(reduced(testInfo), 'reduced motion has nothing fading');
+  await expect(rows(page).first()).toBeVisible();
+  await settled(page);
+  await watchArrival(page);
+  await rows(page).first().click();
+  await expect(page.getByRole('article')).toHaveCount(1);
+  const overlap = await page.evaluate(() => (window as unknown as { overlap: number[][] }).overlap);
+  expect(overlap.length, 'a copy faded as an answer arrived').toBeGreaterThan(0);
+  const both = overlap.filter(([, leaving, arriving]) => (leaving ?? 0) > 0.08 && (arriving ?? 0) > 0.08);
+  expect(both, 'moments both views can be read').toEqual([]);
+});
+
+test('starting a new question from a thread read far down fades that thread where it was read', async ({ page }, testInfo) => {
+  test.skip(reduced(testInfo), 'reduced motion has nothing fading');
+  await expect(rows(page).first()).toBeVisible();
+  await rows(page).first().click();
+  const answer = page.getByRole('article');
+  await expect(answer.getByRole('button', { name: 'New question' })).toBeVisible();
+  await settled(page);
+  await answer.evaluate((article) => {
+    const more = document.createElement('div');
+    more.style.height = '4000px';
+    article.append(more);
+  });
+  await page.evaluate(() => window.scrollTo(0, 2000));
+  // The thread as it stands on screen: the view holding the answers.
+  const view = await answer.evaluate((article) => {
+    const r = (article.parentElement?.parentElement as HTMLElement).getBoundingClientRect();
+    return { top: Math.round(r.top), height: Math.round(r.height) };
+  });
+  await page.evaluate(() => {
+    const left: { top: number; height: number }[] = [];
+    (window as unknown as { left: typeof left }).left = left;
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node instanceof HTMLElement && node.inert) left.push({ top: Math.round(Number.parseFloat(node.style.top)), height: Math.round(Number.parseFloat(node.style.height)) });
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await answer.getByRole('button', { name: 'New question' }).evaluate((button) => (button as HTMLElement).click());
+  await expect(page.getByRole('heading', { name: 'Ask your documents' })).toBeVisible();
+  const left = await page.evaluate(() => (window as unknown as { left: { top: number; height: number }[] }).left);
+  expect(left, 'the thread fades from where it was read, whole').toEqual([view]);
+});
+
+test('a row\'s arrow shows only once its note has moved out of the way', async ({ page }, testInfo) => {
+  test.skip(isPhone(testInfo) || reduced(testInfo), 'only a pointer hovers, and reduced motion moves nothing');
+  await expect(rows(page).first()).toBeVisible();
+  await settled(page);
+  const row = rows(page).nth(1);
+  await row.hover();
+  const clashes = await row.evaluate((button) => {
+    const note = button.querySelector('span:nth-child(2)') as HTMLElement;
+    const arrow = button.querySelector('svg') as SVGElement;
+    const moving = [...note.getAnimations(), ...arrow.getAnimations()];
+    if (moving.length === 0) return null;
+    for (const a of moving) a.pause();
+    const found: number[] = [];
+    for (let t = 0; t <= 400; t += 10) {
+      for (const a of moving) a.currentTime = t;
+      const shown = Number(getComputedStyle(arrow).opacity) > 0.05;
+      if (shown && arrow.getBoundingClientRect().left < note.getBoundingClientRect().right + 2) found.push(t);
+    }
+    for (const a of moving) a.play();
+    return found;
+  });
+  expect(clashes, 'the note and arrow were caught moving').not.toBeNull();
+  expect(clashes, 'moments the arrow shows over the note').toEqual([]);
 });
