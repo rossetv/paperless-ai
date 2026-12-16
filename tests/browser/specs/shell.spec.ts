@@ -275,6 +275,8 @@ test.describe('toast placement', () => {
 
   test('on a phone a toast covers no fixed control, the wordmark or the way back, with or without the save bar up', async ({ page }, testInfo) => {
     test.skip(!isPhone(testInfo), 'the wide layouts are checked above');
+    // Four widths, two saves each: more than 30 seconds of work on a slow runner.
+    test.slow();
     const save = page.getByRole('button', { name: 'Save', exact: true });
     const toast = page.getByRole('status').filter({ hasText: 'Settings saved.' });
     const field = 'Largest page image';

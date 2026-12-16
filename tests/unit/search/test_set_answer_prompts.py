@@ -66,11 +66,12 @@ def test_the_values_are_given_as_placeholders_in_the_control_text():
     assert "Complete: yes." in control
 
 
-def test_a_partial_set_says_how_many_are_unchecked_and_qualifies_the_total():
+def test_a_partial_set_says_how_many_are_unchecked_and_the_total_carries_no_label():
     control, _ = _split(_message([_bill(1, "10.00")], order=[1, 2, 3]))
 
     assert "Complete: no" in control and "2 are not checked yet" in control
-    assert "{{total}} = £10.00 (from the 1 document checked so far)" in control
+    assert "Documents that could match: 3. Checked: 1." in control
+    assert "{{total}} = £10.00\n" in control
 
 
 def test_rows_start_with_their_id_inside_the_fence_largest_first():

@@ -239,7 +239,7 @@ test('a follow-up becomes a second turn and the same question can be asked again
   await expect(answers(page)).toHaveCount(2);
   await expect(answers(page).last()).toContainText('12 October 2026');
   await expect(answers(page).last()).not.toContainText('The closest matches');
-  await expect(answers(page).last().getByText(/^Answered from \d+ documents?$/)).toBeVisible();
+  await expect(answers(page).last().getByText(/^Answered from \d+ documents?( in \d+\.\d s)?$/)).toBeVisible();
   await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(ASK.boiler);
   await capture(page, testInfo, 'follow-up');
 
@@ -247,7 +247,7 @@ test('a follow-up becomes a second turn and the same question can be asked again
   await ask(page, ASK.boiler);
   await expect(answers(page)).toHaveCount(3);
   await expect(answers(page).last().getByRole('heading', { level: 2 })).toHaveText(ASK.boiler);
-  await expect(answers(page).last().getByText(/^Answered from \d+ documents?$/)).toBeVisible();
+  await expect(answers(page).last().getByText(/^Answered from \d+ documents?( in \d+\.\d s)?$/)).toBeVisible();
   await expectNoSidewaysScroll(page);
 });
 
@@ -270,7 +270,7 @@ test('a follow-up is read against the question before it', async ({ page }, test
 test('a question about a month only finds what was dated in it', async ({ page }) => {
   await page.goto(askUrl('Show me my bills from April 2026'));
   const answer = answers(page).first();
-  await expect(answer.getByText(/^Answered from \d+ documents?$/)).toBeVisible();
+  await expect(answer.getByText(/^Answered from \d+ documents?( in \d+\.\d s)?$/)).toBeVisible();
   const sources = answer.getByRole('region', { name: 'Sources' }).getByRole('listitem');
   expect(await sources.count()).toBeGreaterThan(0);
   for (const source of await sources.all()) await expect(source).toContainText('Apr 2026');
