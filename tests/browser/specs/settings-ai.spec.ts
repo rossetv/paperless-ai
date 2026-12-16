@@ -284,7 +284,9 @@ test('an empty backup keeps its Backup label beside its handle after its job is 
   await page.getByRole('textbox', { name: 'Reading scans new backup, model ID' }).pressSequentially('x');
   await page.getByRole('textbox', { name: 'Reading scans backup 2, model ID' }).fill('');
   await head.click();
+  await expect(head).toHaveAttribute('aria-expanded', 'false');
   await head.click();
+  await expect(head).toHaveAttribute('aria-expanded', 'true');
   const list = page.getByRole('list', { name: 'Reading scans models, in the order they are tried' });
   const empty = list.getByRole('listitem').filter({ has: page.getByRole('textbox') }).last();
   await expect(empty.getByText(/^Backup \d$/)).toBeVisible();
