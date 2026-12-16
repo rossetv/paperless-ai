@@ -486,9 +486,11 @@ class TestSetReaderModel:
         assert settings.SEARCH_READER_MODEL == "llama4:70b"
         assert settings.OLLAMA_BASE_URL is not None
 
-    def test_a_reader_on_anthropic_needs_its_key(self, mocker) -> None:
-        with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
-            _build(mocker, {**_MINIMAL_ENV, "SEARCH_READER_PROVIDER": "anthropic"})
+    def test_a_retired_reader_on_anthropic_needs_no_key(self, mocker) -> None:
+        settings = _build(
+            mocker, {**_MINIMAL_ENV, "SEARCH_READER_PROVIDER": "anthropic"}
+        )
+        assert settings.ANTHROPIC_API_KEY == ""
 
     def test_both_keys_can_be_stored(self) -> None:
         from common.config import CONFIG_KEYS
@@ -541,9 +543,11 @@ class TestNotesModel:
         )
         assert settings.SEARCH_NOTES_MODEL == "claude-haiku-5-5"
 
-    def test_a_notes_step_on_anthropic_needs_its_key(self, mocker) -> None:
-        with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
-            _build(mocker, {**_MINIMAL_ENV, "SEARCH_NOTES_PROVIDER": "anthropic"})
+    def test_a_retired_notes_step_on_anthropic_needs_no_key(self, mocker) -> None:
+        settings = _build(
+            mocker, {**_MINIMAL_ENV, "SEARCH_NOTES_PROVIDER": "anthropic"}
+        )
+        assert settings.ANTHROPIC_API_KEY == ""
 
     def test_a_notes_step_on_ollama_resolves_the_base_url(self, mocker) -> None:
         settings = _build(mocker, {**_MINIMAL_ENV, "SEARCH_NOTES_PROVIDER": "ollama"})
