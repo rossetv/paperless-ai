@@ -73,7 +73,8 @@ export function NumberField({
       setDraft(raw);
       return;
     }
-    if (clamp(parsed) !== parsed) {
+    // The stored number typed back is no change, so it is taken as it is when left untouched.
+    if (clamp(parsed) !== parsed && parsed !== before.current) {
       setDraft(String(before.current));
       onChange(before.current);
       onReject(raw);
