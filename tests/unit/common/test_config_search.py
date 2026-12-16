@@ -610,3 +610,8 @@ class TestLookupSettings:
         )
         assert settings.SEARCH_GATE_JUDGE is False
         assert settings.SEARCH_JUDGE_MODEL == "gpt-6-luna"
+
+
+def test_a_judge_pinned_to_anthropic_needs_no_anthropic_key(mocker) -> None:
+    settings = _build(mocker, {**_MINIMAL_ENV, "SEARCH_JUDGE_PROVIDER": "anthropic"})
+    assert settings.SEARCH_JUDGE_PROVIDER == "anthropic"

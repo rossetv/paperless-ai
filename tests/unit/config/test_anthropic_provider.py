@@ -50,7 +50,9 @@ class TestAnthropicKey:
 
         assert APPDB_SECRET_KEYS == SECRET_KEYS
 
-    @pytest.mark.parametrize("key", _STEP_KEYS)
+    @pytest.mark.parametrize(
+        "key", [k for k in _STEP_KEYS if k != "SEARCH_JUDGE_PROVIDER"]
+    )
     def test_missing_key_names_the_step_that_needs_it(self, key: str) -> None:
         with pytest.raises(ValueError, match=f"ANTHROPIC_API_KEY.*{key}"):
             build_settings({**_BASE, key: "anthropic"})

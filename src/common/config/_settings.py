@@ -773,7 +773,6 @@ def _build_settings_reporting_missing(
         "OCR_PROVIDER": ocr_provider,
         "CLASSIFY_PROVIDER": classify_provider,
         "SEARCH_PLANNER_PROVIDER": planner_provider,
-        "SEARCH_JUDGE_PROVIDER": judge_provider,
         "SEARCH_ANSWER_PROVIDER": answer_provider,
         "SEARCH_READER_PROVIDER": reader_provider,
         "SEARCH_NOTES_PROVIDER": notes_provider,
