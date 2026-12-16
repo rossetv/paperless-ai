@@ -1,5 +1,5 @@
 // A question over a whole set of documents: reading progress, a partial answer, and reading the rest.
-import type { Page, TestInfo } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import { capture } from '../support/capture';
 import { expect, expectNoSidewaysScroll, signIn, test } from '../support/app';
 import { stage, user } from '../support/stage';
@@ -31,6 +31,27 @@ const reduced = (page: Page) => page.evaluate(() => matchMedia('(prefers-reduced
 const answers = (page: Page) => page.getByRole('article');
 const field = (page: Page) => page.getByRole('textbox', { name: /^Ask (a question|a follow-up)$/ });
 const checking = (page: Page) => answers(page).getByText(/^Checking [\d,]+ of [\d,]+ documents$/);
+const turnedAway = (page: Page) =>
+  answers(page).getByText(/^Read (none|[\d,]+) of [\d,]+ matching documents: other questions that read many documents are running\. Try again in a moment\.$/);
+
+/**
+ * Waits for *reading*, asking again while the question is turned away because other questions
+ * (other projects of this run) hold every reading slot, as a person would. Bounded: it fails
+ * once the slots stay taken for too many tries.
+ */
+async function pastTurnedAway(page: Page, reading: Locator, beforeAskingAgain?: () => Promise<void>): Promise<void> {
+  const away = turnedAway(page);
+  for (let tries = 0; ; tries += 1) {
+    await expect(reading.or(away)).toBeVisible({ timeout: 90_000 });
+    if (!(await away.isVisible())) return;
+    expect(tries, 'turned away every time it asked again').toBeLessThan(20);
+    // A pause, as a person would wait before asking again, so the questions reading can finish.
+    await page.waitForTimeout(3_000);
+    await beforeAskingAgain?.();
+    await answers(page).getByRole('button', { name: 'Ask again' }).click();
+    await expect(away).toBeHidden();
+  }
+}
 
 test.beforeEach(async ({ page }) => {
   const populated = stage('populated');
@@ -38,14 +59,14 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('a set question shows its reading, answers in part, stops and resumes, then reads the rest without the page moving', async ({ page }, testInfo) => {
-  test.setTimeout(120_000);
+  test.setTimeout(300_000);
   const turn = answers(page);
   await field(page).fill(freshQuestion(testInfo));
   await page.keyboard.press('Enter');
 
   await test.step('it names the matches and counts the documents checked', async () => {
+    await pastTurnedAway(page, checking(page));
     await expect(turn.getByText(/^Found [\d,]+ matching documents$/)).toBeVisible();
-    await expect(checking(page)).toBeVisible();
     // Under reduced motion no step may rise in (WebKit once kept playing it); otherwise they do.
     const names = await turn.locator('li').evaluateAll((items) => items.map((li) => getComputedStyle(li).animationName));
     expect(names.length).toBeGreaterThan(1);
@@ -67,7 +88,7 @@ test('a set question shows its reading, answers in part, stops and resumes, then
   const answeredFrom = turn.getByText(/^(Partly answered|Answered) from [\d,]+ documents?/);
   let matched = 0;
   await test.step('it answers in part and offers the rest, with its number', async () => {
-    await expect(partly).toBeVisible({ timeout: 60_000 });
+    await pastTurnedAway(page, partly);
     matched = Number(/of ([\d,]+)/.exec((await partly.textContent()) ?? '')?.[1]?.replace(/,/g, ''));
     expect(matched).toBeGreaterThan(300);
     await expect(turn.getByText('Partly answered')).toBeVisible();
@@ -80,7 +101,8 @@ test('a set question shows its reading, answers in part, stops and resumes, then
   await test.step('reading the rest resumes the steps and holds the turn at its height', async () => {
     // Settled: nothing is still fading in, so the height measured is the resting one.
     await expect.poll(() => turn.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length)).toBe(0);
-    const before = await turn.evaluate((el) => el.getBoundingClientRect().height);
+    const height = () => turn.evaluate((el) => el.getBoundingClientRect().height);
+    let before = await height();
     await turn.evaluate((el) => {
       const seen: number[] = [];
       (window as unknown as { __heights: number[] }).__heights = seen;
@@ -92,7 +114,11 @@ test('a set question shows its reading, answers in part, stops and resumes, then
       tick();
     });
     await more.click();
-    await expect(checking(page)).toBeVisible();
+    // Asked again after a turn-away, the turn holds the height it has then.
+    await pastTurnedAway(page, checking(page), async () => {
+      before = await height();
+      await page.evaluate(() => (window as unknown as { __heights: number[] }).__heights.splice(0));
+    });
     const step = await checking(page).textContent();
     expect(Number(/Checking ([\d,]+) of/.exec(step ?? '')?.[1]?.replace(/,/g, ''))).toBeGreaterThanOrEqual(300);
     await capture(page, testInfo, 'reading the rest');

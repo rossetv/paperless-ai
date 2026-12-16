@@ -295,6 +295,11 @@ _BUSY_ANSWER = (
     "Other questions that read many documents are running right now, so this "
     "one could not check its documents. Try again in a moment."
 )
+#: The same, when some were checked by an earlier ask of it and kept.
+_BUSY_REST = (
+    "Other questions that read many documents are running right now, so the "
+    "rest could not be checked. Try again in a moment."
+)
 #: Most sources a set answer lists.
 _MAX_SET_SOURCES = 60
 #: Most documents the ``read`` phase's trace lists.
@@ -971,9 +976,7 @@ class SearchCore:
             # write about, so no call is made for it.
             answer = fallback_answer(set_facts)
             if outcome.stopped == "busy":
-                answer = (
-                    f"{answer} {_BUSY_ANSWER}" if set_facts.checked else _BUSY_ANSWER
-                )
+                answer = f"{answer} {_BUSY_REST}" if set_facts.checked else _BUSY_ANSWER
             citations: tuple[int, ...] = ()
             status = facts_answer_status(set_facts)
             request.written = False
