@@ -39,10 +39,10 @@
   transition: none !important;
 }
 
-/* The view that takes the place of one just gone comes in as that one fades out. Opacity only:
+/* The view that takes the place of one just gone comes in once that one has faded. Opacity only:
    a transform here would hold the answer's fixed callouts. */
 .arriving {
-  animation: arrive var(--duration-standard) var(--easing-out) calc(var(--duration-quick) / 2) both;
+  animation: arrive var(--duration-standard) var(--easing-out) var(--duration-quick) both;
 }
 
 @keyframes arrive {

@@ -167,6 +167,12 @@ export function AskScreen(): React.ReactElement {
   }, [unauthenticated, queryClient]);
 
   const idle = query === '' || unauthenticated;
+  const [forgetThread, setForgetThread] = React.useState(false);
+  React.useEffect(() => {
+    if (!idle || !forgetThread) return;
+    reset();
+    setForgetThread(false);
+  }, [idle, forgetThread, reset]);
   // Once the screen has gone from the home to an answer or back, each view arrives in place of the other.
   const [shownIdle, setShownIdle] = React.useState(idle);
   const [switched, setSwitched] = React.useState(false);
@@ -262,7 +268,8 @@ export function AskScreen(): React.ReactElement {
   }
 
   function newQuestion(): void {
-    reset();
+    // The thread is forgotten once the home is shown, so until then it stays as it was read and leaves that way.
+    setForgetThread(true);
     setScope([]);
     setDraft('');
     navigate('/');

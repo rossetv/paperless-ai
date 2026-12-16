@@ -2,53 +2,69 @@ import React from 'react';
 import { canAnimate, prefersReducedMotion, readDurationToken } from '../../../lib/motion';
 import styles from './AskScreen.module.css';
 
-interface Departure {
-  copy: HTMLElement;
-  parent: HTMLElement;
+/** How an element caught mid-entrance looks at one moment. */
+interface Look {
+  opacity: string;
+  transform: string;
+  translate: string;
+  rotate: string;
+  scale: string;
 }
 
-/**
- * Gives each element of `copy` that is caught mid-entrance in `element` the look it has at this
- * moment, since the copy's own entrances do not play.
- */
-function holdAsShown(element: HTMLElement, copy: HTMLElement): void {
-  if (typeof element.getAnimations !== 'function') return;
+/** A view as it went: where it stood and how each element caught mid-entrance looked, by its place in the view. */
+interface Departure {
+  view: HTMLElement;
+  parent: HTMLElement;
+  rect: DOMRect;
+  looks: Map<number, Look>;
+}
+
+function elementsOf(root: HTMLElement): Element[] {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+  const found: Element[] = [];
+  for (let node: Node | null = walker.currentNode; node !== null; node = walker.nextNode()) found.push(node as Element);
+  return found;
+}
+
+/** The look of each element of `view` that is caught mid-entrance, since a copy's own entrances do not play. */
+function looksOf(view: HTMLElement): Map<number, Look> {
+  const looks = new Map<number, Look>();
+  if (typeof view.getAnimations !== 'function') return looks;
   const moving = new Set<Element>();
-  for (const animation of element.getAnimations({ subtree: true })) {
+  for (const animation of view.getAnimations({ subtree: true })) {
     const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
     if (target !== null) moving.add(target);
   }
-  if (moving.size === 0) return;
-  // The copy has the same shape as the view, so the two are walked side by side.
-  const from = document.createTreeWalker(element, NodeFilter.SHOW_ELEMENT);
-  const to = document.createTreeWalker(copy, NodeFilter.SHOW_ELEMENT);
-  let a: Node | null = from.currentNode;
-  let b: Node | null = to.currentNode;
-  while (a !== null && b !== null) {
-    if (a instanceof Element && b instanceof HTMLElement && moving.has(a)) {
-      const now = getComputedStyle(a);
-      b.style.opacity = now.opacity;
-      b.style.transform = now.transform;
-      b.style.translate = now.translate;
-      b.style.rotate = now.rotate;
-      b.style.scale = now.scale;
-    }
-    a = from.nextNode();
-    b = to.nextNode();
-  }
+  if (moving.size === 0) return looks;
+  elementsOf(view).forEach((element, index) => {
+    if (!moving.has(element)) return;
+    const now = getComputedStyle(element);
+    looks.set(index, { opacity: now.opacity, transform: now.transform, translate: now.translate, rotate: now.rotate, scale: now.scale });
+  });
+  return looks;
 }
 
 /**
- * A still copy of `element` as it looks now, pinned where it stands; null where nothing
- * would be seen to leave (reduced motion, no animation, nothing laid out).
+ * What a copy of `view` needs, read while it is still on screen; null where nothing would be seen
+ * to leave (reduced motion, no animation, nothing laid out).
  */
-function departureOf(element: HTMLElement): Departure | null {
-  const parent = element.parentElement;
+function departureOf(view: HTMLElement): Departure | null {
+  const parent = view.parentElement;
   if (parent === null || prefersReducedMotion() || !canAnimate()) return null;
-  const rect = element.getBoundingClientRect();
+  const rect = view.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) return null;
-  const copy = element.cloneNode(true) as HTMLElement;
-  holdAsShown(element, copy);
+  return { view, parent, rect, looks: looksOf(view) };
+}
+
+/** Fades a still copy of the view that went where it stood, once it is known the screen stays. */
+function depart({ view, parent, rect, looks }: Departure): void {
+  // The whole screen went, not just this view: there is nothing to fade over.
+  if (!parent.isConnected) return;
+  const copy = view.cloneNode(true) as HTMLElement;
+  elementsOf(copy).forEach((element, index) => {
+    const look = looks.get(index);
+    if (look !== undefined && element instanceof HTMLElement) Object.assign(element.style, look);
+  });
   for (const node of copy.querySelectorAll('[id]')) node.removeAttribute('id');
   copy.className = styles['leaving'] ?? '';
   copy.setAttribute('aria-hidden', 'true');
@@ -61,12 +77,8 @@ function departureOf(element: HTMLElement): Departure | null {
     // It shrinks about the middle of the window, so what was being read stays where it was read.
     transformOrigin: `50% ${window.innerHeight / 2 - rect.top}px`,
   });
-  return { copy, parent };
-}
-
-function depart({ copy, parent }: Departure): void {
   parent.append(copy);
-  // Quicker than the view arriving, so the two are never read over each other.
+  // Quicker than the view arriving, which waits for it, so the two are never read over each other.
   const fade = copy.animate(
     // From how the view looked as it went: it may itself have been fading in.
     [{ opacity: 0, transform: 'scale(0.98)' }],

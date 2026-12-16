@@ -221,7 +221,9 @@
   color: var(--colour-text-secondary);
   opacity: 0;
   rotate: 90deg;
-  translate: calc(var(--space-6) * -1) -50%;
+
+  /* It comes in from the right, behind the note moving out of its way. */
+  translate: var(--space-6) -50%;
   transition:
     opacity var(--duration-standard) var(--easing-out),
     translate var(--duration-standard) var(--easing-spring);
@@ -242,6 +244,7 @@
   .row:hover .row-arrow {
     opacity: 1;
     translate: 0 -50%;
+    transition-delay: var(--duration-quick);
   }
 }
 
@@ -252,9 +255,11 @@
 .row:focus-visible .row-arrow {
   opacity: 1;
   translate: 0 -50%;
+  transition-delay: var(--duration-quick);
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .column,
   .list li,
   .last {
     animation: none;
