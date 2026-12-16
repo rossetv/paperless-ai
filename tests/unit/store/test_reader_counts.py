@@ -98,43 +98,6 @@ def test_keyword_ids_include_other_word_forms(reader: StoreReader) -> None:
     assert len(ids) == 25
 
 
-def test_documents_by_date_returns_the_newest_dated_matches(
-    reader: StoreReader,
-) -> None:
-    found = reader.documents_by_date(
-        make_search_filters(correspondent_id=10), 3, newest=True
-    )
-    assert [doc_id for doc_id, _ in found] == [24, 12, 23]
-
-
-def test_documents_by_date_returns_the_oldest_and_skips_undated(
-    reader: StoreReader,
-) -> None:
-    found = reader.documents_by_date(
-        make_search_filters(correspondent_id=10), 30, newest=False
-    )
-    ids = [doc_id for doc_id, _ in found]
-    assert ids[:2] == [1, 13]
-    assert 7 not in ids and len(ids) == 24
-
-
-def test_newest_document_chunks_reads_the_newest_of_the_ids(
-    reader: StoreReader,
-) -> None:
-    hits = reader.newest_document_chunks({1, 7, 12, 24}, documents=2, per_doc=1)
-    # 24 (24 December) and 12 (12 December); 7 has no date and comes last.
-    assert [(h.document_id, h.text) for h in hits] == [
-        (24, "gas meter reading part 0"),
-        (12, "gas meter reading part 0"),
-    ]
-
-
-def test_newest_document_chunks_orders_by_date_not_id(reader: StoreReader) -> None:
-    # Bill 13 is dated 13 January, bill 12 on 12 December.
-    hits = reader.newest_document_chunks({12, 13}, documents=1, per_doc=1)
-    assert [h.document_id for h in hits] == [12]
-
-
 def _chunks(*texts: str) -> list[ChunkInput]:
     return [
         ChunkInput(chunk_index=i, text=t, page_hint=1, embedding=unit_vec(4, i % 4))

@@ -36,22 +36,16 @@ Each step can use its own provider: `openai`, `anthropic` or `ollama`. A step's 
 |:---|:---|:---|
 | `LLM_PROVIDER` | `openai` | `openai`, `anthropic` or `ollama`. In **Settings → AI**, the **Provider** switch sets this and every job's provider at once, with that provider's recommended models and thinking; the search index stays where it is. Nothing changes until saved. |
 | `OCR_PROVIDER`, `CLASSIFY_PROVIDER` | `LLM_PROVIDER` | Override the provider for one daemon. |
-| `SEARCH_PLANNER_PROVIDER`, `SEARCH_ANSWER_PROVIDER` | `LLM_PROVIDER` | Override the provider for one search stage. |
-| `SEARCH_NOTES_PROVIDER` | `SEARCH_ANSWER_PROVIDER` | Writes a one-line note on each candidate of a lookup ("what is the last payment on my car insurance"), so the answer model sees every candidate, not just the ones it reads in full. |
-| `SEARCH_READER_PROVIDER` | `SEARCH_ANSWER_PROVIDER` | Reads every document a question about a whole set covers ("how much did I spend on gas in 2025"). |
+| `SEARCH_ANSWER_PROVIDER` | `LLM_PROVIDER` | Override the provider for the answering agent. |
 | `OPENAI_API_KEY` | | Required while any step, or embeddings, uses OpenAI. Until the provider's key is set, here or in the first-run setup, the daemons wait. |
 | `ANTHROPIC_API_KEY` | | Required while any step uses Anthropic. Create one in the Claude Console, under *API keys*. Seeds the setting on first start only; after that, paste or change it in **Settings → AI**, under *Keys and addresses*. Stored like `OPENAI_API_KEY`. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1/` | Must end in `/v1/`. |
 | `OPENAI_FLEX_TIER` | `true` | Run OCR and classification on OpenAI's Flex tier: about half price, slower. Search always uses the standard tier. Steps on Anthropic ignore it. |
 | `OCR_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain, tried in order. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b,gemma3:12b`. |
 | `CLASSIFY_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b,gemma3:12b`. |
-| `SEARCH_PLANNER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:12b`. |
-| `SEARCH_NOTES_MODEL` | `gpt-6-luna` | Anthropic: `claude-haiku-5-5`. Ollama: the answer model. It only describes documents; it never removes one. |
-| `SEARCH_READER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b`. It only describes each document; the answer model decides which ones count. |
-| `SEARCH_ANSWER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b`. |
+| `SEARCH_ANSWER_MODEL` | `gpt-6.1-terra` | The answering agent: the one model that searches, reads and writes every answer. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b`, which must support tool calls. |
 | `OCR_REASONING_EFFORT` | `none` | Each effort is one of `none`, `low`, `medium`, `high`, `xhigh`, or `max` (Anthropic only). Models that don't take the parameter ignore it. On Claude, `none` means low effort with thinking off. |
 | `CLASSIFY_REASONING_EFFORT` | `low` | |
-| `SEARCH_PLANNER_REASONING_EFFORT` | `medium` | |
 | `SEARCH_ANSWER_REASONING_EFFORT` | `medium` | |
 
 Any Claude model id can be entered in a model field; the Anthropic entries above are the defaults.
@@ -146,10 +140,12 @@ Changing the embedding provider or model, or the chunk size or overlap, needs a 
 | `SEARCH_RELEVANCE_TIER_STRONG` | `0.70` | Similarity for a "Strong match" badge. |
 | `SEARCH_RELEVANCE_TIER_GOOD` | `0.66` | Similarity for "Good match". |
 | `SEARCH_RELEVANCE_TIER_PARTIAL` | `0.60` | Similarity for "Partial match"; below it, "Weak match". |
-| `SEARCH_PLANNER_MAX_SPECS` | `8` | Most sub-queries the planner may split a question into. |
 | `SEARCH_PLANNER_TAXONOMY_LIMIT` | `100` | Tag, type and correspondent names shown to the planner; `0` for all. |
 | `SEARCH_PER_SPEC_K` | `SEARCH_TOP_K` | Chunks retrieved per sub-query. |
 | `SEARCH_MAX_CHUNKS_PER_DOC` | `3` | Most chunks one document may contribute to an answer. |
+| `SEARCH_AGENT_MAX_STEPS` | `30` | Most tool calls the agent makes for one question. Past it, it answers from what it found. |
+| `SEARCH_AGENT_MAX_TOOL_CHARS` | `600000` | Most characters of tool results the agent reads for one question. Past it, it answers from what it found. |
+| `SEARCH_AGENT_MAX_SECONDS` | `240` | Most seconds the agent spends searching before it writes its answer. |
 
 ## Pricing
 

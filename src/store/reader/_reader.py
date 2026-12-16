@@ -163,28 +163,6 @@ class StoreReader:
         """
         return _counts.document_stamps(self._conn, self._query_lock, document_ids)
 
-    def newest_document_chunks(
-        self, document_ids: Collection[int], documents: int, per_doc: int
-    ) -> list[ChunkHit]:
-        """Return the first chunks of the newest documents among *document_ids*.
-
-        See :func:`store.reader._counts.newest_document_chunks`.
-        """
-        return _counts.newest_document_chunks(
-            self._conn, self._query_lock, document_ids, documents, per_doc
-        )
-
-    def documents_by_date(
-        self, filters: SearchFilters, limit: int, *, newest: bool
-    ) -> list[tuple[int, str]]:
-        """Return ``(id, created)`` of the newest (or oldest) matching documents.
-
-        See :func:`store.reader._counts.documents_by_date`.
-        """
-        return _counts.documents_by_date(
-            self._conn, self._query_lock, filters, limit, newest=newest
-        )
-
     def get_documents(self, ids: Iterable[int]) -> list[IndexedDocument]:
         """Return IndexedDocument objects for the given document ids.
 

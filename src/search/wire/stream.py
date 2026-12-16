@@ -74,7 +74,7 @@ def error_line(kind: str, message: str, seq: int) -> str:
     """Serialise a terminal error to an ``error`` NDJSON line.
 
     Once the body has begun, a failure can no longer be an HTTP status.
-    ``kind`` is a category such as ``"budget"``; ``message`` is safe to show.
+    ``kind`` is a category such as ``"provider"``; ``message`` is safe to show.
     """
     payload = {"type": "error", "seq": seq, "kind": kind, "message": message}
     return json.dumps(payload) + "\n"

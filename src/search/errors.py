@@ -27,10 +27,6 @@ class RowVanishedError(SearchError):
     """
 
 
-class LlmBudgetExceededError(SearchError):
-    """A search attempted more LLM chat calls than its per-query budget."""
-
-
 class ProviderOutOfCreditError(SearchError):
     """An AI provider refused a search call because the account is out of credit.
 
