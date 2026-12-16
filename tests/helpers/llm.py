@@ -167,6 +167,52 @@ def fact_reader_response_json(documents: list[dict[str, Any]]) -> str:
     )
 
 
+def note_writer_response_json(notes: list[dict[str, Any]]) -> str:
+    """Return a note-writer reply over *notes*.
+
+    Each note is ``{"document_id"}`` with ``kind``, ``issuer``, ``issued``,
+    ``period_from``, ``period_to``, ``references``, ``contents`` and
+    ``amounts`` optional; each amount is ``{"label", "value", "quote"}`` with
+    ``currency`` optional.
+    """
+    return json.dumps(
+        {
+            "notes": [
+                {
+                    "kind": "other",
+                    "issuer": "",
+                    "issued": "",
+                    "period_from": "",
+                    "period_to": "",
+                    "references": [],
+                    "contents": "",
+                    **n,
+                    "amounts": [
+                        {"currency": "", "unit": "", **a} for a in n.get("amounts", [])
+                    ],
+                }
+                for n in notes
+            ]
+        }
+    )
+
+
+def scan_response_json(
+    scores: dict[int, float], quotes: dict[int, str] | None = None
+) -> str:
+    """Return a candidate scanner's reply: ``{document_id: score}``, each with
+    its quote from *quotes* (``""`` when not given)."""
+    quotes = quotes or {}
+    return json.dumps(
+        {
+            "candidates": [
+                {"document_id": i, "score": score, "quote": quotes.get(i, "")}
+                for i, score in scores.items()
+            ]
+        }
+    )
+
+
 def membership_response_json(
     excluded: list[int] | tuple[int, ...] = (),
     *,
@@ -210,6 +256,12 @@ def _text_of(content: object) -> str:
     return str(content)
 
 
+def _scripted(reply: str | Callable[[str], str] | None, stage: str, user: str) -> str:
+    if reply is None:
+        raise AssertionError(f"{stage} call made but no reply was scripted for it")
+    return reply if isinstance(reply, str) else reply(user)
+
+
 class ScriptedLLMClient:
     """A scripted ``_create_completion`` shared by every LLM stage.
 
@@ -226,7 +278,9 @@ class ScriptedLLMClient:
     second read included: a fixed reply, or a function of the user message
     (one call reads one pack of documents). *membership_response* answers the
     set membership judge the same way. *set_answer_response* answers the
-    set-answer writer.
+    set-answer writer. *note_writer_response* answers the document note
+    writer and *scan_response* the candidate scanner, each a fixed reply or a
+    function of the user message.
     """
 
     def __init__(
@@ -238,6 +292,8 @@ class ScriptedLLMClient:
         fact_reader_response: str | Callable[[str], str] | None = None,
         set_answer_response: str | None = None,
         membership_response: str | Callable[[str], str] | None = None,
+        note_writer_response: str | Callable[[str], str] | None = None,
+        scan_response: str | Callable[[str], str] | None = None,
     ) -> None:
         self._planner_response = planner_response
         self._synthesiser_responses = synthesiser_responses
@@ -253,6 +309,10 @@ class ScriptedLLMClient:
         self.set_answer_calls = 0
         self._membership_response = membership_response
         self.membership_calls = 0
+        self._note_writer_response = note_writer_response
+        self.note_writer_calls = 0
+        self._scan_response = scan_response
+        self.scan_calls = 0
         self.models: list[str] = []
 
     @property
@@ -266,6 +326,8 @@ class ScriptedLLMClient:
             + self.fact_reader_calls
             + self.set_answer_calls
             + self.membership_calls
+            + self.note_writer_calls
+            + self.scan_calls
         )
 
     def route(self, *, model: str, messages: list[dict[str, Any]], **_: Any) -> Any:
@@ -314,6 +376,18 @@ class ScriptedLLMClient:
                 )
             return make_chat_completion(
                 judged if isinstance(judged, str) else judged(user)
+            )
+
+        if "You are a document note writer" in system:
+            self.note_writer_calls += 1
+            return make_chat_completion(
+                _scripted(self._note_writer_response, "note writer", user)
+            )
+
+        if "You are a candidate scanner" in system:
+            self.scan_calls += 1
+            return make_chat_completion(
+                _scripted(self._scan_response, "candidate scanner", user)
             )
 
         if "You are a set-answer writer" in system:
