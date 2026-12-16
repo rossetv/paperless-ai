@@ -129,6 +129,9 @@ test('under reduced motion the home and the bar change at once', async ({ page }
       .map((target) => `${target?.tagName.toLowerCase()}.${String(target?.className)}`);
   });
   expect(started, 'coming home, nothing on the Ask screen moves').toEqual([]);
+  // The light behind the screen changes with it on some screens; it changes at once too.
+  const lights = await page.getByTestId('background').evaluate((background) => getComputedStyle(background.firstElementChild as Element).transitionDuration);
+  expect(lights.split(',').map((d) => Number.parseFloat(d)), 'the background light does not fade').toEqual([0]);
 });
 
 test('asking hands the bar over to its docked place, and going back brings it home', async ({ page }, testInfo) => {
@@ -285,20 +288,29 @@ async function watchArrival(page: Page): Promise<void> {
         for (const node of record.addedNodes) {
           if (!(node instanceof HTMLElement && node.inert)) continue;
           const [fade] = node.getAnimations();
-          const arrival = document
-            .getAnimations()
-            .find((a) => a.effect instanceof KeyframeEffect && a.effect.target !== node && String((a as CSSAnimation).animationName).includes('arrive'));
-          if (fade === undefined || arrival === undefined) continue;
-          const target = (arrival.effect as KeyframeEffect).target as Element;
+          if (fade === undefined) continue;
           fade.pause();
-          arrival.pause();
-          for (let t = 0; t <= 400; t += 10) {
-            fade.currentTime = t;
-            arrival.currentTime = t;
-            overlap.push([t, Number(getComputedStyle(node).opacity), Number(getComputedStyle(target).opacity)]);
-          }
-          fade.play();
-          arrival.play();
+          // Some browsers start the arriving view's animation a frame or two after the copy appears.
+          const findArrival = (frames: number): void => {
+            const arrival = document
+              .getAnimations()
+              .find((a) => a.effect instanceof KeyframeEffect && a.effect.target !== node && String((a as CSSAnimation).animationName).includes('arrive'));
+            if (arrival === undefined) {
+              if (frames > 0) requestAnimationFrame(() => findArrival(frames - 1));
+              else fade.play();
+              return;
+            }
+            const target = (arrival.effect as KeyframeEffect).target as Element;
+            arrival.pause();
+            for (let t = 0; t <= 400; t += 10) {
+              fade.currentTime = t;
+              arrival.currentTime = t;
+              overlap.push([t, Number(getComputedStyle(node).opacity), Number(getComputedStyle(target).opacity)]);
+            }
+            fade.play();
+            arrival.play();
+          };
+          findArrival(30);
         }
       }
     }).observe(document.body, { childList: true, subtree: true });
@@ -312,30 +324,47 @@ test('the arriving view shows only once the one leaving is all but gone', async 
   await watchArrival(page);
   await rows(page).first().click();
   await expect(page.getByRole('article')).toHaveCount(1);
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { overlap: number[][] }).overlap.length), {
+      message: 'a copy faded as an answer arrived',
+    })
+    .toBeGreaterThan(0);
   const overlap = await page.evaluate(() => (window as unknown as { overlap: number[][] }).overlap);
-  expect(overlap.length, 'a copy faded as an answer arrived').toBeGreaterThan(0);
   const both = overlap.filter(([, leaving, arriving]) => (leaving ?? 0) > 0.08 && (arriving ?? 0) > 0.08);
   expect(both, 'moments both views can be read').toEqual([]);
 });
 
+/** Asks from the home, then `more` follow-ups, and waits for every answer. */
+async function threadOf(page: Page, more: number): Promise<Locator> {
+  const answers = page.getByRole('article');
+  const newQuestion = answers.last().getByRole('button', { name: 'New question' });
+  await rows(page).first().click();
+  await expect(newQuestion).toBeVisible();
+  const followUps = [ASK.boiler, ASK.electricity, ASK.insurance];
+  for (let i = 0; i < more; i += 1) {
+    await field(page).fill(followUps[i % followUps.length] ?? ASK.boiler);
+    await page.keyboard.press('Enter');
+    await expect(answers).toHaveCount(i + 2);
+    await expect(newQuestion).toBeVisible();
+  }
+  return answers;
+}
+
+const newQuestionFrom = (answers: Locator) =>
+  answers.last().getByRole('button', { name: 'New question' }).evaluate((button) => (button as HTMLElement).click());
+
 test('starting a new question from a thread read far down fades that thread where it was read', async ({ page }, testInfo) => {
   test.skip(reduced(testInfo), 'reduced motion has nothing fading');
   await expect(rows(page).first()).toBeVisible();
-  await rows(page).first().click();
-  const answer = page.getByRole('article');
-  await expect(answer.getByRole('button', { name: 'New question' })).toBeVisible();
+  const answers = await threadOf(page, 3);
   await settled(page);
-  await answer.evaluate((article) => {
-    const more = document.createElement('div');
-    more.style.height = '4000px';
-    article.append(more);
-  });
-  await page.evaluate(() => window.scrollTo(0, 2000));
+  await page.evaluate(() => window.scrollTo(0, (document.documentElement.scrollHeight - window.innerHeight) / 2));
   // The thread as it stands on screen: the view holding the answers.
-  const view = await answer.evaluate((article) => {
+  const view = await answers.first().evaluate((article) => {
     const r = (article.parentElement?.parentElement as HTMLElement).getBoundingClientRect();
     return { top: Math.round(r.top), height: Math.round(r.height) };
   });
+  expect(view.top, 'the thread is read well down').toBeLessThan(-200);
   await page.evaluate(() => {
     const left: { top: number; height: number }[] = [];
     (window as unknown as { left: typeof left }).left = left;
@@ -347,10 +376,27 @@ test('starting a new question from a thread read far down fades that thread wher
       }
     }).observe(document.body, { childList: true, subtree: true });
   });
-  await answer.getByRole('button', { name: 'New question' }).evaluate((button) => (button as HTMLElement).click());
+  await newQuestionFrom(answers);
   await expect(page.getByRole('heading', { name: 'Ask your documents' })).toBeVisible();
   const left = await page.evaluate(() => (window as unknown as { left: { top: number; height: number }[] }).left);
   expect(left, 'the thread fades from where it was read, whole').toEqual([view]);
+});
+
+test('a new question from a thread opened again with Back starts the home at its top', async ({ page }, testInfo) => {
+  // A short window, so the home is taller than it on every width.
+  if (!isPhone(testInfo)) await page.setViewportSize({ width: testInfo.project.use.viewport?.width ?? 1440, height: 600 });
+  await expect(rows(page).first()).toBeVisible();
+  const answers = await threadOf(page, 2);
+  await newQuestionFrom(answers);
+  await expect(page.getByRole('heading', { name: 'Ask your documents' })).toBeVisible();
+  await page.goBack();
+  await expect(answers).toHaveCount(3);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await newQuestionFrom(answers);
+  const title = page.getByRole('heading', { name: 'Ask your documents' });
+  await expect(title).toBeVisible();
+  expect(await page.evaluate(() => window.scrollY), 'the home starts at its top').toBe(0);
+  expect((await box(title)).y).toBeGreaterThan(0);
 });
 
 test('a row\'s arrow shows only once its note has moved out of the way', async ({ page }, testInfo) => {
