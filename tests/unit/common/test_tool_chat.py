@@ -261,6 +261,54 @@ class TestAnthropic:
 
         assert _turn("anthropic", [{"role": "user", "text": "Q"}]).stop == "length"
 
+    @staticmethod
+    def _rejection(message: str) -> openai.BadRequestError:
+        request = httpx.Request("POST", "https://api.invalid/v1/chat/completions")
+        return openai.BadRequestError(
+            f"Error code: 400 - {{'error': {{'message': '{message}'}}}}",
+            response=httpx.Response(400, request=request),
+            body={"message": message},
+        )
+
+    def test_a_rejected_parameter_is_dropped_and_the_turn_retried(self):
+        client, sent = _openai_client(
+            [
+                self._rejection("Unsupported parameter: 'reasoning_effort'"),
+                self._rejection("Unsupported parameter: 'service_tier'"),
+                _completion({"role": "assistant", "content": "Hi"}, "stop"),
+            ]
+        )
+        set_chat_client("openai", client)
+
+        turn = _turn("openai", [{"role": "user", "text": "Q"}])
+
+        assert turn.text == "Hi"
+        assert "reasoning_effort" in sent.requests[0]
+        assert "reasoning_effort" not in sent.requests[1]
+        assert "service_tier" in sent.requests[1]
+        assert "service_tier" not in sent.requests[2]
+        assert "max_completion_tokens" in sent.requests[2]
+
+    def test_a_parameter_that_is_rejected_again_is_not_retried_forever(self):
+        client, sent = _openai_client(
+            [self._rejection("Unsupported parameter: 'reasoning_effort'")] * 3
+        )
+        set_chat_client("openai", client)
+
+        with pytest.raises(openai.BadRequestError):
+            _turn("openai", [{"role": "user", "text": "Q"}])
+
+        assert len(sent.requests) == 2
+
+    def test_a_bad_request_naming_no_parameter_still_raises(self):
+        client, sent = _openai_client([self._rejection("messages: invalid role")])
+        set_chat_client("openai", client)
+
+        with pytest.raises(openai.BadRequestError):
+            _turn("openai", [{"role": "user", "text": "Q"}])
+
+        assert len(sent.requests) == 1
+
     def test_usage_is_returned_and_handed_to_the_sink(self):
         client, _ = _anthropic_client(
             [

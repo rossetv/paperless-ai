@@ -43,6 +43,7 @@ from .config import current_settings
 from .llm import (
     RETRYABLE_PROVIDER_EXCEPTIONS,
     LlmCallUsage,
+    _strippable_param_for_error,
     get_chat_client,
 )
 from .retry import retry
@@ -134,15 +135,30 @@ def run_turn(
         params = _openai_params(
             provider, model, effort, system, items, tools, max_tokens
         )
-        try:
-            completion = sender.create(timeout=timeout, deadline=deadline, **params)
-        except openai.BadRequestError as error:
-            if _NO_TOOLS.search(str(error)):
-                raise ToolsUnsupported(
-                    f"The model {model} cannot use tools, so it cannot answer "
-                    "here. Choose a model that supports tool calling."
-                ) from error
-            raise
+        while True:
+            try:
+                completion = sender.create(timeout=timeout, deadline=deadline, **params)
+                break
+            except openai.BadRequestError as error:
+                if _NO_TOOLS.search(str(error)):
+                    raise ToolsUnsupported(
+                        f"The model {model} cannot use tools, so it cannot answer "
+                        "here. Choose a model that supports tool calling."
+                    ) from error
+                # A model that rejects a tuning parameter still answers without it.
+                rejected = _strippable_param_for_error(error)
+                if rejected is None or rejected not in params:
+                    raise
+                if deadline is not None and deadline - time.monotonic() <= 0:
+                    raise
+                log.warning(
+                    "tool_chat.param_unsupported_stripped",
+                    model=model,
+                    parameter=rejected,
+                )
+                del params[rejected]
+                if deadline is not None:
+                    timeout = max(min(timeout, deadline - time.monotonic()), 1.0)
         turn, record = _from_completion(completion, provider, model)
     log.info(
         "tool_chat.turn",
