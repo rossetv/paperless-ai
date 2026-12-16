@@ -21,6 +21,7 @@ import structlog
 from appdb import reconcile_activity
 from appdb.connection import connect as connect_app_db
 from appdb.daemon_status import PAPERLESS_DOWN_DETAIL, PROVIDER_DOWN_DETAIL
+from common.clock import utc_now_iso
 from common.heartbeat import DEFAULT_STALL_BEAT_INTERVAL_SECONDS, Heartbeat
 from indexer.reconciler._fanout import confirmed_outage
 from indexer.reconciler._progress import SYNC_PROGRESS_META_KEY
@@ -71,9 +72,25 @@ class IndexerActivityRecorder:
         """The retrying detail held since the last cycle an outage stopped."""
         return self._outage_detail
 
-    def record_outage(self, service: Service) -> None:
-        """Hold and beat the retrying detail for a cycle *service* stopped."""
+    def record_outage(self, service: Service, *, manual: bool = False) -> None:
+        """Hold and beat the retrying detail for a cycle *service* stopped.
+
+        A failed cycle is also recorded when the outage begins and when a
+        person asked for the cycle, so the history answers a manual check;
+        the retries in between would only repeat it.
+        """
+        began = self._outage_detail is None
         self._outage_detail = _OUTAGE_DETAILS[service]
+        if began or manual:
+            now = utc_now_iso()
+            self._record(
+                kind="sync",
+                started_at=now,
+                finished_at=now,
+                ok=False,
+                summary={},
+                detail=self._outage_detail,
+            )
         self._heartbeat.beat(detail=self._outage_detail)
 
     def record_sync(

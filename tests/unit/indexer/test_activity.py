@@ -306,6 +306,22 @@ def test_a_cycle_that_could_not_reach_paperless_reads_as_retrying(conn) -> None:
     assert status.public_detail() == "Retrying: Paperless is not answering"
 
 
+def test_an_outage_is_recorded_when_it_begins_and_when_a_person_asked_not_on_every_retry(
+    conn,
+) -> None:
+    recorder = IndexerActivityRecorder(conn)
+
+    recorder.record_outage("paperless")
+    recorder.record_outage("paperless")
+    assert len(reconcile_activity.read_recent(conn, limit=10)) == 1
+
+    recorder.record_outage("paperless", manual=True)
+    rows = reconcile_activity.read_recent(conn, limit=10)
+    assert len(rows) == 2
+    assert rows[0].ok is False
+    assert rows[0].detail == "retrying after error: Paperless is not answering"
+
+
 def test_the_in_flight_detail_says_retrying_once_an_outage_is_held(
     conn, monkeypatch
 ) -> None:

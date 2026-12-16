@@ -371,3 +371,22 @@ def test_a_cycle_that_fails_because_paperless_is_down_is_recorded_as_an_outage(
         _run_loop_once(tmp_path, reconciler, MagicMock(), recorder)
 
     assert [c.args[0] for c in recorder.record_outage.call_args_list] == recorded
+
+
+@pytest.mark.parametrize("asked", [True, False])
+def test_an_outage_met_after_a_manual_check_is_recorded_as_asked_for(
+    tmp_path: Path, asked: bool
+) -> None:
+    import httpx
+
+    if asked:
+        (tmp_path / "reconcile.request").touch()
+    reconciler = make_daemon_reconciler()
+    reconciler.incremental_sync.side_effect = httpx.ConnectError("refused")
+    reconciler.paperless.ping.side_effect = httpx.ConnectError("refused")
+    recorder = MagicMock()
+
+    with patch("indexer.daemon._loop.confirmed_outage", return_value=None):
+        _run_loop_once(tmp_path, reconciler, MagicMock(), recorder)
+
+    assert recorder.record_outage.call_args.kwargs == {"manual": asked}
