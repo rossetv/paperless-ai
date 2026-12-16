@@ -54,8 +54,9 @@ function indexWorkOf(result: AskResponse, now: IndexWork | null): IndexWork {
 /** The turns to show: the finished ones, then the current one when it belongs to this question. */
 function threadOf(state: StreamingSearchState, query: string, filters: FilterRequest, documentIds: number[]): ThreadTurn[] {
   // A follow-up starts its run a render before the URL takes its question, and the thread must
-  // not drop to one turn meanwhile: the page would lose its height and its scroll.
-  const followsUrl = state.earlier[state.earlier.length - 1]?.question === query;
+  // not drop to one turn meanwhile: the page would lose its height and its scroll. Once that
+  // follow-up has ended, the same URL is only the last earlier question opened again.
+  const followsUrl = state.status === 'streaming' && state.earlier[state.earlier.length - 1]?.question === query;
   // Until the run for a new question starts, the state still holds the last
   // one; it stands in as a search starting, never as a stale answer.
   if ((state.query !== query && !followsUrl) || state.status === 'idle' || state.query === null) {

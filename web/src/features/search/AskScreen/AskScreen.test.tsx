@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import type { StreamEvent } from '../../../api/types';
 import type { AskResponse, AskSource } from '../../../api/ask';
 
@@ -107,8 +107,11 @@ function DocumentProbe(): React.ReactElement {
   return <p>document page</p>;
 }
 
+let go: (to: string) => void = () => undefined;
+
 function Url(): React.ReactElement {
   const location = useLocation();
+  go = useNavigate();
   return <output data-testid="url">{location.search}</output>;
 }
 
@@ -357,6 +360,30 @@ describe('AskScreen', () => {
     expect(gone.filter((text) => text.includes('120.00'))).toEqual([]);
   });
 
+  it('opening the last earlier question after a failed follow-up shows that question alone', async () => {
+    answers(answer());
+    renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    mockStream.mockRejectedValueOnce(new ApiError(500));
+    await ask('How was it paid?', 'Ask a follow-up');
+    await screen.findByText('The search did not finish.');
+    act(() => go('/'));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'How was it paid?' })).toBeNull());
+
+    // The failed turn would be drawn for one render only, so what is drawn and taken away is watched.
+    const gone: string[] = [];
+    const take = (records: MutationRecord[]): void => {
+      for (const record of records) record.removedNodes.forEach((node) => gone.push(node.textContent ?? ''));
+    };
+    const watch = new MutationObserver(take);
+    watch.observe(document.body, { childList: true, subtree: true });
+    act(() => go('/?q=How+much+was+the+bill%3F'));
+    take(watch.takeRecords());
+    watch.disconnect();
+    expect(gone.filter((text) => text.includes('How was it paid?'))).toEqual([]);
+  });
+
   it('asks the current question again as a new turn', async () => {
     answers(answer(), answer({ answer: 'Still 120.00 EUR [7].' }));
     renderAsk();
@@ -563,6 +590,13 @@ describe('AskScreen', () => {
     const { container } = renderAsk();
     await ask('stuff');
     await waitFor(() => expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Reply ready, no documents cited'));
+  });
+
+  it('announces a reply with sources as an answer even when its count says none', async () => {
+    answers(answer({ coverage: { matched: 1, read: 1, basis: 'mixed', relevant: 0, unconfirmed: 0 } }));
+    const { container } = renderAsk();
+    await ask('stuff');
+    await waitFor(() => expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Answer ready, 1 source'));
   });
 
   it('asks a recent question again from the start', async () => {

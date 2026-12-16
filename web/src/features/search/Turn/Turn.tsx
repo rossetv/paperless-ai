@@ -78,11 +78,11 @@ const STATUS_ICON: Record<TurnOutcome, IconName> = {
 
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
-/** How many documents an answer came from: for a set answer, those its figures come from; else its sources. */
+/** How many documents an answer came from: for a set answer, those its figures come from; else, or when that is none, its shown sources. */
 export function documentsAnsweredFrom(result: AskResponse): number {
   // Read off the wire unchecked.
   const relevant = (result.coverage as { relevant?: unknown } | null | undefined)?.relevant;
-  return isCount(relevant) ? relevant : shownSources(result).length;
+  return isCount(relevant) && relevant > 0 ? relevant : shownSources(result).length;
 }
 
 /** A direct reply that names no document, such as one asking what the question means, is not shown as answered. */
