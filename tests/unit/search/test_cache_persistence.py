@@ -308,6 +308,17 @@ class TestFingerprint:
             make_settings(OPENAI_API_KEY="rotated", SEARCH_SERVER_PORT="9999")
         )
 
+    def test_the_closest_match_setting_keeps_the_fingerprint(self) -> None:
+        assert settings_fingerprint(make_settings()) == settings_fingerprint(
+            make_settings(SEARCH_RELEVANCE_MIN_SIMILARITY="0.9")
+        )
+
+    def test_the_match_cut_offs_still_change_the_fingerprint(self) -> None:
+        # The agent reads each result's tier in the search tool's output.
+        assert settings_fingerprint(make_settings()) != settings_fingerprint(
+            make_settings(SEARCH_RELEVANCE_TIER_STRONG="0.8")
+        )
+
 
 def _core() -> SearchCore:
     store_reader = MagicMock()
