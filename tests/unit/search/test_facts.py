@@ -760,3 +760,22 @@ def test_nothing_read_yet_is_worded_as_none_and_one_figure_as_this_figure():
         "Only 1 of 2 documents that could match have been checked so far, "
         "so this figure is partial."
     )
+
+
+def test_a_partly_read_list_fallback_says_it_is_partial_once():
+    read = [_bill(1, "5.00", "2025-06-18"), _bill(2, "6.00", "2025-07-01")]
+    facts = _total(read, order=[1, 2, 3, 4], intent="list")
+
+    text = fallback_answer(facts)
+
+    assert text.count("checked so far") == 1
+    assert text.endswith("so these figures are partial.")
+
+
+def test_a_fallback_with_nothing_read_does_not_claim_there_is_no_match():
+    facts = _total([], order=[1, 2, 3])
+
+    assert fallback_answer(facts) == (
+        "None of the 3 documents that could match have been checked yet, "
+        "so I can't answer yet."
+    )
