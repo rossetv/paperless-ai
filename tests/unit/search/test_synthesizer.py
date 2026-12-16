@@ -565,3 +565,22 @@ class TestBlocks:
             }
         )
         assert outcome.blocks == (block,)
+
+
+def test_a_lookup_answer_loses_its_own_talk_of_reading_but_keeps_what_a_document_lacks():
+    reply = answered_response_json(
+        "You last paid on 3 March [1]. The receipt does not show the payment date "
+        "of the earlier one. I only read this one document, so I can't confirm "
+        "there isn't a later payment elsewhere in your archive.",
+        citations=[1],
+    )
+
+    outcome = build_synthesizer(make_search_settings(), reply).synthesise(
+        "When did I last pay?", [_chunk(1, "x")], mode="final"
+    )
+
+    assert isinstance(outcome, Answered)
+    assert outcome.answer == (
+        "You last paid on 3 March [1]. The receipt does not show the payment "
+        "date of the earlier one."
+    )

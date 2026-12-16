@@ -118,6 +118,37 @@ _FALLBACK_EXPLORATORY_ADJUSTMENT = (
 )
 
 _INLINE_CITATION = re.compile(r"\[(\d+)\]")
+# A sentence in which the writer speaks about its own reading or about what may
+# sit elsewhere in the archive. How much was read is said by the app through
+# the answer's status and reason, never by the writer.
+_OWN_READING = re.compile(
+    r"\b(?:I|we)\s+(?:have\s+)?(?:only\s+|just\s+)?"
+    r"(?:read|checked|looked at|reviewed|seen|saw)\b"
+    r"|\bonly\s+(?:read|checked)\b"
+    r"|\b(?:can't|cannot|can not|unable to|not able to)\s+"
+    r"(?:confirm|be sure|say|rule out)\b[^.!?]*"
+    r"\b(?:elsewhere|archive|other documents|any other|beyond)\b",
+    re.IGNORECASE,
+)
+
+
+def _without_own_reading(answer: str) -> str:
+    """*answer* without sentences about the writer's own reading.
+
+    Only a sentence with no figure is dropped (a citation is not one), so
+    what a document does or does not say is kept.
+    """
+    kept = [
+        sentence
+        for sentence in re.split(r"(?<=[.!?])[ \t]+", answer)
+        if not (
+            _OWN_READING.search(sentence)
+            and not re.search(r"\d", _INLINE_CITATION.sub("", sentence))
+        )
+    ]
+    return " ".join(kept) or answer
+
+
 _PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_]+)\s*\}\}")
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
@@ -505,7 +536,7 @@ class Synthesizer(OpenAIChatMixin):
                     mode,
                     reason=f"answered payload 'answer' is not a string: {type(raw_answer).__name__}",
                 )
-            answer = raw_answer.strip()
+            answer = _without_own_reading(raw_answer.strip())
             raw_citations = data.get("citations")
             cit_list = raw_citations if isinstance(raw_citations, list) else []
             # Skip citations that are not ints (e.g. "n/a", null): one junk

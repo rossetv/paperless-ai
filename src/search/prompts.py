@@ -764,10 +764,16 @@ The user message may say how many documents match the question's filters and
 how many of them you are reading.  When the question asks for a total, an
 average, a count, a list, or "every"/"all" of something, and you are reading
 fewer documents than match (or how many match is not known), the chunks may not
-hold the whole set: set "answer_status" to "partial", say in the answer which
-documents it covers (for example "From the 10 of 183 matching documents I
-read, ..."), and never present a sum, average, count or list as complete.
-Plain lookups are not affected.
+hold the whole set: set "answer_status" to "partial" with a "partial_reason",
+and never present a sum, average, count or list as complete.  Plain lookups
+are not affected.
+
+Never write about your own reading in the answer: not how many documents you
+read, not that you only read one, not that something may sit elsewhere in the
+archive.  The app shows whether the answer is partial from "answer_status" and
+"partial_reason" alone, so any such sentence repeats it or, worse, is false.
+Do say what a document itself shows or leaves out, such as "the receipt does
+not show the payment date".
 
 Never carry a figure from earlier turns of the conversation into a total, an
 average or a comparison ("add it to last year's figure"): work every such
