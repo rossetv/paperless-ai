@@ -15,7 +15,7 @@ export interface NumberFieldProps {
   /** The accessible name of the number box; the buttons are named after it. */
   label: string;
   min?: number;
-  max?: number;
+  max: number;
   /** What − and + move by; a fraction such as 0.01 keeps that many decimals. */
   step?: number;
   /** A unit after the number: "s", "px", "chars". */
@@ -26,7 +26,9 @@ export interface NumberFieldProps {
  * A number box between − and +. A number typed outside [min, max] stays in the box, marked and
  * with the range beside it, and goes to `onReject`; the value goes back to what it was before
  * the typing began, so no prefix of it ("1" of "1.5") stays behind. An emptied box stays empty
- * while the person types, and is refused like a number out of range once they leave it.
+ * while the person types, and shows that value again once they leave it. A value stored out of
+ * range, from before the range or from the environment, still saves: a calm note beside it says
+ * it is kept and what new values must be.
  */
 export function NumberField({
   id,
@@ -36,7 +38,7 @@ export function NumberField({
   onReject,
   label,
   min = 0,
-  max = Number.MAX_SAFE_INTEGER,
+  max,
   step = 1,
   suffix,
 }: NumberFieldProps): React.ReactElement {
@@ -56,8 +58,14 @@ export function NumberField({
 
   const errorId = React.useId();
   const outOfRange = rejected !== undefined;
+  // A value stored out of range is not wrong: it saves as it is, so it is told calmly.
+  const storedOutside = !outOfRange && (value < min || value > max);
+  const noted = outOfRange || storedOutside;
   const text = rejected ?? draft;
-  const range = max === Number.MAX_SAFE_INTEGER ? `Enter ${min} or more.` : `Enter a number from ${min} to ${max}.`;
+  const span = `${min.toLocaleString('en')} to ${max.toLocaleString('en')}`;
+  const note = storedOutside
+    ? `${value.toLocaleString('en')} is kept. New values must be ${span}.`
+    : `Enter a number from ${span}.`;
 
   const handleType = (raw: string): void => {
     if (raw === '') {
@@ -70,7 +78,8 @@ export function NumberField({
       setDraft(raw);
       return;
     }
-    if (clamp(parsed) !== parsed) {
+    // The stored number typed back is no change, so it is taken as it is when left untouched.
+    if (clamp(parsed) !== parsed && parsed !== before.current) {
       setDraft(String(before.current));
       onChange(before.current);
       onReject(raw);
@@ -106,7 +115,7 @@ export function NumberField({
             inputMode={decimals > 0 ? 'decimal' : 'numeric'}
             aria-label={label}
             aria-invalid={outOfRange ? 'true' : undefined}
-            aria-describedby={outOfRange ? errorId : undefined}
+            aria-describedby={noted ? errorId : undefined}
             value={text}
             min={min}
             max={max}
@@ -115,10 +124,10 @@ export function NumberField({
               if (!outOfRange) before.current = value;
             }}
             onBlur={() => {
-              if (outOfRange || draft !== '') return;
+              if (text !== '') return;
               setDraft(String(before.current));
               onChange(before.current);
-              onReject('');
+              if (outOfRange) onReject(null);
             }}
             onChange={(event) => handleType(event.target.value)}
             className={styles['number-input']}
@@ -136,9 +145,13 @@ export function NumberField({
           <span aria-hidden="true">+</span>
         </button>
       </span>
-      {outOfRange && (
-        <span id={errorId} role="alert" className={styles['number-error']}>
-          {range}
+      {noted && (
+        <span
+          id={errorId}
+          role={outOfRange ? 'alert' : undefined}
+          className={styles[outOfRange ? 'number-error' : 'number-note']}
+        >
+          {note}
         </span>
       )}
     </span>

@@ -54,10 +54,18 @@
   gap: var(--space-6);
 }
 
-.number-error {
+.number-error,
+.number-note {
   font-size: var(--font-size-footnote);
   line-height: var(--line-height-snug);
+}
+
+.number-error {
   color: var(--colour-bad);
+}
+
+.number-note {
+  color: var(--colour-text-secondary);
 }
 
 .number {

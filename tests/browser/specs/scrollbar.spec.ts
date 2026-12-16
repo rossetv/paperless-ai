@@ -9,18 +9,22 @@ test('a short page and a long one share their content edges when scrollbars take
   test.skip(isPhone(testInfo) || testInfo.project.name.startsWith('webkit'), 'classic scrollbars are forced in Chromium on a wide screen');
   const populated = stage('populated');
   await signIn(page, populated, user(populated, 'admin'));
-  const edges = async (path: string) => {
-    await page.goto(`${populated.url}${path}`);
-    await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
-    return page.evaluate(() => {
+  const measure = () =>
+    page.evaluate(() => {
       const r = document.querySelector('main h1')?.getBoundingClientRect();
       return { left: r?.left ?? -1, scrolls: document.documentElement.scrollHeight > window.innerHeight };
     });
+  // Layout keeps settling under load (fonts, lazy content), so each page is measured once its
+  // scrolling matches what the page is meant to do, never on the first frame.
+  const edges = async (path: string, scrolls: boolean, why: string) => {
+    await page.goto(`${populated.url}${path}`);
+    await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await expect.poll(async () => (await measure()).scrolls, { message: why }).toBe(scrolls);
+    return measure();
   };
 
-  const short = await edges('/settings/users');
-  const long = await edges('/settings/paperless');
-  expect(long.scrolls, 'the long page must scroll for this to prove anything').toBe(true);
-  expect(short.scrolls, 'the short page must not scroll').toBe(false);
+  const short = await edges('/settings/users', false, 'the short page must not scroll');
+  const long = await edges('/settings/paperless', true, 'the long page must scroll for this to prove anything');
   expect(short.left).toBeCloseTo(long.left, 1);
 });

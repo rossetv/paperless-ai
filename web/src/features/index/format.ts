@@ -1,4 +1,4 @@
-import type { ReconcileCycle } from '../../api/types';
+import type { IndexStatusResponse, ReconcileCycle } from '../../api/types';
 
 const SECOND = 1000;
 
@@ -132,7 +132,9 @@ const FAILURE_REASONS: ReadonlyArray<[RegExp, string]> = [
   [/authentication|permission|\b40[13]\b/i, 'A service turned down the saved credentials'],
   [/connect|unreachable|network|transport|remoteprotocol/i, "A service it needs couldn't be reached"],
   [/\b5\d\d\b|server error|internalservererror/i, 'A service it needs returned an error'],
-  [/\b404\b|not found/i, "Paperless couldn't find it"],
+  // The indexer records an HTTP error from Paperless as "HTTPStatusError"; the AI providers' own
+  // clients raise their own types ("NotFoundError: Error code: 404 - model not found").
+  [/^HTTPStatusError\b.*(\b404\b|not found)/i, "Paperless couldn't find it"],
 ];
 
 /** A plain reason for a recorded failure; the recorded text stays the detail behind it. */
@@ -156,4 +158,9 @@ export function cycleDetail(cycle: ReconcileCycle): string {
   if (cycle.kind === 'rebuild' && cycleOk(cycle)) return 'The index was cleared and every document read again.';
   const counts = summaryText(cycle.summary);
   return counts !== '' ? counts : plainDetail(cycle.detail);
+}
+
+/** A rebuild is running and has not counted a document yet. */
+export function rebuildStarting(status: IndexStatusResponse): boolean {
+  return (status.rebuilding ?? null) !== null && (status.sync_progress?.done ?? 0) === 0;
 }

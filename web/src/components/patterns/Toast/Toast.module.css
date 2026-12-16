@@ -33,15 +33,30 @@
   }
 }
 
-/* On a phone the nav is at the bottom and the top row holds only the wordmark and the account
-   button: the toast takes that row, in the room between them, and wraps rather than cover either. */
+/* On a phone the top row is full (the wordmark, the index's state and the account button) and the
+   page's way back sits just under it, so the toast rises at the foot instead: just above the nav
+   (a document's bar sits lower). A bar docked above the nav sets --bar-top on the root, to its top
+   edge's height from the window's foot, while it is up; the toast then rises above that bar. */
 @media (width < 700px) {
   .toast {
-    top: calc(var(--safe-top) + var(--space-12));
-    right: auto;
-    left: 50%;
-    max-width: calc(100vw - 2 * (var(--space-20) + var(--size-avatar) + var(--space-8)));
+    inset: auto auto
+      calc(
+        var(--bar-top, var(--safe-bottom) + var(--space-10) + var(--size-touch) + var(--space-16)) +
+          var(--space-10)
+      )
+      50%;
+    max-width: calc(100vw - var(--space-20) * 2);
     translate: -50% 0;
+    transition: bottom var(--duration-standard) var(--easing-spring);
+    animation:
+      toast-fade var(--duration-standard) var(--easing-out) both,
+      toast-rise var(--duration-standard) var(--easing-spring) both;
+  }
+}
+
+@media (width < 700px) and (prefers-reduced-motion: reduce) {
+  .toast {
+    transition: none;
   }
 }
 
@@ -81,5 +96,11 @@
 @keyframes toast-drop {
   from {
     transform: translateY(calc(var(--motion-rise) * -1));
+  }
+}
+
+@keyframes toast-rise {
+  from {
+    transform: translateY(var(--motion-rise));
   }
 }

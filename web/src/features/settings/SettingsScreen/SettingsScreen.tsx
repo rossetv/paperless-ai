@@ -116,8 +116,8 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
   const navigate = useNavigate();
   const phone = usePhoneViewport();
   // What a save did, in one toast. A re-index-forcing save (embedding model / chunking) says the
-  // whole library is being re-embedded; a connection the save changed that does not answer is
-  // added to it, so one toast never says saved beside another that says it failed.
+  // whole library is being re-embedded. When a connection the save changed does not answer, an
+  // alert in the page says both, and the toast goes.
   // `ms` is how long it stays; without one it stays until dismissed.
   const [notice, setNotice] = React.useState<{ id: number; message: string; ms: number } | null>(null);
   const [connectionAlert, setConnectionAlert] = React.useState<string | null>(null);
@@ -178,6 +178,19 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
     heading?.setAttribute('tabindex', '-1');
     heading?.focus({ preventScroll: true });
   };
+
+  // The bar rises over the foot of the window, and on a phone that is where the field being typed
+  // in often is: lift the field, and the range line under a number box, clear of it.
+  const rejectedList = rejectedKeys.join();
+  React.useEffect(() => {
+    if (!isDirty) return;
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || screenRef.current?.contains(active) !== true) return;
+    const note = document.getElementById(active.getAttribute('aria-describedby') ?? '');
+    const target = note ?? active;
+    // jsdom has no scrollIntoView.
+    if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'nearest' });
+  }, [isDirty, rejectedList]);
 
   // Reload, closing the tab and leaving the site would drop the edits; in-app navigation is
   // caught by the blocker below.
@@ -292,7 +305,10 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
               if (problems.length === 0) return;
               // Only while no later save has spoken.
               if (noticeId.current !== id) return;
-              setConnectionAlert(problems.join(' '));
+              // The alert says the save went through, so the toast goes at once: even fading out,
+              // it would cover the alert's end.
+              setConnectionAlert(`${message} ${problems.join(' ')}`);
+              setNotice(null);
             },
           );
         },

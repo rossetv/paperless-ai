@@ -3,6 +3,9 @@ import { useTags } from '../../../api/hooks/taxonomy';
 import { NumberField } from './NumberField';
 import { SelectField } from './SelectField';
 
+/** The largest ID Paperless's database holds. */
+const MAX_ID = 2_147_483_647;
+
 export interface TagFieldProps {
   id: string;
   label: string;
@@ -26,7 +29,7 @@ export function TagField({ id, label, value, onChange, rejected, onReject }: Tag
     if (!typed && rejected !== undefined) onReject(null);
   }, [typed, rejected, onReject]);
   if (typed) {
-    return <NumberField id={id} label={label} value={value} min={0} onChange={onChange} rejected={rejected} onReject={onReject} />;
+    return <NumberField id={id} label={label} value={value} min={0} max={MAX_ID} onChange={onChange} rejected={rejected} onReject={onReject} />;
   }
   const known = tags.data ?? [];
   const listed = known.some((tag) => tag.id === value);

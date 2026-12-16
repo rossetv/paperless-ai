@@ -139,6 +139,16 @@ describe('LibraryScreen', () => {
       expect(screen.getByText('Untitled document')).toBeInTheDocument();
     });
 
+    it('gives each sender its own run of cards in the grid, under its own heading', () => {
+      mockUseDocuments.mockReturnValue(
+        documentsResult(page([makeDoc(1, 'One'), makeDoc(2, 'Two', { correspondent: 'Bluebell Vets' })])),
+      );
+      renderScreen('/library?sort=sender&view=grid');
+      const vets = screen.getByRole('region', { name: 'Bluebell Vets' });
+      expect(within(vets).getByRole('heading', { level: 2, name: 'Bluebell Vets' })).toBeInTheDocument();
+      expect(within(vets).getAllByRole('link').map((a) => a.textContent)).toEqual([expect.stringContaining('Two')]);
+    });
+
     it('counts the documents in the header, and says how many match when filtered', () => {
       mockUseDocuments.mockReturnValue(documentsResult(page([makeDoc(1, 'One')], 14238)));
       const first = renderScreen();
@@ -515,9 +525,14 @@ describe('LibraryScreen', () => {
   });
 
   describe('paging', () => {
-    const original = Element.prototype.scrollIntoView;
+    const original = window.scrollTo;
+    const scrollTo = vi.fn();
+    beforeEach(() => {
+      scrollTo.mockReset();
+      window.scrollTo = scrollTo as typeof window.scrollTo;
+    });
     afterEach(() => {
-      Element.prototype.scrollIntoView = original;
+      window.scrollTo = original;
     });
 
     it('pages forwards and back', async () => {
@@ -532,19 +547,16 @@ describe('LibraryScreen', () => {
       expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
     });
 
-    it('brings the new page to the top and reads out its first heading', async () => {
-      const scrollIntoView = vi.fn();
-      Element.prototype.scrollIntoView = scrollIntoView;
+    it('starts the new page at the top of the Library and reads out its first heading', async () => {
       mockUseDocuments.mockReturnValue(documentsResult(page([makeDoc(1, 'One')], 50)));
       renderScreen('/library?page=2');
       await userEvent.click(screen.getByRole('button', { name: 'Next' }));
       // Never smooth: Safari drops a smooth scroll when the new page changes the height under it.
-      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+      expect(scrollTo).toHaveBeenCalledWith(0, 0);
       expect(screen.getAllByRole('heading', { level: 2 })[0]).toHaveFocus();
     });
 
     it('puts focus on the first result after paging when the order has no headings', async () => {
-      Element.prototype.scrollIntoView = vi.fn();
       mockUseDocuments.mockReturnValue(documentsResult(page([makeDoc(1, 'One'), makeDoc(2, 'Two')], 50)));
       renderScreen('/library?page=2&sort=title');
       expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);

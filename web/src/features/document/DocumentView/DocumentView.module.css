@@ -1,6 +1,7 @@
 .view {
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
 }
 
 /*
@@ -16,20 +17,39 @@
   z-index: var(--z-content);
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-12);
   align-self: flex-end;
+  max-width: 100%;
   margin: var(--space-12) var(--space-12) calc((var(--bar-height) + var(--space-12)) * -1);
   padding: var(--space-4);
   border-radius: var(--radius-pill);
 }
 
 /*
- * Below the bar, which floats where a notice would otherwise land. Doubled to
- * outrank the toast's own rule whatever order the sheets load in.
+ * Where the details sit beside the page (as in DocumentFrame), the toast's usual top right corner is
+ * their title: it takes the empty margin left of the page instead, no wider than that margin.
+ * Doubled to outrank the toast's own rule whatever order the sheets load in.
  */
-.notice.notice {
-  top: calc(var(--safe-top) + var(--space-96) + var(--size-control) + var(--space-8) + var(--space-24));
+@media (width >= 1240px) {
+  .notice.notice {
+    --toast-width: calc((100vw - var(--width-column)) / 2 - var(--space-28) * 2);
+
+    right: auto;
+    left: var(--space-28);
+  }
+}
+
+.copy-label {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.copy-label > * {
+  grid-area: 1 / 1;
+}
+
+.copy-sizer {
+  visibility: hidden;
 }
 
 .stepper {
@@ -43,6 +63,49 @@
   font-variant-numeric: tabular-nums;
   text-align: center;
   color: var(--colour-text-secondary);
+}
+
+.count-short {
+  display: none;
+}
+
+/*
+ * The narrowest phones: Copy keeps only its icon and the count its figures,
+ * so the bar with the steps still fits beside the switch.
+ */
+@container (width < 360px) {
+  /* Room for each control's tap area to reach out sideways without covering its neighbour's. */
+  .view .bar {
+    gap: var(--space-10);
+  }
+
+  .view .copy {
+    width: var(--size-control);
+    padding: 0;
+  }
+
+  /* Icon-only, it is narrower than a fingertip, so its tap area grows sideways as well. */
+  .view .copy::after {
+    inset: min(0%, calc((100% - var(--size-touch)) / 2));
+  }
+
+  .copy-label,
+  .count-long {
+    position: absolute;
+    width: var(--space-1);
+    height: var(--space-1);
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .view .count {
+    min-width: var(--space-28);
+  }
+
+  .count-short {
+    display: inline;
+  }
 }
 
 .text {
@@ -100,11 +163,23 @@
 @media (width < 700px) {
   .bar {
     top: calc(var(--safe-top) + var(--space-56));
+    gap: var(--space-4);
     margin: 0 0 var(--space-12);
   }
 
-  .notice.notice {
-    top: calc(var(--safe-top) + var(--space-56) + var(--size-control) + var(--space-8) + var(--space-24));
+  /* Narrow enough that the bar with Copy and the steps fits a phone's column. */
+  .view .copy {
+    padding: 0 var(--space-12);
+  }
+
+  .count {
+    min-width: var(--space-44);
+  }
+
+  /* The page's sheet on a phone is inset by the same padding as the text: the inner A4 plus that padding. */
+  .view .fitted {
+    aspect-ratio: auto;
+    min-height: calc((100cqw - var(--space-28) * 2) * var(--paper-ratio) + var(--space-28) * 2);
   }
 
   .text mark {
@@ -116,10 +191,4 @@
   .text mark {
     transition: none;
   }
-}
-
-/* The text sets the sheet's height, not an A4 page, so a short text does not push what follows off the first screen. */
-.view .fitted {
-  aspect-ratio: auto;
-  min-height: min(50vh, calc(var(--space-96) * 4));
 }

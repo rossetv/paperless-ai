@@ -32,7 +32,10 @@
   }
 }
 
-/* Room for the details beside the column: the column stays centred, the details fill the right margin. */
+/*
+ * Room for the details beside the column: the column stays centred, the details fill the right margin.
+ * The same width as useDetailsBeside, which moves a cited quote above the page below it.
+ */
 @media (width >= 1240px) {
   .frame {
     grid-template-columns: 1fr var(--width-column) 1fr;

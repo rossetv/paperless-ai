@@ -146,13 +146,13 @@ export function LibraryScreen(): React.ReactElement {
     pause.current = setTimeout(() => latestSearch.current(text, { replace: urlText !== '' }), SEARCH_PAUSE_MS);
   }
 
-  // Paging leaves the screen where it is, so the new page is brought to the top and its first heading read out.
+  // Paging leaves the screen where it is, so the new page starts at the top of the Library and its first heading is read out.
   // The jump is instant: Safari drops a smooth scroll when the page's height changes under it, as a new page does.
   const results = useRef<HTMLDivElement>(null);
   const pageMoved = useRef(false);
   function goToPage(page: number): void {
     pageMoved.current = true;
-    results.current?.scrollIntoView?.({ block: 'start' });
+    window.scrollTo(0, 0);
     setQuery({ ...query, page });
   }
   const pageSettled = documents.data !== undefined && !documents.isPlaceholderData;
@@ -284,9 +284,11 @@ export function LibraryScreen(): React.ReactElement {
       </h2>
     );
     const stale = documents.isPlaceholderData && styles['stale'];
+    // Months run on from one to the next; a sender or a kind is a set of its own, so it starts a row.
+    const flowing = view === 'grid' && (shownSort === 'created' || shownSort === 'title');
     return (
       <>
-        {view === 'grid' ? (
+        {flowing ? (
           // One grid for the whole page, so a month of one card does not take a row of its own:
           // a group's heading rides above its first card, and every card keeps the room for one.
           <div
@@ -310,8 +312,9 @@ export function LibraryScreen(): React.ReactElement {
                 className={styles['group']}
                 {...(group.label === null ? {} : { 'aria-label': group.sub === null ? group.label : `${group.label} ${group.sub}` })}
               >
-                {group.label !== null && heading(group, cn(styles['heading'], styles['gutter']))}
-                <div>{group.documents.map(entry)}</div>
+                {group.label !== null &&
+                  heading(group, cn(styles['heading'], view === 'grid' ? styles['set'] : styles['gutter']))}
+                <div className={view === 'grid' ? styles['cards'] : undefined}>{group.documents.map(entry)}</div>
               </section>
             ))}
           </div>

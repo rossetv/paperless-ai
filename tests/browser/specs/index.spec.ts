@@ -9,9 +9,12 @@ test('an index rebuild in progress shows how far it has got and cannot be starte
 
   const progress = page.getByRole('region', { name: 'Rebuilding the index' });
   await expect(progress.getByRole('progressbar', { name: 'Rebuilding the index' })).toBeVisible();
-  await expect(progress).toContainText(/\d[\d,]* documents so far/);
+  // The stage holds the rebuild before its first document is read.
+  await expect(progress).toContainText('Starting');
+  await expect(progress).not.toContainText(/\d documents so far/);
   await expect(page.getByRole('region', { name: 'Index', exact: true })).toContainText('Rebuilding');
   await expect(page.getByRole('button', { name: 'Rebuild running' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Check after the rebuild' })).toBeDisabled();
   const history = page.getByRole('region', { name: 'Sync history' });
   await expect(history.getByRole('listitem').first()).toContainText('Rebuild running');
   // The rebuild is one row while it runs, not a running row above a finished one.

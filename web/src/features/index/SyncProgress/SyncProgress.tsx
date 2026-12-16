@@ -3,7 +3,7 @@ import { cn } from '../../../lib/cn';
 import { Card } from '../../../components/primitives/Card/Card';
 import motion from '../../../styles/motion.module.css';
 import type { IndexStatusResponse } from '../../../api/types';
-import { formatWhen, heartbeatAge, progressText } from '../format';
+import { formatWhen, heartbeatAge, progressText, rebuildStarting } from '../format';
 import { useNow } from '../useNow';
 import styles from './SyncProgress.module.css';
 
@@ -48,7 +48,10 @@ export function SyncProgress({
   const known = progress !== null && progress.total !== null;
   const done = progress?.done ?? 0;
   const total = progress?.total ?? 0;
-  const percent = known && total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null;
+  // A rebuild that has counted nothing yet has no share to show, and no zero to claim.
+  const starting = rebuildStarting(status);
+  const percent = !starting && known && total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null;
+  const countText = starting ? 'Starting' : progressText(done, known ? total : null);
 
   return (
     <section aria-labelledby="sync-progress-title" className={cn(motion['rise-in'], className)}>
@@ -67,15 +70,13 @@ export function SyncProgress({
         ) : (
           <>
             <div
-              className={cn(styles['track'], percent === null && styles['unknown'])}
+              className={cn(styles['track'], starting ? styles['starting'] : percent === null && styles['unknown'])}
               role="progressbar"
               aria-label={title}
               aria-valuemin={0}
-              aria-valuemax={known ? total : undefined}
-              aria-valuenow={known ? done : undefined}
-              aria-valuetext={
-progressText(done, known ? total : null)
-              }
+              aria-valuemax={known && !starting ? total : undefined}
+              aria-valuenow={known && !starting ? done : undefined}
+              aria-valuetext={countText}
             >
               <span
                 className={styles['fill']}
@@ -83,7 +84,7 @@ progressText(done, known ? total : null)
               />
             </div>
             <p className={styles['count']}>
-              {progressText(done, known ? total : null)}
+              {countText}
             </p>
           </>
         )}

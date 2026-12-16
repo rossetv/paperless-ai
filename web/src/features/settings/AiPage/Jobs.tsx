@@ -9,7 +9,7 @@ import { SelectField } from '../controls/SelectField';
 import { SettingRow } from '../SettingRow/SettingRow';
 import { SettingsGroup } from '../SettingsGroup/SettingsGroup';
 import { effortOptions } from '../fieldModel/helpers';
-import { EMBEDDING_PROVIDER_OPTIONS, PROVIDER_OPTIONS } from '../fieldModel/sections';
+import { EMBEDDING_DIMENSIONS_MAX, EMBEDDING_PROVIDER_OPTIONS, PROVIDER_OPTIONS } from '../fieldModel/sections';
 import { jobSummary, modelIds, shownEffort, toStrings } from '../aiSummary';
 import {
   applyIndexProvider,
@@ -215,6 +215,7 @@ function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, re
               label="Search index dimensions"
               value={dimensions}
               min={1}
+              max={EMBEDDING_DIMENSIONS_MAX}
               onChange={(next) => onChange('EMBEDDING_DIMENSIONS', next)}
               rejected={rejected['EMBEDDING_DIMENSIONS']}
               onReject={(text) => onReject('EMBEDDING_DIMENSIONS', text)}
