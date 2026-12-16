@@ -42,9 +42,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* On a narrow phone the words would cover the wordmark or push the account button off the
-   screen: the dot stays and the words stay for a screen reader. */
-@media (width < 390px) {
+/* Until the window is wide enough for the nav to sit clear of the longest words, they would
+   cover the wordmark, the nav or the account button: the dot stays and the words stay for a
+   screen reader. */
+@media (width < 960px) {
   .notice {
     width: var(--size-control);
     padding: 0;
