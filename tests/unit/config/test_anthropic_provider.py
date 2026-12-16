@@ -103,7 +103,7 @@ class TestDefaults:
         assert d.classify_models == ["claude-sonnet-5-5"]
         assert d.planner_model == "claude-sonnet-5-5"
         assert d.judge_model == "claude-sonnet-5-5"
-        assert d.answer_model == "claude-opus-5-5"
+        assert d.answer_model == "claude-sonnet-5-5"
 
     def test_openai_and_ollama_models_are_unchanged(self) -> None:
         o = default_models_for("openai")
@@ -136,8 +136,8 @@ class TestDefaults:
         assert s.SEARCH_JUDGE_MODEL == "claude-sonnet-5-5"
         assert s.SEARCH_ANSWER_MODEL == "gpt-6.1-terra"
 
-    def test_anthropic_answer_defaults_to_opus(self) -> None:
-        assert build_settings(_ANTHROPIC).SEARCH_ANSWER_MODEL == "claude-opus-5-5"
+    def test_anthropic_answer_defaults_to_sonnet(self) -> None:
+        assert build_settings(_ANTHROPIC).SEARCH_ANSWER_MODEL == "claude-sonnet-5-5"
 
     def test_explicit_models_override_the_provider_default(self) -> None:
         s = build_settings({**_ANTHROPIC, "OCR_MODELS": "m1,m2"})
