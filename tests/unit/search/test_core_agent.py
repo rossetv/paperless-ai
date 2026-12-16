@@ -799,3 +799,14 @@ def test_a_source_hands_its_passage_to_the_document_view(
     result = _ask(core, app_db, "What is the excess?")
 
     assert [p.text for p in result.sources[0].passages] == ["Excess 250 EUR"]
+
+
+def test_a_passage_is_cut_of_page_markers_and_the_ellipsis_a_preview_adds() -> None:
+    from search.core import _quote
+
+    cut = "--- Page 2 ---\nThe tenant shall keep the premises   in repair --- Page 3 (m) --- and… "
+
+    assert [p.text for p in _quote(cut)] == [
+        "The tenant shall keep the premises in repair and"
+    ]
+    assert _quote("--- Page 1 ---\n…") == ()
