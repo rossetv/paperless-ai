@@ -59,13 +59,56 @@ def test_view_flags_secret_keys() -> None:
     assert by_key["OCR_DPI"].is_secret is False
 
 
-def test_view_covers_every_config_key() -> None:
-    """view_settings returns one SettingView per config key, no more."""
-    from common.config import CONFIG_KEYS
+def test_view_covers_every_config_key_but_the_hidden_ones() -> None:
+    """view_settings returns one SettingView per offered config key, no more."""
+    from common.config import CONFIG_KEYS, HIDDEN_KEYS
 
     views = view_settings(config_table={}, environ={})
-    assert {v.key for v in views} == set(CONFIG_KEYS)
+    assert {v.key for v in views} == set(CONFIG_KEYS) - set(HIDDEN_KEYS)
     assert all(isinstance(v, SettingView) for v in views)
+
+
+def test_the_judge_and_the_internal_scan_are_not_offered_but_still_saved() -> None:
+    keys = {v.key for v in view_settings(config_table={}, environ={})}
+    hidden = {"SEARCH_JUDGE_MODEL", "SEARCH_GATE_JUDGE", "SEARCH_LOOKUP_SCAN"}
+    assert not hidden & keys
+    changed = validate_change_set(
+        changes={
+            "SEARCH_JUDGE_MODEL": "gpt-6-luna",
+            "SEARCH_GATE_JUDGE": "false",
+            "SEARCH_LOOKUP_SCAN": "on",
+        },
+        config_table={},
+        environ=_SECRETS,
+    )
+    assert changed == hidden
+
+
+@pytest.mark.parametrize(
+    "key, value",
+    [
+        ("SEARCH_LOOKUP_CANDIDATES", "9"),
+        ("SEARCH_LOOKUP_CANDIDATES", "201"),
+        ("SEARCH_LOOKUP_READ_TOKENS", "7999"),
+        ("SEARCH_LOOKUP_READ_TOKENS", "200001"),
+    ],
+)
+def test_validate_refuses_a_lookup_size_outside_its_range(key, value) -> None:
+    with pytest.raises(ValueError, match=f"{key} must be from"):
+        validate_change_set(changes={key: value}, config_table={}, environ=_SECRETS)
+
+
+def test_the_notes_step_defaults_follow_the_answer_provider() -> None:
+    views = view_settings(
+        config_table={
+            "SEARCH_ANSWER_PROVIDER": "anthropic",
+            "ANTHROPIC_API_KEY": "sk-ant-x",
+        },
+        environ=_SECRETS,
+    )
+    default = {v.key: v.default_value for v in views}
+    assert default["SEARCH_NOTES_PROVIDER"] == "anthropic"
+    assert default["SEARCH_NOTES_MODEL"] == "claude-haiku-5-5"
 
 
 def test_validate_rejects_an_unknown_key() -> None:
@@ -116,9 +159,9 @@ def test_validate_rejects_selecting_ollama_without_a_base_url() -> None:
 
 
 def test_validate_names_the_offending_step_in_the_ollama_message() -> None:
-    with pytest.raises(ValueError, match="using Ollama for: Checking documents"):
+    with pytest.raises(ValueError, match="using Ollama for: Noting documents"):
         validate_change_set(
-            changes={"SEARCH_JUDGE_PROVIDER": "ollama"},
+            changes={"SEARCH_NOTES_PROVIDER": "ollama"},
             config_table={},
             environ={"PAPERLESS_TOKEN": "t", "OPENAI_API_KEY": "k"},
         )
@@ -320,8 +363,29 @@ def test_validate_refuses_anthropic_without_a_key_and_names_the_steps() -> None:
             environ=_SECRETS,
         )
     assert str(exc.value).endswith(
-        "before using Anthropic for: Reading scans, Writing answers, Reading documents."
+        "before using Anthropic for: Reading scans, Writing answers, "
+        "Reading documents, Noting documents."
     )
+
+
+def test_a_judge_pinned_to_anthropic_does_not_block_leaving_anthropic() -> None:
+    """The judge is hidden, so it must not hold the Anthropic key in place."""
+    every_step = (
+        "OCR_PROVIDER",
+        "CLASSIFY_PROVIDER",
+        "SEARCH_PLANNER_PROVIDER",
+        "SEARCH_ANSWER_PROVIDER",
+        "SEARCH_READER_PROVIDER",
+        "SEARCH_NOTES_PROVIDER",
+    )
+    saved = {key: "anthropic" for key in every_step}
+    saved.update(SEARCH_JUDGE_PROVIDER="anthropic", ANTHROPIC_API_KEY="sk-ant-x")
+    changes = {key: "openai" for key in every_step}
+    changes["ANTHROPIC_API_KEY"] = ""
+
+    changed = validate_change_set(changes=changes, config_table=saved, environ=_SECRETS)
+
+    assert "ANTHROPIC_API_KEY" in changed
 
 
 def test_validate_accepts_anthropic_with_a_key_in_the_same_save() -> None:
@@ -402,10 +466,9 @@ def test_view_reports_step_defaults_as_the_server_resolves_them() -> None:
         assert default[key] == "ollama"
     assert default["OCR_MODELS"] == "gemma3:27b, gemma3:12b"
     assert default["SEARCH_ANSWER_MODEL"] == "gemma3:27b"
-    # An unset judge follows the planner's provider, not LLM_PROVIDER.
-    assert default["SEARCH_JUDGE_PROVIDER"] == "anthropic"
-    assert default["SEARCH_JUDGE_MODEL"] == "claude-sonnet-5-5"
-    assert default["SEARCH_JUDGE_REASONING_EFFORT"] == "none"
+    # An unset noter follows the answer step's provider, and on Ollama its model.
+    assert default["SEARCH_NOTES_PROVIDER"] == "ollama"
+    assert default["SEARCH_NOTES_MODEL"] == "gemma3:27b"
     # A saved planner model does not change the default of the model key itself.
     assert default["SEARCH_PLANNER_MODEL"] == "claude-sonnet-5-5"
 

@@ -16,12 +16,12 @@ import openai
 import pytest
 
 from search.blocks import read_blocks
-from search.models import JudgeCandidate
+from search.fact_prompts import FactDocument, build_fact_user_parts
+from search.note_prompts import NOTE_SYSTEM_PROMPT
+from search.scan import SCAN_SYSTEM_PROMPT
 from search.prompts import (
-    JUDGE_SYSTEM_PROMPT,
     PLANNER_SYSTEM_PROMPT,
     SYNTHESISER_SYSTEM_PROMPT,
-    build_judge_user_message,
     build_planner_user_message,
     build_synthesiser_user_message,
 )
@@ -230,17 +230,21 @@ def test_a_known_question_is_answered_when_the_header_names_sender_and_type(
     assert "2025-10-12" not in reply["answer"]
 
 
-def test_the_judge_keeps_nothing_for_an_unanswerable_question(ai: FakeAI) -> None:
-    user = build_judge_user_message(
+def test_the_answer_finds_nothing_for_an_unanswerable_question(ai: FakeAI) -> None:
+    user = build_synthesiser_user_message(
         "What is the wifi password at the beach house?",
-        [JudgeCandidate(document_id=3, snippet="Router delivery.", title="Broadband")],
+        [(3, "Router delivery.")],
+        documents_by_id={3: ("Broadband", "2026-03-02")},
     )
 
     reply = _chat(
-        _openai(ai, base=ai.ollama_base_url, key="ollama"), JUDGE_SYSTEM_PROMPT, user
+        _openai(ai, base=ai.ollama_base_url, key="ollama"),
+        SYNTHESISER_SYSTEM_PROMPT,
+        user,
     )
 
-    assert [v["keep"] for v in reply["verdicts"]] == [False]
+    assert reply["answer_status"] == "not_found"
+    assert reply["citations"] == []
 
 
 def test_the_planner_asks_for_more_on_a_too_broad_question(ai: FakeAI) -> None:
@@ -342,54 +346,22 @@ def test_a_month_answer_lists_the_documents_earliest_first(ai: FakeAI) -> None:
     assert answer.index("1 April") < answer.index("16 April") < answer.index("25 April")
 
 
-def test_the_judge_keeps_only_documents_dated_in_the_month_asked(ai: FakeAI) -> None:
-    user = build_judge_user_message(
+def test_a_month_answer_cites_only_documents_dated_in_the_month_asked(
+    ai: FakeAI,
+) -> None:
+    user = build_synthesiser_user_message(
         "What came in April 2026?",
-        [
-            JudgeCandidate(
-                document_id=2,
-                snippet="Total due 98.40 EUR.",
-                title="Electricity bill April 2026",
-                created="2026-04-01T00:00:00+00:00",
-            ),
-            JudgeCandidate(
-                document_id=1,
-                snippet="Total due 120.00 EUR.",
-                title="Electricity bill March 2026",
-                created="2026-03-01T00:00:00+00:00",
-            ),
-        ],
+        [(2, "Total due 98.40 EUR."), (1, "Total due 120.00 EUR."), (4, "Text.")],
+        documents_by_id={
+            2: ("Electricity bill April 2026", "2026-04-01"),
+            1: ("Electricity bill March 2026", "2026-03-01"),
+        },
     )
 
-    reply = _chat(_openai(ai), JUDGE_SYSTEM_PROMPT, user)
+    reply = _chat(_openai(ai), SYNTHESISER_SYSTEM_PROMPT, user)
 
-    kept = {v["document_id"]: v["keep"] for v in reply["verdicts"]}
-    assert kept == {2: True, 1: False}
-
-
-def test_the_judge_ranks_a_months_documents_earliest_first(ai: FakeAI) -> None:
-    def candidate(i: int, day: str | None) -> JudgeCandidate:
-        return JudgeCandidate(
-            document_id=i,
-            snippet="Text.",
-            title=f"Doc {i}",
-            created=f"2026-04-{day}T00:00:00+00:00" if day else None,
-        )
-
-    user = build_judge_user_message(
-        "What came in April 2026?",
-        [
-            candidate(3, "16"),
-            candidate(4, None),
-            candidate(1, "25"),
-            candidate(2, "01"),
-        ],
-    )
-
-    reply = _chat(_openai(ai), JUDGE_SYSTEM_PROMPT, user)
-
-    ranked = sorted(reply["verdicts"], key=lambda v: -v["score"])
-    assert [v["document_id"] for v in ranked] == [2, 3, 1, 4]
+    assert reply["citations"] == [2]
+    assert "March" not in reply["answer"]
 
 
 def test_a_fresh_install_answers_without_the_similarity_gate(tmp_path: Path) -> None:
@@ -573,3 +545,114 @@ def test_the_fakes_serve_a_fact_reader_call_over_http(ai: FakeAI) -> None:
     reply = _chat(_openai(ai), _READER_SYSTEM, user)
 
     assert reply["documents"][0]["amounts"][0]["value"] == "8.25"
+
+
+def test_the_note_writer_notes_each_document_and_quotes_a_receipts_total(
+    quick_reads: None,
+) -> None:
+    user = _reader_turn(
+        [
+            (11, "Vet visit", "Receipt", "Vet visit, paid 42.50 EUR.\nThank you."),
+            (12, "Boiler letter", "Letter", "Your service is due."),
+        ]
+    )
+
+    reply = fakes.chat_reply(NOTE_SYSTEM_PROMPT, user, None)
+
+    by_id = {n["document_id"]: n for n in reply["notes"]}
+    assert by_id[11]["kind"] == "receipt"
+    assert by_id[11]["amounts"] == [
+        {
+            "label": "total",
+            "value": "42.50",
+            "currency": "EUR",
+            "unit": "",
+            "quote": "42.50 EUR",
+        }
+    ]
+    assert by_id[11]["contents"] == "Vet visit, paid 42.50 EUR."
+    assert (by_id[12]["kind"], by_id[12]["amounts"]) == ("letter", [])
+    assert set(by_id[12]) == set(by_id[11])
+
+
+def test_the_scanner_answers_the_turn_the_real_scanner_sends(
+    quick_reads: None,
+) -> None:
+    stable, documents = build_fact_user_parts(
+        [
+            FactDocument(
+                5,
+                "Intro.\nThe boiler warranty ends in 2026.",
+                "Renewal",
+                "2026-02-03",
+                "Shop",
+                "Policy",
+                part=2,
+                parts=3,
+            ),
+            FactDocument(
+                6, "Nothing relevant.", "Other", "2026-02-03", "Shop", "Letter"
+            ),
+        ]
+    )
+    user = f"Question: when does the boiler warranty end\n\n{stable}{documents}"
+
+    reply = fakes.chat_reply(SCAN_SYSTEM_PROMPT, user, None)
+
+    by_id = {c["document_id"]: c for c in reply["candidates"]}
+    assert by_id[5]["quote"] == "The boiler warranty ends in 2026."
+    assert by_id[5]["score"] > by_id[6]["score"]
+    assert by_id[6]["quote"] == ""
+
+
+def test_the_scanner_is_found_by_its_prompt_when_no_schema_is_named() -> None:
+    reply = fakes.chat_reply(
+        SCAN_SYSTEM_PROMPT, _reader_turn([(5, "A", "Letter", "x")]), None
+    )
+
+    assert [c["document_id"] for c in reply["candidates"]] == [5]
+
+
+def test_the_note_writer_is_served_over_http(ai: FakeAI, quick_reads: None) -> None:
+    user = _reader_turn([(21, "Vet visit", "Receipt", "Paid 8.25 EUR.")])
+
+    reply = _chat(_openai(ai), NOTE_SYSTEM_PROMPT, user)
+
+    assert reply["notes"][0]["amounts"][0]["value"] == "8.25"
+
+
+@pytest.mark.parametrize("question", list(KNOWN_ANSWERS))
+def test_every_answer_asks_for_no_documents_and_gives_its_partial_reason(
+    ai: FakeAI, question: str
+) -> None:
+    known = KNOWN_ANSWERS[question]
+    ids = list(range(40, 40 + len(known.titles)))
+    user = build_synthesiser_user_message(
+        question,
+        [(i, "Text.") for i in ids],
+        documents_by_id={
+            i: (t, "2026-01-01") for i, t in zip(ids, known.titles, strict=True)
+        },
+    )
+
+    reply = _chat(_openai(ai), SYNTHESISER_SYSTEM_PROMPT, user)
+
+    assert reply["request_ids"] == []
+    assert reply["partial_reason"] == known.partial_reason
+
+
+def test_one_scripted_lookup_is_partial_with_a_reason() -> None:
+    known = KNOWN_ANSWERS["did i pay the home insurance renewal in 2025"]
+
+    assert known.status == "partial"
+    assert known.partial_reason == "no receipt found for the 2025 renewal"
+
+
+def test_an_unscripted_answer_asks_for_no_documents_and_gives_no_reason() -> None:
+    user = build_synthesiser_user_message(
+        "something unscripted", [(3, "Text.")], documents_by_id={3: ("Doc", None)}
+    )
+
+    reply = fakes.chat_reply(SYNTHESISER_SYSTEM_PROMPT, user, None)
+
+    assert (reply["request_ids"], reply["partial_reason"]) == ([], "")

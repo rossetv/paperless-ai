@@ -307,21 +307,11 @@ class TestJudgeSettings:
         )
         assert settings.SEARCH_JUDGE_REASONING_EFFORT == "high"
 
-    def test_invalid_reasoning_effort_raises(self, mocker) -> None:
-        with pytest.raises(ValueError, match="SEARCH_JUDGE_REASONING_EFFORT"):
-            _build(mocker, {**_MINIMAL_ENV, "SEARCH_JUDGE_REASONING_EFFORT": "lots"})
-
-    def test_minimal_coerces_to_none_with_warning(self, mocker) -> None:
-        warn = mocker.patch("common.config._parsers.log.warning")
+    def test_an_ignored_reasoning_effort_is_kept_as_written(self, mocker) -> None:
         settings = _build(
-            mocker, {**_MINIMAL_ENV, "SEARCH_JUDGE_REASONING_EFFORT": "minimal"}
+            mocker, {**_MINIMAL_ENV, "SEARCH_JUDGE_REASONING_EFFORT": "lots"}
         )
-        assert settings.SEARCH_JUDGE_REASONING_EFFORT == "none"
-        warn.assert_any_call(
-            "config.reasoning_effort_minimal_coerced",
-            var_name="SEARCH_JUDGE_REASONING_EFFORT",
-            coerced_to="none",
-        )
+        assert settings.SEARCH_JUDGE_REASONING_EFFORT == "lots"
 
 
 class TestRelevanceTierThresholds:
@@ -504,3 +494,114 @@ class TestSetReaderModel:
         from common.config import CONFIG_KEYS
 
         assert {"SEARCH_READER_PROVIDER", "SEARCH_READER_MODEL"} <= CONFIG_KEYS
+
+
+class TestNotesModel:
+    def test_unset_provider_follows_the_answer_job_not_llm_provider(
+        self, mocker
+    ) -> None:
+        settings = _build(
+            mocker,
+            {
+                **_MINIMAL_ENV,
+                "ANTHROPIC_API_KEY": "sk-ant-test",
+                "SEARCH_ANSWER_PROVIDER": "anthropic",
+            },
+        )
+        assert settings.SEARCH_NOTES_PROVIDER == "anthropic"
+        assert settings.SEARCH_NOTES_MODEL == "claude-haiku-5-5"
+
+    def test_openai_notes_default_to_the_cheap_model(self, mocker) -> None:
+        settings = _build(mocker, dict(_MINIMAL_ENV))
+        assert settings.SEARCH_NOTES_PROVIDER == "openai"
+        assert settings.SEARCH_NOTES_MODEL == "gpt-6-luna"
+
+    def test_on_ollama_the_notes_follow_the_answer_jobs_own_model(self, mocker) -> None:
+        settings = _build(
+            mocker,
+            {
+                **_MINIMAL_ENV,
+                "SEARCH_ANSWER_PROVIDER": "ollama",
+                "SEARCH_ANSWER_MODEL": "qwen3:32b",
+            },
+        )
+        assert settings.SEARCH_NOTES_MODEL == "qwen3:32b"
+
+    def test_a_notes_provider_of_its_own_gets_its_providers_default(
+        self, mocker
+    ) -> None:
+        settings = _build(
+            mocker,
+            {
+                **_MINIMAL_ENV,
+                "ANTHROPIC_API_KEY": "sk-ant-test",
+                "SEARCH_ANSWER_PROVIDER": "openai",
+                "SEARCH_NOTES_PROVIDER": "anthropic",
+            },
+        )
+        assert settings.SEARCH_NOTES_MODEL == "claude-haiku-5-5"
+
+    def test_a_notes_step_on_anthropic_needs_its_key(self, mocker) -> None:
+        with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
+            _build(mocker, {**_MINIMAL_ENV, "SEARCH_NOTES_PROVIDER": "anthropic"})
+
+    def test_a_notes_step_on_ollama_resolves_the_base_url(self, mocker) -> None:
+        settings = _build(mocker, {**_MINIMAL_ENV, "SEARCH_NOTES_PROVIDER": "ollama"})
+        assert settings.OLLAMA_BASE_URL is not None
+
+
+class TestLookupSettings:
+    def test_defaults(self, mocker) -> None:
+        settings = _build(mocker, dict(_MINIMAL_ENV))
+        assert settings.SEARCH_LOOKUP_CANDIDATES == 50
+        assert settings.SEARCH_LOOKUP_READ_TOKENS == 48_000
+        assert settings.SEARCH_LOOKUP_SCAN is False
+
+    @pytest.mark.parametrize(
+        "key, value",
+        [
+            ("SEARCH_LOOKUP_CANDIDATES", "9"),
+            ("SEARCH_LOOKUP_CANDIDATES", "201"),
+            ("SEARCH_LOOKUP_READ_TOKENS", "7999"),
+            ("SEARCH_LOOKUP_READ_TOKENS", "200001"),
+        ],
+    )
+    def test_a_value_outside_its_range_is_refused(self, mocker, key, value) -> None:
+        with pytest.raises(ValueError, match=key):
+            _build(mocker, {**_MINIMAL_ENV, key: value})
+
+    @pytest.mark.parametrize(
+        "key, low, high",
+        [
+            ("SEARCH_LOOKUP_CANDIDATES", 10, 200),
+            ("SEARCH_LOOKUP_READ_TOKENS", 8_000, 200_000),
+        ],
+    )
+    def test_the_range_ends_are_accepted(self, mocker, key, low, high) -> None:
+        assert getattr(_build(mocker, {**_MINIMAL_ENV, key: str(low)}), key) == low
+        assert getattr(_build(mocker, {**_MINIMAL_ENV, key: str(high)}), key) == high
+
+    def test_the_scan_switch_reads_on_and_off(self, mocker) -> None:
+        on = _build(mocker, {**_MINIMAL_ENV, "SEARCH_LOOKUP_SCAN": "on"})
+        off = _build(mocker, {**_MINIMAL_ENV, "SEARCH_LOOKUP_SCAN": "off"})
+        assert (on.SEARCH_LOOKUP_SCAN, off.SEARCH_LOOKUP_SCAN) == (True, False)
+
+    def test_the_retired_judge_keys_still_parse(self, mocker) -> None:
+        settings = _build(
+            mocker,
+            {
+                **_MINIMAL_ENV,
+                "SEARCH_JUDGE_PROVIDER": "openai",
+                "SEARCH_JUDGE_MODEL": "gpt-6-luna",
+                "SEARCH_GATE_JUDGE": "false",
+                "SEARCH_GATE_RELEVANCE": "false",
+                "SEARCH_JUDGE_RATIONALES": "false",
+            },
+        )
+        assert settings.SEARCH_GATE_JUDGE is False
+        assert settings.SEARCH_JUDGE_MODEL == "gpt-6-luna"
+
+
+def test_a_judge_pinned_to_anthropic_needs_no_anthropic_key(mocker) -> None:
+    settings = _build(mocker, {**_MINIMAL_ENV, "SEARCH_JUDGE_PROVIDER": "anthropic"})
+    assert settings.SEARCH_JUDGE_PROVIDER == "anthropic"

@@ -547,6 +547,16 @@ describe('phaseSummary', () => {
     expect(at('read', { read: 280, matching: 90, failed: 16 })).toBe('280 checked, 90 match · 16 could not be read');
   });
 
+  it('note and order: say how many candidates were noted, how many from earlier, and how they were ordered', () => {
+    const at = (phase: PhaseRecord['phase'], detail: Record<string, unknown>): string | null =>
+      render(<>{phaseSummary({ phase, label: phase, detail, tokens: null, cost: null, ms: 1 })}</>).container.textContent;
+    expect(at('note', { done: 50, total: 50, from_cache: 32 })).toBe('50 documents noted · 32 from earlier');
+    expect(at('note', { done: 1, total: 1, from_cache: 0 })).toBe('1 document noted');
+    expect(at('note', { done: 48, total: 50, from_cache: 0 })).toBe('48 of 50 documents noted');
+    expect(at('order', { scanned: true })).toBe('Ordered by how well each fits the question');
+    expect(at('order', { scanned: false })).toBe('Kept in search order');
+  });
+
   it('plan: shows N searches planned', () => {
     const record = makePlanRecord(3);
     const { container } = render(<>{phaseSummary(record)}</>);

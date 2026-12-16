@@ -59,9 +59,9 @@ _DEFAULT_PAPERLESS_URL = "http://paperless:8000"
 DEFAULT_FORWARDED_ALLOW_IPS = (
     "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
 )
-# An answered query is estimated at 15,000 to 35,000 LLM tokens with the
-# default search limits, so this allows a key a few dozen a day.
-_DEFAULT_SEARCH_KEY_DAILY_TOKEN_QUOTA = 1_000_000
+# No default daily limit: a lookup notes dozens of documents, so any default
+# would stop a key mid-day. An operator who wants a cap sets one.
+_DEFAULT_SEARCH_KEY_DAILY_TOKEN_QUOTA = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,8 +72,10 @@ class ProviderDefaults:
     classify_models: list[str]
     planner_model: str
     answer_model: str
+    # No step uses it; still sent in the settings catalogue for older clients.
     judge_model: str
     reader_model: str
+    notes_model: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +85,7 @@ class EffortDefaults:
     ocr: str
     classify: str
     planner: str
+    # No step uses it; still sent in the settings catalogue for older clients.
     judge: str
     answer: str
 
@@ -102,6 +105,8 @@ def default_models_for(
             answer_model="gemma3:27b",
             judge_model="gemma3:12b",
             reader_model="gemma3:27b",
+            # A local install runs the models it has pulled: the answer's.
+            notes_model="gemma3:27b",
         )
     if provider == "anthropic":
         return ProviderDefaults(
@@ -111,6 +116,7 @@ def default_models_for(
             answer_model="claude-opus-5-5",
             judge_model="claude-sonnet-5-5",
             reader_model="claude-sonnet-5-5",
+            notes_model="claude-haiku-5-5",
         )
     return ProviderDefaults(
         ocr_models=["gpt-6-luna", "gpt-6.1-terra"],
@@ -119,6 +125,7 @@ def default_models_for(
         answer_model="gpt-6.1-terra",
         judge_model="gpt-6-luna",
         reader_model="gpt-6.1-terra",
+        notes_model="gpt-6-luna",
     )
 
 
@@ -129,7 +136,7 @@ def default_efforts_for(
 
     OCR is perception, not reasoning, and the highest-volume call (one per
     page), so it spends no reasoning tokens; schema-constrained classification
-    needs little deliberation; the judge only gates relevance. Every provider
+    needs little deliberation. Every provider
     shares these today; on Claude, ``none`` means low effort with thinking off.
     """
     del provider
@@ -167,15 +174,16 @@ class Settings:
     # Required whenever any step uses Anthropic; "" otherwise.
     ANTHROPIC_API_KEY: str
 
-    # Per-step providers; each defaults to LLM_PROVIDER (the judge to the
-    # planner, the set reader to the answer step). common.llm routes each step
-    # to its provider's client.
+    # Per-step providers; each defaults to LLM_PROVIDER (the set reader and the
+    # document noter to the answer step). common.llm routes each step to its
+    # provider's client. SEARCH_JUDGE_PROVIDER is accepted and ignored.
     OCR_PROVIDER: Literal["openai", "ollama", "anthropic"]
     CLASSIFY_PROVIDER: Literal["openai", "ollama", "anthropic"]
     SEARCH_PLANNER_PROVIDER: Literal["openai", "ollama", "anthropic"]
     SEARCH_JUDGE_PROVIDER: Literal["openai", "ollama", "anthropic"]
     SEARCH_ANSWER_PROVIDER: Literal["openai", "ollama", "anthropic"]
     SEARCH_READER_PROVIDER: Literal["openai", "ollama", "anthropic"]
+    SEARCH_NOTES_PROVIDER: Literal["openai", "ollama", "anthropic"]
 
     OCR_MODELS: list[str]
     CLASSIFY_MODELS: list[str]
@@ -319,12 +327,12 @@ class Settings:
     MCP ``deep_search`` tool) per UTC calendar day. The free MCP
     ``semantic_search`` tool makes no LLM call and records no tokens.
 
-    Defaults to 1,000,000 tokens, so a deployment that never set it is capped:
-    an API-key caller whose tokens-used-today has reached the quota is rejected
+    Defaults to ``0``, **unlimited**: a lookup notes dozens of documents, so no
+    fixed default fits every deployment. Set a number to cap each key: an
+    API-key caller whose tokens-used-today has reached the quota is rejected
     (HTTP 429 on REST, an error on MCP) before the pipeline runs, and a
     completed query's total tokens are recorded against the key's daily bucket.
-    ``0`` means **unlimited** — the quota is disabled and the search path
-    performs zero quota-related database I/O.
+    While it is ``0`` the search path performs zero quota-related database I/O.
 
     Cookie/browser callers are never limited — the cap targets programmatic
     keys, the credentials a leak exposes. It is a **soft** cap: usage is
@@ -339,40 +347,36 @@ class Settings:
     SEARCH_SKIP_PLANNER_FOR_TRIVIAL: bool
 
     SEARCH_GATE_JUDGE: bool
-    """Enable the document-relevance judge (Layer 3, a cheap pre-synthesis call).
-
-    When ``True`` (the default), a cheap ``SEARCH_JUDGE_MODEL`` call screens the
-    retrieved documents before the expensive answer model: it bails to
-    ``no_match`` when nothing is relevant, otherwise filters the chunk set to the
-    relevant documents. Recall-biased and fail-open — any judge failure proceeds
-    to synthesis over all chunks. Set ``False`` to restore the pre-judge path.
-    """
+    """Accepted and ignored: search no longer runs a relevance judge. Kept so an
+    existing ``.env`` or saved setting still loads."""
     SEARCH_JUDGE_RATIONALES: bool
-    """Instruct the relevance judge to write a one-line reason per document.
-
-    When ``True`` (the default), each document verdict carries a short
-    justification (``≤ 200`` characters) from the judge — visible in the live
-    trace UI. The rationale adds a few extra tokens per query but provides
-    transparency about why a document was kept or dropped. Set ``False`` to
-    suppress rationales (the ``reason`` field will be an empty string) and save
-    those tokens.
-    """
+    """Accepted and ignored: search no longer runs a relevance judge. Kept so an
+    existing ``.env`` or saved setting still loads."""
     SEARCH_JUDGE_MODEL: str
-    """The model for the relevance judge. On ``openai`` defaults to
-    ``gpt-6-luna`` (independent of the planner's ``gpt-6.1-terra``); on
-    ``ollama`` it still follows the planner default (``gemma3:12b``). Set
-    independently to run the judge on a cheaper or sharper model than the
-    planner."""
+    """Accepted and ignored: search no longer runs a relevance judge. Kept so an
+    existing ``.env`` or saved setting still loads."""
     SEARCH_READER_MODEL: str
     """The model that reads every candidate document of a set question ("how
     much did I spend on gas in 2025") and copies out what each one is and the
     amounts it states. Defaults per provider to ``claude-sonnet-5-5``
     (Anthropic), ``gpt-6.1-terra`` (OpenAI) or ``gemma3:27b`` (Ollama). It only
     describes documents; which ones count is decided by the answer model."""
+    SEARCH_NOTES_MODEL: str
+    """The model that notes each candidate of a lookup ("which document says
+    what"), reading it whole. Defaults per provider to ``claude-haiku-5-5``
+    (Anthropic), ``gpt-6-luna`` (OpenAI) or the answer model (Ollama). It only
+    describes documents; it never removes one."""
+    SEARCH_LOOKUP_CANDIDATES: int
+    """How many candidates a lookup gathers and notes (10 to 200, default 50)."""
+    SEARCH_LOOKUP_READ_TOKENS: int
+    """The token budget for the documents a lookup reads in full
+    (8,000 to 200,000, default 48,000)."""
+    SEARCH_LOOKUP_SCAN: bool
+    """Order a lookup's candidates by a question-aware scan instead of by
+    retrieval order. Internal: it has no Settings row."""
     SEARCH_JUDGE_REASONING_EFFORT: str
-    """Reasoning effort for the judge (``none``/``low``/``medium``/``high``/``xhigh``).
-    Defaults to ``none`` — a coarse on-topic classification that does not need
-    deep reasoning; raise it if the judge bails or filters too aggressively."""
+    """Accepted and ignored: search no longer runs a relevance judge. Kept so an
+    existing ``.env`` or saved setting still loads."""
     # Fail-fast gates.
     SEARCH_GATE_ADEQUACY: bool
     """Enable the query-adequacy gate (Layer 1, folded into the planner call).
@@ -685,15 +689,18 @@ def _build_settings_reporting_missing(
     reader_provider = _resolve_step_provider(
         source, "SEARCH_READER_PROVIDER", answer_provider
     )
+    notes_provider = _resolve_step_provider(
+        source, "SEARCH_NOTES_PROVIDER", answer_provider
+    )
 
     # One shared Ollama connection, resolved if any step uses Ollama.
     any_ollama = "ollama" in (
         ocr_provider,
         classify_provider,
         planner_provider,
-        judge_provider,
         answer_provider,
         reader_provider,
+        notes_provider,
         embedding_provider,
     )
     ollama_base_url = (
@@ -708,9 +715,14 @@ def _build_settings_reporting_missing(
     default_answer_model = default_models_for(answer_provider).answer_model
     default_judge_model = default_models_for(judge_provider).judge_model
     default_reader_model = default_models_for(reader_provider).reader_model
+    default_notes_model = default_models_for(notes_provider).notes_model
     if reader_provider == "ollama" and answer_provider == "ollama":
         # A local install runs the models it has pulled: the answer job's.
         default_reader_model = _get_str_env(
+            source, "SEARCH_ANSWER_MODEL", default_answer_model
+        )
+    if notes_provider == "ollama" and answer_provider == "ollama":
+        default_notes_model = _get_str_env(
             source, "SEARCH_ANSWER_MODEL", default_answer_model
         )
 
@@ -730,9 +742,10 @@ def _build_settings_reporting_missing(
         planner_provider,
         default_efforts_for(planner_provider).planner,
     )
-    judge_effort = effort(
+    # Ignored, so kept as written: a hidden key must not refuse a save.
+    judge_effort = _get_str_env(
+        source,
         "SEARCH_JUDGE_REASONING_EFFORT",
-        judge_provider,
         default_efforts_for(judge_provider).judge,
     )
     answer_effort = effort(
@@ -745,9 +758,9 @@ def _build_settings_reporting_missing(
         "OCR_PROVIDER": ocr_provider,
         "CLASSIFY_PROVIDER": classify_provider,
         "SEARCH_PLANNER_PROVIDER": planner_provider,
-        "SEARCH_JUDGE_PROVIDER": judge_provider,
         "SEARCH_ANSWER_PROVIDER": answer_provider,
         "SEARCH_READER_PROVIDER": reader_provider,
+        "SEARCH_NOTES_PROVIDER": notes_provider,
     }
     anthropic_steps = [k for k, v in step_providers.items() if v == "anthropic"]
 
@@ -832,6 +845,7 @@ def _build_settings_reporting_missing(
         SEARCH_JUDGE_PROVIDER=judge_provider,
         SEARCH_ANSWER_PROVIDER=answer_provider,
         SEARCH_READER_PROVIDER=reader_provider,
+        SEARCH_NOTES_PROVIDER=notes_provider,
         OCR_MODELS=_get_csv_env(
             source,
             "OCR_MODELS",
@@ -1003,6 +1017,22 @@ def _build_settings_reporting_missing(
         SEARCH_READER_MODEL=_get_str_env(
             source, "SEARCH_READER_MODEL", default_reader_model
         ),
+        SEARCH_NOTES_MODEL=_get_str_env(
+            source, "SEARCH_NOTES_MODEL", default_notes_model
+        ),
+        SEARCH_LOOKUP_CANDIDATES=_require_at_least_one(
+            "SEARCH_LOOKUP_CANDIDATES",
+            _get_int_env(source, "SEARCH_LOOKUP_CANDIDATES", 50),
+            minimum=10,
+            maximum=200,
+        ),
+        SEARCH_LOOKUP_READ_TOKENS=_require_at_least_one(
+            "SEARCH_LOOKUP_READ_TOKENS",
+            _get_int_env(source, "SEARCH_LOOKUP_READ_TOKENS", 48_000),
+            minimum=8_000,
+            maximum=200_000,
+        ),
+        SEARCH_LOOKUP_SCAN=_get_bool_env(source, "SEARCH_LOOKUP_SCAN", False),
         SEARCH_JUDGE_REASONING_EFFORT=judge_effort,
         SEARCH_GATE_ADEQUACY=_get_bool_env(source, "SEARCH_GATE_ADEQUACY", True),
         SEARCH_GATE_RELEVANCE=_get_bool_env(source, "SEARCH_GATE_RELEVANCE", True),

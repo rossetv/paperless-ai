@@ -15,7 +15,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from search.mcp_server import build_mcp_app as _real_build_mcp_app
-from search.models import Continuation, SearchResult
+from search.models import Continuation, Coverage, SearchResult
 from search.offload import LazySemaphore
 from tests.helpers.factories import (
     make_search_result,
@@ -388,7 +388,7 @@ async def test_tools_list_exposes_the_expected_tools() -> None:
 async def test_search_tools_mark_document_fields_untrusted(
     tool: str, arguments: dict[str, str]
 ) -> None:
-    """Both search tools name answer, sources and plan as untrusted data."""
+    """Both search tools name answer, sources, plan and the partial reason as untrusted data."""
     from tests.helpers.mcp_client import connect_client, untrusted_fields
 
     mcp_app = build_mcp_app(_make_core(), _make_settings(), _app_db_path())
@@ -397,7 +397,7 @@ async def test_search_tools_mark_document_fields_untrusted(
         result = await client.call_tool(tool, arguments)
 
     payload = json.loads(result.content[0].text)
-    assert untrusted_fields(payload) == ["answer", "sources", "plan"]
+    assert untrusted_fields(payload) == ["answer", "sources", "plan", "status_reason"]
 
 
 @pytest.mark.anyio
@@ -908,3 +908,25 @@ async def test_deep_search_returns_how_to_read_the_rest() -> None:
         "remaining": 512,
         "reason": "time",
     }
+
+
+@pytest.mark.anyio
+async def test_deep_search_says_why_it_is_partial_and_how_many_were_noted() -> None:
+    from tests.helpers.mcp_client import connect_client
+
+    core = _make_core(
+        answer_result=dataclasses.replace(
+            _answer_result(),
+            answer_status="partial",
+            status_reason="no receipt found for the 2026 renewal",
+            coverage=Coverage(matched=19, read=6, basis="filters", noted=13),
+        )
+    )
+    mcp_app = build_mcp_app(core, _make_settings(), _app_db_path())
+
+    async with connect_client(mcp_app._server) as client:
+        result = await client.call_tool("deep_search", {"question": "car insurance"})
+
+    payload = json.loads(result.content[0].text)
+    assert payload["status_reason"] == "no receipt found for the 2026 renewal"
+    assert payload["coverage"]["noted"] == 13

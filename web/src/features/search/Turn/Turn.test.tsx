@@ -162,6 +162,37 @@ describe('Turn', () => {
     expect(screen.getByText('Read 10 of 36 matching documents')).toBeInTheDocument();
   });
 
+  it('says why a partial answer is partial when the server gives a reason', () => {
+    renderTurn({
+      state: done({
+        answer_status: 'partial',
+        status_reason: ' no receipt found for the 2026 renewal ',
+        coverage: { matched: 19, read: 6, basis: 'filters', noted: 13 },
+      }),
+    });
+    expect(screen.getByText('Partly answered: no receipt found for the 2026 renewal')).toBeInTheDocument();
+    cleanup();
+    for (const reason of ['  ', 7]) {
+      renderTurn({ state: done({ answer_status: 'partial', status_reason: reason } as unknown as Partial<AskResponse>) });
+      expect(screen.getByText(/^Partly answered from 2 documents/)).toBeInTheDocument();
+      cleanup();
+    }
+  });
+
+  it('says nothing of how many were read when every match was read or noted', () => {
+    renderTurn({
+      state: done({ answer_status: 'partial', coverage: { matched: 19, read: 6, basis: 'filters', noted: 13 } }),
+    });
+    expect(screen.queryByText(/matching document/)).toBeNull();
+  });
+
+  it('says how many were read and noted when some match was neither', () => {
+    renderTurn({
+      state: done({ answer_status: 'partial', coverage: { matched: 60, read: 6, basis: 'filters', noted: 40 } }),
+    });
+    expect(screen.getByText('Read 6 of 60 matching documents and noted 40 more')).toBeInTheDocument();
+  });
+
   it('says why reading stopped short, and offers to read the documents left', async () => {
     const onReadRest = vi.fn();
     renderTurn({

@@ -54,33 +54,47 @@ LONG_DOCUMENT_CHARS = 16_000
 WINDOW_OVERLAP = 600
 
 
-def windows(document: FactDocument) -> list[FactDocument]:
+def windows(document: FactDocument, max_parts: int | None = None) -> list[FactDocument]:
     """*document* as the parts it is read in: itself when it is short enough,
     else overlapping parts of at most :data:`LONG_DOCUMENT_CHARS` characters
-    that together hold every character of it."""
+    that together hold every character of it.
+
+    With *max_parts*, a document of more parts keeps its first part and the
+    parts holding its ``focus`` offsets, best first, up to that many; each
+    keeps its number of the document's whole count.
+    """
     text = document.text
     if len(text) <= LONG_DOCUMENT_CHARS:
         return [document]
     step = LONG_DOCUMENT_CHARS - WINDOW_OVERLAP
     starts = list(range(0, len(text) - WINDOW_OVERLAP, step))
+    kept = list(range(len(starts)))
+    if max_parts is not None and len(kept) > max_parts:
+        chosen = dict.fromkeys(
+            [0, *(min(offset // step, len(starts) - 1) for offset in document.focus)]
+        )
+        kept = sorted(list(chosen)[:max_parts])
     return [
         replace(
             document,
-            text=text[start : start + LONG_DOCUMENT_CHARS],
-            part=n,
+            text=text[starts[i] : starts[i] + LONG_DOCUMENT_CHARS],
+            part=i + 1,
             parts=len(starts),
         )
-        for n, start in enumerate(starts, start=1)
+        for i in kept
     ]
 
 
-def pack_documents(documents: Sequence[FactDocument]) -> list[list[FactDocument]]:
+def pack_documents(
+    documents: Sequence[FactDocument], max_parts: int | None = None
+) -> list[list[FactDocument]]:
     """Group *documents*, in order, into packs for one reader call each.
 
     A pack holds up to :data:`PACK_DOCUMENTS` documents and
     :data:`PACK_CHARS` characters of text. A document longer than
     :data:`LONG_DOCUMENT_CHARS` makes a pack of its own parts
-    (:func:`windows`), each read by a call of its own.
+    (:func:`windows`, at most *max_parts* of them), each read by a call of
+    its own.
     """
     packs: list[list[FactDocument]] = []
     current: list[FactDocument] = []
@@ -90,7 +104,7 @@ def pack_documents(documents: Sequence[FactDocument]) -> list[list[FactDocument]
             if current:
                 packs.append(current)
                 current, size = [], 0
-            packs.append(windows(document))
+            packs.append(windows(document, max_parts))
             continue
         if current and (
             len(current) == PACK_DOCUMENTS or size + len(document.text) > PACK_CHARS

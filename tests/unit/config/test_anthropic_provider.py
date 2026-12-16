@@ -50,7 +50,9 @@ class TestAnthropicKey:
 
         assert APPDB_SECRET_KEYS == SECRET_KEYS
 
-    @pytest.mark.parametrize("key", _STEP_KEYS)
+    @pytest.mark.parametrize(
+        "key", [k for k in _STEP_KEYS if k != "SEARCH_JUDGE_PROVIDER"]
+    )
     def test_missing_key_names_the_step_that_needs_it(self, key: str) -> None:
         with pytest.raises(ValueError, match=f"ANTHROPIC_API_KEY.*{key}"):
             build_settings({**_BASE, key: "anthropic"})
@@ -140,7 +142,6 @@ _EFFORT_KEYS = (
     ("OCR_REASONING_EFFORT", "OCR_PROVIDER"),
     ("CLASSIFY_REASONING_EFFORT", "CLASSIFY_PROVIDER"),
     ("SEARCH_PLANNER_REASONING_EFFORT", "SEARCH_PLANNER_PROVIDER"),
-    ("SEARCH_JUDGE_REASONING_EFFORT", "SEARCH_JUDGE_PROVIDER"),
     ("SEARCH_ANSWER_REASONING_EFFORT", "SEARCH_ANSWER_PROVIDER"),
 )
 
@@ -161,6 +162,15 @@ class TestMaxEffort:
         env = {**_BASE, "OLLAMA_BASE_URL": "http://localhost:11434"}
         with pytest.raises(ValueError, match=f"{effort_key}.*'max'.*anthropic"):
             build_settings({**env, provider_key: provider, effort_key: "max"})
+
+    def test_the_ignored_judge_effort_never_refuses_a_save(self) -> None:
+        s = build_settings({**_BASE, "SEARCH_JUDGE_REASONING_EFFORT": "max"})
+        assert s.LLM_PROVIDER == "openai"
+        assert s.SEARCH_JUDGE_REASONING_EFFORT == "max"
+
+    def test_an_ignored_judge_provider_does_not_ask_for_ollama(self) -> None:
+        s = build_settings({**_BASE, "SEARCH_JUDGE_PROVIDER": "ollama"})
+        assert s.OLLAMA_BASE_URL is None
 
     def test_max_follows_the_step_not_the_deployment(self) -> None:
         env = {**_ANTHROPIC, "SEARCH_ANSWER_PROVIDER": "openai"}

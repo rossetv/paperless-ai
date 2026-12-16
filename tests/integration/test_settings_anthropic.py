@@ -318,6 +318,7 @@ def test_providers_keeps_the_recommended_models_by_name_when_the_key_does_not_li
     assert [(m["id"], m["label"], m["current"]) for m in models] == [
         ("claude-opus-5-5", "Claude Opus 5.5", True),
         ("claude-sonnet-5-5", "Claude Sonnet 5.5", True),
+        ("claude-haiku-5-5", "Claude Haiku 5.5", True),
         ("claude-old-1", "Claude Old 1", False),
     ]
 

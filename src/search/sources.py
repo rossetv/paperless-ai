@@ -69,22 +69,17 @@ def assemble_sources(
     store_reader: StoreReader,
     paperless_public_url: str,
     thresholds: RelevanceThresholds,
-    judge_scores: dict[int, float] | None = None,
     answer: str = "",
 ) -> tuple[SourceDocument, ...]:
     """Build ranked source documents from the retrieved chunks.
 
-    Documents sort by the judge's relevance score when there is one: the judge
-    read each document's metadata and snippet, a far stronger signal than the
-    rank-based RRF score. A document without a judge score sorts on its RRF
-    score, which also breaks ties.
+    Documents sort by their best chunk's RRF score, highest first.
 
     Args:
         paperless_public_url: The browser-facing Paperless base URL, without
             a trailing slash.
         thresholds: Relevance-badge cut-points, applied to each document's
             best vector similarity.
-        judge_scores: ``{document_id: judge_score}``; ``None`` when no judge ran.
         answer: The answer drawn from *chunks*; each source's passages are the
             chunks holding most of its words, trimmed around them.
     """
@@ -96,7 +91,6 @@ def assemble_sources(
     document_ids = list(best_score.keys())
     indexed = store_reader.get_documents(document_ids)
     indexed_by_id = {document.id: document for document in indexed}
-    scores = judge_scores or {}
 
     sources = [
         _build_source(
@@ -110,10 +104,7 @@ def assemble_sources(
         )
         for document_id in document_ids
     ]
-    sources.sort(
-        key=lambda source: (scores.get(source.document_id, source.score), source.score),
-        reverse=True,
-    )
+    sources.sort(key=lambda source: source.score, reverse=True)
     return tuple(sources)
 
 
