@@ -1,0 +1,317 @@
+"""Typed parts of an answer beside its prose: figure, table, chart, timeline, facts.
+
+The synthesiser may return a ``blocks`` list with its answer. It is written
+from untrusted document text, so :func:`read_blocks` keeps only blocks that
+are whole and well formed, and rebuilds each from known keys: a block with a
+field of the wrong type, too long, holding markup or a link, a number that is
+not finite, or citing no document among the answer's sources is dropped,
+never passed on. Every field stays a plain string or number; the app draws
+the blocks itself as text.
+
+Each block cites document ids in ``cite`` lists, as the prose's ``[id]``
+markers do. An id outside the sources is removed from its list.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Callable, Collection, Mapping
+from datetime import date
+
+Block = dict[str, object]
+_Cite = Callable[[object], list[int]]
+
+MAX_BLOCKS = 6
+_MAX_CITES = 20
+# Past this a number is not exact in the browser, and no amount in an archive
+# comes near it.
+_MAX_MAGNITUDE = 1e15
+
+_CURRENCY = re.compile(r"[A-Z]{3}")
+_ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+# Angle brackets (any tag), control characters, a URL or a Markdown link.
+_UNSAFE = re.compile(
+    r"[<>\x00-\x1f\x7f]"
+    r"|[a-z][a-z0-9+.\-]*://"
+    r"|\bwww\."
+    r"|\b(?:javascript|data|vbscript|mailto|file):"
+    r"|\]\(",
+    re.IGNORECASE,
+)
+_COLUMN_KINDS = ("text", "date", "money", "number")
+_TONES = ("up", "down", "flat")
+
+
+class _Invalid(Exception):
+    """A block that is not whole and well formed."""
+
+
+def _text(value: object, max_length: int) -> str:
+    """A required plain string of 1 to *max_length* characters, trimmed."""
+    if not isinstance(value, str):
+        raise _Invalid
+    trimmed = value.strip()
+    if not trimmed or len(trimmed) > max_length or _UNSAFE.search(trimmed):
+        raise _Invalid
+    return trimmed
+
+
+def _optional_text(value: object, max_length: int) -> str | None:
+    """An optional plain string: missing, null or empty is ``None``."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    return _text(value, max_length)
+
+
+def _finite(value: object) -> float | int:
+    """A finite JSON number within the browser's exact range; never a boolean."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise _Invalid
+    try:
+        magnitude = abs(float(value))
+    except OverflowError as exc:
+        raise _Invalid from exc
+    if not math.isfinite(magnitude) or magnitude > _MAX_MAGNITUDE:
+        raise _Invalid
+    return value
+
+
+def _currency(value: object) -> str | None:
+    """A three-letter upper-case currency code, or ``None`` when absent."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or not _CURRENCY.fullmatch(value):
+        raise _Invalid
+    return value
+
+
+def _iso_day(value: object) -> str:
+    """``YYYY-MM-DD`` of a real calendar day."""
+    if not isinstance(value, str) or not _ISO_DAY.fullmatch(value):
+        raise _Invalid
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise _Invalid from exc
+    return value
+
+
+def _list(value: object, low: int, high: int) -> list[object]:
+    if not isinstance(value, list) or not low <= len(value) <= high:
+        raise _Invalid
+    return value
+
+
+def _record(value: object) -> Mapping[str, object]:
+    if not isinstance(value, dict):
+        raise _Invalid
+    return value
+
+
+def _figure(raw: Mapping[str, object], cite: _Cite) -> Block:
+    delta: Block | None = None
+    raw_delta = raw.get("delta")
+    if raw_delta is not None:
+        delta_record = _record(raw_delta)
+        delta_text = _optional_text(delta_record.get("text"), 60)
+        if delta_text is not None:
+            tone = delta_record.get("tone")
+            delta = {"text": delta_text, "tone": tone if tone in _TONES else "flat"}
+    return {
+        "type": "figure",
+        "value": _text(raw.get("value"), 32),
+        "label": _text(raw.get("label"), 120),
+        "cite": cite(raw.get("cite")),
+        "delta": delta,
+    }
+
+
+def _cell(value: object, kind: str) -> object:
+    if value is None:
+        return None
+    if kind in ("money", "number"):
+        return _finite(value)
+    if kind == "date":
+        return _iso_day(value)
+    return _text(value, 80)
+
+
+def _table(raw: Mapping[str, object], cite: _Cite) -> Block:
+    columns: list[Block] = []
+    for raw_column in _list(raw.get("columns"), 1, 6):
+        column = _record(raw_column)
+        kind = column.get("kind")
+        columns.append(
+            {
+                "label": _text(column.get("label"), 40),
+                "kind": kind if kind in _COLUMN_KINDS else "text",
+            }
+        )
+    currency = _currency(raw.get("currency"))
+    if currency is None and any(c["kind"] == "money" for c in columns):
+        raise _Invalid
+    rows: list[Block] = []
+    for raw_row in _list(raw.get("rows"), 1, 50):
+        row = _record(raw_row)
+        cells = _list(row.get("cells"), len(columns), len(columns))
+        rows.append(
+            {
+                "cells": [
+                    _cell(value, str(column["kind"]))
+                    for value, column in zip(cells, columns, strict=True)
+                ],
+                "cite": cite(row.get("cite")),
+            }
+        )
+    total: Block | None = None
+    raw_total = raw.get("total")
+    if raw_total is not None:
+        total_label = _optional_text(_record(raw_total).get("label"), 40)
+        if total_label is not None:
+            total = {"label": total_label}
+    return {
+        "type": "table",
+        "title": _optional_text(raw.get("title"), 80),
+        "currency": currency,
+        "columns": columns,
+        "rows": rows,
+        "total": total,
+    }
+
+
+def _chart(raw: Mapping[str, object], cite: _Cite) -> Block:
+    kind = raw.get("kind")
+    if kind not in ("bar", "line"):
+        raise _Invalid
+    points: list[Block] = []
+    for raw_point in _list(raw.get("points"), 3, 24):
+        point = _record(raw_point)
+        value = _finite(point.get("value"))
+        # A bar starts at zero, so a negative amount has no honest bar.
+        if kind == "bar" and value < 0:
+            raise _Invalid
+        points.append(
+            {
+                "label": _text(point.get("label"), 12),
+                "value": value,
+                "cite": cite(point.get("cite")),
+            }
+        )
+    currency = _currency(raw.get("currency"))
+    highlight = _optional_text(raw.get("highlight"), 12)
+    return {
+        "type": "chart",
+        "kind": kind,
+        "title": _optional_text(raw.get("title"), 80),
+        "currency": currency,
+        "unit": _optional_text(raw.get("unit"), 12) if currency is None else None,
+        "average": raw.get("average") is True,
+        "highlight": (
+            highlight if any(p["label"] == highlight for p in points) else None
+        ),
+        "points": points,
+    }
+
+
+def _timeline(raw: Mapping[str, object], cite: _Cite) -> Block:
+    events: list[Block] = []
+    for raw_event in _list(raw.get("events"), 1, 20):
+        event = _record(raw_event)
+        events.append(
+            {
+                "date": _iso_day(event.get("date")),
+                "title": _text(event.get("title"), 120),
+                "detail": _optional_text(event.get("detail"), 200),
+                "cite": cite(event.get("cite")),
+            }
+        )
+    return {
+        "type": "timeline",
+        "title": _optional_text(raw.get("title"), 80),
+        "events": events,
+    }
+
+
+def _facts(raw: Mapping[str, object], cite: _Cite) -> Block:
+    items: list[Block] = []
+    for raw_item in _list(raw.get("items"), 1, 12):
+        item = _record(raw_item)
+        items.append(
+            {
+                "label": _text(item.get("label"), 40),
+                "value": _text(item.get("value"), 80),
+                "cite": cite(item.get("cite")),
+            }
+        )
+    return {
+        "type": "facts",
+        "title": _optional_text(raw.get("title"), 80),
+        "items": items,
+    }
+
+
+_READERS: dict[str, Callable[[Mapping[str, object], _Cite], Block]] = {
+    "figure": _figure,
+    "table": _table,
+    "chart": _chart,
+    "timeline": _timeline,
+    "facts": _facts,
+}
+
+_PARTS = ("rows", "points", "events", "items")
+
+
+def _cites_any(block: Block) -> bool:
+    """Whether the block, or any of its parts, cites at least one source."""
+    if block.get("cite"):
+        return True
+    for key in _PARTS:
+        parts = block.get(key)
+        if isinstance(parts, list) and any(
+            isinstance(p, dict) and p.get("cite") for p in parts
+        ):
+            return True
+    return False
+
+
+def read_blocks(raw: object, source_ids: Collection[int]) -> tuple[Block, ...]:
+    """Return the well-formed blocks of *raw*, in order, citing only *source_ids*.
+
+    At most :data:`MAX_BLOCKS`, with at most one figure. Anything that is not
+    a list gives none.
+    """
+    if not isinstance(raw, list):
+        return ()
+    allowed = frozenset(source_ids)
+
+    def cite(value: object) -> list[int]:
+        if not isinstance(value, list):
+            return []
+        ids = [
+            n
+            for n in value[:_MAX_CITES]
+            if isinstance(n, int) and not isinstance(n, bool) and n in allowed
+        ]
+        return list(dict.fromkeys(ids))
+
+    blocks: list[Block] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("type")
+        reader = _READERS.get(kind) if isinstance(kind, str) else None
+        if reader is None:
+            continue
+        try:
+            block = reader(item, cite)
+        except _Invalid:
+            continue
+        if not _cites_any(block):
+            continue
+        if block["type"] == "figure" and any(b["type"] == "figure" for b in blocks):
+            continue
+        blocks.append(block)
+        if len(blocks) == MAX_BLOCKS:
+            break
+    return tuple(blocks)

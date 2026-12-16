@@ -6,6 +6,7 @@ round-trip; auth tests use Starlette's ``TestClient`` against the ASGI app.
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.metadata
 import json
 from unittest.mock import MagicMock
@@ -241,6 +242,25 @@ async def test_deep_search_calls_answer_and_returns_full_result() -> None:
     # the intended free by-product (see _serialise_result).
     assert "trace" not in payload["stats"]
     assert "cost" in payload["stats"]
+
+
+@pytest.mark.anyio
+async def test_deep_search_leaves_out_the_answer_blocks() -> None:
+    """A tool reads the answer text; the blocks are drawn only by the web app."""
+    from tests.helpers.mcp_client import connect_client
+
+    answer_result = dataclasses.replace(
+        _answer_result(), blocks=({"type": "facts", "title": None, "items": []},)
+    )
+    core = _make_core(answer_result=answer_result)
+    mcp_app = build_mcp_app(core, _make_settings(), _app_db_path())
+
+    async with connect_client(mcp_app._server) as client:
+        result = await client.call_tool("deep_search", {"question": "Invoice?"})
+
+    payload = json.loads(result.content[0].text)
+    assert "blocks" not in payload
+    assert "Acme Ltd" in payload["answer"]
 
 
 @pytest.mark.anyio

@@ -279,6 +279,11 @@ class SearchResult:
     Covers each pass, so it names documents the answer does not cite; empty
     when no synthesiser ran. Kept for the access log and sent to no client.
     """
+    blocks: tuple[dict[str, object], ...] = ()
+    """Typed parts of the answer beside its prose, checked by :mod:`search.blocks`.
+
+    For the web app only: the answer text stands without them.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,6 +293,8 @@ class Answered:
     answer: str
     citations: tuple[int, ...]
     answer_status: AnswerStatus = "direct"
+    blocks: tuple[object, ...] = ()
+    """The model's ``blocks`` as it wrote them, unchecked; see :mod:`search.blocks`."""
 
 
 @dataclass(frozen=True, slots=True)
