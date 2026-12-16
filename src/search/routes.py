@@ -22,7 +22,7 @@ from fastapi.routing import APIRoute
 from appdb import recent_searches as recent_search_store
 from appdb.connection import connect
 from search.appstate import AppState, get_app_state
-from search.core import TokenTally
+from search.core import AnswerModelError, TokenTally
 from search.deps import Caller, get_app_db, resolve_caller
 from common.tool_chat import ToolsUnsupported
 from search.errors import ProviderOutOfCreditError
@@ -503,7 +503,9 @@ async def _search(
                 raise HTTPException(
                     status_code=503, detail="The search index is not ready"
                 ) from exc
-            if isinstance(exc, (ProviderOutOfCreditError, ToolsUnsupported)):
+            if isinstance(
+                exc, (ProviderOutOfCreditError, ToolsUnsupported, AnswerModelError)
+            ):
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             raise
         # Recorded before the slot is freed so the next waiter's check sees it.
@@ -620,6 +622,8 @@ async def _search_stream(
             loop.call_soon_threadsafe(
                 queue.put_nowait, ("error", ("provider", str(exc)))
             )
+        except AnswerModelError as exc:
+            loop.call_soon_threadsafe(queue.put_nowait, ("error", ("model", str(exc))))
         except SchemaNotReadyError:
             # Too late for a 503 once streaming; a distinct frame lets the SPA
             # tell a rebuild from a failure.
