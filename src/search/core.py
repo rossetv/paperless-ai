@@ -1502,6 +1502,7 @@ class SearchCore:
         query: str,
         ui_filters: SearchFilters | None = None,
         on_event: OnEvent | None = None,
+        strict: bool = False,
     ) -> SearchResult:
         """Plan-free hybrid retrieval — ranked sources, zero chat LLM calls.
 
@@ -1509,6 +1510,9 @@ class SearchCore:
         (:func:`~search.refinement.raw_rag_plan`) replaces the planner, and the
         only model call is the query embedding. The result's ``answer`` is
         empty.
+
+        With *strict* every result lies inside *ui_filters*: no unfiltered
+        twin search runs and an empty result is never retried without them.
 
         The degenerate-input guard still applies; the relevance gate does not,
         since the result is advisory. With the embedding account out of credit
@@ -1524,7 +1528,7 @@ class SearchCore:
         facets = self._store_reader.list_facets()
         plan = raw_rag_plan(query)
         retrieved = self._retrieve_phase(
-            plan, ui_filters, tele, query=query, facets=facets
+            plan, ui_filters, tele, query=query, facets=facets, strict=strict
         )
         sources = assemble_sources(
             retrieved.chunks,
@@ -1593,18 +1597,22 @@ class SearchCore:
         self,
         ids: list[int],
         paperless_client: PaperlessClient,
+        offset: int = 0,
+        max_chars: int = FETCH_MAX_CHARS,
     ) -> list[FetchedDocument]:
         """Full OCR text (capped) for a handful of documents by id. No LLM.
 
-        Backs the MCP ``fetch_documents`` tool; truncates at
-        :data:`FETCH_MAX_CHARS`. The caller owns *paperless_client*'s lifecycle.
+        Backs the MCP ``fetch_documents`` tool; returns *max_chars* characters
+        from *offset* (by default the first :data:`FETCH_MAX_CHARS`). The
+        caller owns *paperless_client*'s lifecycle.
         """
         return assemble_fetched(
             ids,
             paperless_client,
             self._store_reader,
             self._settings.PAPERLESS_PUBLIC_URL,
-            FETCH_MAX_CHARS,
+            max_chars,
+            offset,
         )
 
     def _plan_phase(
@@ -1720,6 +1728,7 @@ class SearchCore:
         query: str,
         facets: FacetSet,
         limit: int | None = None,
+        strict: bool = False,
     ) -> _RetrievalPhaseResult:
         """Resolve the plan's specs then retrieve, emitting both phases.
 
@@ -1738,13 +1747,14 @@ class SearchCore:
             today=today,
             query=query,
             max_specs=self._settings.SEARCH_PLANNER_MAX_SPECS,
+            strict=strict,
         )
         self._emit_resolve_phase(plan, specs, facets, tele)
 
         tele.start("retrieve", "Retrieving documents")
         started = time.monotonic()
         chunks, signal, broadened = self._retrieve_with_broaden(
-            plan, specs, facets, today, limit
+            plan, specs, facets, today, limit, strict=strict
         )
         doc_ids = {c.document_id for c in chunks}
         documents_by_id = {
@@ -1853,6 +1863,7 @@ class SearchCore:
         facets: FacetSet,
         today: date,
         limit: int | None = None,
+        strict: bool = False,
     ) -> tuple[list[RetrievedChunk], RetrievalSignal, bool]:
         """Retrieve for the resolved *specs*; broaden and retry once if empty.
 
@@ -1860,7 +1871,8 @@ class SearchCore:
         otherwise answerable query returning nothing, so the retry drops every
         spec's filters, including UI-set ones.
 
-        A search scoped to chosen documents is never broadened past them.
+        A search scoped to chosen documents is never broadened past them, and
+        a *strict* one is never broadened at all.
 
         Returns:
             ``(chunks, signal, broadened)``; *broadened* is True iff the
@@ -1870,6 +1882,7 @@ class SearchCore:
         if (
             chunks
             or signal.embedding_out_of_credit
+            or strict
             or any(spec.filters.document_ids for spec in specs)
         ):
             return chunks, signal, False
