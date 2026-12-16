@@ -89,14 +89,13 @@ def test_a_local_gradient_and_reference_are_kept() -> None:
             "<defs><linearGradient id='grad'><stop offset='0' stop-color='#fff'/>"
             "</linearGradient><path id='p' d='M0 0L9 9'/></defs>"
             "<rect width='9' height='9' fill='url(#grad)'/>"
-            "<use xlink:href='#p'/><text x='1' y='9'>Jan &amp; Feb</text>"
+            "<text x='1' y='9'>Jan &amp; Feb</text>"
         )
     )
 
     _harmless(svg)
     assert svg is not None
     assert "url(#grad)" in svg
-    assert 'xlink:href="#p"' in svg
     assert "Jan &amp; Feb" in svg
 
 
@@ -130,8 +129,22 @@ def test_a_local_gradient_and_reference_are_kept() -> None:
         pytest.param(_svg(" " * MAX_SVG_CHARS), id="too long"),
         pytest.param(_svg("<g/>" * MAX_ELEMENTS), id="too many elements"),
         pytest.param(_svg("<g>" * 200 + "</g>" * 200), id="too deep"),
+        pytest.param(
+            f"<svg {_NS}><text>\ud800</text>{_BAR}</svg>", id="lone surrogate"
+        ),
         pytest.param(None, id="not text"),
     ],
 )
 def test_input_that_is_not_a_plain_drawing_gives_none(text: object) -> None:
     assert sanitize_svg(text) is None
+
+
+def test_a_use_fan_out_carries_no_use_to_expand() -> None:
+    levels = "".join(
+        f"<g id='g{n}'>" + f"<use href='#g{n - 1}'/>" * 10 + "</g>"
+        for n in range(1, 11)
+    )
+    svg = sanitize_svg(_svg(f"<g id='g0'><circle r='1'/></g>{levels}"))
+
+    assert svg is not None
+    assert "<use" not in svg and "<symbol" not in svg and "href" not in svg

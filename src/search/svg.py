@@ -47,8 +47,6 @@ _ELEMENTS = frozenset(
         "clipPath",
         "marker",
         "pattern",
-        "symbol",
-        "use",
     }
 )
 # Elements that draw something; a drawing without one is empty.
@@ -62,7 +60,6 @@ _DRAWN = frozenset(
         "polyline",
         "polygon",
         "text",
-        "use",
     }
 )
 _TEXT_HOLDERS = frozenset({"text", "tspan", "title", "desc"})
@@ -149,11 +146,9 @@ _ATTRIBUTES = frozenset(
         "role",
         "aria-label",
         "aria-hidden",
-        "href",
     }
 )
 _MAX_ATTRIBUTE_CHARS = 20_000
-_LOCAL_REF = re.compile(r"#[A-Za-z_][\w.\-]*")
 _LOCAL_URL = re.compile(r"url\(\s*(['\"]?)#[A-Za-z_][\w.\-]*\1\s*\)", re.IGNORECASE)
 _SCHEME = re.compile(r"(?:javascript|vbscript|data|file|https?):", re.IGNORECASE)
 # Spaces and control characters a browser skips inside a scheme name.
@@ -183,11 +178,6 @@ def _local_name(name: str) -> tuple[str, str]:
 def _keep_attribute(name: str, value: str) -> tuple[str, str] | None:
     """The attribute as written out, or ``None`` when it is not kept."""
     namespace, local = _local_name(name)
-    if local == "href" and namespace in ("", _XLINK_NS):
-        ref = value.strip()
-        if not _LOCAL_REF.fullmatch(ref):
-            return None
-        return ("xlink:href" if namespace else "href"), ref
     if namespace or local not in _ATTRIBUTES:
         return None
     return (local, value) if _safe_value(value) else None
@@ -263,7 +253,7 @@ def sanitize_svg(text: object) -> str | None:
     parser.CharacterDataHandler = cleaner.text
     try:
         parser.Parse(text, True)
-    except (_Refused, expat.ExpatError):
+    except (_Refused, expat.ExpatError, UnicodeEncodeError):
         return None
     if not cleaner.drawn:
         return None
