@@ -20,7 +20,6 @@ from common.redaction import describe_error
 from search.dates import extract_date_range, normalise_iso_date
 from search.models import (
     EMPTY_FILTER_CANDIDATES,
-    DateOrder,
     FilterCandidates,
     PlannedSpec,
     RetrievalPlan,
@@ -396,19 +395,6 @@ def _has_filter(f: SearchFilters) -> bool:
     )
 
 
-def defines_set(f: SearchFilters) -> bool:
-    """True when the filters name a kind of document: a sender, type, tag or ids.
-
-    A date range alone does not: it holds every kind of document of a period.
-    """
-    return (
-        f.correspondent_id is not None
-        or f.document_type_id is not None
-        or bool(f.tag_ids)
-        or bool(f.document_ids)
-    )
-
-
 def _retrieval_key(spec: RetrievalSpec) -> tuple[object, ...]:
     """Identity that affects retrieval — excludes rationale so twins dedup on it."""
     return (spec.mode, spec.semantic, spec.keywords, spec.filters)
@@ -561,20 +547,15 @@ def _top_document_ids(
     fused_score: dict[int, float],
     first_hit: dict[int, ChunkHit],
     top_k: int,
-    pinned: Sequence[int] = (),
 ) -> set[int]:
-    """Return the ids of the *top_k* documents by their best chunk's score.
-
-    The *pinned* documents (found by date) are kept first, the rest of the
-    slots filled by score.
-    """
+    """Return the ids of the *top_k* documents by their best chunk's score."""
     doc_best_score: dict[int, float] = {}
     for chunk_id, score in fused_score.items():
         document_id = first_hit[chunk_id].document_id
         if score > doc_best_score.get(document_id, -1.0):
             doc_best_score[document_id] = score
 
-    kept = [doc_id for doc_id in pinned if doc_id in doc_best_score][:top_k]
+    kept: list[int] = []
     ranked_doc_ids = sorted(doc_best_score.items(), key=lambda kv: kv[1], reverse=True)
     for document_id, _ in ranked_doc_ids:
         if len(kept) >= top_k:
@@ -596,12 +577,10 @@ class _RetrievalPasses:
     """The ranked lists and vector signals from running every spec's search.
 
     A chunk missing from ``vector_distance_by_chunk`` was found by keyword
-    search alone. ``by_date`` holds the documents a date-ordered search found,
-    newest (or oldest) first.
+    search alone.
     """
 
     ranked_lists: list[list[ChunkHit]]
-    by_date: list[int]
     best_vector_distance: float | None
     vector_distance_by_chunk: dict[int, float]
     has_keyword_hit: bool
@@ -653,25 +632,18 @@ class Retriever:
     def retrieve(
         self,
         specs: tuple[RetrievalSpec, ...],
-        order: DateOrder | None = None,
         limit: int | None = None,
     ) -> tuple[list[RetrievedChunk], RetrievalSignal]:
         """Search every spec, fuse, and return the top chunks by fused score.
 
         The :class:`~search.models.RetrievalSignal` keeps the pre-fusion quality
-        signals that RRF discards. The spec count is already bounded by
-        ``SEARCH_PLANNER_MAX_SPECS``.
-
-        With an *order*, each semantic spec whose filters name a kind of
-        document also reads that kind's newest (or oldest) documents, and up
-        to half the ``SEARCH_TOP_K`` slots go to them, by date, whatever their
-        similarity.
+        signals that RRF discards.
 
         With a *limit*, that many documents are kept in place of
         ``SEARCH_TOP_K``, and each spec's search reads deep enough to fill them.
         """
         top_k = limit if limit is not None else self._settings.SEARCH_TOP_K
-        passes = self._run_passes(specs, order, limit)
+        passes = self._run_passes(specs, limit)
 
         best_vector_similarity = _distance_to_similarity(passes.best_vector_distance)
         signal = RetrievalSignal(
@@ -687,7 +659,7 @@ class Retriever:
         if not fused_score:
             return [], signal
 
-        top_doc_ids = _top_document_ids(fused_score, first_hit, top_k, passes.by_date)
+        top_doc_ids = _top_document_ids(fused_score, first_hit, top_k)
         scoped = any(spec.filters.document_ids for spec in specs)
         chunks = self._build_capped_chunks(
             fused_score,
@@ -710,7 +682,6 @@ class Retriever:
     def _run_passes(
         self,
         specs: tuple[RetrievalSpec, ...],
-        order: DateOrder | None = None,
         limit: int | None = None,
     ) -> _RetrievalPasses:
         """Run each spec's store search; semantic specs share one embedding call."""
@@ -723,9 +694,7 @@ class Retriever:
         ranked_lists: list[list[ChunkHit]] = []
         best_vector_distance: float | None = None
         vector_distance_by_chunk: dict[int, float] = {}
-        dated: dict[int, str] = {}
 
-        date_slots = self._date_slots(limit)
         semantic_specs = [
             spec for spec in specs if spec.mode == "semantic" and spec.semantic
         ]
@@ -737,14 +706,6 @@ class Retriever:
         # On embedding failure embeddings is [], so no vector passes run.
         for spec, embedding in zip(semantic_specs, embeddings):
             hits = self._store_reader.vector_search(embedding, fetch_k, spec.filters)
-            if order is not None and defines_set(spec.filters):
-                dated_hits = self._dated_hits(
-                    spec.filters, embedding, order, dated, date_slots
-                )
-                if dated_hits:
-                    ranked_lists.append(dated_hits)
-                    for hit in dated_hits:
-                        vector_distance_by_chunk.setdefault(hit.chunk_id, hit.score)
             if not hits:
                 continue
             ranked_lists.append(hits)
@@ -782,46 +743,13 @@ class Retriever:
                 if any_hits:
                     ranked_lists.append(any_hits)
 
-        newest = order == "newest"
-        by_date = sorted(dated, key=lambda d: (dated[d], d), reverse=newest)
         return _RetrievalPasses(
             ranked_lists=ranked_lists,
-            by_date=by_date[:date_slots],
             best_vector_distance=best_vector_distance,
             vector_distance_by_chunk=vector_distance_by_chunk,
             has_keyword_hit=has_keyword_hit,
             embedding_out_of_credit=out_of_credit,
         )
-
-    def _date_slots(self, limit: int | None = None) -> int:
-        """Top-k slots a date-ordered search may take.
-
-        Half, rounded down, so the best match always keeps a slot.
-        """
-        top_k = limit if limit is not None else self._settings.SEARCH_TOP_K
-        return top_k // 2
-
-    def _dated_hits(
-        self,
-        filters: SearchFilters,
-        embedding: list[float],
-        order: DateOrder,
-        dated: dict[int, str],
-        date_slots: int,
-    ) -> list[ChunkHit]:
-        """Return the best chunks of the newest (or oldest) documents matching *filters*.
-
-        Each document found is recorded in *dated* with its date.
-        """
-        found = self._store_reader.documents_by_date(
-            filters, date_slots, newest=order == "newest"
-        )
-        if not found:
-            return []
-        dated.update(found)
-        scoped = replace(filters, document_ids=tuple(doc_id for doc_id, _ in found))
-        k = len(found) * max(1, self._settings.SEARCH_MAX_CHUNKS_PER_DOC)
-        return self._store_reader.vector_search(embedding, k, scoped)
 
     def _build_capped_chunks(
         self,

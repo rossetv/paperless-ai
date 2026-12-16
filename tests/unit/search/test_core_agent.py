@@ -85,6 +85,7 @@ class FakeAgent:
             ),
             budget_reached=self.budget_reached,
             not_found=self.not_found,
+            passages={7: "Excess 250 EUR"},
         )
 
 
@@ -549,3 +550,11 @@ def test_any_other_model_error_is_not_called_out_of_credit(
 
     with pytest.raises(openai.RateLimitError):
         _ask(core, app_db, "a query")
+
+
+def test_a_source_carries_the_passage_the_agent_saw(core, app_db, monkeypatch) -> None:
+    _fake(monkeypatch, "Three [doc 7].")
+
+    result = _ask(core, app_db, "What is the excess?")
+
+    assert result.sources[0].snippet == "Excess 250 EUR"

@@ -25,7 +25,7 @@ from search.appstate import AppState, get_app_state
 from search.core import TokenTally
 from search.deps import Caller, get_app_db, resolve_caller
 from common.tool_chat import ToolsUnsupported
-from search.errors import LlmBudgetExceededError, ProviderOutOfCreditError
+from search.errors import ProviderOutOfCreditError
 from search.identity import resolve_asker
 from search.offload import LazySemaphore, run_blocking
 from search.sessions import CurrentUser
@@ -584,8 +584,6 @@ async def _search_stream(
                     tokens=0 if cache_hits else result.stats.cost.tokens.total,
                     app_db_path=app_db_path,
                 )
-        except LlmBudgetExceededError as exc:
-            loop.call_soon_threadsafe(queue.put_nowait, ("error", ("budget", str(exc))))
         except (ProviderOutOfCreditError, ToolsUnsupported) as exc:
             loop.call_soon_threadsafe(
                 queue.put_nowait, ("error", ("provider", str(exc)))

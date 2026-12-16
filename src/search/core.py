@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import TYPE_CHECKING, Any
@@ -76,6 +76,8 @@ log = structlog.get_logger(__name__)
 # transport. Longer content is truncated and flagged.
 FETCH_MAX_CHARS = 50_000
 
+# Most searches one retrieval runs, counting the unfiltered twins it adds.
+_MAX_SPECS = 8
 _SHORT_QUERY_REASON = "query below SEARCH_MIN_QUERY_CHARS"
 
 _KEYWORD_ONLY_WARNING = (
@@ -322,7 +324,7 @@ class SearchCore:
             on_event(steps[-1])
         result = SearchResult(
             answer=run.answer,
-            sources=self._agent_sources(run.source_ids),
+            sources=self._agent_sources(run.source_ids, run.passages),
             plan=RetrievalPlan(specs=()),
             stats=SearchStats(
                 llm_calls=run.usage.llm_calls,
@@ -359,9 +361,11 @@ class SearchCore:
         )
         return replace(result, conversation_id=kept_id)
 
-    def _agent_sources(self, ids: Sequence[int]) -> tuple[SourceDocument, ...]:
-        """The answer's sources, in its order; one the index no longer has
-        keeps its id and link."""
+    def _agent_sources(
+        self, ids: Sequence[int], passages: Mapping[int, str]
+    ) -> tuple[SourceDocument, ...]:
+        """The answer's sources, in its order, each with the text the agent saw
+        for it; one the index no longer has keeps its id and link."""
         if not ids:
             return ()
         indexed = {doc.id: doc for doc in self._store_reader.get_documents(list(ids))}
@@ -373,7 +377,7 @@ class SearchCore:
                 correspondent=doc.correspondent if doc else None,
                 document_type=doc.document_type if doc else None,
                 created=doc.created if doc else None,
-                snippet="",
+                snippet=passages.get(doc_id, ""),
                 paperless_url=_paperless_url(base, doc_id),
                 score=0.0,
             )
@@ -471,7 +475,7 @@ class SearchCore:
             ui_filters=ui_filters,
             today=today,
             query=query,
-            max_specs=self._settings.SEARCH_PLANNER_MAX_SPECS,
+            max_specs=_MAX_SPECS,
             strict=strict,
         )
         chunks, signal = self._retrieve_with_broaden(
@@ -577,7 +581,7 @@ class SearchCore:
         scoped to chosen documents is never broadened past them, and a
         *strict* one is never broadened at all.
         """
-        chunks, signal = self._retriever.retrieve(specs, plan.order)
+        chunks, signal = self._retriever.retrieve(specs)
         if (
             chunks
             or signal.embedding_out_of_credit
@@ -590,7 +594,7 @@ class SearchCore:
             broaden_plan(plan), facets, ui_filters=None, today=today
         )
         log.info("search.retrieval_broadened")
-        return self._retriever.retrieve(broadened_specs, plan.order)
+        return self._retriever.retrieve(broadened_specs)
 
 
 @dataclass(frozen=True, slots=True)

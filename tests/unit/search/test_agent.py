@@ -575,3 +575,84 @@ def test_an_answer_without_a_status_is_answered(tools, monkeypatch) -> None:
     model = FakeModel(_turn("", [_call("final_answer", "f", answer="Yes.")]))
 
     assert _run(model, monkeypatch).not_found is False
+
+
+def _scripted_tools(monkeypatch: pytest.MonkeyPatch, results: dict[str, str]) -> None:
+    specs = tuple(
+        _tool(name, lambda core, args, ctx, name=name: results[name])
+        for name in ("semantic_search", "keyword_search", "fetch_documents")
+    )
+    monkeypatch.setattr(agent, "AGENT_TOOLS", specs)
+
+
+def test_each_source_keeps_the_best_text_the_agent_saw_for_it(monkeypatch) -> None:
+    _scripted_tools(
+        monkeypatch,
+        {
+            "semantic_search": json.dumps(
+                {
+                    "sources": [
+                        {"document_id": 1, "snippet": "weak", "score": 0.1},
+                        {"document_id": 1, "snippet": "Excess 250 EUR", "score": 0.5},
+                        {"document_id": 2, "snippet": "from search", "score": 0.2},
+                    ]
+                }
+            ),
+            "keyword_search": json.dumps(
+                {
+                    "documents": [
+                        {"document_id": 2, "snippet": "from keyword"},
+                        {"document_id": 3, "snippet": "from keyword three"},
+                    ]
+                }
+            ),
+            "fetch_documents": json.dumps(
+                {
+                    "documents": [
+                        {"document_id": 3, "content": "start of three " + "x" * 900},
+                        {"document_id": 4, "content": "start   of four"},
+                    ]
+                }
+            ),
+        },
+    )
+    model = FakeModel(
+        _turn(
+            "",
+            [
+                _call("semantic_search", "a", query="q"),
+                _call("keyword_search", "b", query="q"),
+                _call("fetch_documents", "c", document_ids=[3, 4]),
+            ],
+        ),
+        _turn("", [_call("final_answer", "f", answer="A.", sources=[1, 2, 3, 4])]),
+    )
+
+    result = _run(model, monkeypatch)
+
+    assert result.passages == {
+        1: "Excess 250 EUR",
+        2: "from search",
+        3: "from keyword three",
+        4: "start of four",
+    }
+
+
+def test_a_long_fetched_text_is_trimmed_and_earlier_turns_count(monkeypatch) -> None:
+    _scripted_tools(monkeypatch, {"fetch_documents": "{}"})
+    earlier = [
+        {
+            "role": "tool",
+            "call_id": "x",
+            "name": "fetch_documents",
+            "content": json.dumps(
+                {"documents": [{"document_id": 9, "content": "word " * 200}]}
+            ),
+        }
+    ]
+    model = FakeModel(_turn("", [_call("final_answer", "f", answer="A [doc 9].")]))
+
+    result = _run(model, monkeypatch, items=earlier)
+
+    assert result.source_ids == [9]
+    assert len(result.passages[9]) <= 281

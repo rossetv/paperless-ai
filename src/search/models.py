@@ -33,10 +33,6 @@ CoverageBasis = Literal[
 #: it could not start because other set questions were reading.
 ContinuationReason = Literal["limit", "time", "errors", "quota", "busy"]
 
-#: A question about the newest or oldest document.
-DateOrder = Literal["newest", "oldest"]
-
-
 #: Most earlier turns a search request carries.
 MAX_HISTORY_TURNS = 3
 
@@ -99,14 +95,12 @@ class RetrievalPlan:
     """The scoped searches a retrieval runs, or a clarify signal.
 
     ``standalone_query`` is a follow-up question rewritten to stand on its own;
-    ``None`` when there was no history to fold. ``order`` is set when the
-    question asks for the newest or oldest document.
+    ``None`` when there was no history to fold.
     """
 
     specs: tuple[PlannedSpec, ...]
     clarify: ClarifyNeeded | None = None
     standalone_query: str | None = None
-    order: DateOrder | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -25,6 +25,7 @@ from common.tool_chat import AssistantTurn, ToolCall, ToolDef, run_turn
 from search.agent_prompt import AGENT_SYSTEM_PROMPT, user_message
 from search.agent_tools import AGENT_TOOLS, ToolContext
 from search.blocks import validate_agent_blocks
+from search.sources import snippet_for
 from search.trace import _Telemetry
 
 if TYPE_CHECKING:
@@ -120,6 +121,7 @@ class AgentResult:
     usage: CostSummary
     budget_reached: bool
     not_found: bool = False
+    passages: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -130,6 +132,7 @@ class _Run:
     max_chars: int
     soft_deadline: float
     seen_ids: set[int]
+    passages: dict[int, tuple[float, str]] = field(default_factory=dict)
     calls: int = 0
     chars: int = 0
     steps: list[AgentStep] = field(default_factory=list)
@@ -184,6 +187,9 @@ def run_agent(
             *(_result_ids(i["content"]) for i in items if i.get("role") == "tool")
         ),
     )
+    for item in items:
+        if item.get("role") == "tool":
+            _note_passages(run.passages, item["content"])
     deadline = run.soft_deadline + (
         answer_seconds if answer_seconds is not None else _ANSWER_SECONDS
     )
@@ -316,6 +322,7 @@ def run_agent(
                 run.steps.append(step)
                 run.chars += step.chars
                 run.seen_ids |= _result_ids(result)
+                _note_passages(run.passages, result)
                 convo.append(_tool_item(call, result))
             if not all(allowed):
                 limited = True
@@ -466,6 +473,38 @@ def _result_ids(text: object) -> set[int]:
     return ids
 
 
+def _note_passages(best: dict[int, tuple[float, str]], text: object) -> None:
+    """Keep, for each document, the best text a tool showed for it.
+
+    A search passage beats a keyword snippet, which beats the start of a
+    fetched document; among search passages the higher score wins.
+    """
+    if not isinstance(text, str):
+        return
+    payload = _payload(text)
+    for kind, key in ((2, "sources"), (1, "documents")):
+        entries = payload.get(key)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("error"):
+                continue
+            doc_id = entry.get("document_id")
+            if not isinstance(doc_id, int) or isinstance(doc_id, bool):
+                continue
+            body = entry.get("snippet")
+            rank = float(kind)
+            if kind == 2:
+                score = entry.get("score")
+                rank += min(float(score), 0.99) if isinstance(score, int | float) else 0
+            elif not isinstance(body, str) or not body.strip():
+                body, rank = entry.get("content"), 0.0
+            if not isinstance(body, str) or not body.strip():
+                continue
+            if doc_id not in best or rank > best[doc_id][0]:
+                best[doc_id] = (rank, snippet_for(body, ""))
+
+
 def _source_ids(raw: object, answer: str, seen: set[int]) -> list[int]:
     """The answer's sources that a tool returned; from its citations when none are given."""
     if isinstance(raw, list) and raw:
@@ -508,6 +547,7 @@ def _finish(
         answer=answer,
         blocks=blocks,
         source_ids=_source_ids(sources, answer, run.seen_ids),
+        passages={i: text for i, (_, text) in run.passages.items()},
         items=convo,
         steps=run.steps,
         usage=telemetry.cost_summary(),

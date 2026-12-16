@@ -19,7 +19,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from search.errors import LlmBudgetExceededError
 from search.offload import LazySemaphore
 from search.routes import _search_stream
 from search.trace import PhaseStart
@@ -255,21 +254,6 @@ async def test_disconnect_keeps_the_slot_until_the_pipeline_ends(
         async with semaphore.acquire():
             pass
     assert recorded == [300]
-
-
-@pytest.mark.anyio
-async def test_stream_emits_budget_error_frame() -> None:
-    """A budget breach is surfaced as a 'budget' error frame, not 'internal'."""
-    core = MagicMock()
-    core.answer.side_effect = LlmBudgetExceededError("budget of 3 calls exceeded")
-
-    resp = await _search_stream(_request(), core, _noop_semaphore(), asker=None)
-    lines = await _lines(resp)
-
-    assert lines[-1]["type"] == "error"
-    assert lines[-1]["kind"] == "budget"
-    # The budget message is the exception's own text (safe to surface).
-    assert "budget" in lines[-1]["message"]
 
 
 @pytest.mark.anyio
