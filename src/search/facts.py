@@ -70,7 +70,17 @@ _UNDATED = "Undated"
 _NUMBER = re.compile(r"-?\d{1,12}(?:\.\d{1,4})?")
 _ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _CURRENCY = re.compile(r"[A-Z]{3}")
-_NOT_DIGIT = re.compile(r"\D")
+# A number as documents print it: grouped (1,284.00 / 1.284,00 / 1 284,00) or
+# plain (1284.00 / 1284,00). A three-digit tail after one separator is read
+# both ways, as thousands and as a fraction.
+_GROUPED = re.compile(
+    r"(?<![\d.,])(?P<whole>\d{1,3}(?:[ ,.'\u00a0\u202f]\d{3})+)(?:[.,](?P<fraction>\d{1,4}))?"
+)
+_PLAIN = re.compile(r"(?<![\d.,])(?P<whole>\d+)(?:[.,](?P<fraction>\d{1,4}))?")
+_SIGN_BEFORE = re.compile(r"(?:^|[^\w.,])[-\u2212\u2013]\s*(?:[£€$]|[A-Z]{3})?\s*$")
+_SIGN_AFTER = re.compile(
+    r"^\s*(?:[£€$]|[A-Z]{3})?\s*(?:-(?!\d)|\u2212|cr\b|credit\b)", re.IGNORECASE
+)
 _PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_]+)\s*\}\}")
 _SYMBOLS = {"GBP": "£", "EUR": "€", "USD": "$"}
 _CENT = Decimal("0.01")
@@ -191,18 +201,21 @@ def _fold(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
-def _digit_forms(number: str) -> set[str]:
-    """The digit strings a quote may show *number* as: ``1284.50`` is
-    ``128450`` or ``12845``; trailing zeros of the fraction may be left off."""
-    whole, _, fraction = number.lstrip("-").partition(".")
-    whole = whole.lstrip("0")
-    forms = {
-        whole + fraction[:n]
-        for n in range(len(fraction) + 1)
-        if not fraction[n:].strip("0")
-    }
-    forms.discard("")
-    return forms or {"0"}
+def _quoted_numbers(quote: str) -> set[Decimal]:
+    """Every number *quote* shows, signed: negative after a minus sign (before
+    or after a currency) or before a trailing minus, ``CR`` or ``credit``."""
+    numbers: set[Decimal] = set()
+    for pattern in (_GROUPED, _PLAIN):
+        for match in pattern.finditer(quote):
+            whole = re.sub(r"\D", "", match["whole"])
+            fraction = match["fraction"] or "0"
+            number = Decimal(f"{whole}.{fraction}")
+            negative = bool(
+                _SIGN_BEFORE.search(quote[: match.start()])
+                or _SIGN_AFTER.match(quote[match.end() :])
+            )
+            numbers.add(-number if negative else number)
+    return numbers
 
 
 def read_value(
@@ -211,8 +224,8 @@ def read_value(
     """The reader's *value* for *fact_field*, or ``None`` unless it checks out.
 
     It must parse for its kind, its *quote* must be in the document *text*
-    (case and whitespace aside), and the quote must show it: the number's
-    digits, or the date's year. An empty value (not stated) is ``None`` too.
+    (case and whitespace aside), and the quote must show it: the same number,
+    sign and decimal point included, or the date's year. An empty value (not stated) is ``None`` too.
     """
     value = value.strip()
     quote = quote.strip()
@@ -225,10 +238,9 @@ def read_value(
     if fact_field.kind in ("money", "number"):
         if not _NUMBER.fullmatch(value):
             return None
-        quote_digits = _NOT_DIGIT.sub("", quote)
-        if not any(form in quote_digits for form in _digit_forms(value)):
-            return None
         parsed = Decimal(value)
+        if parsed not in _quoted_numbers(quote):
+            return None
     elif fact_field.kind == "date":
         if not _ISO_DAY.fullmatch(value):
             return None
@@ -466,14 +478,13 @@ def answer_status(facts: SetFacts) -> AnswerStatus:
 
 
 def format_amount(value: Decimal, currency: str, kind: str = "money") -> str:
-    """``£1,284.50``, ``-€3.20``, ``12.00 CHF``; a number without a currency
-    keeps its own decimals (``1,284.5``)."""
+    """``£1,284.50``, ``-€3.20``, ``12.00 CHF``; a plain number is rounded to
+    two places and drops trailing zeros (``1,284.5``)."""
+    shown = value.quantize(_CENT, rounding=ROUND_HALF_UP)
     if kind == "money":
-        shown = value.quantize(_CENT, rounding=ROUND_HALF_UP)
         digits = f"{abs(shown):,.2f}"
     else:
-        shown = value
-        digits = f"{abs(value).normalize():,f}"
+        digits = f"{abs(shown).normalize():,f}"
     sign = "-" if shown < 0 else ""
     symbol = _SYMBOLS.get(currency)
     if symbol:
@@ -497,10 +508,10 @@ def _qualifier(facts: SetFacts, kind: Literal["count", "value", "date"]) -> str:
     """Why a figure is not the whole answer, or ``""`` when it is.
 
     A count is exact once every candidate is read, missing amounts or not; a
-    date likewise. A sum or average is not while any amount is missing.
+    date likewise. A sum or average is not while any amount is missing. A
+    certain latest or earliest document leaves the rest of the set unread, so
+    what is said of the set is qualified even then.
     """
-    if facts.complete:
-        return ""
     parts = []
     if facts.checked < facts.matched:
         parts.append(f"from the {_documents(facts.checked)} checked so far")
@@ -509,7 +520,7 @@ def _qualifier(facts: SetFacts, kind: Literal["count", "value", "date"]) -> str:
             f"leaving out {_documents(len(facts.missing))} whose "
             f"{_measure_name(facts)} could not be confirmed"
         )
-    if not parts and (kind == "value" or not facts.missing):
+    if not parts and not facts.complete and (kind == "value" or not facts.missing):
         parts.append("from what could be read so far")
     return f" ({', '.join(parts)})" if parts else ""
 
@@ -576,6 +587,11 @@ def placeholder_values(facts: SetFacts) -> dict[str, str]:
         date_note = _qualifier(facts, "date")
         values["earliest"] = f"{_day(dated[0][0])} [{dated[0][1]}]{date_note}"
         values["latest"] = f"{_day(dated[-1][0])} [{dated[-1][1]}]{date_note}"
+    chosen = next((r for r in facts.rows if r.id == facts.chosen), None)
+    chosen_day = _row_date(chosen, facts.date_field) if chosen else None
+    if facts.intent in ("latest", "earliest") and facts.complete and chosen_day:
+        # The reading order makes this one certain, however much is unread.
+        values[facts.intent] = f"{_day(chosen_day)} [{facts.chosen}]"
     if facts.change is not None:
         periods = [g for g in facts.groups if g.label != _UNDATED]
         span = f"from {periods[0].label} to {periods[-1].label}"
