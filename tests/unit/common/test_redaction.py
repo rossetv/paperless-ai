@@ -13,13 +13,29 @@ import pydantic
 from common.redaction import describe_error, format_exception
 
 
-def _bad_request(message: str) -> openai.BadRequestError:
+def _bad_request(
+    message: str, api_message: str = "Unsupported value"
+) -> openai.BadRequestError:
     response = MagicMock(status_code=400, headers={})
     return openai.BadRequestError(
         message=message,
         response=response,
-        body={"message": message, "code": "invalid_value", "param": "temperature"},
+        body={
+            "message": api_message,
+            "type": "invalid_request_error",
+            "code": "invalid_value",
+            "param": "temperature",
+        },
     )
+
+
+def _anthropic_status_error(cls, status: int, api_message: str):
+    response = MagicMock(status_code=status, headers={})
+    body = {
+        "type": "error",
+        "error": {"type": "invalid_request_error", "message": api_message},
+    }
+    return cls("SENTINEL " + api_message, response=response, body=body)
 
 
 def _status_error(url: str) -> httpx.HTTPStatusError:
@@ -68,6 +84,35 @@ class TestDescribeError:
 
         assert "SENTINEL" not in text
         assert "APIConnectionError" in text
+
+    def test_a_rejected_request_gives_the_api_error_type_and_message(self):
+        error = _anthropic_status_error(
+            anthropic.BadRequestError, 400, "The compiled grammar is too large"
+        )
+
+        described = describe_error(error)
+
+        assert "type=invalid_request_error" in described
+        assert "The compiled grammar is too large" in described
+        assert "SENTINEL" not in described
+
+    def test_openai_rejection_gives_its_api_message_not_the_exception_text(self):
+        described = describe_error(_bad_request("SENTINEL", "Unsupported value"))
+
+        assert "Unsupported value" in described
+        assert "type=invalid_request_error" in described
+        assert "SENTINEL" not in described
+
+    def test_a_long_api_message_is_cut_to_300_characters(self):
+        error = _anthropic_status_error(anthropic.BadRequestError, 400, "x" * 1000)
+
+        assert "x" * 300 in describe_error(error)
+        assert "x" * 301 not in describe_error(error)
+
+    def test_a_server_error_keeps_its_api_message_out(self):
+        error = _anthropic_status_error(anthropic.InternalServerError, 500, "upstream")
+
+        assert "upstream" not in describe_error(error)
 
     def test_plain_exception_gives_only_its_class(self):
         assert describe_error(ValueError("SENTINEL")) == "ValueError"

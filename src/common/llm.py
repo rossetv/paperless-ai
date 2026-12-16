@@ -470,7 +470,8 @@ class OpenAIChatMixin:
         terminal even on flex: waiting cannot fix an empty account and would
         freeze the worker silently.
 
-        On Anthropic a refusal, an empty account or any other API error also
+        On Anthropic a 400 to a request with a JSON schema retries once without
+        the schema. A refusal, an empty account or any other API error also
         returns ``None``; no error is ever retried on another provider.
         """
         if cache_key is not None and self._provider == "openai":
@@ -544,6 +545,20 @@ class OpenAIChatMixin:
                     event = "llm.quota_exhausted"
                     outcome = CALL_OUT_OF_CREDIT
                 elif isinstance(error, anthropic.BadRequestError):
+                    if "response_format" in params:
+                        # The parsers also read plain JSON, so an answer without
+                        # the schema beats none; a 400 bills nothing.
+                        log.warning(
+                            "llm.schema_rejected_retrying_without",
+                            model=model,
+                            error=describe_error(error),
+                        )
+                        params = {
+                            key: value
+                            for key, value in params.items()
+                            if key != "response_format"
+                        }
+                        continue
                     event = "llm.request_rejected"
                     outcome = CALL_FAILED
                 else:

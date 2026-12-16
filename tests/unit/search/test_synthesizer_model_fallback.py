@@ -121,8 +121,9 @@ class TestApiErrorNeverEscapes:
         # Both configured models were attempted before degrading.
         assert synthesiser._create_completion.call_count == 2  # type: ignore[attr-defined]
 
-    def test_authentication_error_in_exploratory_mode_returns_needs_more(self) -> None:
-        """A wrong/expired key in exploratory mode degrades to NeedsMore, never raises."""
+    def test_every_model_failing_in_exploratory_mode_ends_the_search(self) -> None:
+        """Refining cannot mend a provider that refuses: the outcome is an
+        answer, so the search spends no more rounds."""
         chunks = [_chunk(1, "Some text.")]
         settings = make_search_settings(SEARCH_ANSWER_MODEL="m", CLASSIFY_MODELS=["m"])
         synthesiser = Synthesizer(settings)
@@ -132,7 +133,23 @@ class TestApiErrorNeverEscapes:
 
         outcome = synthesiser.synthesise("a query", chunks, mode="exploratory")
 
-        assert isinstance(outcome, NeedsMore)
+        assert isinstance(outcome, Answered)
+        assert outcome.answer_status == "not_found"
+
+    def test_every_model_failing_says_the_ai_service_refused(self) -> None:
+        chunks = [_chunk(1, "Some text.")]
+        settings = make_search_settings(SEARCH_ANSWER_MODEL="m", CLASSIFY_MODELS=["m"])
+        synthesiser = Synthesizer(settings)
+        synthesiser._create_completion = MagicMock(  # type: ignore[method-assign]
+            side_effect=make_authentication_error()
+        )
+
+        outcome = synthesiser.synthesise("a query", chunks, mode="final")
+
+        assert isinstance(outcome, Answered)
+        assert "refused" in outcome.answer
+        assert "Settings" in outcome.answer
+        assert "parseable" not in outcome.answer
 
     def test_authentication_then_success_falls_through(self) -> None:
         """A non-retryable error on model 1 still lets model 2 answer."""
