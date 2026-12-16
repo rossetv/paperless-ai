@@ -170,6 +170,19 @@ describe('Turn', () => {
     expect(screen.queryByText(/matching document/)).toBeNull();
   });
 
+  it('draws the answer without a coverage line when the coverage is malformed', () => {
+    for (const coverage of [
+      { matched: 36, read: '10' },
+      { read: 10 },
+      { matched: 36 },
+    ]) {
+      renderTurn({ state: done({ answer_status: 'partial', coverage } as unknown as Partial<AskResponse>) });
+      expect(screen.getByText('deposit', { selector: 'strong' })).toBeInTheDocument();
+      expect(screen.queryByText(/^Read /)).toBeNull();
+      cleanup();
+    }
+  });
+
   it('says plainly when the answer could not be copied, and never that it was', async () => {
     vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
     renderTurn();
