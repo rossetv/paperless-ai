@@ -49,6 +49,7 @@ class FakeAgent:
         not_found: bool = False,
         tool_results: tuple[str, ...] = (),
         during: Any = None,
+        keep_earlier: bool = True,
     ) -> None:
         self.answers = list(answers)
         self.calls: list[dict[str, Any]] = []
@@ -56,6 +57,7 @@ class FakeAgent:
         self.not_found = not_found
         self.tool_results = tool_results
         self.during = during
+        self.keep_earlier = keep_earlier
 
     def __call__(self, core: Any, **kwargs: Any) -> AgentResult:
         self.calls.append(kwargs)
@@ -85,7 +87,7 @@ class FakeAgent:
             for n in range(len(self.tool_results))
         ]
         items = [
-            *kwargs["items"],
+            *(kwargs["items"] if self.keep_earlier else []),
             {"role": "user", "text": kwargs["question"]},
             *(
                 [{"role": "assistant", "text": "", "tool_calls": calls, "raw": None}]
@@ -350,6 +352,35 @@ def test_a_tab_saving_meanwhile_forks_the_conversation_and_keeps_both_turns(
     ]
 
 
+def test_a_re_ask_saved_by_another_tab_meanwhile_forks_the_conversation(
+    core, app_db, monkeypatch
+) -> None:
+    _fake(monkeypatch, "A.")
+    cid = _ask(core, app_db, "Totals?").conversation_id
+
+    def other_tab_re_asks() -> None:
+        conn = connect(app_db)
+        try:
+            loaded = conversations.load(conn, cid, OWNER)
+            conversations.save(
+                conn,
+                cid,
+                OWNER,
+                loaded.items,
+                [{"question": "Totals?", "answer": "B."}],
+            )
+        finally:
+            conn.close()
+
+    monkeypatch.setattr(
+        agent, "run_agent", FakeAgent("Per month answer.", during=other_tab_re_asks)
+    )
+    mine = _ask(core, app_db, "Per month?", conversation_id=cid)
+
+    assert mine.conversation_id not in (None, cid)
+    assert _stored(app_db, cid).turns == [{"question": "Totals?", "answer": "B."}]
+
+
 def test_a_run_whose_every_tool_call_failed_is_not_cached(
     core, app_db, monkeypatch
 ) -> None:
@@ -362,6 +393,29 @@ def test_a_run_whose_every_tool_call_failed_is_not_cached(
     _ask(core, app_db, "Totals?")
 
     assert len(fake.calls) == 2
+
+
+def test_a_follow_up_whose_every_tool_call_failed_is_not_cached_after_a_trim(
+    core, app_db, monkeypatch
+) -> None:
+    worked = json.dumps({"sources": [{"document_id": 7}]})
+    first = _fake(monkeypatch, "Found it.", tool_results=(worked, worked))
+    cid = _ask(core, app_db, "Totals?").conversation_id
+    failed = json.dumps({"error": "The index could not be read."})
+    # The agent dropped the earlier turn to make room, so it returns fewer
+    # items than it was given.
+    fake = _fake(
+        monkeypatch,
+        "Could not search.",
+        "Found it.",
+        tool_results=(failed, failed),
+        keep_earlier=False,
+    )
+
+    _ask(core, app_db, "Per month?", conversation_id=cid)
+    _ask(core, app_db, "Per month?", conversation_id=cid)
+
+    assert len(first.calls) == 1 and len(fake.calls) == 2
 
 
 def test_a_run_with_one_working_tool_call_is_cached(core, app_db, monkeypatch) -> None:

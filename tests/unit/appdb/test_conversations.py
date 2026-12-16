@@ -21,6 +21,11 @@ def _ids(conn) -> set[str]:
     return {r[0] for r in conn.execute("SELECT id FROM conversations")}
 
 
+def _contents(found):
+    assert found is not None
+    return found.items, found.turns
+
+
 def test_upgrade_from_previous_version_adds_the_table_and_keeps_rows(tmp_path) -> None:
     conn = connect(str(tmp_path / "app.db"))
     original = MIGRATIONS[:]
@@ -56,9 +61,7 @@ def test_upgrade_from_previous_version_adds_the_table_and_keeps_rows(tmp_path) -
 def test_save_then_load_round_trips_large_items(tmp_path) -> None:
     conn = _db(tmp_path)
     cid = conversations.create(conn, "alice")
-    assert conversations.load(conn, cid, "alice") == conversations.Conversation(
-        cid, "alice", [], []
-    )
+    assert _contents(conversations.load(conn, cid, "alice")) == ([], [])
     items = [{"type": "tool_result", "text": "é" * 1_000_000} for _ in range(4)]
     turns = [{"question": "q", "answer": "a"}]
 
@@ -78,33 +81,57 @@ def test_save_on_a_missing_or_foreign_conversation_returns_false_and_changes_not
     assert conversations.save(conn, "gone", "alice", ["x"], []) is False
     assert conversations.save(conn, cid, "bob", ["x"], []) is False
 
-    assert conversations.load(conn, cid, "alice") == conversations.Conversation(
-        cid, "alice", [], []
-    )
+    assert _contents(conversations.load(conn, cid, "alice")) == ([], [])
     assert _ids(conn) == {cid}
 
 
-def test_save_expecting_fewer_turns_than_stored_returns_false_and_changes_nothing(
+def test_a_save_made_since_loading_even_a_re_ask_at_the_same_instant_wins(
     tmp_path,
 ) -> None:
     conn = _db(tmp_path)
-    cid = conversations.create(conn, "alice")
-    kept = [{"question": "q", "answer": "a"}]
-    conversations.save(conn, cid, "alice", ["first"], kept, expected_turns=0)
+    cid = conversations.create(conn, "alice", now=_NOON)
+    first = [{"question": "q", "answer": "a"}]
+    conversations.save(conn, cid, "alice", ["first"], first, now=_NOON)
+    mine = conversations.load(conn, cid, "alice")
+    theirs = conversations.load(conn, cid, "alice")
+    assert mine is not None and theirs is not None
+    # Another tab asks the same question again: the turn count stays the same.
+    re_asked = [{"question": "q", "answer": "b"}]
+    assert conversations.save(
+        conn,
+        cid,
+        "alice",
+        ["re-asked"],
+        re_asked,
+        expected_version=theirs.version,
+        now=_NOON,
+    )
 
     stale = conversations.save(
         conn,
         cid,
         "alice",
-        ["other"],
-        [{"question": "x", "answer": "y"}],
-        expected_turns=0,
+        ["mine"],
+        [*mine.turns, {"question": "x", "answer": "y"}],
+        expected_version=mine.version,
+        now=_NOON,
     )
 
     assert stale is False
+    assert _contents(conversations.load(conn, cid, "alice")) == (["re-asked"], re_asked)
+
+
+def test_a_save_expecting_the_version_it_loaded_is_written(tmp_path) -> None:
+    conn = _db(tmp_path)
+    cid = conversations.create(conn, "alice")
     loaded = conversations.load(conn, cid, "alice")
     assert loaded is not None
-    assert loaded.items == ["first"] and loaded.turns == kept
+    turns = [{"question": "q", "answer": "a"}]
+
+    assert conversations.save(
+        conn, cid, "alice", ["x"], turns, expected_version=loaded.version
+    )
+    assert _contents(conversations.load(conn, cid, "alice")) == (["x"], turns)
 
 
 def test_unknown_id_and_another_askers_conversation_load_as_none(tmp_path) -> None:
