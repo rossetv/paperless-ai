@@ -23,8 +23,17 @@ test('a source opens its document with the cited passage marked, and Back return
   const mark = page.locator('article mark');
   await expect(mark).toHaveCount(1);
   await expect(mark).toContainText('Annual boiler service completed 12 October 2025');
-  await expect(page.getByRole('heading', { name: 'Cited in your answer' })).toBeVisible();
+  // The quote and the passage marked in the page are both on the first screen, on every width.
+  await expect(page.getByRole('heading', { name: 'Cited in your answer' })).toBeInViewport();
   await expect(page.getByRole('blockquote')).toContainText('Thermaline 30i combi boiler');
+  const quote = page.getByRole('blockquote');
+  await expect(quote).toBeInViewport({ ratio: 1 });
+  await expect(mark).toBeInViewport({ ratio: 1 });
+  // Not under the document's bar floating at the foot of the screen either.
+  const quoteBox = await quote.boundingBox();
+  const barBox = await page.getByRole('navigation', { name: 'Document' }).boundingBox();
+  expect(quoteBox && barBox).toBeTruthy();
+  if (quoteBox && barBox) expect(quoteBox.y + quoteBox.height).toBeLessThanOrEqual(barBox.y);
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'document');
 

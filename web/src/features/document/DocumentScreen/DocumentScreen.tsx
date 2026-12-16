@@ -18,7 +18,7 @@ import { TagEditor } from '../TagEditor/TagEditor';
 import { SaveStatusPill } from '../SaveStatusPill/SaveStatusPill';
 import { DeleteConfirmModal } from '../DeleteConfirmModal/DeleteConfirmModal';
 import { DocumentBar, backHref, type DocumentAction, type DocumentParent } from '../DocumentBar/DocumentBar';
-import { DocumentFrame } from '../DocumentFrame/DocumentFrame';
+import { DocumentFrame, useDetailsBeside } from '../DocumentFrame/DocumentFrame';
 import { useDocumentEdits } from '../useDocumentEdits';
 import type { CitedPassage } from '../../../api/ask';
 import styles from './DocumentScreen.module.css';
@@ -68,6 +68,9 @@ export function DocumentScreen({
   const reading = cite !== null && passages.length > 0;
   const [unmarked, setUnmarked] = React.useState(false);
   const onUnmarked = React.useCallback(() => setUnmarked(true), []);
+  // Where the details fall below the A4 sheet, the quote goes above it so it is on the first screen.
+  const beside = useDetailsBeside();
+  const cited = <CitedPassages passages={passages} cite={cite} autoScroll={!reading || unmarked} />;
 
   const [confirmingDelete, setConfirmingDelete] = React.useState(false);
   const [deleteError, setDeleteError] = React.useState<string | null>(null);
@@ -101,13 +104,16 @@ export function DocumentScreen({
     <>
       <DocumentFrame
         paper={
-          <DocumentView
-            documentId={document.id}
-            title={title}
-            passages={passages}
-            cited={cite !== null}
-            onUnmarked={onUnmarked}
-          />
+          <div className={styles['paper']}>
+            {!beside && cited}
+            <DocumentView
+              documentId={document.id}
+              title={title}
+              passages={passages}
+              cited={cite !== null}
+              onUnmarked={onUnmarked}
+            />
+          </div>
         }
         side={
           <>
@@ -126,7 +132,7 @@ export function DocumentScreen({
               </div>
             </header>
 
-            <CitedPassages passages={passages} cite={cite} autoScroll={!reading || unmarked} />
+            {beside && cited}
 
             <DocumentDetails
               document={shown}
