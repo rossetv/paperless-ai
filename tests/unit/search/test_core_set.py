@@ -206,7 +206,7 @@ class _Client(ScriptedLLMClient):
             ),
             fact_reader_response=self._read,
             set_answer_response=set_answer_response_json(
-                "You paid {{total}} over {{count}}. {{excluded}}"
+                "You paid {{total}} over {{count}}."
             ),
             membership_response=kw.pop("judge", _judge),
             **kw,
@@ -642,3 +642,51 @@ def test_a_question_whose_caller_went_claims_no_document_was_left_out(
     assert gone.planner_calls == 1 and gone.membership_calls == 0
     assert result.coverage is not None and result.coverage.excluded == 0
     assert "judged not to be" not in result.answer
+
+
+def test_a_bill_whose_read_misses_the_amount_counted_is_read_again_by_the_answer_model(
+    reader: StoreReader,
+) -> None:
+    class _CheapMissesTheTotal(_Client):
+        def route(
+            self, *, model: str, messages: list[dict[str, Any]], **kw: Any
+        ) -> Any:
+            completion = super().route(model=model, messages=messages, **kw)
+            if "You are a document fact reader" in messages[0]["content"] and (
+                model != "answer-model"
+            ):
+                reply = json.loads(completion.choices[0].message.content)
+                for document in reply["documents"]:
+                    if document["document_id"] == 3:
+                        document["amounts"] = [
+                            a for a in document["amounts"] if a["label"] != "total due"
+                        ]
+                completion.choices[0].message.content = json.dumps(reply)
+            return completion
+
+    client = _CheapMissesTheTotal(_plan())
+
+    result = _ask(reader, client, settings={"SEARCH_ANSWER_MODEL": "answer-model"})
+
+    assert client.models.count("answer-model") >= 2  # the judge and the second read
+    assert format_amount(TOTAL, "GBP") in result.answer
+    assert result.answer_status == "direct"
+
+
+def test_when_one_batch_cannot_be_decided_no_part_of_the_set_is_counted(
+    reader: StoreReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from search import membership
+
+    monkeypatch.setattr(membership, "BATCH_ROWS", 5)
+    batches = iter(range(100))
+
+    def second_fails(user: str) -> str:
+        return "not json" if next(batches) == 1 else _judge(user)
+
+    result = _ask(reader, _Client(_plan(), judge=second_fails))
+
+    assert result.answer_status == "partial"
+    assert "could not be decided" in result.answer
+    assert result.blocks == () or not any(b["type"] == "table" for b in result.blocks)
+    assert result.coverage is not None and result.coverage.relevant == 0

@@ -302,7 +302,9 @@ class CoverageResponse(BaseModel):
     documents read are what it asks about, the ones its figures come from,
     and ``unconfirmed`` how many of those show no value that could be
     confirmed, and ``excluded`` how many documents read were judged not to be
-    what it asks about; all ``None`` for any other question.
+    what it asks about (``excluded_as`` says what, in a few words), and
+    ``outside_period`` how many found far outside the period it names were
+    left unread; all ``None`` for any other question.
     """
 
     matched: int | None
@@ -311,6 +313,8 @@ class CoverageResponse(BaseModel):
     relevant: int | None = None
     unconfirmed: int | None = None
     excluded: int | None = None
+    excluded_as: str | None = None
+    outside_period: int | None = None
 
 
 class ContinuationResponse(BaseModel):
@@ -505,6 +509,8 @@ def to_search_response(result: SearchResult) -> SearchResponse:
                 relevant=result.coverage.relevant,
                 unconfirmed=result.coverage.unconfirmed,
                 excluded=result.coverage.excluded,
+                excluded_as=result.coverage.excluded_as,
+                outside_period=result.coverage.outside_period,
             )
             if result.coverage is not None
             else None

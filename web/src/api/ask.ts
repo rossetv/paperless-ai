@@ -58,6 +58,12 @@ export interface AnswerCoverage {
   relevant?: number | null;
   /** Of those, how many show no value that could be confirmed. */
   unconfirmed?: number | null;
+  /** How many documents read were judged not to be what a set question asks about. */
+  excluded?: number | null;
+  /** What those were judged not to be, in a few words ("receipts"). */
+  excluded_as?: string | null;
+  /** How many found well outside the period a set question names were left unread. */
+  outside_period?: number | null;
 }
 
 export interface HistoryTurn {

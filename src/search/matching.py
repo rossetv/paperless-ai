@@ -16,15 +16,21 @@ top-k. They are the union of three sources:
 An unfiltered keyword search never adds to the set: "gas" matches every letter
 that mentions gas.
 
-When the question names a period ("in 2025"), every search is held to it, the
-recall copies without the planner's filters included: a gas bill filed with
-no sender is still found, but one from another year is not.
+Dates never remove a document the question could be about. A search with
+dates of its own looks :data:`PERIOD_MARGIN_DAYS` either side of them: a bill
+for December is often issued in January, and which documents count is decided
+later by a step that sees the period each one covers. A search without dates
+(a recall copy) is held to the planner's dates, widened the same way, only
+when they agree with the period the question names; what that leaves out is
+counted (``Candidates.outside``). The period orders reading: documents within
+it are read first.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
 from search.retriever import _EMPTY_FILTERS, _earlier_iso, _later_iso, defines_set
@@ -39,6 +45,13 @@ if TYPE_CHECKING:
 #: still count as similar. Relative, because absolute closeness differs a lot
 #: between embedding models.
 MARGIN = 0.08
+#: How far either side of a search's own dates a set question also looks.
+PERIOD_MARGIN_DAYS = 92
+#: How near the planner's dates must come to the period the question names,
+#: at each end, to hold the searches without dates to them.
+_AGREE_DAYS = 31
+
+Period = tuple[str | None, str | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +60,9 @@ class Candidates:
 
     ``tier`` ranks how surely each belongs (0 first, see :func:`reading_order`);
     ``similarity`` is the best closeness of each similar document; ``filters``,
-    ``keywords`` and ``similar`` count each source's documents.
+    ``keywords`` and ``similar`` count each source's documents. ``outside``
+    counts the documents the searches without dates would have added had
+    they not been held to the question's period.
     """
 
     ids: frozenset[int]
@@ -57,6 +72,7 @@ class Candidates:
     filters: int
     keywords: int
     similar: int
+    outside: int = 0
 
 
 def _similarity(store_similarity: float) -> float:
@@ -82,17 +98,75 @@ def _filter_sets(specs: Sequence[RetrievalSpec]) -> list[SearchFilters]:
     )
 
 
-def _within(
-    filters: SearchFilters, period: tuple[str | None, str | None]
-) -> SearchFilters:
-    """*filters* held to *period*, as well as to any dates of their own."""
-    date_from, date_to = period
-    if date_from is None and date_to is None:
+def _day(value: str | None) -> date | None:
+    try:
+        return date.fromisoformat(value[:10]) if value else None
+    except ValueError:
+        return None
+
+
+def _shifted(value: str | None, days: int) -> str | None:
+    day = _day(value)
+    return (day + timedelta(days=days)).isoformat() if day else value
+
+
+def _dated(filters: SearchFilters) -> bool:
+    return filters.date_from is not None or filters.date_to is not None
+
+
+def _looked_at(filters: SearchFilters, bound: Period | None) -> SearchFilters:
+    """*filters* as a set question searches them: its own dates widened by
+    :data:`PERIOD_MARGIN_DAYS`, or, with none, held to *bound*."""
+    if _dated(filters):
+        return replace(
+            filters,
+            date_from=_shifted(filters.date_from, -PERIOD_MARGIN_DAYS),
+            date_to=_shifted(filters.date_to, PERIOD_MARGIN_DAYS),
+        )
+    if bound is None:
         return filters
     return replace(
         filters,
-        date_from=_later_iso(filters.date_from, date_from),
-        date_to=_earlier_iso(filters.date_to, date_to),
+        date_from=_later_iso(filters.date_from, bound[0]),
+        date_to=_earlier_iso(filters.date_to, bound[1]),
+    )
+
+
+def _near(left: str | None, right: str | None) -> bool:
+    a, b = _day(left), _day(right)
+    if a is None or b is None:
+        return a is None and b is None
+    return abs((a - b).days) <= _AGREE_DAYS
+
+
+def planned_period(specs: Sequence[RetrievalSpec]) -> Period:
+    """The span of the dates the searches carry, or ``(None, None)``; open at
+    an end when any dated search is."""
+    dated = [spec.filters for spec in specs if _dated(spec.filters)]
+    if not dated:
+        return None, None
+    starts = [f.date_from for f in dated]
+    ends = [f.date_to for f in dated]
+    return (
+        None if None in starts else min(s for s in starts if s),
+        None if None in ends else max(e for e in ends if e),
+    )
+
+
+def period_bound(specs: Sequence[RetrievalSpec], named: Period) -> Period | None:
+    """What the searches without dates are held to: the planner's dates and
+    the *named* period together, widened by :data:`PERIOD_MARGIN_DAYS`, when
+    the two agree; else ``None``, holding them to nothing."""
+    planned = planned_period(specs)
+    if named == (None, None) or planned == (None, None):
+        return None
+    if not (_near(planned[0], named[0]) and _near(planned[1], named[1])):
+        return None
+    start = min((d for d in (planned[0], named[0]) if d), default=None)
+    end = max((d for d in (planned[1], named[1]) if d), default=None)
+    return (
+        _shifted(start, -PERIOD_MARGIN_DAYS),
+        _shifted(end, PERIOD_MARGIN_DAYS),
     )
 
 
@@ -112,34 +186,23 @@ def _keyword_specs(
     )
 
 
-def find_candidates(
+def _gather(
     store_reader: StoreReader,
     specs: Sequence[RetrievalSpec],
     embeddings: Mapping[str, Sequence[float]],
     *,
     floor: float,
-    margin: float = MARGIN,
-    period: tuple[str | None, str | None] = (None, None),
-) -> Candidates | None:
-    """Find every candidate of *specs* in the store, or ``None`` when none.
-
-    *embeddings* maps each semantic search's text to its vector; a search
-    with none adds no similar documents. A document is similar to a semantic
-    search when its closeness is at least ``max(floor, best - margin)``,
-    *best* being the search's closest document. *period* is the
-    ``(date_from, date_to)`` the question names, which every search is held
-    to; which searches count is decided by their own filters first.
-
-    Raises:
-        StoreError: The store could not be read.
-    """
-    filter_sets = list(dict.fromkeys(_within(f, period) for f in _filter_sets(specs)))
+    margin: float,
+    bound: Period | None,
+) -> tuple[frozenset[int], frozenset[int], dict[int, float]]:
+    """The filtered listing, the keyword hits and the similar documents."""
+    filter_sets = list(dict.fromkeys(_looked_at(f, bound) for f in _filter_sets(specs)))
     found_f = (
         store_reader.matching_document_ids(filter_sets) if filter_sets else frozenset()
     )
     found_k: frozenset[int] = frozenset().union(
         *(
-            store_reader.keyword_document_ids(terms, _within(filters, period))
+            store_reader.keyword_document_ids(terms, _looked_at(filters, bound))
             for terms, filters in _keyword_specs(specs)
         )
     )
@@ -147,7 +210,7 @@ def find_candidates(
     semantic: dict[tuple[str, SearchFilters], None] = {}
     for spec in specs:
         if spec.mode == "semantic" and spec.semantic and spec.semantic in embeddings:
-            semantic[(spec.semantic, _within(spec.filters, period))] = None
+            semantic[(spec.semantic, _looked_at(spec.filters, bound))] = None
     for text, filters in semantic:
         scores = {
             document_id: _similarity(score)
@@ -161,9 +224,42 @@ def find_candidates(
         for document_id, score in scores.items():
             if score >= threshold and score > similarity.get(document_id, -1.0):
                 similarity[document_id] = score
-    found_s = frozenset(similarity)
+    return found_f, found_k, similarity
 
+
+def find_candidates(
+    store_reader: StoreReader,
+    specs: Sequence[RetrievalSpec],
+    embeddings: Mapping[str, Sequence[float]],
+    *,
+    floor: float,
+    margin: float = MARGIN,
+    period: Period = (None, None),
+) -> Candidates | None:
+    """Find every candidate of *specs* in the store, or ``None`` when none.
+
+    *embeddings* maps each semantic search's text to its vector; a search
+    with none adds no similar documents. A document is similar to a semantic
+    search when its closeness is at least ``max(floor, best - margin)``,
+    *best* being the search's closest document. *period* is the
+    ``(date_from, date_to)`` the question names; see the module docstring for
+    what it may hold the searches to.
+
+    Raises:
+        StoreError: The store could not be read.
+    """
+    bound = period_bound(specs, period)
+    found_f, found_k, similarity = _gather(
+        store_reader, specs, embeddings, floor=floor, margin=margin, bound=bound
+    )
+    found_s = frozenset(similarity)
     ids = found_f | found_k | found_s
+    outside = 0
+    if bound is not None:
+        free_f, free_k, free_s = _gather(
+            store_reader, specs, embeddings, floor=floor, margin=margin, bound=None
+        )
+        outside = len((free_f | free_k | frozenset(free_s)) - ids)
     if not ids:
         return None
     tier = {
@@ -184,6 +280,7 @@ def find_candidates(
         filters=len(found_f),
         keywords=len(found_k),
         similar=len(found_s),
+        outside=outside,
     )
 
 
@@ -196,15 +293,20 @@ def _basis(by_filters: bool, by_keywords: bool, by_similarity: bool) -> Coverage
 
 
 def reading_order(
-    candidates: Candidates, created: Mapping[int, str | None], *, intent: Intent
+    candidates: Candidates,
+    created: Mapping[int, str | None],
+    *,
+    intent: Intent,
+    period: Period = (None, None),
 ) -> list[int]:
     """Every candidate's id, in the order to read them.
 
     For a latest or earliest question, by date alone: newest first, or oldest
-    first. Otherwise by tier (in a filtered listing and found by keywords or
-    closeness too; in the listing only; by keywords only; by closeness only),
-    then newest first. Undated documents come last; ties go to the higher id
-    (the lower one for earliest).
+    first. Otherwise those dated within *period* (the question's) first, then
+    by tier (in a filtered listing and found by keywords or closeness too; in
+    the listing only; by keywords only; by closeness only), then newest first.
+    Undated documents come last; ties go to the higher id (the lower one for
+    earliest).
     """
     oldest = intent == "earliest"
     order = sorted(candidates.ids, reverse=not oldest)
@@ -214,5 +316,13 @@ def reading_order(
         # An undated document ("") sorts lowest, so last.
         order.sort(key=lambda i: created.get(i) or "", reverse=True)
     if intent not in ("latest", "earliest"):
-        order.sort(key=lambda i: candidates.tier[i])
+        start, end = period
+
+        def outside(document_id: int) -> bool:
+            day = (created.get(document_id) or "")[:10]
+            if start is None and end is None:
+                return False
+            return not day or (start or "") > day or day > (end or "9999")
+
+        order.sort(key=lambda i: (outside(i), candidates.tier[i]))
     return order

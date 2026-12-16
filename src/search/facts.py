@@ -817,7 +817,13 @@ def _qualifier(facts: SetFacts, kind: Literal["count", "value", "date"]) -> str:
     """
     parts = []
     if facts.checked < facts.matched:
-        parts.append(f"from the {_documents(facts.checked)} checked so far")
+        # A count of every document checked would only say its own number again.
+        everyone = kind == "count" and len(facts.rows) == facts.checked
+        parts.append(
+            "so far"
+            if everyone
+            else f"from the {_documents(facts.checked)} checked so far"
+        )
     if kind == "value" and facts.missing:
         parts.append(
             f"leaving out {_documents(len(facts.missing))} whose "

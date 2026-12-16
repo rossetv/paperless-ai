@@ -415,6 +415,23 @@ async def test_instructions_and_tool_descriptions_warn_of_untrusted_data() -> No
         assert "untrusted" in (tool.description or "").lower(), tool.name
 
 
+@pytest.mark.anyio
+async def test_deep_search_states_the_read_limit_the_server_uses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from search import mcp_server
+    from tests.helpers.mcp_client import connect_client
+
+    monkeypatch.setattr(mcp_server, "READ_LIMIT", 123)
+    mcp_app = build_mcp_app(_make_core(), _make_settings(), _app_db_path())
+
+    async with connect_client(mcp_app._server) as client:
+        listed = await client.list_tools()
+
+    deep = next(tool for tool in listed.tools if tool.name == "deep_search")
+    assert "up to 123 matching documents" in (deep.description or "")
+
+
 def test_unauthenticated_request_is_rejected_with_401() -> None:
     """An MCP POST with no Authorization header is rejected with HTTP 401."""
     core = _make_core()

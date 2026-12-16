@@ -142,6 +142,16 @@ def _bills(kind: str, years: tuple[int, ...] | None = None) -> Select:
     )
 
 
+def _bills_between(kind: str, first: str, last: str) -> Select:
+    """Bills of one utility, credit notes included, issued from *first* to
+    *last* (ISO days, inclusive)."""
+    return lambda d: (
+        d.family == kind
+        and d.document_type_id in (BILL, CREDIT)
+        and first <= d.created[:10] <= last
+    )
+
+
 def _in(family: str, years: tuple[int, ...] | None = None) -> Select:
     return lambda d: d.family == family and (years is None or d.year in years)
 
@@ -478,6 +488,52 @@ SET_QUESTIONS: tuple[SetQuestion, ...] = (
         sender="Ashby Borough Council",
         document_type="Council tax notice",
         **_year_bounds(2023),
+    ),
+    # Periods a question names that are not the calendar span of their words.
+    SetQuestion(
+        name="gas-tax-year-2024-25",
+        query="How much did I pay Calder Gas in the 2024/25 tax year?",
+        intent="total",
+        select=_bills_between("gas", "2024-04-06", "2025-04-05"),
+        criteria="A gas bill from Calder Gas issued from 6 April 2024 to 5 April "
+        "2025; a credit note from them counts as a negative amount",
+        semantic=f"{GAS} gas bill amount due",
+        fields=("bill",),
+        measure="amount",
+        sender=GAS,
+        document_type="Bill",
+        date_from="2024-04-06",
+        date_to="2025-04-05",
+    ),
+    SetQuestion(
+        name="water-year-to-april-2025",
+        query="What did my water bills come to in the year to April 2025?",
+        intent="total",
+        select=_bills_between("water", "2024-05-01", "2025-04-30"),
+        criteria="A water bill from Rillwater Water issued from May 2024 to April 2025",
+        semantic=f"{WATER} water bill amount due",
+        fields=("bill",),
+        measure="amount",
+        sender=WATER,
+        document_type="Bill",
+        date_from="2024-05-01",
+        date_to="2025-04-30",
+    ),
+    SetQuestion(
+        # Each bill covers the month before the one it is issued in.
+        name="electricity-used-december-2024",
+        query="How much did the electricity I used in December 2024 cost?",
+        intent="total",
+        select=_bills_between("electricity", "2025-01-01", "2025-01-31"),
+        criteria="The Brightvolt electricity bill for the electricity used in "
+        "December 2024, whenever it was issued",
+        semantic=f"{ELECTRICITY} electricity bill amount due",
+        fields=("bill",),
+        measure="amount",
+        sender=ELECTRICITY,
+        document_type="Bill",
+        date_from="2024-12-01",
+        date_to="2024-12-31",
     ),
 )
 

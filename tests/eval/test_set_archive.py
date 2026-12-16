@@ -169,8 +169,8 @@ def test_letters_and_leaflets_use_the_words_of_the_bills_without_an_amount() -> 
     assert any("gas bill" in d.text for d in letters)
 
 
-def test_there_are_about_twenty_four_set_questions_over_every_intent() -> None:
-    assert 24 <= len(SET_QUESTIONS) <= 26
+def test_there_are_about_twenty_seven_set_questions_over_every_intent() -> None:
+    assert 26 <= len(SET_QUESTIONS) <= 29
     assert {q.intent for q in SET_QUESTIONS} == INTENTS
     assert len({q.name for q in SET_QUESTIONS + LOOKUP_QUESTIONS}) == (
         len(SET_QUESTIONS) + len(LOOKUP_QUESTIONS)

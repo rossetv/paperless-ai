@@ -34,6 +34,8 @@ def test_a_set_answer_carries_its_continuation_and_basis_on_the_wire() -> None:
             relevant=290,
             unconfirmed=1,
             excluded=12,
+            excluded_as="receipts",
+            outside_period=3,
         ),
         continuation=Continuation(read_limit=812, remaining=512, reason="limit"),
     )
@@ -47,6 +49,8 @@ def test_a_set_answer_carries_its_continuation_and_basis_on_the_wire() -> None:
         "relevant": 290,
         "unconfirmed": 1,
         "excluded": 12,
+        "excluded_as": "receipts",
+        "outside_period": 3,
     }
     assert body["continuation"] == {
         "read_limit": 812,

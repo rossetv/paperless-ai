@@ -39,7 +39,12 @@ from common.llm import (
 )
 from search.errors import ProviderOutOfCreditError
 from search.facts import answer_status as facts_answer_status
-from search.facts import PLACEHOLDERS, fallback_answer, fill_placeholders
+from search.facts import (
+    PLACEHOLDERS,
+    fallback_answer,
+    fill_placeholders,
+    placeholder_values,
+)
 from search.models import (
     Answered,
     AnswerOutcome,
@@ -330,7 +335,9 @@ class Synthesizer(OpenAIChatMixin):
 
         The model writes placeholders and code fills them. A failed call, an
         unreadable reply, and a reply that writes a number of its own all give
-        the answer code builds from the same values (``written=False``). The
+        the answer code builds from the same values (``written=False``). How
+        many documents were judged not to count is always said, added by code
+        when the model left it out. The
         status is always the one *facts* gives, never the model's.
 
         Raises:
@@ -365,6 +372,10 @@ class Synthesizer(OpenAIChatMixin):
             answer = ""
         written = bool(answer)
         answer = answer or fallback_answer(facts)
+        # Documents left out are never left unsaid, whatever the model wrote.
+        excluded = placeholder_values(facts).get("excluded")
+        if excluded and excluded not in answer:
+            answer = f"{answer} {excluded}."
         cited = (int(found) for found in _INLINE_CITATION.findall(answer))
         return SetAnswer(
             answer=answer,
