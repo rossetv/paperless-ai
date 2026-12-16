@@ -94,7 +94,7 @@ function answers(...results: AskResponse[]): void {
   }
 }
 
-function sentBodies(): Array<{ query: string; history?: unknown; filters: { document_ids?: number[]; tag_ids?: number[] } }> {
+function sentBodies(): Array<{ query: string; history?: unknown; read_limit?: number; filters: { document_ids?: number[]; tag_ids?: number[] } }> {
   return mockStream.mock.calls.map((call) => call[0]);
 }
 
@@ -178,6 +178,12 @@ function coarsePointer(): void {
     removeEventListener: () => undefined,
   }));
 }
+
+const PARTIAL_SET: Partial<AskResponse> = {
+  answer_status: 'partial',
+  coverage: { matched: 812, read: 300, basis: 'filters' },
+  continuation: { read_limit: 812, remaining: 512, reason: 'limit' },
+};
 
 const INDEX_BUILDING: Partial<AskResponse> = { outcome_kind: 'no_match', no_match_reason: 'index_building', answer: '', sources: [] };
 
@@ -406,6 +412,53 @@ describe('AskScreen', () => {
     expect(await screen.findByText(/Answered from 1 document/)).toBeInTheDocument();
     expect(mockStream).toHaveBeenCalledTimes(2);
     expect(sentBodies()[1]?.query).toBe('How much was the bill?');
+  });
+
+  it('reads the rest of the newest answer in place, as the same turn', async () => {
+    answers(answer(PARTIAL_SET), answer({ answer_status: 'direct', coverage: { matched: 812, read: 812, basis: 'filters' } }));
+    renderAsk('/?q=gas');
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Read the other 512' }));
+    expect(await screen.findByText(/Answered from 1 document/)).toBeInTheDocument();
+    expect(sentBodies()[1]).toMatchObject({ query: 'gas', read_limit: 812 });
+    expect(sentBodies()[1]?.history).toBeUndefined();
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    expect(screen.getByTestId('url')).toHaveTextContent('?q=gas');
+  });
+
+  it('keeps reading as many documents when reading the rest is stopped and asked again', async () => {
+    answers(answer(PARTIAL_SET));
+    mockParse
+      .mockImplementationOnce(() =>
+        (async function* (): AsyncGenerator<StreamEvent> {
+          await new Promise<void>(() => {});
+          yield undefined as never;
+        })(),
+      )
+      .mockImplementationOnce(() =>
+        (async function* (): AsyncGenerator<StreamEvent> {
+          yield { type: 'result', seq: 1, result: answer() } as StreamEvent;
+        })(),
+      );
+    const user = userEvent.setup();
+    renderAsk('/?q=gas');
+    await user.click(await screen.findByRole('button', { name: 'Read the other 512' }));
+    await user.click(await screen.findByRole('button', { name: 'Stop answering' }));
+    await user.click(await screen.findByRole('button', { name: 'Ask again' }));
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(3));
+    expect(sentBodies()[2]).toMatchObject({ query: 'gas', read_limit: 812 });
+  });
+
+  it('reads the rest of an earlier answer as a new turn at the end', async () => {
+    answers(answer(PARTIAL_SET), answer(), answer());
+    const user = userEvent.setup();
+    renderAsk('/?q=gas');
+    await screen.findByRole('button', { name: 'Read the other 512' });
+    await ask('And the due date?', 'Ask a follow-up');
+    await screen.findByText(/Answered from 1 document/);
+    await user.click(within(screen.getByRole('article', { name: 'gas' })).getByRole('button', { name: 'Read the other 512' }));
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(3));
+    expect(sentBodies()[2]).toMatchObject({ query: 'gas', read_limit: 812 });
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3));
   });
 
   it('asks a follow-up opened from a link on its own, as the start of a new thread', async () => {
