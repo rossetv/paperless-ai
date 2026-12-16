@@ -421,3 +421,44 @@ def test_part_coverage_drops_a_row_written_as_a_total() -> None:
     assert [row["cells"][0] for row in table["rows"]] == ["Premium"]  # type: ignore[index]
     (whole,) = read_blocks([_table(rows=rows)], SOURCES)
     assert len(whole["rows"]) == 2  # type: ignore[arg-type]
+
+
+def test_a_blank_first_cell_does_not_hide_a_total_row() -> None:
+    columns = [
+        {"label": "Note", "kind": "text"},
+        {"label": "Item", "kind": "text"},
+        {"label": "Amount", "kind": "money"},
+    ]
+    rows = [
+        {"cells": [None, "Premium", 1247.09], "cite": [11]},
+        {"cells": [" ", "Total", 1300.0], "cite": [12]},
+    ]
+    (table,) = read_blocks(
+        [_table(columns=columns, rows=rows)], SOURCES, aggregates=False
+    )
+    assert [row["cells"][1] for row in table["rows"]] == ["Premium"]  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    "label", ["Total paid", "Totals", "Total (2024)", "Average monthly"]
+)
+def test_part_coverage_drops_a_row_flagged_as_an_aggregate(label: str) -> None:
+    rows = [
+        {"cells": ["Premium", 1247.09], "cite": [11], "aggregate": False},
+        {"cells": [label, 1300.0], "cite": [12], "aggregate": True},
+    ]
+    (table,) = read_blocks([_table(rows=rows)], SOURCES, aggregates=False)
+    assert [row["cells"][0] for row in table["rows"]] == ["Premium"]  # type: ignore[index]
+    assert all("aggregate" not in row for row in table["rows"])  # type: ignore[union-attr]
+
+
+def test_a_row_flagged_false_is_kept_whatever_its_name() -> None:
+    rows = [{"cells": ["Total", 120.0], "cite": [11], "aggregate": False}]
+    (table,) = read_blocks([_table(rows=rows)], SOURCES, aggregates=False)
+    assert len(table["rows"]) == 1  # type: ignore[arg-type]
+
+
+def test_a_named_row_flagged_false_is_kept() -> None:
+    rows = [{"cells": ["Total Gas & Power", 120.0], "cite": [11], "aggregate": False}]
+    (table,) = read_blocks([_table(rows=rows)], SOURCES, aggregates=False)
+    assert len(table["rows"]) == 1  # type: ignore[arg-type]

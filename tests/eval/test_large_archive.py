@@ -377,3 +377,52 @@ def test_a_fully_read_date_range_is_complete(archive: tuple[Any, Any]) -> None:
     table = next(block for block in result.blocks if block["type"] == "table")
     assert table["total"] == {"label": "Total"}
     assert result.answer_status == "direct"
+
+
+def test_a_keyword_in_a_date_range_is_counted_by_its_keyword(
+    archive: tuple[Any, Any],
+) -> None:
+    gas_2024 = [bill_id(GAS, 2024, m) for m in range(1, 13)]
+    result, _prompt = _ask(
+        archive,
+        "How much did gas cost me in 2024?",
+        [
+            _make_spec(
+                mode="keyword",
+                semantic=None,
+                keywords=["gas"],
+                date_from="2024-01-01",
+                date_to="2024-12-31",
+            )
+        ],
+        _total_reply(gas_2024),
+        set_question=True,
+        SEARCH_TOP_K=20,
+        SEARCH_PER_SPEC_K=20,
+    )
+
+    assert result.coverage is not None
+    # The twelve gas bills and three newsletters about gas from 2024, of the
+    # 49 documents dated 2024.
+    assert (result.coverage.matched, result.coverage.read) == (15, 15)
+    assert result.coverage.basis == "keywords"
+    table = next(block for block in result.blocks if block["type"] == "table")
+    assert table["total"] == {"label": "Total"}
+    assert result.answer_status == "direct"
+
+
+def test_a_kind_and_a_date_range_count_as_one_set(archive: tuple[Any, Any]) -> None:
+    result, _prompt = _ask(
+        archive,
+        "What came from Calder Gas early in 2024, and on 5 March 2024?",
+        [
+            _year_spec(GAS, 2024, date_to="2024-03-31"),
+            _make_spec(semantic="bill", date_from="2024-03-05", date_to="2024-03-05"),
+        ],
+        {"outcome": "answered", "answer": "These [x].", "citations": []},
+        set_question=True,
+    )
+
+    assert result.coverage is not None
+    # Three gas bills, plus the electricity and water bills of 5 March.
+    assert result.coverage.matched == 5
