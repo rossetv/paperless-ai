@@ -41,3 +41,22 @@
   color: var(--colour-text-secondary);
   font-variant-numeric: tabular-nums;
 }
+
+/* On a narrow phone the words would cover the wordmark or push the account button off the
+   screen: the dot stays and the words stay for a screen reader. */
+@media (width < 390px) {
+  .notice {
+    width: var(--size-control);
+    padding: 0;
+    justify-content: center;
+  }
+
+  .text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

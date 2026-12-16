@@ -11,6 +11,7 @@ import { Toast } from '../../../components/patterns/Toast/Toast';
 import { Button } from '../../../components/primitives/Button/Button';
 import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader';
 import { useAuth } from '../../../hooks/useAuth';
+import { indexProblem } from '../../shell/IndexNotice/IndexNotice';
 import { SettingsFrame } from '../../shell/SettingsFrame/SettingsFrame';
 import { FailedDocuments } from '../FailedDocuments/FailedDocuments';
 import { IndexOverview } from '../IndexOverview/IndexOverview';
@@ -23,6 +24,15 @@ type Notice = { variant: 'info' | 'error'; message: string };
 
 /** How long an asked-for rebuild holds the button when no poll ever sees it run. */
 const REBUILD_WAIT_MS = 2 * 60_000;
+
+/** How long "Check Paperless now" shows it is working: the indexer looks for the request every 5 s. */
+const CHECK_WAIT_MS = 8_000;
+
+/** What a finished check found, from the status as it stands. */
+function checkResult(problem: string | null): string {
+  if (problem === null) return 'Paperless is answering.';
+  return problem === 'Waiting for Paperless' ? 'Paperless is still not answering.' : `${problem}.`;
+}
 
 /** The newest rebuild in the sync history; the indexer records one as a sync with `rebuilt` in its summary. */
 function lastRebuildId(cycles: ReconcileCycle[] | undefined): number {
@@ -49,7 +59,8 @@ export function IndexScreen(): React.ReactElement {
   // null when the history had not loaded, so an older rebuild cannot pass for this one.
   const [rebuildAsked, setRebuildAsked] = useState<{ after: number | null } | null>(null);
   const rebuildRequested = rebuildAsked !== null;
-  const status = useIndexLive(rebuildRequested);
+  const [checking, setChecking] = useState(false);
+  const status = useIndexLive(rebuildRequested || checking);
   const activity = useIndexActivity();
   const failed = useFailedDocuments();
   const stats = useStats();
@@ -82,6 +93,19 @@ export function IndexScreen(): React.ReactElement {
     wasWorking.current = working;
   }, [working, refetchStats]);
 
+  // The request only asks the indexer to look: the result is said once it has had time to.
+  const problemNow = indexProblem(status);
+  const problemRef = useRef(problemNow);
+  problemRef.current = problemNow;
+  useEffect(() => {
+    if (!checking) return undefined;
+    const timer = setTimeout(() => {
+      setChecking(false);
+      setNotice({ variant: 'info', message: checkResult(problemRef.current) });
+    }, CHECK_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [checking]);
+
   const rebuilding = status.data?.rebuilding != null;
   const newestRebuild = lastRebuildId(activity.data?.cycles);
   // The request is over once the indexer has picked the rebuild up, or once the
@@ -113,7 +137,10 @@ export function IndexScreen(): React.ReactElement {
 
   function reconcileNow(): void {
     reconcile.mutate(undefined, {
-      onSuccess: () => setNotice({ variant: 'info', message: 'Checking Paperless for changes.' }),
+      onSuccess: () => {
+        setNotice(null);
+        setChecking(true);
+      },
       onError: (error) =>
         setNotice({
           variant: 'error',
@@ -132,8 +159,8 @@ export function IndexScreen(): React.ReactElement {
             setupUnfinished ? (
               <Button onClick={() => void navigate('/setup')}>Finish setup</Button>
             ) : role !== null && role !== 'readonly' ? (
-              <Button variant="secondary" disabled={reconcile.isPending || rebuildBusy} onClick={reconcileNow}>
-                {reconcile.isPending ? 'Checking…' : rebuildBusy ? 'Check after the rebuild' : 'Check Paperless now'}
+              <Button variant="secondary" disabled={reconcile.isPending || checking || rebuildBusy} onClick={reconcileNow}>
+                {reconcile.isPending || checking ? 'Checking…' : rebuildBusy ? 'Check after the rebuild' : 'Check Paperless now'}
               </Button>
             ) : undefined
           }
