@@ -7,13 +7,11 @@ filter can tell them apart.
 
 from __future__ import annotations
 
-from datetime import date
 from typing import Any
 
-from search.models import FilterCandidates, PlannedSpec, RetrievalPlan
-from search.retriever import Retriever, resolve_specs
+from search.retriever import Retriever, raw_rag_plan, resolve_specs
 from store.models import ChunkInput, DocumentMeta
-from store.reader import StoreReader
+from store.reader import SearchFilters, StoreReader
 from store.writer import StoreWriter
 from tests.integration.conftest import (
     AXIS_BOILER as _AXIS_SALARY,
@@ -106,38 +104,15 @@ class TestDateFilterExcludesDecoys:
                 _make_embedding_client(_AXIS),
             )
 
-            # Build two date-scoped planned specs mirroring the planner output
-            # for "What was my salary in April 2025?".
-            april_filter = FilterCandidates(
-                correspondent=None,
-                document_type=None,
-                tags=(),
-                date_from="2025-04-01",
-                date_to="2025-04-30",
-            )
-            planned_specs = (
-                PlannedSpec(
-                    mode="semantic",
-                    semantic="my salary gross pay April 2025",
-                    keywords=(),
-                    filter_guess=april_filter,
-                    rationale="primary date-scoped salary spec",
-                ),
-                PlannedSpec(
-                    mode="semantic",
-                    semantic="my income April 2025",
-                    keywords=(),
-                    filter_guess=april_filter,
-                    rationale="secondary date-scoped income spec",
-                ),
-            )
-            plan = RetrievalPlan(specs=planned_specs)
-            facets = store_reader.list_facets()
             specs = resolve_specs(
-                plan,
-                facets,
-                ui_filters=None,
-                today=date(2025, 6, 10),
+                raw_rag_plan("my salary gross pay April 2025"),
+                ui_filters=SearchFilters(
+                    date_from="2025-04-01",
+                    date_to="2025-04-30",
+                    correspondent_id=None,
+                    document_type_id=None,
+                    tag_ids=(),
+                ),
             )
 
             chunks, _signal = retriever.retrieve(specs)

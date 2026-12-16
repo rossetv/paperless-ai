@@ -44,15 +44,13 @@ from search.models import (
     Cost,
     CostSummary,
     RetrievalPlan,
-    RetrievalSignal,
-    RetrievedChunk,
     SearchResult,
     SearchStats,
     SearchTrace,
     SourceDocument,
 )
 from search.relevance import RelevanceThresholds
-from search.retriever import broaden_plan, raw_rag_plan, resolve_specs
+from search.retriever import raw_rag_plan, resolve_specs
 from search.sources import _paperless_url, assemble_sources
 from search.trace import OnEvent, PhaseRecord, PhaseStart
 from store import SchemaNotReadyError, StoreError
@@ -65,9 +63,9 @@ if TYPE_CHECKING:
     from common.llm import LlmCallUsage
     from common.paperless import PaperlessClient
     from search.agent import AgentStep
-    from search.models import FetchedDocument, RetrievalSpec
+    from search.models import FetchedDocument
     from search.retriever import Retriever
-    from store.models import FacetSet, FilterCatalog
+    from store.models import FilterCatalog
     from store.reader import StoreReader
 
 log = structlog.get_logger(__name__)
@@ -77,8 +75,6 @@ log = structlog.get_logger(__name__)
 # transport. Longer content is truncated and flagged.
 FETCH_MAX_CHARS = 50_000
 
-# Most searches one retrieval runs, counting the unfiltered twins it adds.
-_MAX_SPECS = 8
 _SHORT_QUERY_REASON = "query below SEARCH_MIN_QUERY_CHARS"
 
 _KEYWORD_ONLY_WARNING = (
@@ -448,7 +444,6 @@ class SearchCore:
         self,
         query: str,
         ui_filters: SearchFilters | None = None,
-        strict: bool = False,
     ) -> SearchResult:
         """Hybrid retrieval — ranked sources, zero chat LLM calls.
 
@@ -457,8 +452,8 @@ class SearchCore:
         on the raw query, and the only model call is the query embedding. The
         result's ``answer`` is empty.
 
-        With *strict* every result lies inside *ui_filters*: no unfiltered
-        twin search runs and an empty result is never retried without them.
+        Every result lies inside *ui_filters*: no unfiltered twin search runs
+        and an empty result is never retried without them.
 
         With the embedding account out of credit the keyword matches still
         come back, with the result's ``warning`` set.
@@ -476,20 +471,9 @@ class SearchCore:
                 outcome_kind="clarify",
             )
 
-        facets = self._store_reader.list_facets()
         plan = raw_rag_plan(query)
-        today = date.today()
-        specs = resolve_specs(
-            plan,
-            facets,
-            ui_filters=ui_filters,
-            today=today,
-            query=query,
-            max_specs=_MAX_SPECS,
-            strict=strict,
-        )
-        chunks, signal = self._retrieve_with_broaden(
-            plan, specs, facets, today, strict=strict
+        chunks, signal = self._retriever.retrieve(
+            resolve_specs(plan, ui_filters=ui_filters)
         )
         sources = assemble_sources(
             chunks,
@@ -576,35 +560,6 @@ class SearchCore:
             max_chars,
             offset,
         )
-
-    def _retrieve_with_broaden(
-        self,
-        plan: RetrievalPlan,
-        specs: tuple[RetrievalSpec, ...],
-        facets: FacetSet,
-        today: date,
-        strict: bool = False,
-    ) -> tuple[list[RetrievedChunk], RetrievalSignal]:
-        """Retrieve for the resolved *specs*; broaden and retry once if empty.
-
-        The retry drops every spec's filters, including UI-set ones. A search
-        scoped to chosen documents is never broadened past them, and a
-        *strict* one is never broadened at all.
-        """
-        chunks, signal = self._retriever.retrieve(specs)
-        if (
-            chunks
-            or signal.embedding_out_of_credit
-            or strict
-            or any(spec.filters.document_ids for spec in specs)
-        ):
-            return chunks, signal
-
-        broadened_specs = resolve_specs(
-            broaden_plan(plan), facets, ui_filters=None, today=today
-        )
-        log.info("search.retrieval_broadened")
-        return self._retriever.retrieve(broadened_specs)
 
 
 @dataclass(frozen=True, slots=True)

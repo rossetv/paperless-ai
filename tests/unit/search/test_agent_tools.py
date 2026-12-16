@@ -87,12 +87,10 @@ def test_semantic_search_never_returns_a_document_outside_the_user_filters(
     assert seen and all(f != _filters() for f in seen)
 
 
-def test_the_core_in_strict_mode_does_not_broaden_an_empty_search() -> None:
+def test_the_core_does_not_broaden_an_empty_search() -> None:
     core, seen = _core_with_unfiltered_hit()
 
-    result = core.retrieve(
-        "electricity bill", _filters(correspondent_id=7), strict=True
-    )
+    result = core.retrieve("electricity bill", _filters(correspondent_id=7))
 
     assert result.sources == ()
     assert all(f.correspondent_id == 7 for f in seen)
@@ -309,24 +307,6 @@ async def test_the_mcp_server_lists_the_same_tools_with_the_same_descriptions() 
         assert set(listed[spec.name].input_schema["properties"]) == set(
             spec.input_schema["properties"]
         )
-
-
-@pytest.mark.anyio
-async def test_the_mcp_semantic_search_runs_in_strict_mode() -> None:
-    from tests.helpers.mcp_client import connect_client
-    from tests.unit.search.test_mcp_server import (
-        _app_db_path,
-        _make_core,
-        _make_settings,
-        build_mcp_app,
-    )
-
-    core = _make_core()
-    app = build_mcp_app(core, _make_settings(), _app_db_path())
-    async with connect_client(app._server) as client:
-        await client.call_tool("semantic_search", {"query": "invoice 2024"})
-
-    assert core.retrieve.call_args.kwargs["strict"] is True
 
 
 def _scoped_fetching_core(

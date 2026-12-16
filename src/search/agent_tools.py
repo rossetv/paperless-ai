@@ -276,7 +276,7 @@ def _semantic(core: SearchCore, args: dict[str, Any], ctx: ToolContext) -> ToolO
             0,
         )
     try:
-        result = core.retrieve(query=query, ui_filters=filters, strict=True)
+        result = core.retrieve(query=query, ui_filters=filters)
     except ProviderOutOfCreditError:
         raise
     except Exception:
