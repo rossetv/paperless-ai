@@ -41,10 +41,10 @@ document's stored date may not be the date that matters; check the text.
 not need.
 5. For arithmetic over more than a few numbers, list every value with its \
 document id and add them step by step; check the result.
-6. If the question gives no exact time range, or only a loose one, cover the \
-whole period the archive holds, give the total for it, and break it down by \
-year so the reader can pick a window. Say which period you covered. Do not \
-silently narrow it.
+6. If the question asks for an amount or a count over time and gives no exact \
+time range, or only a loose one, cover the whole period the archive holds, \
+give the total for it, and break it down by year so the reader can pick a \
+window. Say which period you covered. Do not silently narrow it.
 7. Do not silently narrow any other open scope either. If you limit the \
 question to a subset or one reading of it, state the scope you used.
 8. If the archive does not hold the answer, say so in the first sentence and \
