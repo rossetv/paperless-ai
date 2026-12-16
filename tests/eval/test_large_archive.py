@@ -1,0 +1,238 @@
+"""Questions over more matching documents than one answer reads.
+
+The model is scripted, so these check what reached the answer step and the
+coverage the result reports, never the prose.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from search.models import SearchResult
+from search.wire import to_search_response
+from store.reader import StoreReader
+from store.writer import StoreWriter
+from tests.eval.archive import DIMENSIONS, FakeEmbeddingClient, RecordingLLM
+from tests.eval.large_archive import UTILITIES, bill_id, seed_large_archive
+from tests.helpers.factories import make_search_settings
+from tests.helpers.llm import _make_spec, planner_response_json
+from tests.helpers.search import build_search_core
+
+ELECTRIC, GAS, WATER = UTILITIES
+# Small enough that a year of bills cannot all reach the answer step.
+TOP_K = 4
+
+
+@pytest.fixture(scope="module")
+def archive(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Any, Any]]:
+    path: Path = tmp_path_factory.mktemp("large") / "index.db"
+    settings = make_search_settings(
+        INDEX_DB_PATH=str(path), EMBEDDING_DIMENSIONS=DIMENSIONS, SEARCH_TOP_K=TOP_K
+    )
+    writer = StoreWriter(settings)
+    try:
+        seed_large_archive(writer)
+    finally:
+        writer.close()
+    reader = StoreReader(settings)
+    yield settings, reader
+    reader.close()
+
+
+def _ask(
+    archive: tuple[Any, Any],
+    query: str,
+    specs: list[dict[str, object]],
+    synth: dict[str, object],
+    order: str | None = None,
+) -> tuple[SearchResult, str]:
+    """Answer *query* with a scripted plan and reply; return the result and prompt."""
+    settings, reader = archive
+    plan = json.loads(planner_response_json(specs=specs))
+    plan["order"] = order
+    llm = RecordingLLM(json.dumps(plan), [json.dumps(synth)])
+    core = build_search_core(
+        settings=settings,
+        llm_client=llm,
+        store_reader=reader,
+        embedding_client=FakeEmbeddingClient(),
+    )
+    result = core.answer(query)
+    return result, "\n".join(llm.synthesiser_prompts)
+
+
+def _read_ids(prompt: str) -> set[int]:
+    return {int(n) for n in re.findall(r"^\[(\d+)\]", prompt, re.MULTILINE)}
+
+
+def _year_spec(utility: Any, year: int, **dates: str) -> dict[str, object]:
+    return _make_spec(
+        semantic=f"{utility.kind} bill {year}",
+        correspondent=utility.name,
+        date_from=dates.get("date_from", f"{year}-01-01"),
+        date_to=dates.get("date_to", f"{year}-12-31"),
+    )
+
+
+def _total_reply(ids: list[int]) -> dict[str, object]:
+    return {
+        "outcome": "answered",
+        "answer": "You paid this much [x].",
+        "citations": ids,
+        "answer_status": "direct",
+        "blocks": [
+            {
+                "type": "figure",
+                "value": "£600.00",
+                "label": "Paid for the year",
+                "aggregate": True,
+                "cite": ids,
+            },
+            {
+                "type": "table",
+                "title": "",
+                "currency": "GBP",
+                "columns": [
+                    {"label": "Bill", "kind": "text"},
+                    {"label": "Amount", "kind": "money"},
+                ],
+                "rows": [{"cells": [f"Bill {n}", 50.5], "cite": [n]} for n in ids],
+                "total": {"label": "Total"},
+            },
+        ],
+    }
+
+
+def test_a_yearly_total_reports_the_whole_year_and_drops_the_sum(
+    archive: tuple[Any, Any],
+) -> None:
+    year_ids = [bill_id(ELECTRIC, 2025, m) for m in range(1, 13)]
+    result, prompt = _ask(
+        archive,
+        "What did I pay for electricity in total in 2025?",
+        [
+            _year_spec(ELECTRIC, 2025),
+            _make_spec(mode="keyword", keywords=["electricity"], semantic=None),
+        ],
+        _total_reply(year_ids),
+    )
+
+    assert result.coverage is not None
+    assert result.coverage.matched == 12
+    assert result.coverage.basis == "filters"
+    read = len(_read_ids(prompt) & set(year_ids))
+    assert result.coverage.read == read < 12
+    assert "Documents matching the filters: 12." in prompt
+    assert f"You are reading {read} of them." in prompt
+    kinds = [block["type"] for block in result.blocks]
+    assert "figure" not in kinds
+    table = next(block for block in result.blocks if block["type"] == "table")
+    assert table["total"] is None
+
+
+def test_a_total_over_every_matching_bill_keeps_its_sum(
+    archive: tuple[Any, Any],
+) -> None:
+    quarter = [bill_id(WATER, 2024, m) for m in (1, 2, 3)]
+    result, _prompt = _ask(
+        archive,
+        "What did I pay for water in total in the first quarter of 2024?",
+        [_year_spec(WATER, 2024, date_to="2024-03-31")],
+        _total_reply(quarter),
+    )
+
+    assert result.coverage is not None
+    assert (result.coverage.matched, result.coverage.read) == (3, 3)
+    table = next(block for block in result.blocks if block["type"] == "table")
+    assert table["total"] == {"label": "Total"}
+    assert any(block["type"] == "figure" for block in result.blocks)
+
+
+def test_the_latest_bill_reaches_the_answer_step_by_date(
+    archive: tuple[Any, Any],
+) -> None:
+    newest = bill_id(GAS, 2025, 12)
+    _result, prompt = _ask(
+        archive,
+        "When did my latest gas bill arrive?",
+        [_make_spec(semantic="gas bill", correspondent=GAS.name)],
+        {"outcome": "answered", "answer": "On 5 December 2025.", "citations": [newest]},
+        order="newest",
+    )
+
+    assert newest in _read_ids(prompt)
+
+
+def test_the_oldest_bill_reaches_the_answer_step_by_date(
+    archive: tuple[Any, Any],
+) -> None:
+    oldest = bill_id(GAS, 2023, 1)
+    _result, prompt = _ask(
+        archive,
+        "When did my first gas bill arrive?",
+        [_make_spec(semantic="gas bill", correspondent=GAS.name)],
+        {"outcome": "answered", "answer": "On 5 January 2023.", "citations": [oldest]},
+        order="oldest",
+    )
+
+    assert oldest in _read_ids(prompt)
+
+
+def test_a_list_of_every_bill_reports_its_coverage_on_the_wire(
+    archive: tuple[Any, Any],
+) -> None:
+    year_ids = [bill_id(WATER, 2024, m) for m in range(1, 13)]
+    result, _prompt = _ask(
+        archive,
+        "List every bill from Rillwater Water in 2024",
+        [_year_spec(WATER, 2024)],
+        {"outcome": "answered", "answer": "These bills [x].", "citations": year_ids},
+    )
+
+    coverage = to_search_response(result).model_dump()["coverage"]
+    assert coverage["matched"] == 12
+    assert coverage["basis"] == "filters"
+    assert 0 < coverage["read"] < 12
+
+
+def test_an_uncounted_total_is_not_passed_off_as_complete(
+    archive: tuple[Any, Any],
+) -> None:
+    every = [bill_id(GAS, year, m) for year in (2023, 2024, 2025) for m in range(1, 13)]
+    result, prompt = _ask(
+        archive,
+        "How much have I spent on gas altogether?",
+        [_make_spec(semantic="gas bill amount due")],
+        _total_reply(every),
+    )
+
+    assert result.coverage is not None
+    assert result.coverage.matched is None and result.coverage.basis is None
+    assert "How many documents match in all is not known." in prompt
+    table = next(block for block in result.blocks if block["type"] == "table")
+    assert table["total"] is None
+
+
+def test_with_no_filter_the_keyword_matches_are_counted(
+    archive: tuple[Any, Any],
+) -> None:
+    result, prompt = _ask(
+        archive,
+        "List every newsletter about parking",
+        [
+            _make_spec(semantic="parking newsletter"),
+            _make_spec(mode="keyword", semantic=None, keywords=["parking"]),
+        ],
+        {"outcome": "answered", "answer": "These [x].", "citations": []},
+    )
+
+    assert result.coverage is not None
+    # Every fifth of the 40 newsletters is about parking; no bill mentions it.
+    assert (result.coverage.matched, result.coverage.basis) == (8, "keywords")
+    assert "Documents matching the search terms: 8." in prompt

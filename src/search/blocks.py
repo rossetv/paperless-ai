@@ -10,6 +10,11 @@ the blocks itself as text.
 
 Each block cites document ids in ``cite`` lists, as the prose's ``[id]``
 markers do. An id outside the sources is removed from its list.
+
+A sum, average or count is only as whole as the documents it was made from:
+when the answer read only part of the matching set, a table keeps its rows but
+loses its total, a chart loses its average line, and a figure that is an
+aggregate is dropped.
 """
 
 from __future__ import annotations
@@ -42,6 +47,11 @@ _UNSAFE = re.compile(
     re.IGNORECASE,
 )
 _COLUMN_KINDS = ("text", "date", "money", "number")
+# Read only when the model left out the figure's ``aggregate`` flag.
+_AGGREGATE_LABEL = re.compile(
+    r"\b(?:total|sum|average|mean|count|number of|altogether|combined|overall)\b",
+    re.IGNORECASE,
+)
 _TONES = ("up", "down", "flat")
 
 
@@ -279,11 +289,32 @@ def _cites_any(block: Block) -> bool:
     return False
 
 
-def read_blocks(raw: object, source_ids: Collection[int]) -> tuple[Block, ...]:
+def _is_aggregate_figure(raw: Mapping[str, object]) -> bool:
+    """Whether a figure is a sum, average or count, by its flag or else its label."""
+    flag = raw.get("aggregate")
+    if isinstance(flag, bool):
+        return flag
+    label = raw.get("label")
+    return isinstance(label, str) and bool(_AGGREGATE_LABEL.search(label))
+
+
+def _without_aggregates(block: Block) -> Block:
+    """The block with its table total and chart average taken off."""
+    if block["type"] == "table":
+        return {**block, "total": None}
+    if block["type"] == "chart":
+        return {**block, "average": False}
+    return block
+
+
+def read_blocks(
+    raw: object, source_ids: Collection[int], *, aggregates: bool = True
+) -> tuple[Block, ...]:
     """Return the well-formed blocks of *raw*, in order, citing only *source_ids*.
 
     At most :data:`MAX_BLOCKS`, with at most one figure. Anything that is not
-    a list gives none.
+    a list gives none. With *aggregates* false (the answer read only part of
+    the matching set) no total, average or aggregate figure is kept.
     """
     if not isinstance(raw, list):
         return ()
@@ -307,12 +338,16 @@ def read_blocks(raw: object, source_ids: Collection[int]) -> tuple[Block, ...]:
         reader = _READERS.get(kind) if isinstance(kind, str) else None
         if reader is None:
             continue
+        if not aggregates and kind == "figure" and _is_aggregate_figure(item):
+            continue
         try:
             block = reader(item, cite)
         except _Invalid:
             continue
         if not _cites_any(block):
             continue
+        if not aggregates:
+            block = _without_aggregates(block)
         if block["type"] == "figure" and any(b["type"] == "figure" for b in blocks):
             continue
         blocks.append(block)

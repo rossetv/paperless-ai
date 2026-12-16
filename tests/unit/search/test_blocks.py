@@ -313,3 +313,37 @@ def test_an_answer_keeps_only_blocks_citing_its_shown_sources() -> None:
     assert [s.document_id for s in result.sources] == [11]
     assert result.blocks == (_figure(cite=[11]),)
     assert result.answer == "You paid €1,284.50 [11]."
+
+
+def test_part_coverage_keeps_the_rows_but_drops_the_total_and_average() -> None:
+    table, chart = read_blocks(
+        [_table(), _chart(average=True)], SOURCES, aggregates=False
+    )
+    assert table["total"] is None
+    assert len(table["rows"]) == 2  # type: ignore[arg-type]
+    assert chart["average"] is False
+
+
+def test_part_coverage_drops_a_figure_flagged_as_an_aggregate() -> None:
+    blocks = read_blocks(
+        [_figure(aggregate=True, label="Electricity paid in 2025"), _facts()],
+        SOURCES,
+        aggregates=False,
+    )
+    assert [b["type"] for b in blocks] == ["facts"]
+
+
+def test_part_coverage_keeps_a_figure_one_document_states() -> None:
+    blocks = read_blocks(
+        [_figure(aggregate=False, label="Total due on the March bill")],
+        SOURCES,
+        aggregates=False,
+    )
+    assert [b["type"] for b in blocks] == ["figure"]
+    assert "aggregate" not in blocks[0]
+
+
+def test_an_unflagged_figure_reads_as_an_aggregate_by_its_label() -> None:
+    unflagged = _figure(label="Average monthly bill")
+    assert read_blocks([unflagged], SOURCES, aggregates=False) == ()
+    assert len(read_blocks([unflagged], SOURCES)) == 1
