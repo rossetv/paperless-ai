@@ -52,6 +52,24 @@
   line-height: var(--line-height-snug);
 }
 
+/* A control that needs the room, such as a list, runs the row's full width under its label. */
+.wide {
+  grid-template:
+    'head'
+    'control'
+    'hint' / minmax(0, 1fr);
+}
+
+.wide.bare {
+  grid-template-areas:
+    'head'
+    'control';
+}
+
+.wide .head {
+  padding-top: 0;
+}
+
 .label {
   color: var(--colour-text-primary);
   overflow-wrap: anywhere;
