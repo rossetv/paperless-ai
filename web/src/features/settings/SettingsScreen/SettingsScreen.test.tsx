@@ -1036,6 +1036,20 @@ describe('SettingsScreen', () => {
       expect(screen.getByRole('button', { name: /^Reading scans/ })).toHaveTextContent('Reading scans Anthropic Claude Sonnet 5.5 · Thinking low');
     });
 
+    it('counts a model id still being typed as unsaved, and Save takes it while its box keeps the focus', async () => {
+      await renderApi();
+      const ocr = await openJob('Reading scans');
+      await userEvent.selectOptions(within(ocr).getByRole('combobox', { name: 'Reading scans backup 1' }), '__other__');
+      const box = within(ocr).getByRole('textbox', { name: 'Reading scans backup 1, model ID' });
+      await userEvent.clear(box);
+      await userEvent.type(box, 'my-model');
+      expect(await screen.findByText(/unsaved change/)).toBeInTheDocument();
+      expect(box).toHaveFocus();
+      // A tap on Save that leaves the focus in the box, as a phone's browser may.
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(savedChanges()['OCR_MODELS']).toMatch(/^gpt-5\.4-mini, ?my-model$/));
+    });
+
     it('never locks Ollama: choosing it with no address opens the address and holds the save', async () => {
       await renderApi({ ...SETTINGS, OLLAMA_BASE_URL: '' });
       const ocr = await openJob('Reading scans');

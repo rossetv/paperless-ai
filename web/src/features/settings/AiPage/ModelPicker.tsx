@@ -69,6 +69,8 @@ export interface ModelPickerProps {
   /** What the typed box shows while empty. */
   placeholder: string;
   onChange: (value: string) => void;
+  /** Each change to the typed id, when it is to be handled apart from a pick in the list. */
+  onType?: ((value: string) => void) | undefined;
 }
 
 /**
@@ -76,7 +78,7 @@ export interface ModelPickerProps {
  * type any id it does not list. With nothing listed (an Ollama that cannot say what it has, or a
  * catalogue still loading) the id is typed.
  */
-export function ModelPicker({ id, label, value, options, placeholder, onChange }: ModelPickerProps): React.ReactElement {
+export function ModelPicker({ id, label, value, options, placeholder, onChange, onType }: ModelPickerProps): React.ReactElement {
   const [otherChosen, setOtherChosen] = React.useState(false);
   if (options.length === 0) {
     return <TextField id={id} label={label} mono placeholder={placeholder} value={value} onChange={onChange} />;
@@ -105,7 +107,7 @@ export function ModelPicker({ id, label, value, options, placeholder, onChange }
           mono
           placeholder={placeholder}
           value={value}
-          onChange={onChange}
+          onChange={onType ?? onChange}
         />
       )}
     </div>
