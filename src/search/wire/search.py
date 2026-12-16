@@ -8,7 +8,12 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
 from search.dates import normalise_iso_date
-from search.models import MAX_HISTORY_TURNS, NoMatchReason
+from search.models import (
+    MAX_HISTORY_TURNS,
+    ContinuationReason,
+    CoverageBasis,
+    NoMatchReason,
+)
 from store import SearchFilters
 from store.reader._filters import MAX_DOCUMENT_IDS
 
@@ -26,6 +31,16 @@ MIN_QUERY_LENGTH = 1
 FILTER_ID_MIN = -(2**63)
 FILTER_ID_MAX = 2**63 - 1
 FilterId = Annotated[int, Field(ge=FILTER_ID_MIN, le=FILTER_ID_MAX)]
+
+# The most documents one request may ask a set question to read; shared by
+# REST and MCP.
+MAX_READ_LIMIT = 2000
+
+# Seconds a set question may spend reading before it answers from what it has.
+# A synchronous call gets less than the stream, since MCP clients give up
+# sooner; what was read is cached, so asking again carries on.
+STREAM_READ_DEADLINE_S = 600.0
+SYNC_READ_DEADLINE_S = 45.0
 
 # A turn is context for the planner, not a transcript; bounds the prompt size.
 MAX_HISTORY_QUESTION_LENGTH = MAX_QUERY_LENGTH
@@ -128,6 +143,9 @@ class SearchRequest(BaseModel):
     history: list[HistoryTurn] = Field(
         default_factory=list, max_length=MAX_HISTORY_TURNS
     )
+    read_limit: int | None = Field(default=None, ge=1, le=MAX_READ_LIMIT)
+    """How many of a set question's matching documents to read; ``None``
+    reads the server's default number. Ignored by other questions."""
 
     @model_validator(mode="after")
     def _check_date_range(self) -> SearchRequest:
@@ -275,8 +293,9 @@ class CoverageResponse(BaseModel):
 
     ``matched`` counts every document in the index matching the searches'
     filters, keywords or both (``basis`` ``"filters"``, ``"keywords"`` or
-    ``"filters_and_keywords"``), or is ``None`` with a ``None`` basis when
-    nothing could be counted. ``read`` is
+    ``"filters_and_keywords"``); for a set question also by closeness to the
+    question (``"similarity"``, or ``"mixed"`` with filters or keywords). It
+    is ``None`` with a ``None`` basis when nothing could be counted. ``read`` is
     how many of those documents the answer read (every document read when
     ``matched`` is ``None``); ``read < matched`` means the answer covers only
     part of the set.
@@ -284,7 +303,21 @@ class CoverageResponse(BaseModel):
 
     matched: int | None
     read: int
-    basis: Literal["filters", "keywords", "filters_and_keywords"] | None
+    basis: CoverageBasis | None
+
+
+class ContinuationResponse(BaseModel):
+    """What a set question left unread, and how to read it.
+
+    Send the same question again with ``read_limit`` to carry on; documents
+    already read are not read again. ``reason`` is why reading stopped:
+    ``"limit"`` (the read limit), ``"time"``, ``"errors"`` or ``"quota"``
+    (the API key's daily allowance).
+    """
+
+    read_limit: int
+    remaining: int
+    reason: ContinuationReason
 
 
 class SearchResponse(BaseModel):
@@ -330,6 +363,9 @@ class SearchResponse(BaseModel):
     coverage: CoverageResponse | None = None
     """How many documents matched and how many the answer read; ``None`` when
     no answer was written."""
+    continuation: ContinuationResponse | None = None
+    """How to read what a set question left unread; ``None`` when nothing
+    was left, and for every other question."""
 
 
 def to_search_filters(filters: FilterRequest | None) -> SearchFilters | None:
@@ -460,6 +496,15 @@ def to_search_response(result: SearchResult) -> SearchResponse:
                 basis=result.coverage.basis,
             )
             if result.coverage is not None
+            else None
+        ),
+        continuation=(
+            ContinuationResponse(
+                read_limit=result.continuation.read_limit,
+                remaining=result.continuation.remaining,
+                reason=result.continuation.reason,
+            )
+            if result.continuation is not None
             else None
         ),
     )

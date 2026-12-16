@@ -399,3 +399,47 @@ async def test_tokens_spent_inside_the_phase_that_fails_a_stream_count_against_t
 
     assert (lines[-1]["type"], lines[-1]["kind"]) == ("error", "internal")
     assert _tokens_used(path, key_id) == _PLANNER_TOKENS
+
+
+def test_search_with_a_key_may_spend_only_what_is_left_of_its_quota(
+    tmp_path: Path,
+) -> None:
+    path, raw_key, key_id = _app_db_with_key(tmp_path)
+    _spend(path, key_id, 300)
+    core = _fresh_core()
+    client = _client(path, core)
+
+    response = client.post(
+        "/api/search",
+        json={"query": "how much did I spend on fuel", "read_limit": 812},
+        headers={"Authorization": f"Bearer {raw_key}"},
+    )
+
+    assert response.status_code == 200
+    kwargs = core.answer.call_args.kwargs
+    assert kwargs["token_allowance"] == _QUOTA - 300
+    assert kwargs["read_limit"] == 812
+    # A synchronous caller is answered from what was read well before it
+    # would give up waiting.
+    assert kwargs["deadline_s"] == 45
+
+
+@pytest.mark.anyio
+async def test_stream_with_a_key_may_spend_only_what_is_left_of_its_quota(
+    tmp_path: Path,
+) -> None:
+    path, _raw_key, key_id = _app_db_with_key(tmp_path)
+    _spend(path, key_id, 300)
+    core = _fresh_core()
+
+    resp = await _search_stream(
+        SearchRequest(query="how much did I spend on fuel"),
+        core,
+        LazySemaphore(1),
+        app_db_path=path,
+        api_key_id=key_id,
+        quota=_QUOTA,
+    )
+    await _lines(resp)
+
+    assert core.answer.call_args.kwargs["token_allowance"] == _QUOTA - 300
