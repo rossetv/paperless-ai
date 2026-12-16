@@ -104,7 +104,7 @@ export function IndexOverview({ status, stats }: IndexOverviewProps): React.Reac
             {stats !== undefined && (
               <Row label="Documents">
                 {rebuildStarting(status) ? (
-                  'Starting'
+                  'Counting…'
                 ) : (
                   <>
                     {stats.document_count.toLocaleString('en-GB')} indexed

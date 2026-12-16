@@ -435,6 +435,7 @@ describe('SetupWizard: tags', () => {
     first = false;
     await userEvent.click(skip);
     expect(await screen.findByRole('heading', { name: 'Checking your setup' })).toBeInTheDocument();
+    expect(screen.getAllByText('Checking your setup')).toHaveLength(1);
     expect(screen.queryByText('A few things are left')).not.toBeInTheDocument();
     expect(screen.queryByText(/You can start now/)).not.toBeInTheDocument();
     release();

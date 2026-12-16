@@ -284,6 +284,14 @@ describe('IndexScreen', () => {
     expect(screen.queryByText(/passages/)).not.toBeInTheDocument();
   });
 
+  it('says Starting once on the rebuild screen, and the history row agrees with the card', () => {
+    load({ status: { rebuilding: '2026-12-15T09:00:00Z', sync_progress: { done: 0, total: 2412 } } });
+    view();
+    expect(screen.getAllByText('Starting')).toHaveLength(1);
+    expect(screen.getByText('Counting…')).toBeInTheDocument();
+    expect(screen.getByText('Getting ready')).toBeInTheDocument();
+  });
+
   it('counts a rebuild once it has read a document', () => {
     load({ status: { rebuilding: '2026-12-15T09:00:00Z', sync_progress: { done: 5, total: 2412 } } });
     view();
