@@ -17,14 +17,11 @@ import pytest
 
 from search.blocks import read_blocks
 from search.fact_prompts import FactDocument, build_fact_user_parts
-from search.models import JudgeCandidate
 from search.note_prompts import NOTE_SYSTEM_PROMPT
 from search.scan import SCAN_SYSTEM_PROMPT
 from search.prompts import (
-    JUDGE_SYSTEM_PROMPT,
     PLANNER_SYSTEM_PROMPT,
     SYNTHESISER_SYSTEM_PROMPT,
-    build_judge_user_message,
     build_planner_user_message,
     build_synthesiser_user_message,
 )
@@ -233,17 +230,21 @@ def test_a_known_question_is_answered_when_the_header_names_sender_and_type(
     assert "2025-10-12" not in reply["answer"]
 
 
-def test_the_judge_keeps_nothing_for_an_unanswerable_question(ai: FakeAI) -> None:
-    user = build_judge_user_message(
+def test_the_answer_finds_nothing_for_an_unanswerable_question(ai: FakeAI) -> None:
+    user = build_synthesiser_user_message(
         "What is the wifi password at the beach house?",
-        [JudgeCandidate(document_id=3, snippet="Router delivery.", title="Broadband")],
+        [(3, "Router delivery.")],
+        documents_by_id={3: ("Broadband", "2026-03-02")},
     )
 
     reply = _chat(
-        _openai(ai, base=ai.ollama_base_url, key="ollama"), JUDGE_SYSTEM_PROMPT, user
+        _openai(ai, base=ai.ollama_base_url, key="ollama"),
+        SYNTHESISER_SYSTEM_PROMPT,
+        user,
     )
 
-    assert [v["keep"] for v in reply["verdicts"]] == [False]
+    assert reply["answer_status"] == "not_found"
+    assert reply["citations"] == []
 
 
 def test_the_planner_asks_for_more_on_a_too_broad_question(ai: FakeAI) -> None:
@@ -345,54 +346,22 @@ def test_a_month_answer_lists_the_documents_earliest_first(ai: FakeAI) -> None:
     assert answer.index("1 April") < answer.index("16 April") < answer.index("25 April")
 
 
-def test_the_judge_keeps_only_documents_dated_in_the_month_asked(ai: FakeAI) -> None:
-    user = build_judge_user_message(
+def test_a_month_answer_cites_only_documents_dated_in_the_month_asked(
+    ai: FakeAI,
+) -> None:
+    user = build_synthesiser_user_message(
         "What came in April 2026?",
-        [
-            JudgeCandidate(
-                document_id=2,
-                snippet="Total due 98.40 EUR.",
-                title="Electricity bill April 2026",
-                created="2026-04-01T00:00:00+00:00",
-            ),
-            JudgeCandidate(
-                document_id=1,
-                snippet="Total due 120.00 EUR.",
-                title="Electricity bill March 2026",
-                created="2026-03-01T00:00:00+00:00",
-            ),
-        ],
+        [(2, "Total due 98.40 EUR."), (1, "Total due 120.00 EUR."), (4, "Text.")],
+        documents_by_id={
+            2: ("Electricity bill April 2026", "2026-04-01"),
+            1: ("Electricity bill March 2026", "2026-03-01"),
+        },
     )
 
-    reply = _chat(_openai(ai), JUDGE_SYSTEM_PROMPT, user)
+    reply = _chat(_openai(ai), SYNTHESISER_SYSTEM_PROMPT, user)
 
-    kept = {v["document_id"]: v["keep"] for v in reply["verdicts"]}
-    assert kept == {2: True, 1: False}
-
-
-def test_the_judge_ranks_a_months_documents_earliest_first(ai: FakeAI) -> None:
-    def candidate(i: int, day: str | None) -> JudgeCandidate:
-        return JudgeCandidate(
-            document_id=i,
-            snippet="Text.",
-            title=f"Doc {i}",
-            created=f"2026-04-{day}T00:00:00+00:00" if day else None,
-        )
-
-    user = build_judge_user_message(
-        "What came in April 2026?",
-        [
-            candidate(3, "16"),
-            candidate(4, None),
-            candidate(1, "25"),
-            candidate(2, "01"),
-        ],
-    )
-
-    reply = _chat(_openai(ai), JUDGE_SYSTEM_PROMPT, user)
-
-    ranked = sorted(reply["verdicts"], key=lambda v: -v["score"])
-    assert [v["document_id"] for v in ranked] == [2, 3, 1, 4]
+    assert reply["citations"] == [2]
+    assert "March" not in reply["answer"]
 
 
 def test_a_fresh_install_answers_without_the_similarity_gate(tmp_path: Path) -> None:
