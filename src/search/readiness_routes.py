@@ -206,10 +206,7 @@ def collect_readiness(
     providers = {
         settings.OCR_PROVIDER,
         settings.CLASSIFY_PROVIDER,
-        settings.SEARCH_PLANNER_PROVIDER,
         settings.SEARCH_ANSWER_PROVIDER,
-        settings.SEARCH_READER_PROVIDER,
-        settings.SEARCH_NOTES_PROVIDER,
         settings.EMBEDDING_PROVIDER,
     }
     for provider, key, label in _LLM_KEYS:

@@ -70,7 +70,7 @@ function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, re
         : 'models' in defaults
           ? defaults.models[0]
           : defaultModel(toStrings(values), step, provider, catalogue);
-  const options = modelOptions(catalogue, provider, recommended, index);
+  const options = modelOptions(catalogue, provider, recommended, index, job === 'answer');
   const editorRef = React.useRef<HTMLDivElement>(null);
   // Where the provider choice sat when it was clicked: a switch can open a key row above it or
   // a mark beside it, and the page is moved back so what was clicked stays under the pointer.

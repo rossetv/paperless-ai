@@ -3,6 +3,8 @@ models an Ollama server lists."""
 
 from __future__ import annotations
 
+import threading
+import time
 from unittest.mock import patch
 
 import httpx
@@ -44,6 +46,7 @@ def admin_client(tmp_path):
 def _fresh_caches(monkeypatch):
     monkeypatch.setattr(settings_routes, "_anthropic_list_cache", None)
     monkeypatch.setattr(settings_routes, "_ollama_list_cache", None)
+    monkeypatch.setattr(settings_routes, "_ollama_tools_cache", {})
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
 
@@ -158,8 +161,8 @@ def test_an_ollama_model_without_tool_calling_is_marked_unable_to_answer(
         models = {m["id"]: m for m in _providers(client)["ollama"]["models"]}
     assert models["qwen3:8b"]["can_answer"] is True
     assert models["gemma3:12b"]["can_answer"] is False
-    assert "cannot answer questions" in models["gemma3:12b"]["label"]
-    assert models["odd:1b"]["can_answer"] is None
+    assert models["gemma3:12b"]["label"] == "gemma3:12b"
+    assert "can_answer" not in models["odd:1b"]
     assert models["odd:1b"]["label"] == "odd:1b"
 
 
@@ -208,3 +211,51 @@ def test_an_ollama_model_whose_capabilities_lack_tools_is_unable() -> None:
             {"OLLAMA_BASE_URL": "http://ollama.lan:11434/v1"}
         )
     assert found["a:1"] is False
+
+
+_OLLAMA_URL = {"OLLAMA_BASE_URL": "http://ollama.lan:11434/v1"}
+
+
+def test_a_hanging_ollama_host_ends_the_checks_at_one_shared_deadline(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings_routes, "_OLLAMA_SHOW_DEADLINE", 0.3)
+    release = threading.Event()
+
+    def show(request: httpx.Request) -> httpx.Response:
+        release.wait(5)
+        return httpx.Response(200, json={"capabilities": ["tools"]})
+
+    real = httpx.Client
+    started = time.monotonic()
+    try:
+        with patch(
+            "search.settings_routes.httpx.Client",
+            lambda **kw: real(transport=_ollama_transport(show)),
+        ):
+            found = settings_routes._fetch_ollama_models(_OLLAMA_URL)
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+    assert found == {"a:1": None, "b:1": None, "nomic-embed-text": None}
+    assert elapsed < 2
+
+
+def test_tool_checks_are_remembered_including_the_ones_that_failed() -> None:
+    calls: list[bytes] = []
+
+    def show(request: httpx.Request) -> httpx.Response:
+        calls.append(request.content)
+        if b'"a:1"' in request.content:
+            return httpx.Response(200, json={"capabilities": ["tools"]})
+        return httpx.Response(500)
+
+    real = httpx.Client
+    with patch(
+        "search.settings_routes.httpx.Client",
+        lambda **kw: real(transport=_ollama_transport(show)),
+    ):
+        first = settings_routes._fetch_ollama_models(_OLLAMA_URL)
+        second = settings_routes._fetch_ollama_models(_OLLAMA_URL)
+    assert first == second == {"a:1": True, "b:1": None, "nomic-embed-text": None}
+    assert len(calls) == 2

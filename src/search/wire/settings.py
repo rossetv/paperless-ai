@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+)
 
 # Generous for a real save, yet small enough that an oversized payload cannot
 # hold the SQLite write lock and block other writers.
@@ -191,6 +197,16 @@ class ProviderModelResponse(BaseModel):
     cache_read_per_mtok: float | None
     current: bool
     can_answer: bool | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unknown_can_answer(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
+        # Only an Ollama model with a known answer carries it.
+        data = handler(self)
+        if data.get("can_answer") is None:
+            data.pop("can_answer", None)
+        return data
 
 
 class EmbeddingModelResponse(BaseModel):

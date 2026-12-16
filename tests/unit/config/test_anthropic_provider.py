@@ -14,6 +14,7 @@ _STEP_KEYS = (
     "SEARCH_JUDGE_PROVIDER",
     "SEARCH_ANSWER_PROVIDER",
 )
+_KEYED_STEPS = ("OCR_PROVIDER", "CLASSIFY_PROVIDER", "SEARCH_ANSWER_PROVIDER")
 
 _BASE = {"PAPERLESS_TOKEN": "tok", "OPENAI_API_KEY": "sk-openai"}
 _ANTHROPIC = {**_BASE, "ANTHROPIC_API_KEY": "sk-ant", "LLM_PROVIDER": "anthropic"}
@@ -50,9 +51,7 @@ class TestAnthropicKey:
 
         assert APPDB_SECRET_KEYS == SECRET_KEYS
 
-    @pytest.mark.parametrize(
-        "key", [k for k in _STEP_KEYS if k != "SEARCH_JUDGE_PROVIDER"]
-    )
+    @pytest.mark.parametrize("key", _KEYED_STEPS)
     def test_missing_key_names_the_step_that_needs_it(self, key: str) -> None:
         with pytest.raises(ValueError, match=f"ANTHROPIC_API_KEY.*{key}"):
             build_settings({**_BASE, key: "anthropic"})
@@ -60,6 +59,23 @@ class TestAnthropicKey:
     def test_blank_key_counts_as_missing(self) -> None:
         with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
             build_settings({**_ANTHROPIC, "ANTHROPIC_API_KEY": "  "})
+
+    @pytest.mark.parametrize(
+        "key",
+        ["SEARCH_PLANNER_PROVIDER", "SEARCH_READER_PROVIDER", "SEARCH_NOTES_PROVIDER"],
+    )
+    def test_a_retired_step_on_a_provider_asks_for_no_key(self, key: str) -> None:
+        s = build_settings(
+            {"PAPERLESS_TOKEN": "tok", "OPENAI_API_KEY": "k", key: "anthropic"}
+        )
+        assert s.ANTHROPIC_API_KEY == ""
+        env = {
+            **_ANTHROPIC,
+            "EMBEDDING_PROVIDER": "ollama",
+            "OPENAI_API_KEY": "",
+            key: "openai",
+        }
+        assert build_settings(env).OPENAI_API_KEY == ""
 
     def test_key_is_optional_when_no_step_uses_anthropic(self) -> None:
         assert build_settings(_BASE).ANTHROPIC_API_KEY == ""

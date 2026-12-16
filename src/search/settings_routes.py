@@ -22,6 +22,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Literal
 
 import anthropic
@@ -124,6 +125,12 @@ _KNOWN_EMBEDDING_WIDTHS = {
 _OLLAMA_LIST_TTL = 60.0
 _OLLAMA_LIST_FAILURE_TTL = 30.0
 _OLLAMA_LIST_TIMEOUT = 3.0
+# All the per-model tool checks share this one deadline; a check not back by then
+# is unknown. Each result, unknown included, is remembered so a host that hangs is
+# not asked again for every model on every refresh.
+_OLLAMA_SHOW_DEADLINE = 5.0
+_OLLAMA_SHOW_TTL = 600.0
+_OLLAMA_SHOW_WORKERS = 8
 
 # The placeholder shown instead of a secret value when it is not revealed.
 # A fixed non-empty string so the UI can tell "set but hidden" from "unset".
@@ -684,14 +691,40 @@ def _fetch_ollama_models(merged: dict[str, str]) -> dict[str, bool | None]:
             if isinstance(entry, dict) and isinstance(entry.get("id"), str)
         ]
         native = base_url.removesuffix("/v1")
-        return {
-            model_id: (
-                None
-                if _is_embedding_model(model_id)
-                else _ollama_can_call_tools(client, native, model_id)
-            )
-            for model_id in ids
+        checked = [model_id for model_id in ids if not _is_embedding_model(model_id)]
+        tools = _ollama_tool_support(client, native, checked)
+        return {model_id: tools.get(model_id) for model_id in ids}
+
+
+def _ollama_tool_support(
+    client: httpx.Client, native_url: str, model_ids: list[str]
+) -> dict[str, bool | None]:
+    """Tool support per model: remembered results, the rest checked together
+    within one deadline (a check that does not finish is unknown)."""
+    now = time.monotonic()
+    found: dict[str, bool | None] = {}
+    todo = []
+    for model_id in model_ids:
+        cached = _ollama_tools_cache.get((native_url, model_id))
+        if cached and now < cached[0]:
+            found[model_id] = cached[1]
+        else:
+            todo.append(model_id)
+    if todo:
+        pool = ThreadPoolExecutor(max_workers=min(len(todo), _OLLAMA_SHOW_WORKERS))
+        futures = {
+            model_id: pool.submit(_ollama_can_call_tools, client, native_url, model_id)
+            for model_id in todo
         }
+        wait(futures.values(), timeout=_OLLAMA_SHOW_DEADLINE)
+        pool.shutdown(wait=False, cancel_futures=True)
+        expiry = time.monotonic() + _OLLAMA_SHOW_TTL
+        for model_id, future in futures.items():
+            done = future.done() and future.exception() is None
+            result = future.result() if done else None
+            found[model_id] = result
+            _ollama_tools_cache[(native_url, model_id)] = (expiry, result)
+    return found
 
 
 def _ollama_can_call_tools(
@@ -712,6 +745,9 @@ def _ollama_can_call_tools(
         return None
     return "tools" in capabilities
 
+
+# (address, model) -> (expiry on the monotonic clock, tool support).
+_ollama_tools_cache: dict[tuple[str, str], tuple[float, bool | None]] = {}
 
 # (address, expiry on the monotonic clock, listed models with their tool support).
 _ollama_list_cache: tuple[str, float, dict[str, bool | None]] | None = None
@@ -740,13 +776,6 @@ def _listed_ollama_models(merged: dict[str, str]) -> dict[str, bool | None]:
             ttl = _OLLAMA_LIST_FAILURE_TTL
         _ollama_list_cache = (address, time.monotonic() + ttl, listed)
         return listed
-
-
-def _ollama_label(model_id: str, can_answer: bool | None) -> str:
-    # The pickers show the label as is, so the missing ability is said in words.
-    if can_answer is False:
-        return f"{model_id} · cannot answer questions (no tool support)"
-    return model_id
 
 
 def _is_embedding_model(model_id: str) -> bool:
@@ -859,7 +888,7 @@ def _providers(app_db: sqlite3.Connection) -> ProvidersResponse:
                 models=[
                     _model_entry(
                         model_id,
-                        _ollama_label(model_id, ollama_listed[model_id]),
+                        model_id,
                         {},
                         current=True,
                         can_answer=ollama_listed[model_id],

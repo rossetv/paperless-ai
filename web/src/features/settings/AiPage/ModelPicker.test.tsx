@@ -22,20 +22,25 @@ describe('modelOptions', () => {
 });
 
 describe('an Ollama model that cannot call tools', () => {
-  it('reads as unable to answer questions in the picker', () => {
-    const catalogue: ProviderCatalogue = {
-      providers: {
-        ...CATALOGUE.providers,
-        ollama: {
-          ...CATALOGUE.providers.ollama,
-          models: [
-            { id: 'tiny:1b', label: 'tiny:1b · cannot answer questions (no tool support)', input_per_mtok: null, output_per_mtok: null, cache_read_per_mtok: null, current: true, can_answer: false },
-          ],
-        },
+  const catalogue: ProviderCatalogue = {
+    providers: {
+      ...CATALOGUE.providers,
+      ollama: {
+        ...CATALOGUE.providers.ollama,
+        models: [
+          { id: 'tiny:1b', label: 'tiny:1b', input_per_mtok: null, output_per_mtok: null, cache_read_per_mtok: null, current: true, can_answer: false },
+          { id: 'big:8b', label: 'big:8b', input_per_mtok: null, output_per_mtok: null, cache_read_per_mtok: null, current: true, can_answer: true },
+        ],
       },
-    };
-    const option = modelOptions(catalogue, 'ollama', undefined).find((o) => o.id === 'tiny:1b');
-    expect(option?.label).toContain('cannot answer questions');
+    },
+  };
+  const label = (answering: boolean, id: string): string | undefined =>
+    modelOptions(catalogue, 'ollama', undefined, false, answering).find((o) => o.id === id)?.label;
+
+  it('is marked as unable to answer questions in the answering-agent picker only', () => {
+    expect(label(true, 'tiny:1b')).toContain('cannot answer questions');
+    expect(label(true, 'big:8b')).not.toContain('cannot answer questions');
+    expect(label(false, 'tiny:1b')).not.toContain('cannot answer questions');
   });
 });
 
