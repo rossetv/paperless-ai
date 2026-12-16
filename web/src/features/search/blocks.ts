@@ -85,18 +85,25 @@ function isRecord(value: unknown): value is Raw {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Control, text-direction and zero-width characters, which no plain label holds. */
+// eslint-disable-next-line no-control-regex -- matching control characters is the point
+const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/;
+
 /** A trimmed string of at most `max` characters, or null. */
 function text(value: unknown, max: number): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
-  return trimmed !== '' && trimmed.length <= max ? trimmed : null;
+  return trimmed !== '' && trimmed.length <= max && !UNSAFE_CHARS.test(trimmed) ? trimmed : null;
 }
 
 /** Far past any amount a household document holds, and small enough that sums and averages of it stay finite. */
 const MAX_MAGNITUDE = 1e12;
+/** A non-zero value below this is noise that would flatten an axis. */
+const MIN_MAGNITUDE = 1e-9;
 
 function finite(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= MAX_MAGNITUDE
+  return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= MAX_MAGNITUDE &&
+    (value === 0 || Math.abs(value) >= MIN_MAGNITUDE)
     ? value
     : null;
 }
@@ -338,7 +345,8 @@ export function axisTicks(max: number): number[] {
   const magnitude = 10 ** Math.floor(Math.log10(rough));
   const step =
     [1, 2, 2.5, 5, 10].map((m) => m * magnitude).find((s) => s >= rough) ?? 10 * magnitude;
+  if (!(step > 0) || !Number.isFinite(step)) return [0];
   const ticks: number[] = [];
-  for (let t = 0; t < max + step; t += step) ticks.push(Math.round(t * 1e6) / 1e6);
+  for (let t = 0; t < max + step && ticks.length < 20; t += step) ticks.push(Math.round(t * 1e6) / 1e6);
   return ticks;
 }
