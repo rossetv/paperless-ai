@@ -451,6 +451,17 @@ describe('IndexScreen', () => {
       expect(screen.getByText('Checked Paperless: 1 document couldn’t be indexed.')).toBeInTheDocument();
     });
 
+    it('says a failure the sync before it also had still could not be indexed', () => {
+      const refresh = start([{ ...REBUILD_CYCLE, id: 5, ok: false, summary: { indexed: 0, failed: 1 } }]);
+      mocks.activity = {
+        isError: false,
+        data: { cycles: [{ ...REBUILD_CYCLE, id: 6, ok: false, summary: { indexed: 0, failed: 1 }, detail: 'Index cycle failed' }, { ...REBUILD_CYCLE, id: 5, ok: false, summary: { indexed: 0, failed: 1 } }] },
+        refetch: vi.fn(),
+      };
+      refresh();
+      expect(screen.getByText('Checked Paperless: 1 document still couldn’t be indexed.')).toBeInTheDocument();
+    });
+
     it('says the check is still running, with no verdict, when no cycle comes in time', () => {
       start();
       act(() => vi.advanceTimersByTime(61_000));

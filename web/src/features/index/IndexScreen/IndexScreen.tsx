@@ -31,14 +31,17 @@ const CHECK_LIMIT_MS = 60_000;
 const CHECK_POLL_MS = 3_000;
 
 /** What the sync a check brought about found, in plain words. */
-function checkResult(cycle: ReconcileCycle): string {
+function checkResult(cycle: ReconcileCycle, failedBefore: number | null): string {
   if (!cycle.ok && cycle.detail.includes('Paperless is not answering')) return 'Paperless is still not answering.';
   if (!cycle.ok && cycle.detail.includes('the AI provider is not answering')) return 'The AI provider is still not answering.';
   const { indexed = 0, metadata_only: metadataOnly = 0, failed = 0 } = cycle.summary;
   const read = indexed + metadataOnly;
   const parts = [
     ...(read > 0 ? [`${documentCount(read)} indexed`] : []),
-    ...(failed > 0 ? [`${documentCount(failed)} couldn’t be indexed`] : []),
+    // The same failures as the sync before it are not news.
+    ...(failed > 0
+      ? [`${documentCount(failed)} ${failedBefore !== null && failed <= failedBefore ? 'still ' : ''}couldn’t be indexed`]
+      : []),
   ];
   if (parts.length > 0) return `Checked Paperless: ${parts.join(', ')}.`;
   return cycleOk(cycle) ? 'Checked Paperless: nothing new to index.' : 'Checked Paperless, but the check could not finish.';
@@ -75,7 +78,7 @@ export function IndexScreen(): React.ReactElement {
   const [rebuildAsked, setRebuildAsked] = useState<{ after: number | null } | null>(null);
   const rebuildRequested = rebuildAsked !== null;
   // Set while a check waits for the indexer's next cycle; the newest sync then.
-  const [checkAsked, setCheckAsked] = useState<{ id: number; finishedAt: string } | null>(null);
+  const [checkAsked, setCheckAsked] = useState<{ id: number; finishedAt: string; failed: number | null } | null>(null);
   const checking = checkAsked !== null;
   const status = useIndexLive(rebuildRequested || checking);
   const activity = useIndexActivity();
@@ -120,11 +123,12 @@ export function IndexScreen(): React.ReactElement {
     (latestSync.id > checkAsked.id || latestSync.finished_at !== checkAsked.finishedAt)
       ? latestSync
       : undefined;
+  const checkFailedBefore = checkAsked?.failed ?? null;
   useEffect(() => {
     if (checkCycle === undefined) return;
     setCheckAsked(null);
-    setNotice({ variant: 'info', message: checkResult(checkCycle) });
-  }, [checkCycle]);
+    setNotice({ variant: 'info', message: checkResult(checkCycle, checkFailedBefore) });
+  }, [checkCycle, checkFailedBefore]);
   useEffect(() => {
     if (!checking) return undefined;
     const poll = setInterval(() => void refetchActivity(), CHECK_POLL_MS);
@@ -175,8 +179,8 @@ export function IndexScreen(): React.ReactElement {
         const was = newestSync(activity.data?.cycles);
         setCheckAsked(
           activity.data === undefined
-            ? { id: Number.POSITIVE_INFINITY, finishedAt: '' }
-            : { id: was?.id ?? 0, finishedAt: was?.finished_at ?? '' },
+            ? { id: Number.POSITIVE_INFINITY, finishedAt: '', failed: null }
+            : { id: was?.id ?? 0, finishedAt: was?.finished_at ?? '', failed: was === undefined ? null : (was.summary['failed'] ?? 0) },
         );
       },
       onError: (error) =>
@@ -276,6 +280,7 @@ export function IndexScreen(): React.ReactElement {
             message={notice.message}
             variant={notice.variant}
             onDismiss={() => setNotice(null)}
+            className={styles['toast'] ?? ''}
             {...(notice.variant === 'info' ? { dismissAfterMs: 6000 } : {})}
           />
         )}
