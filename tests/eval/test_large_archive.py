@@ -1116,8 +1116,11 @@ def test_a_set_of_long_documents_that_fits_is_read_whole(
         set_question=True,
     )
 
-    # Every page of all three bills fits in what the answer step reads.
-    assert prompt.count("meter readings, page") == 3 * (GAS_PAGES - 1)
+    # Every page of all three bills fits in what the answer step reads; the
+    # other gas bills, listed by their notes after it, are not counted.
+    read = re.search(r"<<<DATA (\S+)>>>(.*?)<<<END DATA \1>>>", prompt, re.S)
+    assert read is not None
+    assert read.group(2).count("meter readings, page") == 3 * (GAS_PAGES - 1)
     assert result.coverage is not None
     assert (result.coverage.matched, result.coverage.read) == (3, 3)
     table = next(block for block in result.blocks if block["type"] == "table")
