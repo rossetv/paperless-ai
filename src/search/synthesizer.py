@@ -49,6 +49,7 @@ from search.facts import (
     fill_placeholders,
     placeholder_values,
 )
+from search.own_reading import without_own_reading
 from search.models import (
     Answered,
     AnswerOutcome,
@@ -82,13 +83,6 @@ log = structlog.get_logger(__name__)
 _ANSWER_TIMEOUT_SECONDS = 120
 
 
-def _shorter(timeout: float | None, cap: float | None) -> float | None:
-    """*timeout* cut to *cap*; *cap* alone where there is no timeout."""
-    if cap is None:
-        return timeout
-    return cap if timeout is None else min(timeout, cap)
-
-
 _CITATION_PATTERN = re.compile(r"-?[0-9]+")
 
 # Shown to the person beside a partial answer, so it is kept to a short line.
@@ -118,35 +112,6 @@ _FALLBACK_EXPLORATORY_ADJUSTMENT = (
 )
 
 _INLINE_CITATION = re.compile(r"\[(\d+)\]")
-# A sentence in which the writer speaks about its own reading or about what may
-# sit elsewhere in the archive. How much was read is said by the app through
-# the answer's status and reason, never by the writer.
-_OWN_READING = re.compile(
-    r"\b(?:I|we)\s+(?:have\s+)?(?:only\s+|just\s+)?"
-    r"(?:read|checked|looked at|reviewed|seen|saw)\b"
-    r"|\bonly\s+(?:read|checked)\b"
-    r"|\b(?:can't|cannot|can not|unable to|not able to)\s+"
-    r"(?:confirm|be sure|say|rule out)\b[^.!?]*"
-    r"\b(?:elsewhere|archive|other documents|any other|beyond)\b",
-    re.IGNORECASE,
-)
-
-
-def _without_own_reading(answer: str) -> str:
-    """*answer* without sentences about the writer's own reading.
-
-    Only a sentence with no figure is dropped (a citation is not one), so
-    what a document does or does not say is kept.
-    """
-    kept = [
-        sentence
-        for sentence in re.split(r"(?<=[.!?])[ \t]+", answer)
-        if not (
-            _OWN_READING.search(sentence)
-            and not re.search(r"\d", _INLINE_CITATION.sub("", sentence))
-        )
-    ]
-    return " ".join(kept) or answer
 
 
 _PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_]+)\s*\}\}")
@@ -270,7 +235,7 @@ class Synthesizer(OpenAIChatMixin):
         notes: Sequence[DocumentNote] = (),
         allow_requests: bool = False,
         weak_match: float | None = None,
-        timeout_s: float | None = None,
+        deadline: float | None = None,
     ) -> AnswerOutcome:
         """Synthesise an answer for *query* from *chunks*. Never raises.
 
@@ -321,7 +286,7 @@ class Synthesizer(OpenAIChatMixin):
             response_format=_synthesiser_response_format(self.settings),
             usage_sink=usage_sink,
             cache_key="search-answer",
-            timeout_s=timeout_s,
+            deadline=deadline,
         )
         if raw_content is None:
             if CALL_OUT_OF_CREDIT in outcomes:
@@ -366,7 +331,7 @@ class Synthesizer(OpenAIChatMixin):
         response_format: dict[str, object] | None,
         usage_sink: list[LlmCallUsage] | None,
         cache_key: str,
-        timeout_s: float | None = None,
+        deadline: float | None = None,
     ) -> tuple[str | None, list[str]]:
         """One answer-step call; returns the raw reply (``None`` when every
         model failed) and the outcome of each attempt."""
@@ -401,16 +366,14 @@ class Synthesizer(OpenAIChatMixin):
                 ),
                 # Claude thinking over a large context and local models can
                 # legitimately need the full REQUEST_TIMEOUT.
-                timeout=_shorter(
-                    (
-                        min(self.settings.REQUEST_TIMEOUT, _ANSWER_TIMEOUT_SECONDS)
-                        if self.settings.SEARCH_ANSWER_PROVIDER == "openai"
-                        else self.settings.REQUEST_TIMEOUT
-                        if self.settings.SEARCH_ANSWER_PROVIDER == "anthropic"
-                        else None
-                    ),
-                    timeout_s,
+                timeout=(
+                    min(self.settings.REQUEST_TIMEOUT, _ANSWER_TIMEOUT_SECONDS)
+                    if self.settings.SEARCH_ANSWER_PROVIDER == "openai"
+                    else self.settings.REQUEST_TIMEOUT
+                    if self.settings.SEARCH_ANSWER_PROVIDER == "anthropic"
+                    else None
                 ),
+                deadline=deadline,
                 usage_sink=usage_sink,
                 cache_key=cache_key,
             )
@@ -424,6 +387,7 @@ class Synthesizer(OpenAIChatMixin):
         asker: str | None = None,
         history: tuple[tuple[str, str], ...] = (),
         usage_sink: list[LlmCallUsage] | None = None,
+        deadline: float | None = None,
     ) -> SetAnswer:
         """Write the prose for a set question whose figures *facts* holds.
 
@@ -454,6 +418,7 @@ class Synthesizer(OpenAIChatMixin):
             response_format=set_answer_response_format(self.settings),
             usage_sink=usage_sink,
             cache_key="search-set-answer",
+            deadline=deadline,
         )
         rows = {row.id for row in facts.rows}
         prose = self._set_prose(query, raw_content, outcomes, rows)
@@ -536,7 +501,7 @@ class Synthesizer(OpenAIChatMixin):
                     mode,
                     reason=f"answered payload 'answer' is not a string: {type(raw_answer).__name__}",
                 )
-            answer = _without_own_reading(raw_answer.strip())
+            answer = without_own_reading(raw_answer.strip())
             raw_citations = data.get("citations")
             cit_list = raw_citations if isinstance(raw_citations, list) else []
             # Skip citations that are not ints (e.g. "n/a", null): one junk
