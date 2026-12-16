@@ -387,6 +387,12 @@ class SearchResult:
     status_reason: str | None = None
     """Why a ``"partial"`` answer is partial, in a few words written by the
     model ("no receipt found for the 2026 renewal"); ``None`` otherwise."""
+    conversation_id: str | None = None
+    """The stored conversation a follow-up continues; ``None`` when the
+    caller keeps none."""
+    steps: tuple[PhaseRecord, ...] = ()
+    """The answering agent's steps in order: each tool call, then the answer
+    with the run's tokens and cost."""
 
 
 @dataclass(frozen=True, slots=True)

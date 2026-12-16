@@ -20,7 +20,7 @@ from datetime import date
 from typing import TYPE_CHECKING, Any, Literal
 
 from common.tool_chat import AssistantTurn, ToolCall, ToolDef, run_turn
-from search.agent_prompt import AGENT_SYSTEM_PROMPT, first_message
+from search.agent_prompt import AGENT_SYSTEM_PROMPT, user_message
 from search.agent_tools import AGENT_TOOLS, ToolContext
 from search.blocks import validate_agent_blocks
 from search.trace import _Telemetry
@@ -132,12 +132,14 @@ def run_agent(
     ui_filters: SearchFilters | None,
     settings: Settings,
     emit: Callable[[AgentStep], None],
+    usage_sink: list[LlmCallUsage] | None = None,
 ) -> AgentResult:
     """Answer *question*, continuing the conversation in *items*.
 
     *items* are the earlier turns, passed through unchanged. Every tool call
     is bounded by *ui_filters*. *emit* receives each :class:`AgentStep` as it
-    starts and ends, from worker threads one at a time.
+    starts and ends, from worker threads one at a time. Each model call's
+    usage is appended to *usage_sink* as it returns, when one is given.
 
     Raises:
         ToolsUnsupported: the answer model cannot call tools.
@@ -152,14 +154,16 @@ def run_agent(
         ),
     )
     deadline = run.soft_deadline + _ANSWER_SECONDS
-    text = question if items else first_message(question, _today())
-    convo: list[dict[str, Any]] = [*items, {"role": "user", "text": text}]
+    convo: list[dict[str, Any]] = [
+        *items,
+        {"role": "user", "text": user_message(question, _today())},
+    ]
     tools = [
         *(ToolDef(s.name, s.description, s.input_schema) for s in AGENT_TOOLS),
         FINAL_ANSWER_TOOL,
     ]
     ctx = ToolContext(ui_filters=ui_filters)
-    records: list[LlmCallUsage] = []
+    records: list[LlmCallUsage] = usage_sink if usage_sink is not None else []
     lock = threading.Lock()
 
     def send(step: AgentStep) -> None:

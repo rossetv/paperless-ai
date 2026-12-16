@@ -25,6 +25,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from appdb.connection import connect
 from common.paperless import PaperlessClient
+from common.tool_chat import ToolsUnsupported
 from search.agent_tools import (
     FETCH_DOCUMENTS,
     KEYWORD_SEARCH,
@@ -60,12 +61,7 @@ from search.spend_quota import (
 from search.wire import (
     normalise_query,
 )
-from search.set_path import READ_LIMIT
-from search.wire.search import (
-    MAX_READ_LIMIT,
-    SYNC_READ_DEADLINE_S,
-    SYNC_TOTAL_DEADLINE_S,
-)
+from search.wire.search import MAX_READ_LIMIT
 from store import SearchFilters
 
 if TYPE_CHECKING:
@@ -264,7 +260,7 @@ def _run_search_tool(
             result_count=len(result.sources),
             document_ids=_logged_document_ids(result),
         )
-    except ProviderOutOfCreditError as exc:
+    except (ProviderOutOfCreditError, ToolsUnsupported) as exc:
         raise ToolError(str(exc)) from None
     except Exception:
         log.exception(error_event)
@@ -504,18 +500,15 @@ def _register_search_tools(
     @mcp.tool(
         name="deep_search",
         description=(
-            "COSTLY, last-resort search. Runs the archive's server-side agentic "
-            "pipeline (planner, document notes and synthesiser) and returns a "
-            "written answer plus sources; a partial answer says why in "
-            "'status_reason'. Spends the archive owner's paid LLM API "
+            "COSTLY, last-resort search. Runs the archive's server-side "
+            "answering agent, which searches and reads the documents with the "
+            "same tools offered here, and returns a written answer plus "
+            "sources; a partial answer, cut short by the owner's limits, says "
+            "why in 'status_reason'. Spends the archive owner's paid LLM API "
             "budget on every call. Prefer semantic_search and synthesise "
-            "yourself; only call this when you truly cannot. Optional 'filters' "
-            "narrows results. A question about a whole set (a total, a count, "
-            f"every bill of a kind) reads up to {READ_LIMIT} matching documents; "
-            "when the "
-            "result has a 'continuation', ask again with its 'read_limit' "
-            f"(at most {MAX_READ_LIMIT}) to read the rest, at further cost."
-            + _UNTRUSTED_TOOL_NOTE
+            "yourself; only call this when you truly cannot. Optional "
+            "'filters' bound every search it makes. 'read_limit' is accepted "
+            "and ignored." + _UNTRUSTED_TOOL_NOTE
         ),
     )
     async def deep_search(
@@ -523,24 +516,20 @@ def _register_search_tools(
         filters: dict[str, Any] | None = None,
         read_limit: int | None = None,
     ) -> str:
-        """Call core.answer and return the SearchResult as JSON."""
+        """Answer with the agent through core.answer; no conversation is kept."""
         if read_limit is not None and not 1 <= read_limit <= MAX_READ_LIMIT:
             raise ToolError(f"read_limit must be from 1 to {MAX_READ_LIMIT}")
         return await _dispatch(
             "deep_search",
             query=question,
             filters=filters,
-            core_call=lambda core, text, ui_filters, asker, hit, spent, allowance: (
+            core_call=lambda core, text, ui_filters, asker, hit, spent, _allowance: (
                 core.answer(
                     query=text,
                     ui_filters=ui_filters,
                     asker=asker,
                     on_cache_hit=hit,
                     on_usage=spent,
-                    read_limit=read_limit,
-                    token_allowance=allowance,
-                    deadline_s=SYNC_READ_DEADLINE_S,
-                    total_deadline_s=SYNC_TOTAL_DEADLINE_S,
                 )
             ),
             error_event="mcp.deep_search_error",
@@ -638,9 +627,8 @@ def build_mcp_app(
             "- list_filters() — free. Every correspondent, document type, and "
             "tag in the archive (with counts) plus the date range. Call first "
             "to discover exact, valid filter ids before filtering.\n"
-            "- deep_search(question, filters?, read_limit?) — COSTLY, last "
-            "resort. Runs the "
-            "archive's server-side agentic pipeline and returns a written "
+            "- deep_search(question, filters?) — COSTLY, last resort. Runs "
+            "the archive's server-side answering agent and returns a written "
             "answer; spends the owner's paid LLM budget every call. Prefer "
             "semantic_search + your own synthesis; use only when explicitly "
             "asked for the archive to answer itself.\n\n"

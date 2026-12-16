@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-import threading
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -24,6 +23,7 @@ from appdb.connection import connect
 from search.appstate import AppState, get_app_state
 from search.core import TokenTally
 from search.deps import Caller, get_app_db, resolve_caller
+from common.tool_chat import ToolsUnsupported
 from search.errors import LlmBudgetExceededError, ProviderOutOfCreditError
 from search.identity import resolve_asker
 from search.offload import LazySemaphore, run_blocking
@@ -57,9 +57,6 @@ from search.wire.search import (
     DATE_RANGE_MESSAGE,
     FILTER_ID_MAX,
     FILTER_ID_MIN,
-    STREAM_READ_DEADLINE_S,
-    SYNC_READ_DEADLINE_S,
-    SYNC_TOTAL_DEADLINE_S,
     FilterId,
     LibraryDate,
     date_range_is_reversed,
@@ -258,6 +255,7 @@ def build_api_router(
             app_db_path=state.app_db_path,
             api_key_id=caller.api_key_id,
             quota=quota,
+            owner=_owner(user),
         )
         await run_blocking(lambda: _record_recent_search(app_db, user, body.query))
         return result
@@ -426,15 +424,15 @@ async def _search(
     app_db_path: str,
     api_key_id: int | None,
     quota: int,
+    owner: str | None = None,
 ) -> SearchResponse:
     """Run ``core.answer`` off the loop under the concurrency bound.
 
     The quota is checked again once the slot is held, since requests that
-    passed the early check together may have spent it while waiting; what is
-    left of it is the search's token allowance. The search's tokens are then
-    charged to the API key; a cached answer is free, and a failed one is
-    charged for every token its LLM calls spent. A set question reads for at
-    most :data:`SYNC_READ_DEADLINE_S`, then answers from what it read.
+    passed the early check together may have spent it while waiting. The
+    search's tokens are then charged to the API key; a cached answer is free,
+    and a failed one is charged for every token its LLM calls spent. The
+    conversation is kept for *owner*.
 
     A search during an index rebuild hits a missing schema; that becomes a 503
     like the other index-not-ready endpoints, not a 500.
@@ -445,7 +443,7 @@ async def _search(
     spent = TokenTally()
 
     async with semaphore.acquire():
-        allowance = await _remaining_tokens_or_429(
+        await _remaining_tokens_or_429(
             api_key_id=api_key_id, quota=quota, app_db_path=app_db_path
         )
         try:
@@ -457,10 +455,9 @@ async def _search(
                     history=history,
                     on_cache_hit=lambda: cache_hits.append(None),
                     on_usage=spent,
-                    read_limit=body.read_limit,
-                    token_allowance=allowance,
-                    deadline_s=SYNC_READ_DEADLINE_S,
-                    total_deadline_s=SYNC_TOTAL_DEADLINE_S,
+                    conversation_id=body.conversation_id,
+                    owner=owner,
+                    app_db_path=app_db_path,
                 )
             )
         except Exception as exc:
@@ -476,7 +473,7 @@ async def _search(
                 raise HTTPException(
                     status_code=503, detail="The search index is not ready"
                 ) from exc
-            if isinstance(exc, ProviderOutOfCreditError):
+            if isinstance(exc, (ProviderOutOfCreditError, ToolsUnsupported)):
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             raise
         # Recorded before the slot is freed so the next waiter's check sees it.
@@ -487,6 +484,11 @@ async def _search(
             app_db_path=app_db_path,
         )
     return to_search_response(result)
+
+
+def _owner(user: CurrentUser | None) -> str | None:
+    """Whose conversations a request may continue: the signed-in account."""
+    return None if user is None else f"user:{user.id}"
 
 
 def _history_pairs(body: SearchRequest) -> tuple[tuple[str, str], ...]:
@@ -529,23 +531,21 @@ async def _search_stream(
     charged for every token its LLM calls spent.
 
     The search slot is released when the worker ends, not when the client
-    goes. An abandoned set question stops reading at its next step, through
-    ``should_stop``; any other pipeline runs to its end. Once the slot is held
-    the quota is checked again; a refusal is a ``quota`` error frame, and what
-    is left is the search's token allowance.
+    goes: the answer runs to its end, within the agent's limits, and its
+    conversation is kept. Once the slot is held the quota is checked again;
+    a refusal is a ``quota`` error frame.
     """
     ui_filters = to_search_filters(body.filters)
     history = _history_pairs(body)
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
     sentinel = object()
-    client_gone = threading.Event()
 
     def on_event(event: object) -> None:
         """Forward one live phase event from the worker thread to the queue."""
         loop.call_soon_threadsafe(queue.put_nowait, ("event", event))
 
-    def run(allowance: int | None) -> None:
+    def run() -> None:
         """Run the blocking pipeline on a worker thread, feeding the queue."""
         cache_hits: list[None] = []
         spent = TokenTally()
@@ -559,10 +559,9 @@ async def _search_stream(
                 on_event=on_event,
                 on_cache_hit=lambda: cache_hits.append(None),
                 on_usage=spent,
-                read_limit=body.read_limit,
-                token_allowance=allowance,
-                should_stop=client_gone,
-                deadline_s=STREAM_READ_DEADLINE_S,
+                conversation_id=body.conversation_id,
+                owner=_owner(user),
+                app_db_path=app_db_path,
             )
             answered = True
             loop.call_soon_threadsafe(queue.put_nowait, ("result", result))
@@ -584,7 +583,7 @@ async def _search_stream(
                 )
         except LlmBudgetExceededError as exc:
             loop.call_soon_threadsafe(queue.put_nowait, ("error", ("budget", str(exc))))
-        except ProviderOutOfCreditError as exc:
+        except (ProviderOutOfCreditError, ToolsUnsupported) as exc:
             loop.call_soon_threadsafe(
                 queue.put_nowait, ("error", ("provider", str(exc)))
             )
@@ -616,14 +615,11 @@ async def _search_stream(
         slot = semaphore.acquire()
         await slot.__aenter__()
         try:
-            allowance = (
+            if app_db_path is not None:
                 await remaining_tokens(
                     api_key_id=api_key_id, quota=quota, app_db_path=app_db_path
                 )
-                if app_db_path is not None
-                else None
-            )
-            worker = loop.run_in_executor(None, run, allowance)
+            worker = loop.run_in_executor(None, run)
         except BaseException as exc:
             await slot.__aexit__(None, None, None)
             if isinstance(exc, QuotaExceededError):
@@ -635,44 +631,39 @@ async def _search_stream(
                 raise
             return
         worker.add_done_callback(lambda _: _release_slot(slot))
-        try:
-            seq = 0
-            while True:
+        seq = 0
+        while True:
+            try:
+                kind, payload = await asyncio.wait_for(
+                    queue.get(), timeout=_STREAM_KEEPALIVE_SECONDS
+                )
+            except asyncio.TimeoutError:
+                yield "\n"
+                continue
+            if kind == "sentinel":
+                break
+            if kind == "event":
                 try:
-                    kind, payload = await asyncio.wait_for(
-                        queue.get(), timeout=_STREAM_KEEPALIVE_SECONDS
-                    )
-                except asyncio.TimeoutError:
-                    yield "\n"
-                    continue
-                if kind == "sentinel":
-                    break
-                if kind == "event":
-                    try:
-                        line = event_line(payload, seq + 1)  # type: ignore[arg-type]
-                    except Exception:
-                        # A trace frame is only progress; dropping it keeps the
-                        # stream going to its result or error frame.
-                        log.exception("api.search_stream_serialise_failed")
-                        continue
-                    seq += 1
-                    yield line
+                    line = event_line(payload, seq + 1)  # type: ignore[arg-type]
+                except Exception:
+                    # A trace frame is only progress; dropping it keeps the
+                    # stream going to its result or error frame.
+                    log.exception("api.search_stream_serialise_failed")
                     continue
                 seq += 1
-                if kind == "result":
-                    try:
-                        line = result_line(to_search_response(payload), seq)  # type: ignore[arg-type]
-                    except Exception:
-                        log.exception("api.search_stream_serialise_failed")
-                        line = error_line("internal", "search failed", seq)
-                    yield line
-                elif kind == "error":
-                    kind_msg = payload  # (kind, message)
-                    yield error_line(kind_msg[0], kind_msg[1], seq)  # type: ignore[index]
-        finally:
-            # Reached early only when the client went away and the body was
-            # closed; after the sentinel the pipeline has already ended.
-            client_gone.set()
+                yield line
+                continue
+            seq += 1
+            if kind == "result":
+                try:
+                    line = result_line(to_search_response(payload), seq)  # type: ignore[arg-type]
+                except Exception:
+                    log.exception("api.search_stream_serialise_failed")
+                    line = error_line("internal", "search failed", seq)
+                yield line
+            elif kind == "error":
+                kind_msg = payload  # (kind, message)
+                yield error_line(kind_msg[0], kind_msg[1], seq)  # type: ignore[index]
 
     return StreamingResponse(frames(), media_type="application/x-ndjson")
 

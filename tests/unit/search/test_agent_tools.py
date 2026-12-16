@@ -326,7 +326,7 @@ def _scoped_fetching_core(in_filter: set[int]) -> MagicMock:
     reader.matching_document_ids.side_effect = lambda sets: frozenset(
         i for i in sets[0].document_ids if i in in_filter
     )
-    core._store_reader = reader
+    core.store_reader = reader
     return core
 
 

@@ -424,3 +424,28 @@ class TestSetAnswerCacheable:
             answer="12 documents match.", sources=(make_source_document(),)
         )
         assert is_cacheable(result, written=False) is False
+
+
+def test_an_edit_to_the_answering_agents_code_changes_the_fingerprint(
+    monkeypatch,
+) -> None:
+    from search import cache
+    from tests.helpers.factories import make_settings
+
+    settings = make_settings()
+    real = cache._read_source
+    fingerprints = []
+    for module in ("search.agent_prompt", "search.agent", "search.agent_tools"):
+        for edited in (False, True):
+            monkeypatch.setattr(
+                cache,
+                "_read_source",
+                lambda name, m=module, e=edited: (
+                    real(name) + (b"#" if e and name == m else b"")
+                ),
+            )
+            cache._code_digest.cache_clear()
+            fingerprints.append(cache.settings_fingerprint(settings))
+    cache._code_digest.cache_clear()
+
+    assert len(set(fingerprints)) == 4

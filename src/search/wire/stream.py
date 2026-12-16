@@ -58,6 +58,8 @@ def event_line(event: PhaseEvent | PhaseProgress, seq: int) -> str:
             "phase": event.phase,
             "label": event.label,
         }
+        if event.detail is not None:
+            payload["detail"] = event.detail
     else:
         record: PhaseRecord = event
         payload = {

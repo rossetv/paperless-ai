@@ -450,9 +450,7 @@ def _resolve_components(
 
     from common.embeddings import EmbeddingClient
     from search.core import SearchCore
-    from search.planner import QueryPlanner
     from search.retriever import Retriever
-    from search.synthesizer import Synthesizer
     from store.reader import StoreReader as _StoreReader
 
     if store_reader is None:
@@ -460,13 +458,8 @@ def _resolve_components(
     if core is None:
         embedding_client = EmbeddingClient(settings)
         retriever = Retriever(settings, store_reader, embedding_client)
-        core = SearchCore(
-            settings,
-            store_reader,
-            QueryPlanner(settings),
-            retriever,
-            Synthesizer(settings),
-        )
+        # Answers come from the answering agent: no planner or synthesiser.
+        core = SearchCore(settings, store_reader, None, retriever, None)
     return core, store_reader
 
 

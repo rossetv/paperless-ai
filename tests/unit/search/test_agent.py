@@ -273,7 +273,11 @@ def test_a_follow_up_passes_earlier_items_through_unchanged(tools, monkeypatch) 
 
     sent = model.requests[0]["items"]
     assert sent[:4] == snapshot
-    assert sent[4] == {"role": "user", "text": "What did the last letter ask for?"}
+    # Each new question carries today's date, as the first one did.
+    assert sent[4] == {
+        "role": "user",
+        "text": "Today's date is 2031-04-09.\n\nWhat did the last letter ask for?",
+    }
     assert result.items[:4] == snapshot
     # A document read in an earlier turn may be cited now.
     assert result.source_ids == [3]

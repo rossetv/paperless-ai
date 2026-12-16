@@ -47,11 +47,15 @@ _MAX_ENTRIES = 512
 
 # Bump when code that finds or writes answers changes outside
 # _ANSWER_MODULES (whose source is hashed); stored answers then stop matching.
-ANSWER_PIPELINE_VERSION = 4
+ANSWER_PIPELINE_VERSION = 5
 
 # Modules whose source shapes an answer; an edit to any of them changes the
 # fingerprint. One not present in this build is skipped.
 _ANSWER_MODULES = (
+    "search.agent",
+    "search.agent_prompt",
+    "search.agent_tools",
+    "common.tool_chat",
     "search.prompts",
     "search.planner",
     "search.synthesizer",

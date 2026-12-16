@@ -1,7 +1,8 @@
 """The answering agent's system prompt.
 
 It stays the same for every question and every day, so the provider's prompt
-cache holds it; today's date goes in the conversation's first user message.
+cache holds it; today's date goes at the start of each new user message, so
+a follow-up on a later day knows the date and earlier turns stay unchanged.
 It names no kind of document, issuer, place or question: the agent works out
 what each question needs.
 """
@@ -76,6 +77,6 @@ formed is dropped, so keep the facts in the answer text as well.
 """
 
 
-def first_message(question: str, today: str) -> str:
-    """The opening user message of a conversation: today's date, then the question."""
+def user_message(question: str, today: str) -> str:
+    """A new user message: today's date, then the question."""
     return f"Today's date is {today}.\n\n{question}"

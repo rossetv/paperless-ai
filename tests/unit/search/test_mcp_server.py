@@ -932,3 +932,55 @@ async def test_deep_search_says_why_it_is_partial_and_how_many_were_noted() -> N
     payload = json.loads(result.content[0].text)
     assert payload["status_reason"] == "no receipt found for the 2026 renewal"
     assert payload["coverage"]["noted"] == 13
+
+
+@pytest.mark.anyio
+async def test_deep_search_answers_with_the_agent_and_keeps_no_conversation() -> None:
+    from search.models import PhaseRecord
+    from tests.helpers.mcp_client import connect_client
+
+    step = PhaseRecord("semantic_search", 'Searched "x"', {"query": "x"}, None, None, 5)
+    core = _make_core(
+        answer_result=dataclasses.replace(
+            _answer_result(), steps=(step,), conversation_id=None
+        )
+    )
+    mcp_app = build_mcp_app(core, _make_settings(), _app_db_path())
+
+    async with connect_client(mcp_app._server) as client:
+        result = await client.call_tool(
+            "deep_search", {"question": "What does the invoice cover?"}
+        )
+
+    kwargs = core.answer.call_args.kwargs
+    assert kwargs.get("owner") is None
+    assert kwargs.get("conversation_id") is None
+    payload = json.loads(result.content[0].text)
+    assert "Acme Ltd" in payload["answer"]
+    # The agent's steps, like the trace, are for the web app.
+    assert "steps" not in payload
+
+
+@pytest.mark.anyio
+async def test_deep_search_with_a_model_that_cannot_call_tools_says_so() -> None:
+    from common.tool_chat import ToolsUnsupported
+    from tests.helpers.mcp_client import connect_client
+
+    core = _make_core()
+    core.answer.side_effect = ToolsUnsupported("The model tiny cannot use tools.")
+    mcp_app = build_mcp_app(core, _make_settings(), _app_db_path())
+
+    async with connect_client(mcp_app._server) as client:
+        result = await client.call_tool("deep_search", {"question": "Invoice?"})
+
+    assert result.isError is True
+    assert "cannot use tools" in result.content[0].text
+
+
+def test_the_answering_agent_is_never_given_deep_search() -> None:
+    from search import agent
+    from search.agent_tools import AGENT_TOOLS
+
+    offered = {spec.name for spec in AGENT_TOOLS} | {agent.FINAL_ANSWER_TOOL.name}
+
+    assert "deep_search" not in offered
