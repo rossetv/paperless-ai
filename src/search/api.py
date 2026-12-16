@@ -458,8 +458,7 @@ def _resolve_components(
     if core is None:
         embedding_client = EmbeddingClient(settings)
         retriever = Retriever(settings, store_reader, embedding_client)
-        # Answers come from the answering agent: no planner or synthesiser.
-        core = SearchCore(settings, store_reader, None, retriever, None)
+        core = SearchCore(settings, store_reader, retriever)
     return core, store_reader
 
 

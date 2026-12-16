@@ -6,13 +6,8 @@ from dataclasses import dataclass
 from typing import Literal
 
 from common.llm import LlmCallUsage as LlmCallUsage  # re-exported for consumers
-from search.facts import FactField, Intent
 from search.relevance import RelevanceTier
 from store.models import SearchFilters
-
-#: ``"exploratory"`` lets the synthesiser return :class:`NeedsMore`;
-#: ``"final"`` coerces it to :class:`Answered`.
-SearchMode = Literal["exploratory", "final"]
 
 #: Why a no-match result was produced, so the UI can show a tailored message:
 #: ``"empty_retrieval"`` (no chunks) or ``"index_building"`` (nothing indexed
@@ -38,11 +33,11 @@ CoverageBasis = Literal[
 #: it could not start because other set questions were reading.
 ContinuationReason = Literal["limit", "time", "errors", "quota", "busy"]
 
-#: The planner's date order for a question about the newest or oldest document.
+#: A question about the newest or oldest document.
 DateOrder = Literal["newest", "oldest"]
 
 
-#: Most earlier turns a search request carries and the planner prompt shows.
+#: Most earlier turns a search request carries.
 MAX_HISTORY_TURNS = 3
 
 
@@ -101,34 +96,17 @@ class RetrievalSpec:
 
 @dataclass(frozen=True, slots=True)
 class RetrievalPlan:
-    """The planner's structured output: scoped searches, or a clarify signal.
+    """The scoped searches a retrieval runs, or a clarify signal.
 
-    ``standalone_query`` is a follow-up question rewritten to stand on its own
-    (earlier turns folded in); ``None`` when there was no history to fold.
-    ``order`` is set when the question asks for the newest or oldest document.
-    ``set_question`` is whether answering needs every matching document (a
-    total, a count, a list, a comparison over a period); ``None`` when the
-    planner did not say.
-
-    ``intent`` is the kind of answer the question needs; anything but
-    ``"lookup"`` reads every matching document. For those, ``criteria`` is the
-    sentence that decides whether one document counts, ``fields`` the values
-    to copy from each, ``measure`` the name of the money or number field to
-    add up (``""`` for none) and ``group_by`` ``"month"``, ``"year"``,
-    ``"sender"``, ``"type"``, a text field's name or ``""``. A lookup leaves
-    them at their defaults.
+    ``standalone_query`` is a follow-up question rewritten to stand on its own;
+    ``None`` when there was no history to fold. ``order`` is set when the
+    question asks for the newest or oldest document.
     """
 
     specs: tuple[PlannedSpec, ...]
     clarify: ClarifyNeeded | None = None
     standalone_query: str | None = None
     order: DateOrder | None = None
-    set_question: bool | None = None
-    intent: Intent = "lookup"
-    criteria: str = ""
-    fields: tuple[FactField, ...] = ()
-    measure: str = ""
-    group_by: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,18 +283,6 @@ class Coverage:
 
 
 @dataclass(frozen=True, slots=True)
-class PhaseProgress:
-    """How far a running phase has got: ``done`` of ``total`` items.
-
-    Sent to the live stream only, never kept in the trace.
-    """
-
-    phase: str
-    done: int
-    total: int
-
-
-@dataclass(frozen=True, slots=True)
 class Continuation:
     """What is left of a set question's candidates, and how to read it.
 
@@ -396,35 +362,6 @@ class SearchResult:
 
 
 @dataclass(frozen=True, slots=True)
-class Answered:
-    """The synthesiser produced an answer; ``citations`` are document ids."""
-
-    answer: str
-    citations: tuple[int, ...]
-    answer_status: AnswerStatus = "direct"
-    blocks: tuple[object, ...] = ()
-    """The model's ``blocks`` as it wrote them, unchecked; see :mod:`search.blocks`."""
-    request_ids: tuple[int, ...] = ()
-    """Ids of candidates the model asked to read whole before answering again;
-    empty when it asked for none."""
-    partial_reason: str = ""
-    """Why the answer is partial, in a few words; ``""`` when it is not."""
-
-
-@dataclass(frozen=True, slots=True)
-class NeedsMore:
-    """Retrieval was insufficient; ``adjustment`` says how to re-plan.
-
-    Triggers a refinement pass, bounded by SEARCH_MAX_REFINEMENTS.
-    """
-
-    adjustment: str
-
-
-AnswerOutcome = Answered | NeedsMore
-
-
-@dataclass(frozen=True, slots=True)
 class ClarifyNeeded:
     """The planner judged the query too vague to search.
 
@@ -432,9 +369,6 @@ class ClarifyNeeded:
     """
 
     reason: str
-
-
-PlanOutcome = RetrievalPlan | ClarifyNeeded
 
 
 @dataclass(frozen=True, slots=True)

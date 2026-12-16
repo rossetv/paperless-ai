@@ -328,9 +328,8 @@ def _resolve_chunk_overlap(source: Mapping[str, str], chunk_size: int) -> int:
 def _resolve_search_max_refinements(source: Mapping[str, str]) -> int:
     """Resolve and validate ``SEARCH_MAX_REFINEMENTS`` — any non-negative count.
 
-    No upper cap. Each refinement pass costs a re-plan and a synthesiser call,
-    so the chat-call ceiling is ``3 + 2 * SEARCH_MAX_REFINEMENTS`` (5 calls at
-    the defaults; see :func:`search.core._max_llm_calls`).
+    No upper cap. The answering agent does not use it; the value is kept so a
+    saved setting still loads.
     """
     value = _get_int_env(source, "SEARCH_MAX_REFINEMENTS", 1)
     if value < 0:

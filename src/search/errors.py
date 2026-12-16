@@ -28,13 +28,7 @@ class RowVanishedError(SearchError):
 
 
 class LlmBudgetExceededError(SearchError):
-    """The pipeline attempted more LLM chat calls than the per-query budget.
-
-    The budget is ``3 + 2 * SEARCH_MAX_REFINEMENTS`` (see
-    :func:`search.core._max_llm_calls`).
-    ``SearchCore``'s loop cannot breach it; this is a guard so a regression that
-    adds a call fails loudly instead of silently billing the operator.
-    """
+    """A search attempted more LLM chat calls than its per-query budget."""
 
 
 class ProviderOutOfCreditError(SearchError):
