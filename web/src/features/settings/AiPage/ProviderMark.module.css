@@ -1,0 +1,65 @@
+/* A mark at the size of a capital letter, in the colour of the text beside it. */
+.mark {
+  flex: none;
+  width: var(--size-icon-small);
+  height: var(--size-icon-small);
+  fill: currentcolor;
+}
+
+.model {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+  font-size: var(--font-size-callout);
+  line-height: var(--line-height-snug);
+  color: var(--colour-text-primary);
+}
+
+.model-mark {
+  color: var(--colour-text-secondary);
+}
+
+.model-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.details {
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-tertiary);
+}
+
+/* One line: the model keeps its name; the rest gives way first and ends in an ellipsis. */
+.line {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.line > .model {
+  flex: none;
+  max-width: 70%;
+  overflow: hidden;
+}
+
+.line .model-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.separator {
+  flex: none;
+  padding: 0 var(--space-4);
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
+}
+
+.line > .details {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

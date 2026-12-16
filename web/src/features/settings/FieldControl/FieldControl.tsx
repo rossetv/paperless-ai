@@ -7,9 +7,11 @@ import { TextField } from '../controls/TextField';
 import { ListField } from '../controls/ListField';
 import { TagField } from '../controls/TagField';
 import { NumberField } from '../controls/NumberField';
+import { DurationField } from '../controls/DurationField';
 import { Toggle } from '../../../components/primitives/Toggle/Toggle';
 import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { SecretField } from '../SecretField/SecretField';
+import controls from '../controls/controls.module.css';
 import type { ConfigValue, SettingsField } from '../fieldModel';
 
 export interface FieldControlProps {
@@ -54,6 +56,21 @@ export function FieldControl({
         />
       );
 
+    case 'duration':
+      return (
+        <DurationField
+          id={controlId}
+          label={field.label}
+          value={typeof value === 'number' ? value : 0}
+          min={control.min}
+          max={control.max}
+          units={control.units}
+          onChange={(next) => onChange(field.key, next)}
+          rejected={rejected[field.key]}
+          onReject={(text) => onReject(field.key, text)}
+        />
+      );
+
     case 'toggle':
       return (
         <Toggle
@@ -72,6 +89,7 @@ export function FieldControl({
           label={field.label}
           options={control.options}
           value={match?.value ?? current}
+          className={controls['segmented'] ?? ''}
           onChange={(next) => onChange(field.key, next)}
         />
       );

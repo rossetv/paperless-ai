@@ -1,0 +1,284 @@
+/* Each button and the handle are a finger wide; with a mouse they are a control wide. */
+.order {
+  --hit: var(--size-touch);
+
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-8);
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .order {
+    --hit: var(--size-control);
+  }
+}
+
+/* One line wherever it fits: handle, "Main" on the first, picker, then the buttons. */
+.row {
+  position: relative;
+  display: grid;
+  grid-template-areas: 'handle place picker actions';
+  grid-template-columns: var(--hit) calc(var(--space-32) + var(--space-4)) minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: var(--space-6);
+  border-radius: var(--radius-field);
+}
+
+.making-room {
+  transition: transform var(--duration-standard) var(--easing-out);
+}
+
+.dragged {
+  z-index: var(--z-content);
+  background-color: var(--glass-tint-solid);
+  box-shadow: var(--elevation-float);
+}
+
+.handle {
+  display: grid;
+  grid-area: handle;
+  place-items: center;
+  min-height: var(--hit);
+  margin-top: calc((var(--size-control) - var(--hit)) / 2);
+  border-radius: var(--radius-field);
+  color: var(--colour-text-tertiary);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  transition: color var(--duration-quick) var(--easing-out);
+}
+
+.dragged .handle {
+  color: var(--colour-text-primary);
+  cursor: grabbing;
+}
+
+@media (hover: hover) {
+  .handle:hover {
+    color: var(--colour-text-primary);
+  }
+}
+
+.handle-idle {
+  visibility: hidden;
+}
+
+.grip {
+  width: var(--space-20);
+  height: var(--space-20);
+  fill: currentcolor;
+}
+
+.place {
+  display: flex;
+  grid-area: place;
+  align-items: center;
+  min-height: var(--size-control);
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.place-main {
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-primary);
+}
+
+/* On one line a backup's place goes without saying; its picker's name still says it. */
+.place-backup {
+  position: absolute;
+  width: var(--space-1);
+  height: var(--space-1);
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.picker {
+  display: flex;
+  grid-area: picker;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.missing {
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-body);
+  color: var(--colour-bad);
+}
+
+.actions {
+  display: flex;
+  grid-area: actions;
+  margin-top: calc((var(--size-control) - var(--hit)) / 2);
+}
+
+.action {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--hit);
+  height: var(--hit);
+  border-radius: var(--radius-field);
+  color: var(--colour-text-secondary);
+  transition:
+    background-color var(--duration-quick) var(--easing-out),
+    color var(--duration-quick) var(--easing-out);
+}
+
+.action:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+@media (hover: hover) {
+  .action:hover:not([aria-disabled='true']) {
+    background-color: var(--colour-fill-hover);
+    color: var(--colour-text-primary);
+  }
+}
+
+.action[aria-disabled='true'] {
+  cursor: default;
+  opacity: var(--opacity-disabled);
+}
+
+/* The new backup's picker lines up with the others'. */
+.new {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-6);
+  padding-left: calc(var(--hit) + var(--space-32) + var(--space-4) + var(--space-6) * 2);
+}
+
+/*
+ * Too narrow for the picker to show a model's name beside the buttons: the place and the buttons
+ * on one line, the picker the full width under them.
+ */
+@container (width < 340px) {
+  .row {
+    grid-template-areas:
+      'handle place actions'
+      'picker picker picker';
+    grid-template-columns: var(--hit) minmax(0, 1fr) auto;
+    row-gap: var(--space-2);
+  }
+
+  .place {
+    min-height: var(--hit);
+  }
+
+  .place-backup {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+
+  .handle,
+  .actions {
+    margin-top: 0;
+  }
+
+  .new {
+    padding-left: 0;
+  }
+}
+
+/* A finger's buttons are wider, so the row wraps sooner. */
+@media (pointer: coarse) {
+  @container (width < 380px) {
+    .row {
+      grid-template-areas:
+        'handle place actions'
+        'picker picker picker';
+      grid-template-columns: var(--hit) minmax(0, 1fr) auto;
+      row-gap: var(--space-2);
+    }
+
+    .place {
+      min-height: var(--hit);
+    }
+
+    .place-backup {
+      position: static;
+      width: auto;
+      height: auto;
+      clip-path: none;
+    }
+
+    .handle,
+    .actions {
+      margin-top: 0;
+    }
+
+    .new {
+      padding-left: 0;
+    }
+  }
+}
+
+.cancel {
+  flex: none;
+  min-height: var(--hit);
+  padding: 0 var(--space-12);
+  border-radius: var(--radius-field);
+  font-size: var(--font-size-callout);
+  color: var(--colour-text-secondary);
+}
+
+.cancel:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+@media (hover: hover) {
+  .cancel:hover {
+    background-color: var(--colour-fill-hover);
+    color: var(--colour-text-primary);
+  }
+}
+
+.add {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: var(--space-6);
+  min-height: var(--size-touch);
+  padding: 0 var(--space-12);
+  border-radius: var(--radius-field);
+  font-size: var(--font-size-callout);
+  color: var(--colour-accent);
+}
+
+@media (hover: hover) {
+  .add:hover {
+    background-color: var(--colour-fill-hover);
+  }
+}
+
+.add:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .making-room,
+  .handle,
+  .action {
+    transition: none;
+  }
+}

@@ -73,7 +73,15 @@ export function AiPage(props: PageProps): React.ReactElement {
 
   React.useEffect(() => {
     if (focusKey === null) return;
-    revealField(document.getElementById(`setting-${focusKey.key}`));
+    // In a job's list of models, a box with no id in it is what a link to the setting is about.
+    // A row opened again since shows its empty id as an unchosen pick, so the lists count too.
+    const key = focusKey.key;
+    const fields = `input[id^="setting-${key}-"], select[id^="setting-${key}-"], input#setting-${key}, select#setting-${key}`;
+    // A new backup not yet begun is not one of them.
+    const empty = Array.from(document.querySelectorAll<HTMLInputElement | HTMLSelectElement>(fields)).find(
+      (field) => field.value.trim() === '' && !field.id.startsWith(`setting-${key}-new`),
+    );
+    revealField(empty ?? document.getElementById(`setting-${focusKey.key}`));
   }, [focusKey]);
 
   const choseOllama = (): void => openProvider('ollama', true);

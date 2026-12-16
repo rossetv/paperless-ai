@@ -96,6 +96,15 @@ _ANTHROPIC_CURRENT_MODELS = (
     ("claude-haiku-5-5", "Claude Haiku 5.5"),
 )
 
+# The settings that name the models the jobs run on; the first two are lists.
+_JOB_MODEL_KEYS = (
+    "OCR_MODELS",
+    "CLASSIFY_MODELS",
+    "SEARCH_PLANNER_MODEL",
+    "SEARCH_JUDGE_MODEL",
+    "SEARCH_ANSWER_MODEL",
+)
+
 # Cheapest first, as the Settings screen has always offered them.
 _OPENAI_MODELS = ("gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol")
 
@@ -763,13 +772,24 @@ def _providers(app_db: sqlite3.Connection) -> ProvidersResponse:
         defaults.judge_model,
         defaults.answer_model,
     }
+    # A model a saved job already runs on keeps its name, listed or not.
+    in_use = {
+        model_id.strip()
+        for key in _JOB_MODEL_KEYS
+        for model_id in merged.get(key, "").split(",")
+        if model_id.strip()
+    }
     # Without a listing (no key, or it failed) the current generation is all
     # there is to offer; with one, a current model the key cannot use is not,
-    # unless a switch to Anthropic picks it, which Settings must be able to show.
+    # unless a switch to Anthropic picks it or a job uses it, which Settings
+    # must be able to show.
     anthropic_models = [
         _model_entry(model_id, label, prices, current=True)
         for model_id, label in _ANTHROPIC_CURRENT_MODELS
-        if not listed or model_id in listed_ids or model_id in recommended
+        if not listed
+        or model_id in listed_ids
+        or model_id in recommended
+        or model_id in in_use
     ]
     current_ids = {model_id for model_id, _ in _ANTHROPIC_CURRENT_MODELS}
     anthropic_models += [

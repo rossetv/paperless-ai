@@ -1,7 +1,6 @@
 import React from 'react';
 import type { LlmProvider } from '../../../api/types';
 import { Icon } from '../../../components/primitives/Icon/Icon';
-import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { cn } from '../../../lib/cn';
 import { canAnimate, playExit, prefersReducedMotion, readDurationToken, usePresence } from '../../../lib/motion';
 import { NumberField } from '../controls/NumberField';
@@ -9,7 +8,7 @@ import { SelectField } from '../controls/SelectField';
 import { SettingRow } from '../SettingRow/SettingRow';
 import { SettingsGroup } from '../SettingsGroup/SettingsGroup';
 import { effortOptions } from '../fieldModel/helpers';
-import { EMBEDDING_DIMENSIONS_MAX, EMBEDDING_PROVIDER_OPTIONS, PROVIDER_OPTIONS } from '../fieldModel/sections';
+import { EMBEDDING_DIMENSIONS_MAX } from '../fieldModel/sections';
 import { jobSummary, modelIds, shownEffort, toStrings } from '../aiSummary';
 import {
   applyIndexProvider,
@@ -20,10 +19,16 @@ import {
 } from '../providerSwitch';
 import type { Job, Step } from '../providerSwitch';
 import type { PageProps } from '../pageProps';
+import { ModelOrder } from './ModelOrder';
 import { ModelPicker, modelOptions } from './ModelPicker';
+import { PROVIDERS } from './Keys';
+import { ProviderChoice } from './ProviderChoice';
+import { JobSummaryLines } from './ProviderMark';
 import styles from './AiPage.module.css';
 
 const QUESTION_JOBS: readonly Step[] = ['planner', 'judge', 'answer'];
+// Anthropic has no embeddings API.
+const INDEX_PROVIDERS: readonly LlmProvider[] = ['openai', 'ollama'];
 
 const PLACEHOLDER: Record<LlmProvider, string> = {
   openai: 'gpt-…',
@@ -50,6 +55,9 @@ function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, re
   const def = jobDef(job);
   const provider = providersByJob(toStrings(values))[job];
   const models = modelIds(values[def.model]);
+  // The list as edited, an emptied id and all, which the order shows until it is filled or removed.
+  const listValue = values[def.model];
+  const editedModels = Array.isArray(listValue) ? listValue : models;
   const index = job === 'index';
   const step = index ? undefined : (job as Step);
   const defaults = step === undefined ? undefined : catalogue?.providers[provider].defaults[step];
@@ -62,7 +70,6 @@ function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, re
           ? defaults.models[0]
           : defaults.model;
   const options = modelOptions(catalogue, provider, recommended, index);
-  const [addingBackup, setAddingBackup] = React.useState(false);
   const editorRef = React.useRef<HTMLDivElement>(null);
   // Where the provider choice sat when it was clicked: a switch can open a key row above it or
   // a mark beside it, and the page is moved back so what was clicked stays under the pointer.
@@ -91,8 +98,6 @@ function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, re
     if (next === 'ollama' && String(values['OLLAMA_BASE_URL'] ?? '').trim() === '') onChoseOllama();
   };
 
-  const setModels = (next: string[]): void => onChange(def.model, next.filter((id) => id.trim() !== ''));
-
   const chooseIndexModel = (next: string): void => {
     const dimensions = embeddingDimensions(catalogue, next);
     onChangeMany({ EMBEDDING_MODEL: next, ...(dimensions === undefined ? {} : { EMBEDDING_DIMENSIONS: String(dimensions) }) });
@@ -117,81 +122,48 @@ function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, re
         : `The model makes ${knownWidth.toLocaleString()}; this index uses ${dimensions.toLocaleString()}.`;
 
   return (
-    <div ref={editorRef} className={styles['editor']} id={`job-${job}-editor`}>
+    <div ref={editorRef} id={`job-${job}-editor`}>
       <SettingRow label="Provider" hint={providerHint} requiresReindex={reindexing({ values, saved, reindexKeys }, def.provider)}>
-        <Segmented
+        <ProviderChoice
           label={`${def.label} provider`}
-          options={(index ? EMBEDDING_PROVIDER_OPTIONS : PROVIDER_OPTIONS).map((option) => ({
-            ...option,
-            disabled: locked,
-          }))}
+          providers={index ? INDEX_PROVIDERS : PROVIDERS}
           value={provider}
           onChange={chooseProvider}
-          className={styles['segments'] ?? ''}
+          disabled={locked}
         />
       </SettingRow>
-      <SettingRow
-        label="Model"
-        controlId={`setting-${def.model}`}
-        requiresReindex={reindexing({ values, saved, reindexKeys }, def.model)}
-        hint={index ? 'Changing the provider or model clears the search index and reads every document again.' : undefined}
-      >
-        <ModelPicker
-          id={`setting-${def.model}`}
-          label={`${def.label} model`}
-          value={def.list ? (models[0] ?? '') : String(values[def.model] ?? '')}
-          options={options}
-          placeholder={index ? 'nomic-embed-text' : PLACEHOLDER[provider]}
-          onChange={(next) => {
-            if (index) chooseIndexModel(next);
-            else if (def.list) setModels([next, ...models.slice(1)]);
-            else onChange(def.model, next);
-          }}
-        />
-      </SettingRow>
-      {def.list && (
-        <SettingRow label="If it fails, try" hint="Tried in this order when the model before fails or refuses.">
-          <div className={styles['backups']}>
-            {models.slice(1).map((model, i) => (
-              <div key={`${i}-${model}`} className={styles['backup']}>
-                <ModelPicker
-                  id={`setting-${def.model}-${i + 1}`}
-                  label={`${def.label} backup ${i + 1}`}
-                  value={model}
-                  options={options}
-                  placeholder={PLACEHOLDER[provider]}
-                  onChange={(next) => setModels(models.map((m, at) => (at === i + 1 ? next : m)))}
-                />
-                <button
-                  type="button"
-                  className={styles['remove']}
-                  aria-label={`Remove ${model}`}
-                  onClick={() => setModels(models.filter((_, at) => at !== i + 1))}
-                >
-                  <Icon name="close" size="small" />
-                </button>
-              </div>
-            ))}
-            {addingBackup && (
-              <ModelPicker
-                id={`setting-${def.model}-new`}
-                label={`${def.label} new backup`}
-                value=""
-                options={options}
-                placeholder={PLACEHOLDER[provider]}
-                onChange={(next) => {
-                  setAddingBackup(false);
-                  setModels([...models, next]);
-                }}
-              />
-            )}
-            {!addingBackup && (
-              <button type="button" className={styles['add']} onClick={() => setAddingBackup(true)}>
-                <Icon name="plus" size="small" />
-                Add a backup
-              </button>
-            )}
-          </div>
+      {def.list ? (
+        <SettingRow
+          label="Models"
+          wide
+          hint="The main model first. If it fails or refuses, the next one is tried."
+          requiresReindex={reindexing({ values, saved, reindexKeys }, def.model)}
+        >
+          <ModelOrder
+            label={def.label}
+            idBase={`setting-${def.model}`}
+            models={editedModels}
+            options={options}
+            placeholder={PLACEHOLDER[provider]}
+            catalogue={catalogue}
+            onChange={(next) => onChange(def.model, next)}
+          />
+        </SettingRow>
+      ) : (
+        <SettingRow
+          label="Model"
+          controlId={`setting-${def.model}`}
+          requiresReindex={reindexing({ values, saved, reindexKeys }, def.model)}
+          hint={index ? 'Changing the provider or model clears the search index and reads every document again.' : undefined}
+        >
+          <ModelPicker
+            id={`setting-${def.model}`}
+            label={`${def.label} model`}
+            value={String(values[def.model] ?? '')}
+            options={options}
+            placeholder={index ? 'nomic-embed-text' : PLACEHOLDER[provider]}
+            onChange={(next) => (index ? chooseIndexModel(next) : onChange(def.model, next))}
+          />
         </SettingRow>
       )}
       {!index && thinking.length > 0 && (
@@ -234,12 +206,15 @@ interface JobRowProps extends EditorProps {
   onToggle: () => void;
 }
 
-/** The editor folds shut from the height it has; under reduced motion it goes at once. */
+/**
+ * The editor's well folds shut from the height it has, its inset under it going with it, so its
+ * rounded corners stay whole all the way; under reduced motion it goes at once.
+ */
 function fold(element: HTMLDivElement, signal: AbortSignal): Promise<void> {
   if (prefersReducedMotion()) return Promise.resolve();
   return playExit(element, [
-    { height: `${element.offsetHeight}px`, overflow: 'clip' },
-    { height: '0px', opacity: 0, overflow: 'clip' },
+    { height: `${element.offsetHeight}px`, marginBottom: getComputedStyle(element).marginBottom, overflow: 'clip' },
+    { height: '0px', marginBottom: '0px', opacity: 0, overflow: 'clip' },
   ], signal);
 }
 
@@ -251,12 +226,16 @@ function unfold(element: HTMLDivElement): void {
   if (!canAnimate() || prefersReducedMotion()) return;
   const root = getComputedStyle(document.documentElement);
   const folding = element.getAnimations();
-  const from = folding.length > 0 ? { height: `${element.offsetHeight}px`, opacity: getComputedStyle(element).opacity } : { height: '0px', opacity: 0 };
-  // A fold holds its last frame, so its height is measured only once it is gone.
+  const style = getComputedStyle(element);
+  const from =
+    folding.length > 0
+      ? { height: `${element.offsetHeight}px`, marginBottom: style.marginBottom, opacity: style.opacity }
+      : { height: '0px', marginBottom: '0px', opacity: 0 };
+  // A fold holds its last frame, so its size is measured only once it is gone.
   for (const animation of folding) animation.cancel();
   element.animate([
       { ...from, overflow: 'clip' },
-      { height: `${element.offsetHeight}px`, opacity: 1, overflow: 'clip' },
+      { height: `${element.offsetHeight}px`, marginBottom: getComputedStyle(element).marginBottom, opacity: 1, overflow: 'clip' },
     ], {
     duration: readDurationToken('--duration-standard', 240),
     easing: root.getPropertyValue('--easing-out').trim() || 'ease-out',
@@ -289,7 +268,7 @@ function JobRow(props: JobRowProps): React.ReactElement {
       >
         <span className={styles['job-text']}>
           <span className={styles['job-name']}>{def.label}</span>
-          <span className={styles['job-summary']}>{jobSummary(values, job, catalogue)}</span>
+          <JobSummaryLines summary={jobSummary(values, job, catalogue)} oneLine />
         </span>
         {reindexPending && <span className={styles['job-note']}>Re-indexes on save</span>}
         <Icon name="chevron-down" size="small" className={styles['job-chevron']} />
@@ -319,7 +298,7 @@ export function Jobs({ openJobs, onToggle, ...props }: JobsProps): React.ReactEl
       <SettingsGroup title="What each job uses" subtitle="Choose a job to change its provider, model and thinking.">
         {row('ocr')}
         {row('classify')}
-        <p className={styles['caption']}>Answering a question</p>
+        <h3 className={styles['caption']}>Answering a question</h3>
         {QUESTION_JOBS.map(row)}
       </SettingsGroup>
       <SettingsGroup label="Search index">{row('index')}</SettingsGroup>

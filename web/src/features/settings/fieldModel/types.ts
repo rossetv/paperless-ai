@@ -12,6 +12,21 @@ export interface NumberControl {
   suffix?: string;
 }
 
+/** A unit a duration can be shown and typed in. */
+export type DurationUnit = 'seconds' | 'minutes' | 'hours' | 'days';
+
+/**
+ * A length of time, stored and saved in whole seconds, shown and typed as a number of `units`
+ * ("7 days"). `min` and `max` are in seconds.
+ */
+export interface DurationControl {
+  kind: 'duration';
+  min: number;
+  max: number;
+  /** The units offered, smallest first. */
+  units: readonly DurationUnit[];
+}
+
 export interface TextControl {
   kind: 'text';
   mono?: boolean;
@@ -49,6 +64,7 @@ export interface TagControl {
 export type FieldControl =
   | TagControl
   | NumberControl
+  | DurationControl
   | TextControl
   | SecretControl
   | ToggleControl

@@ -3,7 +3,8 @@
 .switch {
   display: flex;
   flex-direction: column;
-  gap: var(--space-10);
+  align-items: flex-start;
+  gap: var(--space-12);
   padding: var(--space-16);
 }
 
@@ -11,22 +12,6 @@
   font-size: var(--font-size-footnote);
   line-height: var(--line-height-body);
   color: var(--colour-text-secondary);
-}
-
-/* The switch spans the card on a phone, each provider a full finger's width. */
-@media (width < 700px) {
-  .switch-segments.switch-segments {
-    width: 100%;
-    height: calc(var(--size-touch) + var(--space-2) * 2);
-  }
-
-  .switch-segments > * {
-    flex: 1;
-  }
-
-  .segments.segments {
-    height: calc(var(--size-touch) + var(--space-2) * 2);
-  }
 }
 
 /* ---------- keys and addresses ---------- */
@@ -40,7 +25,7 @@
   content: '';
   position: absolute;
   top: 0;
-  right: 0;
+  right: var(--space-16);
   left: var(--space-16);
   border-top: var(--space-1) solid var(--colour-line);
 }
@@ -62,10 +47,17 @@
 }
 
 .provider-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
   font-size: var(--font-size-body);
   font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-snug);
   color: var(--colour-text-primary);
+}
+
+.provider-mark {
+  color: var(--colour-text-secondary);
 }
 
 .provider-use {
@@ -88,32 +80,38 @@
   content: '';
   position: absolute;
   top: 0;
-  right: 0;
+  right: var(--space-16);
   left: var(--space-16);
   border-top: var(--space-1) solid var(--colour-line);
 }
 
 /* ---------- jobs ---------- */
 
+/* A heading for the three question jobs: clear of the row above, close to the rows it heads. */
 .caption {
   position: relative;
-  padding: var(--space-16) var(--space-16) var(--space-4);
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-medium);
-  color: var(--colour-text-tertiary);
+  padding: var(--space-24) var(--space-16) var(--space-2);
+  font-size: var(--font-size-footnote);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-snug);
+  color: var(--colour-text-secondary);
 }
 
 .caption::before {
   content: '';
   position: absolute;
   top: 0;
-  right: 0;
+  right: var(--space-16);
   left: var(--space-16);
   border-top: var(--space-1) solid var(--colour-line);
 }
 
+/* Its own block, so the well's inset under it stays inside the job's shape. */
 .job {
   position: relative;
+  display: flow-root;
+  border-radius: var(--radius-card);
+  transition: background-color var(--duration-quick) var(--easing-out);
   scroll-margin-top: calc(var(--safe-top) + var(--space-96));
 }
 
@@ -121,7 +119,7 @@
   content: '';
   position: absolute;
   top: 0;
-  right: 0;
+  right: var(--space-16);
   left: var(--space-16);
   border-top: var(--space-1) solid var(--colour-line);
 }
@@ -138,8 +136,10 @@
   transition: background-color var(--duration-quick) var(--easing-out);
 }
 
-.job-head:hover {
-  background-color: var(--colour-fill-hover);
+@media (hover: hover) {
+  .job-head:hover {
+    background-color: var(--colour-fill-hover);
+  }
 }
 
 .job-head:focus-visible {
@@ -147,8 +147,19 @@
   outline-offset: calc(var(--focus-offset) * -1);
 }
 
-.job-open > .job-head {
-  border-radius: var(--radius-card) var(--radius-card) 0 0;
+/*
+ * An open job is one shape: hovering its summary lights the whole job, and the editor's well sits
+ * inside it at one inset on every side, its corners the job's less that inset. It stays one shape
+ * while the editor folds away, so the rule follows the fold, not the open state.
+ */
+@media (hover: hover) {
+  .job:has(> .fold) > .job-head:hover {
+    background-color: transparent;
+  }
+
+  .job:has(> .fold):has(> .job-head:hover) {
+    background-color: var(--colour-fill-hover);
+  }
 }
 
 .job-text {
@@ -163,13 +174,6 @@
   font-size: var(--font-size-body);
   line-height: var(--line-height-snug);
   color: var(--colour-text-primary);
-}
-
-.job-summary {
-  font-size: var(--font-size-footnote);
-  line-height: var(--line-height-body);
-  color: var(--colour-text-secondary);
-  overflow-wrap: anywhere;
 }
 
 .job-note {
@@ -188,19 +192,19 @@
   rotate: 180deg;
 }
 
-/* What grows and folds: it holds the editor's margin, so the height it animates is the whole. */
+/*
+ * The open editor sits in a well under its summary, so the job it belongs to stays plain. The well
+ * is what grows and folds: clipped to its own corners, it keeps its shape at every height.
+ */
 .fold {
   display: flow-root;
-}
-
-/* The open editor sits in a well under its summary, so the job it belongs to stays plain. */
-.editor {
-  margin: 0 var(--space-6) var(--space-6);
-  border-radius: var(--radius-item);
+  margin: 0 var(--space-4) var(--space-4);
+  border-radius: calc(var(--radius-card) - var(--space-4));
   background-color: var(--colour-fill-card);
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .job,
   .job-chevron {
     transition: none;
   }
@@ -225,75 +229,6 @@
   width: min(100%, var(--width-menu-min));
 }
 
-.backups {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-8);
-  min-width: 0;
-}
-
-.backup {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-6);
-}
-
-.remove {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: var(--size-control);
-  height: var(--size-control);
-  border-radius: var(--radius-field);
-  color: var(--colour-text-secondary);
-  transition: background-color var(--duration-quick) var(--easing-out);
-}
-
-.remove:hover {
-  background-color: var(--colour-fill-hover);
-  color: var(--colour-text-primary);
-}
-
-.remove:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: calc(var(--focus-offset) * -1);
-}
-
-.add {
-  display: inline-flex;
-  align-self: flex-start;
-  align-items: center;
-  gap: var(--space-6);
-  min-height: var(--size-control);
-  padding: 0 var(--space-8);
-  margin-left: calc(var(--space-8) * -1);
-  border-radius: var(--radius-field);
-  font-size: var(--font-size-callout);
-  color: var(--colour-accent);
-}
-
-.add:hover {
-  background-color: var(--colour-fill-hover);
-}
-
-.add:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: calc(var(--focus-offset) * -1);
-}
-
-@media (pointer: coarse), (width < 700px) {
-  .remove {
-    width: var(--size-touch);
-    height: var(--size-touch);
-  }
-
-  .add {
-    min-height: var(--size-touch);
-  }
-}
-
 .fixed {
   font-size: var(--font-size-body);
   color: var(--colour-text-primary);
@@ -310,7 +245,7 @@
   content: '';
   position: absolute;
   top: 0;
-  right: 0;
+  right: var(--space-16);
   left: var(--space-16);
   border-top: var(--space-1) solid var(--colour-line);
 }
@@ -383,6 +318,16 @@
 
 .strong {
   color: var(--colour-text-primary);
+}
+
+.price-model {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-8);
+}
+
+.price-model > svg {
+  align-self: center;
 }
 
 .price {

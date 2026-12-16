@@ -3,7 +3,7 @@
   align-items: flex-start;
   gap: var(--space-10);
   min-height: var(--size-touch);
-  padding: var(--space-12) var(--space-16);
+  padding: var(--space-16) var(--space-16) var(--space-12);
   font-size: var(--font-size-body);
   line-height: var(--line-height-snug);
   color: var(--colour-text-primary);
@@ -12,6 +12,24 @@
 .message {
   flex: 1;
   min-width: 0;
+}
+
+/*
+ * Beside its buttons the first line is centred on them, so the buttons sit at the card's 16px
+ * inset rather than reaching above it.
+ */
+@media (width >= 700px) {
+  .line:has(> .action) {
+    --beside-action: calc((var(--size-control-small) - 1lh) / 2);
+  }
+
+  .line:has(> .action) > .message {
+    padding-top: var(--beside-action);
+  }
+
+  .line:has(> .action) > .dot {
+    margin-top: calc(var(--beside-action) + (1lh - var(--size-status-dot)) / 2);
+  }
 }
 
 .dot {
@@ -36,7 +54,6 @@
 .action {
   position: relative;
   flex: none;
-  margin: calc((1lh - var(--size-control-small)) / 2) 0;
   height: var(--size-control-small);
   padding: 0 var(--space-12);
   border-radius: var(--radius-pill);
@@ -100,8 +117,8 @@
   content: '';
   position: absolute;
   top: 0;
-  right: 0;
-  left: calc(var(--space-16) + var(--size-status-dot) + var(--space-10));
+  right: var(--space-16);
+  left: var(--space-16);
   border-top: var(--space-1) solid var(--colour-line);
 }
 

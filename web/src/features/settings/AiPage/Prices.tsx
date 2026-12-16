@@ -6,6 +6,7 @@ import { JOBS, PROVIDER_NAMES, providersByJob } from '../providerSwitch';
 import type { SettingsDraft } from '../fieldModel/types';
 import { dollars } from './ModelPicker';
 import { priceOf } from './ProviderSwitch';
+import { ProviderMark } from './ProviderMark';
 import styles from './AiPage.module.css';
 
 interface Row {
@@ -55,8 +56,13 @@ export function Prices({ values, catalogue }: { values: SettingsDraft; catalogue
             {rows.map((row) => (
               <tr key={`${row.provider}-${row.id}`}>
                 <th scope="row">
-                  {modelLabel(catalogue, row.id)}
-                  <span className={styles['muted']}> · {PROVIDER_NAMES[row.provider]}</span>
+                  <span className={styles['price-model']}>
+                    <ProviderMark provider={row.provider} className={styles['provider-mark']} />
+                    <span>
+                      {modelLabel(catalogue, row.id)}
+                      <span className={styles['muted']}> · {PROVIDER_NAMES[row.provider]}</span>
+                    </span>
+                  </span>
                 </th>
                 <td data-label="Used for" className={styles['muted']}>
                   {row.jobs.join(', ')}

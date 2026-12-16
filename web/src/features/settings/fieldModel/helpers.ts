@@ -68,7 +68,7 @@ export function parseKey(key: string, raw: string | null): ConfigValue | undefin
  */
 export function parseValue(field: SettingsField, raw: string | null): ConfigValue {
   const control = field.control;
-  if (control.kind === 'number' || control.kind === 'tag') {
+  if (control.kind === 'number' || control.kind === 'duration' || control.kind === 'tag') {
     const n = raw === null ? NaN : Number(raw);
     return Number.isFinite(n) ? n : 0;
   }
