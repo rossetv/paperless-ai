@@ -48,7 +48,7 @@ Each step can use its own provider: `openai`, `anthropic` or `ollama`. A step's 
 | `SEARCH_PLANNER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:12b`. |
 | `SEARCH_NOTES_MODEL` | `gpt-6-luna` | Anthropic: `claude-haiku-5-5`. Ollama: the answer model. It only describes documents; it never removes one. |
 | `SEARCH_READER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b`. It only describes each document; the answer model decides which ones count. |
-| `SEARCH_ANSWER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-opus-5-5`. Ollama: `gemma3:27b`. |
+| `SEARCH_ANSWER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b`. |
 | `OCR_REASONING_EFFORT` | `none` | Each effort is one of `none`, `low`, `medium`, `high`, `xhigh`, or `max` (Anthropic only). Models that don't take the parameter ignore it. On Claude, `none` means low effort with thinking off. |
 | `CLASSIFY_REASONING_EFFORT` | `low` | |
 | `SEARCH_PLANNER_REASONING_EFFORT` | `medium` | |

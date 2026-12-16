@@ -94,9 +94,9 @@ test('on a phone, Settings is a list that opens each page and changes a model th
 
   await page.getByRole('link', { name: /^AI/ }).click();
   await expect(page.getByRole('heading', { name: 'AI', level: 1 })).toBeVisible();
-  const answers = page.getByRole('button', { name: /^Writing answers/ });
+  const answers = page.getByRole('button', { name: /^Answering agent/ });
   await answers.click();
-  const model = page.getByRole('combobox', { name: 'Writing answers model' });
+  const model = page.getByRole('combobox', { name: 'Answering agent model' });
   const before = await model.inputValue();
   const other = await model.locator('option').evaluateAll(
     (options, current) => (options as HTMLOptionElement[]).map((o) => o.value).find((v) => v !== current && v !== '' && !v.startsWith('__')),
@@ -261,7 +261,7 @@ test('saving a replaced token typed again leaves no unsaved change and closes th
 test('the AI page fits the screen with Anthropic chosen and its job editors open', async ({ page }, testInfo) => {
   await openSettings(page, 'populated', '/settings/ai');
   await page.getByRole('radiogroup', { name: 'Provider for every job' }).getByRole('radio', { name: 'Anthropic' }).click();
-  for (const job of ['Reading scans', 'Writing answers', 'Search index']) {
+  for (const job of ['Reading scans', 'Answering agent', 'Search index']) {
     await page.getByRole('button', { name: new RegExp(`^${job}`) }).click();
   }
   await expect(page.getByRole('combobox', { name: 'Reading scans thinking' })).toBeVisible();
