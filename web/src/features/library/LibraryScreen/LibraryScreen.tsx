@@ -284,41 +284,21 @@ export function LibraryScreen(): React.ReactElement {
       </h2>
     );
     const stale = documents.isPlaceholderData && styles['stale'];
-    // Months run on from one to the next; a sender or a kind is a set of its own, so it starts a row.
-    const flowing = view === 'grid' && (shownSort === 'created' || shownSort === 'title');
     return (
       <>
-        {flowing ? (
-          // One grid for the whole page, so a month of one card does not take a row of its own:
-          // a group's heading rides above its first card, and every card keeps the room for one.
-          <div
-            ref={results}
-            className={cn(styles['groups'], styles['cards'], groups.some((g) => g.label !== null) && styles['labelled'], stale)}
-          >
-            {groups.flatMap((group) =>
-              group.documents.map((doc, i) => (
-                <div key={doc.id} className={styles['cell']}>
-                  {i === 0 && group.label !== null && heading(group, styles['mark'])}
-                  {entry(doc)}
-                </div>
-              )),
-            )}
-          </div>
-        ) : (
-          <div ref={results} className={cn(styles['groups'], stale)}>
-            {groups.map((group) => (
-              <section
-                key={group.key}
-                className={styles['group']}
-                {...(group.label === null ? {} : { 'aria-label': group.sub === null ? group.label : `${group.label} ${group.sub}` })}
-              >
-                {group.label !== null &&
-                  heading(group, cn(styles['heading'], view === 'grid' ? styles['set'] : styles['gutter']))}
-                <div className={view === 'grid' ? styles['cards'] : undefined}>{group.documents.map(entry)}</div>
-              </section>
-            ))}
-          </div>
-        )}
+        <div ref={results} className={cn(styles['groups'], stale)}>
+          {groups.map((group) => (
+            <section
+              key={group.key}
+              className={styles['group']}
+              {...(group.label === null ? {} : { 'aria-label': group.sub === null ? group.label : `${group.label} ${group.sub}` })}
+            >
+              {group.label !== null &&
+                heading(group, cn(styles['heading'], view === 'grid' ? styles['set'] : styles['gutter']))}
+              <div className={view === 'grid' ? styles['cards'] : undefined}>{group.documents.map(entry)}</div>
+            </section>
+          ))}
+        </div>
         {pageCount > 1 && (
           <nav className={styles['pager']} aria-label="Pages">
             <Button variant="secondary" disabled={query.page <= 1} onClick={() => goToPage(query.page - 1)}>
