@@ -616,3 +616,25 @@ def test_an_answer_ordered_without_a_scan_score_is_not_kept(
 
     # Kept, the second ask is served from the cache and writes nothing.
     assert len(again.synthesiser_prompts) == int(scan_fails)
+
+
+def test_a_total_shows_the_answer_step_nothing_from_outside_its_set(
+    store: StoreReader,
+) -> None:
+    case = CASES["last-payment-inside-a-later-pack"]
+    insurer = {d.id for d in ARCHIVE.docs if d.correspondent_id == la.ASHGROVE}
+    total = json.loads(case.plan_json)
+    total["set_question"] = True
+
+    result, llm = _ask(
+        store,
+        case,
+        [_answer(min(insurer))],
+        plan=json.dumps(total),
+        SEARCH_LOOKUP_READ_TOKENS=50,
+    )
+
+    (prompt,) = llm.synthesiser_prompts
+    assert _retrieved(result) - insurer, "the broad search found other documents"
+    assert _noted(prompt), "the tight budget leaves some of the set noted"
+    assert _read(prompt).keys() | _noted(prompt).keys() <= insurer
