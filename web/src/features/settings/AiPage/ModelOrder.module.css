@@ -11,6 +11,9 @@
 }
 
 .list {
+  /* Room for "Main"; the list widens it while a backup's label is drawn, to fit the longest. */
+  --place: calc(var(--space-32) + var(--space-4));
+
   display: flex;
   flex-direction: column;
   gap: var(--space-8);
@@ -30,7 +33,7 @@
   position: relative;
   display: grid;
   grid-template-areas: 'handle place picker actions';
-  grid-template-columns: var(--hit) var(--space-56) minmax(0, 1fr) auto;
+  grid-template-columns: var(--hit) var(--place) minmax(0, 1fr) auto;
   align-items: start;
   column-gap: var(--space-6);
   border-radius: var(--radius-field);
@@ -106,7 +109,7 @@
   clip-path: inset(50%);
 }
 
-/* An empty picker has no name to say which backup it is, so the place is drawn: its column has room for "Backup 9". */
+/* An empty picker has no name to say which backup it is, so the place is drawn. */
 .row-empty .place-backup {
   position: static;
   width: auto;
@@ -169,7 +172,7 @@
   display: flex;
   align-items: flex-start;
   gap: var(--space-6);
-  padding-left: calc(var(--hit) + var(--space-56) + var(--space-6) * 2);
+  padding-left: calc(var(--hit) + var(--place) + var(--space-6) * 2);
 }
 
 /*

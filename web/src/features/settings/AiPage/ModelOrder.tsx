@@ -202,9 +202,12 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
     return 0;
   };
 
+  // Backups with no model drawn show their place; the column is as wide as the longest.
+  const labelChars = models.reduce((widest, model, i) => (i > 0 && model.trim() === '' ? Math.max(widest, `Backup ${i}`.length) : widest), 0);
+
   return (
     <div className={styles['order']}>
-      <ol className={styles['list']} aria-label={`${label} models, in the order they are tried`}>
+      <ol className={styles['list']} style={labelChars === 0 ? undefined : ({ '--place': `calc(${labelChars} * 0.6 * var(--font-size-footnote))` } as React.CSSProperties)} aria-label={`${label} models, in the order they are tried`}>
         {models.map((model, i) => {
           const key = keys[i] ?? model;
           const dragged = drag?.from === i;
