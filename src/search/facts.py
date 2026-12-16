@@ -968,7 +968,9 @@ def fallback_answer(facts: SetFacts) -> str:
             sentences.append("{{duplicates}}.")
     if "excluded" in values:
         sentences.append("{{excluded}}.")
-    if facts.checked < facts.matched:
+    # A certain latest or earliest needs nothing past it read.
+    certain = facts.intent in ("latest", "earliest") and facts.complete
+    if facts.checked < facts.matched and not certain:
         sentences.append(
             "Checked {{checked}} of {{matched}} documents that could match."
         )

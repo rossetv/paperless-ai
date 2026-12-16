@@ -403,19 +403,54 @@ def test_a_certain_latest_is_answered_however_the_model_rates_its_own_answer(
     assert result.answer.startswith("Your latest is")
 
 
-def test_a_certain_latest_the_model_calls_not_found_is_answered_from_the_facts(
+def test_a_certain_latest_answered_without_a_citation_keeps_its_words_and_cites_it(
     reader: StoreReader,
 ) -> None:
     client = _Client(
         _plan("latest"),
-        synthesiser=[_answered("No bill was found.", [], "not_found")],
+        synthesiser=[_answered("Your latest bill was 24.25 GBP.", [], "direct")],
     )
 
     result = _ask(reader, client)
 
     assert result.answer_status == "direct"
-    assert "No bill was found" not in result.answer
+    assert result.answer.startswith("Your latest bill was 24.25 GBP.")
     assert NEWEST_BILL in {source.document_id for source in result.sources}
+
+
+def test_a_certain_latest_whose_document_lacks_what_was_asked_is_partial(
+    reader: StoreReader,
+) -> None:
+    said = f"The latest bill does not show the meter reading [{NEWEST_BILL}]."
+    client = _Client(
+        _plan("latest"), synthesiser=[_answered(said, [NEWEST_BILL], "not_found")]
+    )
+
+    result = _ask(reader, client)
+
+    assert result.answer_status == "partial"
+    assert result.answer.startswith("The latest bill does not show")
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [_answered("No bill was found.", [], "not_found"), "not json"],
+    ids=["not-found", "failed"],
+)
+def test_a_certain_latest_the_model_did_not_answer_is_written_from_the_facts_and_not_kept(
+    reader: StoreReader, reply: str
+) -> None:
+    cache_on = {"SEARCH_CACHE_TTL_SECONDS": 3600}
+    client = _Client(_plan("latest"), synthesiser=[reply])
+
+    first = _ask(reader, client, settings=cache_on)
+    _ask(reader, client, settings=cache_on)
+
+    assert first.answer_status == "direct"
+    assert "No bill was found" not in first.answer
+    assert "Checked" not in first.answer
+    assert NEWEST_BILL in {source.document_id for source in first.sources}
+    assert client.synthesiser_calls == 2  # asked again, not served from the cache
 
 
 def test_a_set_question_that_matches_nothing_takes_the_lookup_path(
