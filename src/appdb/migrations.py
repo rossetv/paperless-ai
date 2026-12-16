@@ -166,6 +166,13 @@ def _migrate_v11(conn: sqlite3.Connection) -> None:
     _apply_schema_string(conn, SCHEMA_V11)
 
 
+def _migrate_v12(conn: sqlite3.Connection) -> None:
+    """Apply the v12 schema: the answer_cache table (answers kept across restarts)."""
+    from appdb.schema import SCHEMA_V12  # noqa: PLC0415
+
+    _apply_schema_string(conn, SCHEMA_V12)
+
+
 # (schema_version, migration) pairs in strictly ascending order; the runner
 # relies on it.
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
@@ -180,6 +187,7 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (9, _migrate_v9),
     (10, _migrate_v10),
     (11, _migrate_v11),
+    (12, _migrate_v12),
 ]
 
 
