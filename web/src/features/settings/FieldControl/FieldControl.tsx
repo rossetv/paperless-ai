@@ -11,6 +11,7 @@ import { DurationField } from '../controls/DurationField';
 import { Toggle } from '../../../components/primitives/Toggle/Toggle';
 import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { SecretField } from '../SecretField/SecretField';
+import controls from '../controls/controls.module.css';
 import type { ConfigValue, SettingsField } from '../fieldModel';
 
 export interface FieldControlProps {
@@ -88,6 +89,7 @@ export function FieldControl({
           label={field.label}
           options={control.options}
           value={match?.value ?? current}
+          className={controls['segmented'] ?? ''}
           onChange={(next) => onChange(field.key, next)}
         />
       );

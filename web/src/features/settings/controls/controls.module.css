@@ -178,6 +178,21 @@
   color: var(--colour-text-tertiary);
 }
 
+/* ---------- segmented ---------- */
+
+/* On a phone the choices share the row's width, so four of them fit even at 320px. */
+@media (width < 700px) {
+  .segmented {
+    width: 100%;
+  }
+
+  .segmented > button {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-inline: var(--space-6);
+  }
+}
+
 /* ---------- duration ---------- */
 
 .duration {

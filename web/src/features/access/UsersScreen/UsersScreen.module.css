@@ -8,13 +8,13 @@
   position: relative;
 }
 
-/* The hairline starts under the name, past the avatar. */
+/* A hairline inset as far as the rows' content on both sides, as in every card. */
 .item + .item::before {
   content: '';
   position: absolute;
   top: 0;
-  right: 0;
-  left: calc(var(--space-16) + var(--size-avatar) + var(--space-14));
+  right: var(--space-16);
+  left: var(--space-16);
   height: var(--space-1);
   background-color: var(--colour-line);
 }
