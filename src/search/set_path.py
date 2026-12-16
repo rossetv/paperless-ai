@@ -83,6 +83,9 @@ ANSWER_TOKENS = 20_000
 READING_SLOTS = 2
 #: Workers per question when ``LLM_MAX_CONCURRENT`` is 0 (unbounded).
 UNBOUNDED_WORKERS = 6
+#: The most documents read a second time, on the answer model, because the
+#: amount a question adds up was missing from their first read.
+MAX_READ_AGAIN = 20
 #: How long packs still being read are waited for once reading stops.
 IN_FLIGHT_GRACE_S = 5.0
 #: The longest a wait for a reading slot goes without checking for a cancel.
@@ -445,23 +448,47 @@ class SetReader:
         documents: Mapping[int, IndexedDocument],
         stamps: Mapping[int, DocumentStamp],
         fact_cache: FactCache,
+        bounds: ReadBounds,
+        spent: Callable[[], int],
         record_call: Callable[[int], None],
         usage_sink: list[LlmCallUsage],
         outcomes: list[str],
     ) -> dict[int, DocumentReading]:
-        """Read *ids* once more with the stronger reader, on this thread, and
-        cache what it finds. A document it cannot read is left out."""
+        """Read the first :data:`MAX_READ_AGAIN` of *ids* once more with the
+        stronger reader, on this thread, and cache what it finds.
+
+        Held to the same bounds as the first read: it takes a reading slot
+        (none free: nothing is read), and stops before a pack once the caller
+        has gone, the deadline has passed or the pack would spend past the
+        allowance. A document not read again is left out.
+        """
         found: dict[int, DocumentReading] = {}
+        slot = self._slots.take(
+            room=self._settings.SEARCH_MAX_CONCURRENT,
+            deadline=bounds.deadline,
+            should_stop=bounds.should_stop,
+            clock=self._clock,
+        )
+        if slot != "taken":
+            return found
         try:
-            for pack in self._packs(ids, documents, _Tally()):
+            for pack in self._packs(ids[:MAX_READ_AGAIN], documents, _Tally()):
+                if self._stop_reason(bounds, 0, outcomes) is not None:
+                    break
+                if (
+                    bounds.token_allowance is not None
+                    and spent() + pack_estimate(pack) + ANSWER_TOKENS
+                    > bounds.token_allowance
+                ):
+                    break
                 record_call(calls_for(pack))
                 with self._strong_reader.recorded_call_outcomes() as pack_outcomes:
                     found.update(self._strong_reader.read(pack, usage_sink=usage_sink))
                 outcomes.extend(pack_outcomes)
-                if CALL_OUT_OF_CREDIT in pack_outcomes:
-                    break
         except StoreError as exc:
             log.warning("search.set_text_failed", error=type(exc).__name__)
+        finally:
+            self._slots.give_back()
         fact_cache.put_many(
             (key, reading)
             for i, reading in found.items()
