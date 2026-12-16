@@ -14,8 +14,9 @@ It builds a temporary index of the archive with the real embedding model, then:
    alone finds the credit notes and the bills filed with no sender.
 2. **Full run** through the real pipeline, planner included: per question the
    recall, documents read, total error, status, tokens and cost, then a summary.
-   ``WRONG`` marks an answer given as complete over a set that misses one of
-   the question's documents.
+   ``WRONG`` marks an answer given as complete that is not: its set misses
+   one of the question's documents, or its total or count differs from the
+   truth.
 
 It costs a few dollars, mostly the reading. Not collected by pytest.
 """
@@ -254,22 +255,54 @@ def _total_error(facts: SetFacts | None, truth: sa.Truth) -> str:
     )
 
 
-def _details(result: SearchResult, watch: _Watch, truth: sa.Truth) -> str:
-    """What the plan searched for and what reading made of the set: enough to
-    tell an inflated set, a wrong reading and a missing amount apart."""
-    specs = " ".join(
+def _wrong(
+    result: SearchResult, facts: SetFacts | None, truth: sa.Truth, recall: float
+) -> bool:
+    """Whether a complete answer is not: a member missed, or a total or count
+    that differs from the truth."""
+    if result.answer_status != "direct":
+        return False
+    if recall < 1.0:
+        return True
+    if facts is None or facts.intent in ("latest", "earliest"):
+        return False
+    if facts.measure is not None:
+        return {t.currency: t.total for t in facts.totals} != truth.totals
+    return facts.intent == "count" and len(facts.rows) != truth.count
+
+
+def _specs(result: SearchResult) -> str:
+    return " ".join(
         f"[{spec.mode} {spec.semantic or ' '.join(spec.keywords)!r}"
         f" from={spec.filter_guess.correspondent} type={spec.filter_guess.document_type}"
         f" {spec.filter_guess.date_from}..{spec.filter_guess.date_to}]"
         for spec in result.plan.specs
     )
+
+
+def _reading(result: SearchResult) -> str:
+    """Why reading stopped where it did: the read phase's counts and the
+    continuation's reason."""
+    read: dict[str, object] = next(
+        (p.detail for p in result.stats.trace.phases if p.phase == "read"), {}
+    )
+    keys = ("from_cache", "failed", "unconfirmed", "truncated", "stopped")
+    shown = " ".join(f"{key}={read.get(key)}" for key in keys)
+    reason = result.continuation.reason if result.continuation else None
+    return f"{shown} continuation={reason}"
+
+
+def _details(result: SearchResult, watch: _Watch, truth: sa.Truth) -> str:
+    """What the plan searched for and what reading made of the set: enough to
+    tell an inflated set, a wrong reading and a missing amount apart."""
+    specs = _specs(result)
     found = watch.candidates
     sources = (
         f"F={found.filters} K={found.keywords} S={found.similar}" if found else "-"
     )
     facts = watch.facts
     if facts is None:
-        return f"    {result.plan.intent} {specs} {sources}"
+        return f"    {result.plan.intent} {specs} {sources} {_reading(result)}"
     rows = {row.id for row in facts.rows}
     by_currency: dict[str, int] = {}
     for row in facts.rows:
@@ -283,10 +316,21 @@ def _details(result: SearchResult, watch: _Watch, truth: sa.Truth) -> str:
         f"    {result.plan.intent} {specs} {sources} rows={len(rows)}"
         f" missing={len(facts.missing)}"
         f" truncated={sum(1 for row in facts.rows if row.facts.truncated)}"
+        f" failed_check={_failed_check(facts)}"
+        f" rejected={facts.checked - len(rows) - facts.duplicates}"
         f" currencies={by_currency}"
         f" members_not_matched={len(set(truth.distinct_ids) - rows)}"
-        f" criteria={result.plan.criteria!r}"
+        f" criteria={result.plan.criteria!r} {_reading(result)}"
     )
+
+
+def _failed_check(facts: SetFacts) -> int:
+    """Rows whose amount the reader gave but the quote check refused; the
+    rest of ``missing`` the reader left empty, or were cut short."""
+    if facts.measure is None:
+        return 0
+    name = facts.measure.name
+    return sum(1 for row in facts.rows if name in row.facts.unconfirmed)
 
 
 def _cost(result: SearchResult) -> tuple[int, float | None]:
@@ -325,7 +369,7 @@ def full_run(
             coverage = result.coverage
             read = f"{coverage.read}/{coverage.matched}" if coverage else "-"
             status = result.answer_status
-            if status == "direct" and recall < 1.0:
+            if _wrong(result, watch.facts, truth, recall):
                 status, wrong = "WRONG", wrong + 1
             spent, dollars = _cost(result)
             tokens += spent
@@ -352,12 +396,18 @@ def full_run(
                 f"{result.answer_status:>9} {spent:>9} "
                 f"{dollars if dollars is not None else float('nan'):8.4f}"
             )
+            print(
+                f"    {result.plan.intent} {_specs(result)}"
+                f" read={sorted(result.synthesised_document_ids)[:12]}"
+                f" wanted={wanted}"
+                f" cited={[s.document_id for s in result.sources][:8]}"
+            )
     finally:
         watch.restore()
     if recalls:
         print(
             f"\nSet recall mean {sum(recalls) / len(recalls):.3f}, "
-            f"min {min(recalls):.3f}; complete answers missing a document: {wrong}; "
+            f"min {min(recalls):.3f}; complete answers that are wrong: {wrong}; "
             f"tokens {tokens}; cost ${usd:.2f}"
         )
 
