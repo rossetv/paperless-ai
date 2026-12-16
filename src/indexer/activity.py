@@ -89,9 +89,9 @@ class IndexerActivityRecorder:
                 and not newest.ok
                 and newest.detail == self._outage_detail
             ):
-                # The same outage again: the row's time moves on, so a person
-                # who asked can see the check ran, without a row per click.
-                self._refresh_finished(newest.id, now)
+                # The same outage again: the row reads as a fresh attempt, so a
+                # person who asked sees the check ran, without a row per click.
+                self._refresh_attempt(newest.id, now)
             else:
                 self._record(
                     kind="sync",
@@ -220,10 +220,10 @@ class IndexerActivityRecorder:
             return None
         return rows[0] if rows else None
 
-    def _refresh_finished(self, cycle_id: int, finished_at: str) -> None:
-        """Move a row's finish time on — best-effort; never raises."""
+    def _refresh_attempt(self, cycle_id: int, at: str) -> None:
+        """Date a row afresh — best-effort; never raises."""
         try:
-            reconcile_activity.refresh_finished(self._conn, cycle_id, finished_at)
+            reconcile_activity.refresh_attempt(self._conn, cycle_id, at)
         except _ACTIVITY_WRITE_EXCEPTIONS as exc:
             log.warning("indexer.activity_write_failed", error=str(exc))
 
