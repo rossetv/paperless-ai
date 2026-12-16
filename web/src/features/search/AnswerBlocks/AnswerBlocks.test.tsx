@@ -86,6 +86,24 @@ describe('AnswerBlocks', () => {
     expect(within(figure).getByText(/Average €155.24/)).toBeInTheDocument();
   });
 
+  it('names a table and a chart once, from the title shown, with no second caption', () => {
+    const container = draw([
+      {
+        type: 'table',
+        title: 'Bills read',
+        columns: [{ label: 'Bill', kind: 'text' }],
+        rows: [{ cells: ['Water'], cite: [40] }, { cells: ['Gas'], cite: [41] }],
+      },
+      chart('bar'),
+    ]);
+    expect(container.querySelector('caption')).toBeNull();
+    expect(container.querySelectorAll('[aria-label="Bills read"], [aria-label="Electricity bills, 2026"]')).toHaveLength(1);
+    const table = screen.getByRole('region', { name: 'Bills read' });
+    expect(within(table).getByRole('table', { name: 'Bills read' })).toBeInTheDocument();
+    const figure = screen.getByRole('region', { name: 'Electricity bills, 2026' });
+    expect(within(figure).getByRole('table', { name: 'Electricity bills, 2026' })).toBeInTheDocument();
+  });
+
   it('opens the source of a bar when it is pressed, and reads its value out on hover', () => {
     const onCite = vi.fn();
     draw([chart('bar')], { onCite });

@@ -248,6 +248,29 @@ KNOWN_ANSWERS: dict[str, KnownAnswer] = {
         "The car insurance excess is **400 EUR**; the annual premium is 540.00 EUR [{0}].",
         ("Car insurance certificate",),
     ),
+    "how did the electricity and water bills change month by month": KnownAnswer(
+        "Electricity fell from **120.00 EUR** in March [{0}] to **98.40 EUR** in "
+        "April [{1}]; the water statement for the half year came to **61.20 EUR** [{2}].",
+        (
+            "Electricity bill March 2026",
+            "Electricity bill April 2026",
+            "Water rates statement",
+        ),
+        (
+            {
+                "type": "chart",
+                "kind": "bar",
+                "title": "Bills by month, 2026",
+                "currency": "EUR",
+                "highlight": "Mar",
+                "points": [
+                    {"label": "Mar", "value": 120, "cite": [0]},
+                    {"label": "Apr", "value": 98.4, "cite": [1]},
+                    {"label": "May", "value": 61.2, "cite": [2]},
+                ],
+            },
+        ),
+    ),
     # Read from part of the bills that match, so its total never reaches the screen.
     "what did the electricity and water bills come to": KnownAnswer(
         "From the bills I read: electricity was **120.00 EUR** in March [{0}] and "

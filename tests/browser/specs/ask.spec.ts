@@ -391,3 +391,44 @@ test('an answer from part of a set says how much it read and shows no total', as
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'partial');
 });
+
+test('a bar chart stands its bars up on a wide screen and lays them down on a phone', async ({ page }, testInfo) => {
+  await page.goto(askUrl('How did the electricity and water bills change month by month?'));
+  const chart = answers(page).getByRole('region', { name: 'Bills by month, 2026' });
+  await expect(chart.getByRole('button', { name: /^Mar: €120\.00/ })).toBeVisible();
+  if (isPhone(testInfo)) {
+    await expect(chart.getByRole('listitem')).toHaveCount(3);
+    await expect(chart.locator('svg')).toHaveCount(0);
+  } else {
+    await expect(chart.locator('svg')).toBeVisible();
+    await expect(chart.getByRole('listitem')).toHaveCount(0);
+  }
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'chart');
+});
+
+test('on a touch phone a table cannot be swiped sideways, and its citations still take a finger', async ({ page }) => {
+  test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'a mouse needs no wider target');
+  await page.goto(askUrl(ASK.insurance));
+  const table = answers(page).getByRole('region', { name: 'Your policies' }).getByRole('table');
+  await expect(table).toBeVisible();
+  const box = await table.evaluate((el) => {
+    const parent = el.parentElement as HTMLElement;
+    return { scroll: parent.scrollWidth, client: parent.clientWidth, tall: parent.scrollHeight, high: parent.clientHeight };
+  });
+  expect(box.scroll).toBeLessThanOrEqual(box.client);
+  expect(box.tall).toBeLessThanOrEqual(box.high);
+  const target = await table.getByRole('button', { name: /^Source 1:/ }).evaluate((el) => {
+    const after = getComputedStyle(el, '::after');
+    return [Number.parseFloat(after.width), Number.parseFloat(after.height)];
+  });
+  for (const side of target) expect(side).toBeGreaterThanOrEqual(44);
+});
+
+test('on a phone, where a table becomes cards, each row names its first value too', async ({ page }, testInfo) => {
+  test.skip(!isPhone(testInfo), 'a wide table has its column headers');
+  await page.goto(askUrl(PARTIAL));
+  const cell = answers(page).getByRole('region', { name: 'Bills read' }).locator('td', { hasText: 'Water' }).first();
+  await expect(cell).toBeVisible();
+  expect(await cell.evaluate((el) => getComputedStyle(el, '::before').content)).toBe('"Bill"');
+});
