@@ -35,9 +35,14 @@ export function formatSavedUsd(usd: number): string {
   return fixed === '0.0000' ? '<$0.0001' : `$${fixed}`;
 }
 
-/** "4.6k tok", plus " · 3.1k from cache" only when some prompt tokens were cached. */
+/** "4.6k tokens", or "1 token". */
+function tokenCount(total: number): string {
+  return `${compactTokens(total)} token${total === 1 ? '' : 's'}`;
+}
+
+/** "4.6k tokens", plus " · 3.1k from cache" only when some prompt tokens were cached. */
 function tokensText(tokens: TokenUsage): string {
-  const base = `${compactTokens(tokens.total)} tok`;
+  const base = tokenCount(tokens.total);
   const cached = tokens.cached ?? 0;
   return cached > 0 ? `${base} · ${compactTokens(cached)} from cache` : base;
 }
@@ -65,7 +70,7 @@ export function formatCostLabel(
 }
 
 /**
- * The whole-query label (e.g. "21.6k tok · $0.07"), with the same cost rules as
+ * The whole-query label (e.g. "21.6k tokens · $0.07"), with the same cost rules as
  * `formatCostLabel`, plus "· caching saved $0.0060" when caching saved money.
  * Undefined when no LLM call was made.
  */
@@ -75,7 +80,7 @@ export function formatSummaryCostLabel(
   if (summary.tokens.total === 0 && summary.llm_calls === 0) {
     return undefined;
   }
-  const label = `${compactTokens(summary.tokens.total)} tok · ${costText(summary.usd, summary.local)}`;
+  const label = `${tokenCount(summary.tokens.total)} · ${costText(summary.usd, summary.local)}`;
   const saved = summary.cache_saved_usd ?? 0;
   return saved > 0 ? `${label} · caching saved ${formatSavedUsd(saved)}` : label;
 }
