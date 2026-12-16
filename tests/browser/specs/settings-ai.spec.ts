@@ -285,14 +285,16 @@ test('an empty backup keeps its Backup label beside its handle after its job is 
   await page.getByRole('textbox', { name: 'Reading scans backup 2, model ID' }).fill('');
   await head.click();
   await expect(head).toHaveAttribute('aria-expanded', 'false');
+  const list = page.getByRole('list', { name: 'Reading scans models, in the order they are tried' });
+  // Once the editor has folded away it is built afresh, and its empty backup shows a picker to choose from, not the box it was typed in.
+  await expect(list).toHaveCount(0);
   await head.click();
   await expect(head).toHaveAttribute('aria-expanded', 'true');
-  const list = page.getByRole('list', { name: 'Reading scans models, in the order they are tried' });
-  const empty = list.getByRole('listitem').filter({ has: page.getByRole('textbox') }).last();
+  const empty = list.getByRole('listitem').last();
   await expect(empty.getByText(/^Backup \d$/)).toBeVisible();
   const label = await empty.getByText(/^Backup \d$/).boundingBox();
   const handle = await empty.locator('[data-drag-handle]').boundingBox();
-  const field = await empty.getByRole('textbox').boundingBox();
+  const field = await empty.locator('select, input').first().boundingBox();
   if (label === null || handle === null || field === null) throw new Error('the row is not on screen');
   await capture(page, testInfo, 'empty backup');
   const left = (row: Locator) => row.locator('select, input').first().evaluate((el) => Math.round(el.getBoundingClientRect().left));

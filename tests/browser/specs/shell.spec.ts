@@ -94,7 +94,8 @@ test('the account menu sits as far from the right edge as the wordmark from the 
       .poll(async () => {
         const mark = await extent(page, WORDMARK);
         const menu = await extent(page, 'header button[aria-label*="account menu"]');
-        const edge = await page.evaluate(() => document.documentElement.clientWidth);
+        // The page's own width, scrollbar or the room kept for one left out: clientWidth counts that room when the page is short.
+        const edge = await page.evaluate(() => document.documentElement.offsetWidth);
         if (mark === null || menu === null) return 'not on view yet';
         return `${Math.round(edge - menu.right)} from the right, ${Math.round(mark.left)} from the left`;
       }, { message: `at ${width}px` })
