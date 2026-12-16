@@ -51,6 +51,17 @@ test('the nav says Settings, and the sidebar walks every settings page', async (
   await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible();
 });
 
+test('in a short window the sidebar stays below the top bar, even with the page scrolled to its end', async ({ page }, testInfo) => {
+  test.skip(isPhone(testInfo), 'a phone shows the list of places instead of a sidebar');
+  await page.setViewportSize({ width: 1024, height: 560 });
+  await openSettings(page, 'populated', '/settings/search');
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const box = await sidebar(page).boundingBox();
+  // The wordmark and nav sit in the top 64 px.
+  expect(box!.y).toBeGreaterThanOrEqual(64);
+  await capture(page, testInfo, 'short-window');
+});
+
 test('on a phone, Settings is a list that opens each page and changes a model there', async ({ page }, testInfo) => {
   test.skip(!isPhone(testInfo), 'a wide screen shows the sidebar instead');
   await openSettings(page, 'populated');
