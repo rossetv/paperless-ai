@@ -64,7 +64,6 @@ class TestSearchSettingsDefaultsOllama:
 
 _SEARCH_CUSTOM = [
     ("SEARCH_TOP_K", "20", "SEARCH_TOP_K", 20),
-    ("SEARCH_PLANNER_MODEL", "gpt-4o-mini", "SEARCH_PLANNER_MODEL", "gpt-4o-mini"),
     ("SEARCH_ANSWER_MODEL", "gpt-4o", "SEARCH_ANSWER_MODEL", "gpt-4o"),
     ("SEARCH_SERVER_HOST", "127.0.0.1", "SEARCH_SERVER_HOST", "127.0.0.1"),
     ("SEARCH_SERVER_PORT", "9090", "SEARCH_SERVER_PORT", 9090),
@@ -153,20 +152,18 @@ class TestSearchRagCostSettings:
             mocker,
             {
                 **_MINIMAL_ENV,
-                "SEARCH_PLANNER_REASONING_EFFORT": "high",
                 "SEARCH_ANSWER_REASONING_EFFORT": "low",
                 "SEARCH_CACHE_TTL_SECONDS": "0",
             },
         )
-        assert settings.SEARCH_PLANNER_REASONING_EFFORT == "high"
         assert settings.SEARCH_ANSWER_REASONING_EFFORT == "low"
         assert settings.SEARCH_CACHE_TTL_SECONDS == 0
 
     def test_invalid_reasoning_effort_fails_closed(self, mocker) -> None:
-        with pytest.raises(ValueError, match="SEARCH_PLANNER_REASONING_EFFORT"):
+        with pytest.raises(ValueError, match="SEARCH_ANSWER_REASONING_EFFORT"):
             _build(
                 mocker,
-                {**_MINIMAL_ENV, "SEARCH_PLANNER_REASONING_EFFORT": "ludicrous"},
+                {**_MINIMAL_ENV, "SEARCH_ANSWER_REASONING_EFFORT": "ludicrous"},
             )
 
     def test_negative_cache_ttl_clamps_to_zero(self, mocker) -> None:
@@ -427,20 +424,7 @@ class TestSetReaderModel:
         assert settings.SEARCH_READER_PROVIDER == provider
         assert settings.SEARCH_READER_MODEL == model
 
-    def test_on_ollama_the_reader_follows_the_answer_jobs_own_model(
-        self, mocker
-    ) -> None:
-        settings = _build(
-            mocker,
-            {
-                **_MINIMAL_ENV,
-                "SEARCH_ANSWER_PROVIDER": "ollama",
-                "SEARCH_ANSWER_MODEL": "qwen3:32b",
-            },
-        )
-        assert settings.SEARCH_READER_MODEL == "qwen3:32b"
-
-    def test_explicit_values_win(self, mocker) -> None:
+    def test_explicit_values_are_ignored(self, mocker) -> None:
         settings = _build(
             mocker,
             {
@@ -450,9 +434,8 @@ class TestSetReaderModel:
                 "SEARCH_READER_MODEL": "llama4:70b",
             },
         )
-        assert settings.SEARCH_READER_PROVIDER == "ollama"
-        assert settings.SEARCH_READER_MODEL == "llama4:70b"
-        assert settings.OLLAMA_BASE_URL is not None
+        assert settings.SEARCH_READER_PROVIDER == "openai"
+        assert settings.OLLAMA_BASE_URL is None
 
     def test_a_retired_reader_on_anthropic_needs_no_key(self, mocker) -> None:
         settings = _build(
@@ -486,40 +469,24 @@ class TestNotesModel:
         assert settings.SEARCH_NOTES_PROVIDER == "openai"
         assert settings.SEARCH_NOTES_MODEL == "gpt-6-luna"
 
-    def test_on_ollama_the_notes_follow_the_answer_jobs_own_model(self, mocker) -> None:
-        settings = _build(
-            mocker,
-            {
-                **_MINIMAL_ENV,
-                "SEARCH_ANSWER_PROVIDER": "ollama",
-                "SEARCH_ANSWER_MODEL": "qwen3:32b",
-            },
-        )
-        assert settings.SEARCH_NOTES_MODEL == "qwen3:32b"
-
-    def test_a_notes_provider_of_its_own_gets_its_providers_default(
-        self, mocker
-    ) -> None:
-        settings = _build(
-            mocker,
-            {
-                **_MINIMAL_ENV,
-                "ANTHROPIC_API_KEY": "sk-ant-test",
-                "SEARCH_ANSWER_PROVIDER": "openai",
-                "SEARCH_NOTES_PROVIDER": "anthropic",
-            },
-        )
-        assert settings.SEARCH_NOTES_MODEL == "claude-haiku-5-5"
-
     def test_a_retired_notes_step_on_anthropic_needs_no_key(self, mocker) -> None:
         settings = _build(
             mocker, {**_MINIMAL_ENV, "SEARCH_NOTES_PROVIDER": "anthropic"}
         )
         assert settings.ANTHROPIC_API_KEY == ""
 
-    def test_a_notes_step_on_ollama_resolves_the_base_url(self, mocker) -> None:
-        settings = _build(mocker, {**_MINIMAL_ENV, "SEARCH_NOTES_PROVIDER": "ollama"})
-        assert settings.OLLAMA_BASE_URL is not None
+    def test_a_notes_step_on_ollama_with_a_remote_plain_http_address_still_loads(
+        self, mocker
+    ) -> None:
+        settings = _build(
+            mocker,
+            {
+                **_MINIMAL_ENV,
+                "SEARCH_NOTES_PROVIDER": "ollama",
+                "OLLAMA_BASE_URL": "http://gpu.example.org:11434/v1",
+            },
+        )
+        assert settings.OLLAMA_BASE_URL is None
 
 
 class TestRetiredSettings:
@@ -530,6 +497,10 @@ class TestRetiredSettings:
             "SEARCH_MAX_REFINEMENTS": "-4",
             "SEARCH_PLANNER_MAX_SPECS": "0",
             "SEARCH_GATE_ADEQUACY": "maybe",
+            "SEARCH_PLANNER_REASONING_EFFORT": "ludicrous",
+            "SEARCH_PLANNER_PROVIDER": "gemini",
+            "SEARCH_READER_PROVIDER": "gemini",
+            "SEARCH_NOTES_PROVIDER": "gemini",
         }
         assert _build(mocker, {**_MINIMAL_ENV, **stale}) is not None
 

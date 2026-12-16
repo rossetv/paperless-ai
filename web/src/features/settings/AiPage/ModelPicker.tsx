@@ -18,7 +18,7 @@ export interface PickerOption {
 
 /**
  * The models a picker offers for one provider, each with its price where the catalogue has one;
- * the recommended one is marked. Chat models, or the search index's models with `index`. With
+ * the recommended one is marked (an Ollama answering model only once it is known to call tools). Chat models, or the search index's models with `index`. With
  * `answering`, a model that cannot call tools is marked as unable to answer questions.
  */
 export function modelOptions(
@@ -36,7 +36,8 @@ export function modelOptions(
     if (local) parts.push('Local, no charge');
     else if (price !== null) parts.push(price);
     if (answering && canAnswer === false) parts.push('cannot answer questions (no tool support)');
-    if (id === recommended) parts.push('recommended');
+    // An Ollama model is no recommended answerer until it is known to call tools.
+    if (id === recommended && !(answering && local && canAnswer !== true)) parts.push('recommended');
     return { id, label: parts.join(' · ') };
   };
   if (index) {
@@ -59,7 +60,8 @@ export function modelOptions(
   // (an Ollama's installed models, the models a key can see) leaves them out. With no list at
   // all the id is typed.
   if (ordered.length === 0) return [];
-  const defaults = Object.values(entry.defaults).flatMap((d) => ('models' in d ? d.models : [d.model]));
+  const { ocr, classify, answer } = entry.defaults;
+  const defaults = [...ocr.models, ...classify.models, answer.model];
   const missing = [...new Set(defaults)].filter((id) => !ordered.some((m) => m.id === id));
   return [...missing.map((id) => describe(id, id, null)), ...listed];
 }

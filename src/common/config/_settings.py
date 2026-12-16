@@ -649,9 +649,9 @@ def _build_settings_reporting_missing(
     classify_provider = _resolve_step_provider(
         source, "CLASSIFY_PROVIDER", llm_provider
     )
-    planner_provider = _resolve_step_provider(
-        source, "SEARCH_PLANNER_PROVIDER", llm_provider
-    )
+    # The planner, reader and notes steps are retired: their keys are accepted
+    # and ignored, never read, so a stale value in them cannot fail the load.
+    planner_provider = llm_provider
     # Accepted and ignored: a stored value that is not a provider must not
     # fail building the settings.
     try:
@@ -663,21 +663,13 @@ def _build_settings_reporting_missing(
     answer_provider = _resolve_step_provider(
         source, "SEARCH_ANSWER_PROVIDER", llm_provider
     )
-    reader_provider = _resolve_step_provider(
-        source, "SEARCH_READER_PROVIDER", answer_provider
-    )
-    notes_provider = _resolve_step_provider(
-        source, "SEARCH_NOTES_PROVIDER", answer_provider
-    )
+    reader_provider = notes_provider = answer_provider
 
     # One shared Ollama connection, resolved if any step uses Ollama.
     any_ollama = "ollama" in (
         ocr_provider,
         classify_provider,
-        planner_provider,
         answer_provider,
-        reader_provider,
-        notes_provider,
         embedding_provider,
     )
     ollama_base_url = (
@@ -693,15 +685,6 @@ def _build_settings_reporting_missing(
     default_judge_model = default_models_for(judge_provider).judge_model
     default_reader_model = default_models_for(reader_provider).reader_model
     default_notes_model = default_models_for(notes_provider).notes_model
-    if reader_provider == "ollama" and answer_provider == "ollama":
-        # A local install runs the models it has pulled: the answer job's.
-        default_reader_model = _get_str_env(
-            source, "SEARCH_ANSWER_MODEL", default_answer_model
-        )
-    if notes_provider == "ollama" and answer_provider == "ollama":
-        default_notes_model = _get_str_env(
-            source, "SEARCH_ANSWER_MODEL", default_answer_model
-        )
 
     def effort(var_name: str, provider: str, default: str) -> str:
         return _resolve_reasoning_effort(source, var_name, default, provider)
@@ -714,11 +697,7 @@ def _build_settings_reporting_missing(
         classify_provider,
         default_efforts_for(classify_provider).classify,
     )
-    planner_effort = effort(
-        "SEARCH_PLANNER_REASONING_EFFORT",
-        planner_provider,
-        default_efforts_for(planner_provider).planner,
-    )
+    planner_effort = default_efforts_for(planner_provider).planner
     # Ignored, so kept as written: a hidden key must not refuse a save.
     judge_effort = _get_str_env(
         source,
@@ -937,9 +916,7 @@ def _build_settings_reporting_missing(
         CHUNK_SIZE=chunk_size,
         CHUNK_OVERLAP=_resolve_chunk_overlap(source, chunk_size),
         SEARCH_TOP_K=search_top_k,
-        SEARCH_PLANNER_MODEL=_get_str_env(
-            source, "SEARCH_PLANNER_MODEL", default_planner_model
-        ),
+        SEARCH_PLANNER_MODEL=default_planner_model,
         SEARCH_ANSWER_MODEL=_get_str_env(
             source, "SEARCH_ANSWER_MODEL", default_answer_model
         ),
@@ -984,12 +961,8 @@ def _build_settings_reporting_missing(
         SEARCH_JUDGE_MODEL=_get_str_env(
             source, "SEARCH_JUDGE_MODEL", default_judge_model
         ),
-        SEARCH_READER_MODEL=_get_str_env(
-            source, "SEARCH_READER_MODEL", default_reader_model
-        ),
-        SEARCH_NOTES_MODEL=_get_str_env(
-            source, "SEARCH_NOTES_MODEL", default_notes_model
-        ),
+        SEARCH_READER_MODEL=default_reader_model,
+        SEARCH_NOTES_MODEL=default_notes_model,
         SEARCH_AGENT_MAX_STEPS=_require_at_least_one(
             "SEARCH_AGENT_MAX_STEPS",
             _get_int_env(source, "SEARCH_AGENT_MAX_STEPS", 30),

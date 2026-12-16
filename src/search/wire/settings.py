@@ -163,12 +163,25 @@ class StepModelResponse(BaseModel):
     effort: str
 
 
+class ReaderStepResponse(BaseModel):
+    """A retired step that has a model only, with no thinking setting."""
+
+    model: str
+
+
 class ProviderStepDefaults(BaseModel):
-    """The model and effort a step gets when it is switched to a provider."""
+    """The model and effort a step gets when it is switched to a provider.
+
+    ``planner``, ``reader`` and ``notes`` are retired steps, kept so a client
+    that still reads them keeps working; nothing uses them.
+    """
 
     ocr: StepModelsResponse
     classify: StepModelsResponse
+    planner: StepModelResponse | None = None
     judge: StepModelResponse
+    reader: ReaderStepResponse | None = None
+    notes: ReaderStepResponse | None = None
     answer: StepModelResponse
 
 

@@ -251,6 +251,19 @@ def test_list_filters_compact_gives_short_lines_and_default_is_unchanged() -> No
     assert full["correspondents"] == [{"id": 7, "name": "Acme", "count": 12}]
 
 
+def test_list_filters_says_its_counts_cover_the_whole_archive() -> None:
+    core = MagicMock()
+    core.list_filters.return_value = FilterCatalog(
+        correspondents=(), document_types=(), tags=(), earliest=None, latest=None
+    )
+    ctx = ToolContext(ui_filters=_filters(correspondent_id=7))
+
+    out = json.loads(TOOLS["list_filters"].run(core, {}, ctx))
+
+    assert "whole archive" in out["note"]
+    assert "not your filters" in out["note"]
+
+
 @pytest.mark.parametrize(
     ("tool", "args"),
     [
@@ -316,12 +329,20 @@ async def test_the_mcp_semantic_search_runs_in_strict_mode() -> None:
     assert core.retrieve.call_args.kwargs["strict"] is True
 
 
-def _scoped_fetching_core(in_filter: set[int]) -> MagicMock:
+def _scoped_fetching_core(
+    in_filter: set[int], indexed: set[int] | None = None
+) -> MagicMock:
+    """A core whose index holds *indexed* (default: the in-filter ids and 1)."""
     core = _fetching_core("text")
+    indexed = in_filter | {1} if indexed is None else indexed
     reader = MagicMock()
-    reader.matching_document_ids.side_effect = lambda sets: frozenset(
-        i for i in sets[0].document_ids if i in in_filter
-    )
+
+    def matching(sets):
+        unfiltered = sets[0] == _filters(document_ids=sets[0].document_ids)
+        wanted = indexed if unfiltered else in_filter
+        return frozenset(i for i in sets[0].document_ids if i in wanted)
+
+    reader.matching_document_ids.side_effect = matching
     core.store_reader = reader
     return core
 
@@ -339,6 +360,20 @@ def test_fetch_documents_withholds_ids_outside_the_user_filters() -> None:
     assert docs[0] == {"id": 1, "error": "outside the filters you set"}
     assert docs[1]["document_id"] == 2 and docs[1]["content"] == "text"
     assert core.fetch_documents.call_args.args[0] == [2]
+
+
+def test_fetch_documents_says_not_in_the_index_for_an_id_the_index_lacks() -> None:
+    core = _scoped_fetching_core({2}, indexed={2})
+    ctx = ToolContext(
+        paperless_factory=lambda _s: _Client("text"),
+        ui_filters=_filters(correspondent_id=7),
+    )
+
+    out = TOOLS["fetch_documents"].run(core, {"document_ids": [1, 2]}, ctx)
+    docs = json.loads(out)["documents"]
+
+    assert docs[0] == {"id": 1, "error": "not in the index"}
+    assert docs[1]["document_id"] == 2
 
 
 def test_fetch_documents_outside_the_users_document_scope_is_withheld() -> None:
