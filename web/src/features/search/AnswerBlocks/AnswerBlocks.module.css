@@ -753,10 +753,14 @@
   padding: var(--space-12);
 }
 
+/* Capped both ways, so a very tall or wide figure shrinks to fit instead of stretching the page. */
 .svg-image {
   display: block;
+  width: auto;
   max-width: 100%;
   height: auto;
+  max-height: 70vh;
+  object-fit: contain;
   margin: 0 auto;
 }
 
