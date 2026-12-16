@@ -251,7 +251,13 @@ class TestTlsPolicy:
 
 
 class TestAnthropicProvider:
-    def _settings(self, *, step_provider: str, key: str = "sk-ant-x") -> MagicMock:
+    def _settings(
+        self,
+        *,
+        step_provider: str,
+        key: str = "sk-ant-x",
+        notes_provider: str = "openai",
+    ) -> MagicMock:
         settings = _make_settings(api_key="", base_url=None)
         settings.ANTHROPIC_API_KEY = key
         settings.OCR_PROVIDER = "openai"
@@ -259,6 +265,8 @@ class TestAnthropicProvider:
         settings.SEARCH_PLANNER_PROVIDER = "openai"
         settings.SEARCH_JUDGE_PROVIDER = "openai"
         settings.SEARCH_ANSWER_PROVIDER = step_provider
+        settings.SEARCH_READER_PROVIDER = "openai"
+        settings.SEARCH_NOTES_PROVIDER = notes_provider
         return settings
 
     @patch("common.library_setup.build_anthropic_client")
@@ -271,6 +279,19 @@ class TestAnthropicProvider:
         setup_libraries(self._settings(step_provider="anthropic"))
 
         mock_build.assert_called_once_with("sk-ant-x", timeout=180)
+        assert llm_mod._openai_holder.get("anthropic") is mock_build.return_value
+
+    @patch("common.library_setup.build_anthropic_client")
+    @patch("common.library_setup.atexit.register")
+    def test_a_notes_step_alone_on_anthropic_builds_the_client(
+        self, mock_register, mock_build
+    ):
+        import common.llm as llm_mod
+
+        setup_libraries(
+            self._settings(step_provider="openai", notes_provider="anthropic")
+        )
+
         assert llm_mod._openai_holder.get("anthropic") is mock_build.return_value
 
     @patch("common.library_setup.build_anthropic_client")
