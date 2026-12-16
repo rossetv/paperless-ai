@@ -69,6 +69,15 @@
     /* As wide as a finger too, measured from the chip's own width (100%), so a wide one is not narrowed. */
     inset: calc((var(--size-touch) - var(--size-cite)) / -2) min(calc((100% - var(--size-touch)) / 2), calc(var(--space-1) * -1));
   }
+
+  /* Two badges side by side split the gap between them, so neither's target covers the other. */
+  .cite:has(+ .cite)::after {
+    right: calc(var(--space-1) * -1);
+  }
+
+  .cite + .cite::after {
+    left: calc(var(--space-2) * -1);
+  }
 }
 
 /* An answer that has just arrived comes in word by word. */

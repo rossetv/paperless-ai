@@ -52,10 +52,23 @@
     inset: calc((var(--size-touch) - var(--size-cite)) / -2) min(calc((100% - var(--size-touch)) / 2), calc(var(--space-1) * -1));
   }
 
+  /* Two badges side by side split the gap between them, so neither's target covers the other. */
+  .cite:has(+ .cite)::after {
+    right: calc(var(--space-1) * -1);
+  }
+
+  .cite + .cite::after {
+    left: calc(var(--space-2) * -1);
+  }
+
   /* At a table's right edge the target grows leftward only, so the table never scrolls sideways. */
   .table .cite-col .cite:last-child::after {
     right: 0;
     left: min(calc(100% - var(--size-touch)), calc(var(--space-1) * -1));
+  }
+
+  .table .cite-col .cite + .cite:last-child::after {
+    left: calc(var(--space-2) * -1);
   }
 }
 

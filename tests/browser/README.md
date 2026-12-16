@@ -50,7 +50,7 @@ In the setup wizard, point Paperless at the printed fake URL with token `stage-p
 - "When does the boiler warranty end?" cites the boiler service.
 - "What is the excess on the home insurance?" cites the home and car policies.
 - "What did the electricity and water bills come to?" reads 3 of the 5 Utilities documents, so it answers in part and its total is left out.
-- "How did the electricity and water bills change month by month?" draws a bar chart of the same three bills.
+- "How has the broadband bill changed month by month?" draws a bar chart of the monthly price, cites two documents side by side in its prose and in one table row.
 - "What is the wifi password at the beach house?" finds nothing.
 - "stuff" asks for more detail.
 

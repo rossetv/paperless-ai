@@ -248,25 +248,38 @@ KNOWN_ANSWERS: dict[str, KnownAnswer] = {
         "The car insurance excess is **400 EUR**; the annual premium is 540.00 EUR [{0}].",
         ("Car insurance certificate",),
     ),
-    "how did the electricity and water bills change month by month": KnownAnswer(
-        "Electricity fell from **120.00 EUR** in March [{0}] to **98.40 EUR** in "
-        "April [{1}]; the water statement for the half year came to **61.20 EUR** [{2}].",
-        (
-            "Electricity bill March 2026",
-            "Electricity bill April 2026",
-            "Water rates statement",
-        ),
+    "how has the broadband bill changed month by month": KnownAnswer(
+        "You paid **39.99 EUR** a month [{0}][{1}] until August 2026, when the price "
+        "rose to **42.49 EUR** [{1}].",
+        ("Broadband contract confirmation", "Broadband price rise notice"),
         (
             {
                 "type": "chart",
                 "kind": "bar",
-                "title": "Bills by month, 2026",
+                "title": "Broadband each month, 2026",
                 "currency": "EUR",
-                "highlight": "Mar",
+                "highlight": "Aug",
                 "points": [
-                    {"label": "Mar", "value": 120, "cite": [0]},
-                    {"label": "Apr", "value": 98.4, "cite": [1]},
-                    {"label": "May", "value": 61.2, "cite": [2]},
+                    {"label": "May", "value": 39.99, "cite": [0]},
+                    {"label": "Jun", "value": 39.99, "cite": [0]},
+                    {"label": "Jul", "value": 39.99, "cite": [0, 1]},
+                    {"label": "Aug", "value": 42.49, "cite": [1]},
+                    {"label": "Sep", "value": 42.49, "cite": [1]},
+                    {"label": "Oct", "value": 42.49, "cite": [1]},
+                ],
+            },
+            # Both letters state the old price, so its row cites the two.
+            {
+                "type": "table",
+                "title": "Monthly price",
+                "currency": "EUR",
+                "columns": [
+                    {"label": "Period", "kind": "text"},
+                    {"label": "Price", "kind": "money"},
+                ],
+                "rows": [
+                    {"cells": ["Until July 2026", 39.99], "cite": [0, 1]},
+                    {"cells": ["From August 2026", 42.49], "cite": [1]},
                 ],
             },
         ),

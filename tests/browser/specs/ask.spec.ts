@@ -349,6 +349,7 @@ test('a link with a question asks it, and a reload asks it again', async ({ page
 });
 
 const PARTIAL = 'What did the electricity and water bills come to?';
+const BROADBAND = 'How has the broadband bill changed month by month?';
 
 async function top(locator: Locator): Promise<number> {
   return (await locator.boundingBox())?.y ?? Number.NaN;
@@ -393,11 +394,11 @@ test('an answer from part of a set says how much it read and shows no total', as
 });
 
 test('a bar chart stands its bars up on a wide screen and lays them down on a phone', async ({ page }, testInfo) => {
-  await page.goto(askUrl('How did the electricity and water bills change month by month?'));
-  const chart = answers(page).getByRole('region', { name: 'Bills by month, 2026' });
-  await expect(chart.getByRole('button', { name: /^Mar: €120\.00/ })).toBeVisible();
+  await page.goto(askUrl(BROADBAND));
+  const chart = answers(page).getByRole('region', { name: 'Broadband each month, 2026' });
+  await expect(chart.getByRole('button', { name: /^Aug: €42\.49/ })).toBeVisible();
   if (isPhone(testInfo)) {
-    await expect(chart.getByRole('listitem')).toHaveCount(3);
+    await expect(chart.getByRole('listitem')).toHaveCount(6);
     await expect(chart.locator('svg')).toHaveCount(0);
   } else {
     await expect(chart.locator('svg')).toBeVisible();
@@ -431,4 +432,30 @@ test('on a phone, where a table becomes cards, each row names its first value to
   const cell = answers(page).getByRole('region', { name: 'Bills read' }).locator('td', { hasText: 'Water' }).first();
   await expect(cell).toBeVisible();
   expect(await cell.evaluate((el) => getComputedStyle(el, '::before').content)).toBe('"Bill"');
+});
+
+test('on a touch phone each of two citations side by side opens its own source', async ({ page }) => {
+  test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'a mouse needs no wider target');
+  await page.goto(askUrl(BROADBAND));
+  const turn = answers(page);
+  const row = turn.getByRole('region', { name: 'Monthly price' }).getByRole('row', { name: /Until July/ });
+  await expect(row.getByRole('button')).toHaveCount(2);
+  await expect(turn.locator('p', { hasText: 'You paid' }).getByRole('button')).toHaveCount(3);
+  await expect.poll(() => turn.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length)).toBe(0);
+  // Every citation in the answer, wherever it sits, is what a tap on its centre lands on.
+  const misses = await turn.evaluate((article) =>
+    Array.from(article.querySelectorAll<HTMLButtonElement>('button[aria-label^="Source "]'))
+      .filter((button) => button.offsetParent !== null)
+      .flatMap((button) => {
+        button.scrollIntoView({ block: 'center' });
+        const r = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('button');
+        return hit === button ? [] : [`${button.getAttribute('aria-label')} -> ${hit?.getAttribute('aria-label') ?? 'nothing'}`];
+      }),
+  );
+  expect(misses).toEqual([]);
+  const first = row.getByRole('button').first();
+  const label = (await first.getAttribute('aria-label')) ?? '';
+  await first.tap();
+  await expect(page).toHaveURL(new RegExp(`cite=${/^Source (\d+)/.exec(label)?.[1]}`));
 });
