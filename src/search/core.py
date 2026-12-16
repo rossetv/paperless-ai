@@ -356,6 +356,8 @@ class _Lookup:
     lists_others: bool = False
     #: The request's overall cap (:attr:`_SetRequest.cap`).
     cap: float | None = None
+    #: Candidates past the listing's limit: matched, neither read nor listed.
+    unseen: int = 0
 
 
 #: A set question that could not start reading because others were.
@@ -918,6 +920,7 @@ class SearchCore:
                 outcome,
                 coverage,
                 unread=self._unread_titles(lookup, match_set, documents_by_id),
+                unseen=lookup.unseen,
                 counted=(
                     len(aggregate_citations(list(outcome.blocks)) & match_set.ids)
                     if adds_up
@@ -2140,7 +2143,9 @@ class SearchCore:
         # not read whole; one past them is neither noted nor listed, and counts
         # as unseen.
         listable = set([i for i in order if i not in reading.whole][:MAX_NOTE_LINES])
-        order = [i for i in order if i in reading.whole or i in listable]
+        shown = [i for i in order if i in reading.whole or i in listable]
+        lookup.unseen = len(order) - len(shown)
+        order = shown
         self._note_phase(
             lookup,
             [
@@ -3177,11 +3182,27 @@ def _partial_reason(
     unread: Sequence[str],
     instead: str | None = None,
     counted: int | None = None,
+    unseen: int = 0,
 ) -> str:
     """Why an answer is partial, in a few words: the model's own, else
     *instead*, else the small set's documents not read in full, else how much
     of the matching set was read, else how many of it the answer adds up
-    (*counted*)."""
+    (*counted*); then how many more matching documents were *unseen*, being
+    past what could be listed."""
+    reason = _reason_for(outcome, coverage, unread, instead, counted)
+    if not unseen:
+        return reason
+    tail = f"; {unseen:,} more matching {'document was' if unseen == 1 else 'documents were'} not looked at"
+    return reason[: _MAX_REASON - len(tail)].rstrip() + tail
+
+
+def _reason_for(
+    outcome: AnswerOutcome,
+    coverage: Coverage,
+    unread: Sequence[str],
+    instead: str | None,
+    counted: int | None,
+) -> str:
     if isinstance(outcome, Answered) and outcome.partial_reason:
         return outcome.partial_reason
     if instead:

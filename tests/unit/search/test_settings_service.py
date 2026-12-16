@@ -90,6 +90,7 @@ def test_the_judge_and_the_internal_scan_are_not_offered_but_still_saved() -> No
         ("SEARCH_LOOKUP_CANDIDATES", "9"),
         ("SEARCH_LOOKUP_CANDIDATES", "201"),
         ("SEARCH_LOOKUP_READ_TOKENS", "7999"),
+        ("SEARCH_LOOKUP_READ_TOKENS", "100001"),
         ("SEARCH_LOOKUP_READ_TOKENS", "200001"),
     ],
 )

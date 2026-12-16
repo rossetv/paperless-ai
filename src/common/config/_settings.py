@@ -680,9 +680,14 @@ def _build_settings_reporting_missing(
     planner_provider = _resolve_step_provider(
         source, "SEARCH_PLANNER_PROVIDER", llm_provider
     )
-    judge_provider = _resolve_step_provider(
-        source, "SEARCH_JUDGE_PROVIDER", planner_provider
-    )
+    # Accepted and ignored: a stored value that is not a provider must not
+    # fail building the settings.
+    try:
+        judge_provider = _resolve_step_provider(
+            source, "SEARCH_JUDGE_PROVIDER", planner_provider
+        )
+    except ValueError:
+        judge_provider = planner_provider
     answer_provider = _resolve_step_provider(
         source, "SEARCH_ANSWER_PROVIDER", llm_provider
     )
@@ -1030,7 +1035,8 @@ def _build_settings_reporting_missing(
             "SEARCH_LOOKUP_READ_TOKENS",
             _get_int_env(source, "SEARCH_LOOKUP_READ_TOKENS", 48_000),
             minimum=8_000,
-            maximum=200_000,
+            # What the answer step can be given: search.lookup_path.MAX_READ_TOKENS.
+            maximum=100_000,
         ),
         SEARCH_LOOKUP_SCAN=_get_bool_env(source, "SEARCH_LOOKUP_SCAN", False),
         SEARCH_JUDGE_REASONING_EFFORT=judge_effort,
