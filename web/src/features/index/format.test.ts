@@ -118,6 +118,10 @@ describe('failureReason', () => {
     expect(failureReason("HTTPStatusError: Client error '404 Not Found' for url 'x'")).toBe(
       "Paperless couldn't find it",
     );
+    expect(failureReason("NotFoundError: Error code: 404 - {'error': {'message': 'The model does not exist'}}")).toBe(
+      "Couldn't be indexed",
+    );
+    expect(failureReason('NotFoundError: model not found')).toBe("Couldn't be indexed");
     expect(failureReason('ValueError: cannot read page 3')).toBe("Couldn't be indexed");
   });
 });

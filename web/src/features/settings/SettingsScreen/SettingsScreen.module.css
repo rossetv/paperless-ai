@@ -18,8 +18,29 @@
   display: contents;
 }
 
+/* While the save bar is up, a field scrolled or tabbed to stops above it, never behind it. */
+:root:has([data-save-bar='shown']) {
+  scroll-padding-bottom: calc(var(--safe-bottom) + var(--space-28) + var(--size-bar) + var(--space-16));
+}
+
 @media (width < 700px) {
   .screen {
     padding: 0 var(--space-20) calc(var(--size-touch) + var(--space-8) * 2 + var(--space-40));
+  }
+
+  /* On a phone the bar sits on the nav: from the window's foot, the nav's gap and height, the
+     gap between them, then the bar's own height. The page ends below it, so its last field can
+     still rise clear of it. */
+  :root:has([data-save-bar='shown']) {
+    --bar-top: calc(
+      var(--safe-bottom) + var(--space-10) + var(--size-touch) + var(--space-16) + var(--space-10) +
+        var(--size-touch) + var(--space-8) * 2
+    );
+
+    scroll-padding-bottom: calc(var(--bar-top) + var(--space-16));
+  }
+
+  :root:has([data-save-bar='shown']) .screen {
+    padding-bottom: calc(var(--bar-top) + var(--space-24));
   }
 }

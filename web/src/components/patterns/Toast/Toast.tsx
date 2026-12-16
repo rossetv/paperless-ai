@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from '../../primitives/Icon/Icon';
 import { IconButton } from '../../primitives/IconButton/IconButton';
 import { cn } from '../../../lib/cn';
-import { canAnimate, playExit } from '../../../lib/motion';
+import { canAnimate, isPhoneViewport, playExit } from '../../../lib/motion';
 import glass from '../../../styles/glass.module.css';
 import styles from './Toast.module.css';
 
@@ -23,9 +24,9 @@ export interface ToastProps {
 }
 
 /**
- * A transient notice on glass, fixed at the top right under the top bar (in the
- * top bar's row on a phone, where the nav is at the bottom), so it never covers
- * the nav, the account button or a bar at the bottom.
+ * A transient notice on glass, fixed at the top right under the top bar (centred
+ * at the foot on a phone, above the nav or a page's bar), so it never covers the
+ * nav, the wordmark, the account button or a bar at the bottom.
  * Auto-dismisses after `dismissAfterMs` when both that and `onDismiss` are
  * provided; the countdown pauses while hovered or focused. A dismissal plays
  * a short exit, then calls `onDismiss`.
@@ -52,7 +53,8 @@ export function Toast({
     setLeaving(true);
     void playExit(rootRef.current, [
       { opacity: 1, transform: 'none' },
-      { opacity: 0, transform: 'translateY(-8px)' },
+      // It leaves the way it came: up under the top bar, down at a phone's foot.
+      { opacity: 0, transform: `translateY(${isPhoneViewport() ? 8 : -8}px)` },
     ]).then(() => onDismissRef.current?.());
   }, []);
 
@@ -83,7 +85,8 @@ export function Toast({
 
   const rootClasses = cn(styles['toast'], glass['glass'], glass['solid'], styles[variant], className);
 
-  return (
+  // On the body, so no stacking of the page it is raised from can put content over it.
+  return createPortal(
     <div
       ref={rootRef}
       role={role}
@@ -116,6 +119,7 @@ export function Toast({
           <Icon name="close" size="small" />
         </IconButton>
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -635,6 +635,16 @@ describe('SettingsScreen', () => {
     );
   });
 
+  it('refuses a number of documents per answer far past any sane count, saying the range', async () => {
+    mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
+    renderScreen('/settings/search');
+    const topK = await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await userEvent.clear(topK);
+    await userEvent.type(topK, '9999');
+    expect(topK).toHaveAccessibleDescription(/from 1 to 100/);
+    expect(screen.queryByRole('button', { name: /^save/i })).toBeNull();
+  });
+
   it('never saves a number typed out of range from another page, and leads back to it', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     const router = renderScreen();
@@ -1307,7 +1317,7 @@ describe('SettingsScreen', () => {
       expect(within(anthropic).getByRole('status')).toHaveTextContent('Connected');
     });
 
-    it('says the settings saved in a toast and, in an alert on the page, that a changed address could not be reached', async () => {
+    it('says in an alert on the page that the settings saved and a changed address could not be reached, and the toast makes way', async () => {
       vi.stubGlobal(
         'fetch',
         vi.fn((url: string, init?: RequestInit) => {
@@ -1337,9 +1347,9 @@ describe('SettingsScreen', () => {
       await userEvent.type(address, 'http://nowhere.lan:11434/v1/');
       await userEvent.click(screen.getByRole('button', { name: /^save/i }));
       const alert = await screen.findByRole('alert');
-      expect(alert).toHaveTextContent('Could not reach Ollama. Check the address and your network.');
-      expect(alert).not.toHaveTextContent('Settings saved');
-      expect(screen.getByText('Settings saved.')).toBeInTheDocument();
+      expect(alert).toHaveTextContent('Settings saved. Could not reach Ollama. Check the address and your network.');
+      // A toast over the page would cover the alert's end and its Dismiss button.
+      await waitFor(() => expect(screen.queryByText('Settings saved.')).toBeNull());
       expect(within(ollama).getByRole('status')).toHaveTextContent('Ollama: Could not reach Ollama');
       await userEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }));
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();

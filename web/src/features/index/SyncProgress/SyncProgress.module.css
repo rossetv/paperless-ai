@@ -40,6 +40,11 @@
   transition: transform var(--duration-standard) var(--easing-out);
 }
 
+/* Nothing counted yet: an empty track, not a sliver. */
+.starting .fill {
+  display: none;
+}
+
 /* The total is not known yet: a short bar slides along instead of claiming a share. */
 .unknown .fill {
   right: 60%;

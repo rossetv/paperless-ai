@@ -1,5 +1,4 @@
 import React from 'react';
-import { createPortal } from 'react-dom';
 import { useDocumentText } from '../../../api/hooks';
 import { errorDetail } from '../../../api/client';
 import { cn } from '../../../lib/cn';
@@ -111,12 +110,19 @@ function CopyTextButton({ text, onFailed }: { text: string; onFailed: () => void
   return (
     <Button
       variant="ghost"
+      className={styles['copy']}
       icon={copied ? 'check' : 'copy'}
       onClick={() => {
         void copyText(text).then((done) => (done ? setCopied(true) : onFailed()));
       }}
     >
-      <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+      <span className={styles['copy-label']}>
+        <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+        {/* The longer word sets the width, so the steps beside it do not move when the label changes. */}
+        <span aria-hidden="true" className={styles['copy-sizer']}>
+          Copied
+        </span>
+      </span>
     </Button>
   );
 }
@@ -139,7 +145,6 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
     [doc, passages],
   );
   const [current, setCurrent] = React.useState(0);
-  // The notice goes to the body: the bar's glass and the sheet's rise-in animation would each make a fixed notice sit against them, not the screen.
   const [copyFailed, setCopyFailed] = React.useState(0);
   const markRefs = React.useRef<Array<HTMLElement | null>>([]);
 
@@ -178,45 +183,50 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
     keepView(next);
   }
 
+  const stepping = view === 'text' && marks.length > 1;
   const copyText = view === 'text' && doc !== undefined ? readableText(doc.text) : '';
 
   return (
     <div className={styles['view']}>
+      {/* The switch comes last, at the bar's pinned right end, so what appears before it grows the bar leftwards and never moves it. */}
       <div className={cn(glass['glass'], glass['dense'], styles['bar'])}>
-        <Segmented
-          label="Show the document as"
-          options={VIEW_OPTIONS}
-          value={view}
-          onChange={(v) => choose(v as View)}
-        />
-        {copyText !== '' && <CopyTextButton text={copyText} onFailed={() => setCopyFailed((n) => n + 1)} />}
-        {view === 'text' && marks.length > 1 && (
+        {stepping && (
           <div className={styles['stepper']}>
             <IconButton label="Previous passage" onClick={() => step(-1)} disabled={current === 0}>
               <Icon name="chevron-up" size="small" />
             </IconButton>
             <span className={styles['count']} aria-live="polite">
-              <span className="visually-hidden">Passage </span>
-              {current + 1} of {marks.length}
+              <span className={styles['count-long']}>
+                <span className="visually-hidden">Passage </span>
+                {current + 1} of {marks.length}
+              </span>
+              <span className={styles['count-short']} aria-hidden="true">
+                {current + 1}/{marks.length}
+              </span>
             </span>
             <IconButton label="Next passage" onClick={() => step(1)} disabled={current === marks.length - 1}>
               <Icon name="chevron-down" size="small" />
             </IconButton>
           </div>
         )}
+        {copyText !== '' && <CopyTextButton text={copyText} onFailed={() => setCopyFailed((n) => n + 1)} />}
+        <Segmented
+          label="Show the document as"
+          options={VIEW_OPTIONS}
+          value={view}
+          onChange={(v) => choose(v as View)}
+        />
       </div>
-      {copyFailed > 0 &&
-        createPortal(
-          <Toast
-            key={copyFailed}
-            variant="error"
-            className={cn(styles['notice'])}
-            message={COPY_FAILED}
-            onDismiss={() => setCopyFailed(0)}
-            dismissAfterMs={6000}
-          />,
-          document.body,
-        )}
+      {copyFailed > 0 && (
+        <Toast
+          key={copyFailed}
+          variant="error"
+          className={cn(styles['notice'])}
+          message={COPY_FAILED}
+          onDismiss={() => setCopyFailed(0)}
+          dismissAfterMs={6000}
+        />
+      )}
 
       {view === 'page' ? (
         <DocumentPaper documentId={documentId} title={title} passages={passages} onShowText={() => choose('text')} />
@@ -228,7 +238,7 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
           onRetry={() => void textQuery.refetch()}
         />
       ) : doc === undefined ? (
-        <Paper as="div">
+        <Paper as="div" className={styles['fitted']}>
           <p className={cn(styles['note'], motion['reveal'])} role="status">
             Loading the text
           </p>

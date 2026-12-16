@@ -667,6 +667,32 @@ describe('DocumentScreen', () => {
       expect(document.querySelector('blockquote')).toHaveTextContent('Net pay for May was 2,410.00');
     });
 
+    const follows = (later: Element, earlier: Element): boolean =>
+      Boolean(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+    it('puts the quote above the page where the details sit below it, so it is on the first screen', () => {
+      renderCited('Net pay for May was 2,410.00');
+      const quote = screen.getByRole('blockquote');
+      expect(follows(screen.getByRole('radiogroup'), quote)).toBe(true);
+    });
+
+    it('keeps the quote with the details where they sit beside the page', () => {
+      window.matchMedia = vi.fn((query: string) => ({
+        matches: query.includes('1240px'),
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      })) as unknown as typeof window.matchMedia;
+      try {
+        renderCited('Net pay for May was 2,410.00');
+        const quote = screen.getByRole('blockquote');
+        expect(follows(quote, screen.getByRole('radiogroup'))).toBe(true);
+        expect(follows(quote, screen.getByRole('heading', { level: 1 }))).toBe(true);
+      } finally {
+        // @ts-expect-error jsdom has no matchMedia of its own
+        delete window.matchMedia;
+      }
+    });
+
     it('scrolls to the quote beside the page when the passage is not in the text', async () => {
       renderCited('Gross pay for June');
       await waitFor(() => expect(scrolledTo).toEqual(['BLOCKQUOTE']));

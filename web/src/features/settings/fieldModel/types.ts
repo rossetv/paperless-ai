@@ -2,12 +2,12 @@
 
 /**
  * A − / + numeric control. `step` defaults to 1; use a fraction like 0.01 for the [0, 1]
- * similarity-threshold fields.
+ * similarity-threshold fields. The server refuses a save outside [min, max] too.
  */
 export interface NumberControl {
   kind: 'number';
   min: number;
-  max?: number;
+  max: number;
   step?: number;
   suffix?: string;
 }

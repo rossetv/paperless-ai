@@ -137,6 +137,7 @@
 
 /* The grid: a card is the thumbnail with its words under it. */
 .entry.grid {
+  flex: 1;
   flex-direction: column;
   align-items: stretch;
   gap: var(--space-10);
@@ -162,7 +163,9 @@
   white-space: normal;
 }
 
+/* Pinned to the card's foot, so a one-line title leaves its date level with its neighbours'. */
 .grid .date {
   min-width: 0;
+  margin-top: auto;
   text-align: left;
 }

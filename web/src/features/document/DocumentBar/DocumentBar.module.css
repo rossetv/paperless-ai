@@ -65,8 +65,13 @@
   padding-left: var(--space-10);
 }
 
-/* A phone has no nav on a document: the bar spans the foot of the screen and its tools are icons. */
+/* A phone has no nav on a document: the bar spans the foot of the screen and its tools are icons.
+   Docked there, it gives its top edge as --bar-top, so a toast rises above it. */
 @media (width < 700px) {
+  :root:has(.bar) {
+    --bar-top: calc(var(--safe-bottom) + var(--space-10) + var(--size-bar));
+  }
+
   .bar {
     bottom: calc(var(--safe-bottom) + var(--space-10));
     justify-content: space-between;

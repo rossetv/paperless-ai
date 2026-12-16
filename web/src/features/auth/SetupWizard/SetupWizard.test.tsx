@@ -419,6 +419,30 @@ describe('SetupWizard: tags', () => {
     expect(within(screen.getByRole('list', { name: 'Setup steps' })).getByText('Tags, skipped')).toBeInTheDocument();
   });
 
+  it('claims nothing about what is left while the checklist is still loading', async () => {
+    const calls = tagsServer(MISSING);
+    const answer = globalThis.fetch;
+    let release: () => void = () => undefined;
+    let first = true;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === '/api/setup/readiness' && !first ? gate.then(() => answer(input, init)) : answer(input, init),
+    );
+    renderWizard({ needed: false, me: ADMIN });
+    const skip = await screen.findByRole('button', { name: 'Skip for now' });
+    first = false;
+    await userEvent.click(skip);
+    expect(await screen.findByRole('heading', { name: 'Checking your setup' })).toBeInTheDocument();
+    expect(screen.getAllByText('Checking your setup')).toHaveLength(1);
+    expect(screen.queryByText('A few things are left')).not.toBeInTheDocument();
+    expect(screen.queryByText(/You can start now/)).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByRole('heading', { name: 'A few things are left' })).toBeInTheDocument();
+    expect(calls.length).toBeGreaterThan(0);
+  });
+
   it('can still be skipped when Paperless cannot be reached', async () => {
     tagsServer([], { 'GET /api/setup/pipeline-tags': { status: 502, json: { detail: 'Could not reach Paperless.' } } });
     renderWizard({ needed: false, me: ADMIN });
