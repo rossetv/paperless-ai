@@ -524,8 +524,9 @@ def _resolve_search_core(app_db_path: str) -> SearchCore:
         cache_version, settings = current_settings_with_version(app_db_path)
         # A config change can alter the answer to an identical query (model,
         # top-k, prompts, ...). The in-memory cache does not know the settings,
-        # so it is dropped; stored answers are keyed on the settings fingerprint
-        # and stay for when those settings come back. Dropped before the build:
+        # so it is dropped; stored answers are keyed on the settings fingerprint,
+        # so the old ones stop matching and the next save prunes them. Dropped
+        # before the build:
         # a core stamps the cache generation it is built under and uses the
         # cache only while that generation holds.
         reset_search_result_cache()

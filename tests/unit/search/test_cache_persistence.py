@@ -12,6 +12,7 @@ from search.cache import (
     SearchResultCache,
     build_cache_key,
     configure_answer_store,
+    get_search_result_cache,
     reset_search_result_cache,
     settings_fingerprint,
 )
@@ -111,39 +112,33 @@ class TestRestart:
 
 
 class TestDay:
-    def test_a_question_with_no_date_word_is_served_the_next_day(self, app_db) -> None:
-        _cache(app_db).put(
-            _key("my passport number", today="2026-03-09"), make_search_result()
-        )
-        assert (
-            _cache(app_db).get(_key("my passport number", today="2026-03-10"))
-            is not None
-        )
-
     @pytest.mark.parametrize(
-        "query",
-        [
-            "what did I spend last month",
-            "bills this year",
-            "latest payslip",
-            "is my passport still valid",
-        ],
+        "query", ["does my insurance cover me", "what did I spend last month"]
     )
-    def test_a_date_relative_question_misses_the_next_day(self, app_db, query) -> None:
+    def test_a_question_asked_the_next_day_gets_a_fresh_answer(
+        self, app_db, query
+    ) -> None:
         _cache(app_db).put(_key(query, today="2026-03-09"), make_search_result())
         assert _cache(app_db).get(_key(query, today="2026-03-10")) is None
 
-    def test_a_follow_up_to_a_date_relative_question_keeps_the_day(self) -> None:
-        def key(today: str):
-            return build_cache_key(
-                query="and the one before?",
-                filters=None,
-                index_version="1:1",
-                today=today,
-                history=(("my latest payslip", "May [1]."),),
-            )
+    def test_a_question_asked_again_the_same_day_is_served(self, app_db) -> None:
+        _cache(app_db).put(_key("my passport number"), make_search_result())
+        assert _cache(app_db).get(_key("my passport number")) is not None
 
-        assert key("2026-03-09") != key("2026-03-10")
+
+class TestSettingsSaveDuringASearch:
+    def test_a_retired_cache_does_not_touch_the_live_answers(self, app_db) -> None:
+        configure_answer_store(app_db, "old")
+        retired = get_search_result_cache(14400)
+        reset_search_result_cache()
+        configure_answer_store(app_db, "new")
+        get_search_result_cache(14400).put(_key("live"), make_search_result())
+
+        # The search that began before the save finishes now.
+        retired.put(_key("late"), make_search_result())
+
+        assert _cache(app_db, "new").get(_key("live")) is not None
+        assert _cache(app_db, "old").get(_key("late")) is None
 
 
 class TestFingerprint:
@@ -164,11 +159,28 @@ class TestFingerprint:
         monkeypatch.setattr("search.cache.ANSWER_PIPELINE_VERSION", 999)
         assert settings_fingerprint(settings) != before
 
-    def test_a_prompt_change_changes_the_fingerprint(self, monkeypatch) -> None:
+    @pytest.mark.parametrize(
+        "module",
+        ["search.prompts", "search.planner", "search.synthesizer", "search.core"],
+    )
+    def test_a_change_to_answer_code_changes_the_fingerprint(
+        self, monkeypatch, module
+    ) -> None:
+        from search import cache
+
         settings = make_settings()
         before = settings_fingerprint(settings)
-        monkeypatch.setattr("search.cache._prompts_digest", lambda: "edited")
-        assert settings_fingerprint(settings) != before
+        real = cache._read_source
+
+        def edited(name: str) -> bytes:
+            return real(name) + (b"# edited" if name == module else b"")
+
+        monkeypatch.setattr(cache, "_read_source", edited)
+        cache._code_digest.cache_clear()
+        try:
+            assert settings_fingerprint(settings) != before
+        finally:
+            cache._code_digest.cache_clear()
 
     def test_a_secret_or_server_setting_keeps_the_fingerprint(self) -> None:
         base = make_settings()

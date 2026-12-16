@@ -56,7 +56,8 @@ def save(
 
     Pruned in the same transaction: rows from another index version or
     settings fingerprint, rows past :data:`MAX_AGE`, and *asker*'s rows beyond
-    the newest :data:`MAX_PER_ASKER`.
+    the newest :data:`MAX_PER_ASKER`. Only one index version and fingerprint
+    is kept, so going back to earlier settings asks afresh.
     """
     now = now or datetime.now(timezone.utc)
     with conn:

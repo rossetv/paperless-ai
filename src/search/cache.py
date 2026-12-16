@@ -23,8 +23,8 @@ from __future__ import annotations
 import dataclasses
 import functools
 import hashlib
+import importlib.util
 import json
-import re
 import sqlite3
 import threading
 import time
@@ -46,16 +46,21 @@ log = structlog.get_logger(__name__)
 # A memory-leak guard, not a tuning knob; the TTL is the real lifetime.
 _MAX_ENTRIES = 512
 
-# Bump when code that finds or writes answers changes; stored answers made by
-# the old code then stop matching. Prompt edits are caught on their own.
+# Bump when code that finds or writes answers changes outside
+# _ANSWER_MODULES (whose source is hashed); stored answers then stop matching.
 ANSWER_PIPELINE_VERSION = 1
 
-# Words that make an answer depend on the day it is asked. Matching too much
-# only costs a repeat across midnight; missing one serves a stale answer.
-_DATE_RELATIVE = re.compile(
-    r"\b(?:today|tonight|yesterday|tomorrow|now|nowadays|current|currently"
-    r"|recent|recently|latest|newest|last|next|past|ago|upcoming"
-    r"|this (?:week|month|quarter|year)|expir\w*|overdue|due|valid|still|yet|age|old)\b"
+# Modules whose source shapes an answer; an edit to any of them changes the
+# fingerprint. One not present in this build is skipped.
+_ANSWER_MODULES = (
+    "search.prompts",
+    "search.planner",
+    "search.synthesizer",
+    "search.core",
+    "search.blocks",
+    "search.refinement",
+    "search.retriever",
+    "search.judge",
 )
 
 # Settings that cannot change an answer: the server's own plumbing, limits and
@@ -86,12 +91,20 @@ _FINGERPRINT_EXTRA = frozenset(
 )
 
 
-@functools.cache
-def _prompts_digest() -> str:
-    # Local import: search.prompts pulls in the pipeline's models and config.
-    from search import prompts  # noqa: PLC0415
+def _read_source(module: str) -> bytes:
+    """Return *module*'s source without importing it; empty when absent."""
+    spec = importlib.util.find_spec(module)
+    if spec is None or spec.origin is None:
+        return b""
+    return Path(spec.origin).read_bytes()
 
-    return hashlib.sha256(Path(prompts.__file__).read_bytes()).hexdigest()
+
+@functools.cache
+def _code_digest() -> str:
+    digest = hashlib.sha256()
+    for module in _ANSWER_MODULES:
+        digest.update(module.encode() + b"\0" + _read_source(module) + b"\0")
+    return digest.hexdigest()
 
 
 def settings_fingerprint(settings: Settings) -> str:
@@ -99,7 +112,8 @@ def settings_fingerprint(settings: Settings) -> str:
 
     Providers, models, reasoning efforts and retrieval knobs are in; secrets
     and server plumbing are out, so rotating a key keeps stored answers. The
-    :data:`ANSWER_PIPELINE_VERSION` and the prompt source are in too.
+    :data:`ANSWER_PIPELINE_VERSION` and the source of the answer modules are
+    in too.
     """
     picked = {
         field.name: getattr(settings, field.name)
@@ -111,16 +125,9 @@ def settings_fingerprint(settings: Settings) -> str:
         )
     }
     picked["_pipeline"] = ANSWER_PIPELINE_VERSION
-    picked["_prompts"] = _prompts_digest()
+    picked["_code"] = _code_digest()
     encoded = json.dumps(picked, sort_keys=True, default=str)
     return hashlib.sha256(encoded.encode()).hexdigest()
-
-
-def _is_date_relative(
-    normalised_query: str, history: tuple[tuple[str, str], ...]
-) -> bool:
-    texts = [normalised_query, *(question.casefold() for question, _ in history)]
-    return any(_DATE_RELATIVE.search(text) for text in texts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,11 +157,11 @@ def build_cache_key(
 ) -> _CacheKey:
     """Build a :class:`_CacheKey`, collapsing whitespace and folding case.
 
-    *today* keeps an answer to a relative-date question ("last month") from
-    being served across midnight; it is dropped for a question with no such
-    word, so that answer is still served tomorrow. *history* keeps a follow-up
-    apart from the same words asked fresh. Scoped document ids are sorted, so the same
-    documents chosen in another order share an entry.
+    *today* keeps an answer from being served across midnight: the planner
+    and the writer are told the date, so any answer may depend on it.
+    *history* keeps a follow-up apart from the same words asked fresh. Scoped
+    document ids are sorted, so the same documents chosen in another order
+    share an entry.
     """
     normalised_query = " ".join(query.split()).casefold()
     if filters is not None and filters.document_ids:
@@ -166,7 +173,7 @@ def build_cache_key(
         filters=filters,
         index_version=index_version,
         asker=asker,
-        today=today if _is_date_relative(normalised_query, history) else None,
+        today=today,
         history=history,
     )
 
@@ -238,6 +245,10 @@ class SearchResultCache:
         self._clock = clock
         self._app_db_path = app_db_path
         self._fingerprint = fingerprint
+        # A settings save retires this cache; a search still running under it
+        # must not write its old-fingerprint answer, whose prune would delete
+        # the rows stored under the new settings.
+        self._generation = _cache_generation
         self._lock = threading.Lock()
         # OrderedDict gives O(1) oldest-first eviction.
         self._entries: OrderedDict[_CacheKey, tuple[SearchResult, float]] = (
@@ -304,7 +315,7 @@ class SearchResultCache:
             return None
 
     def _save(self, key: _CacheKey, result: SearchResult) -> None:
-        if self._app_db_path is None:
+        if self._app_db_path is None or self._generation != _cache_generation:
             return
         try:
             conn = connect(self._app_db_path)
@@ -374,8 +385,9 @@ def reset_search_result_cache() -> None:
 
     Called on a settings change so in-memory answers made under the old model,
     prompt or TTL are not served on. It also forgets where answers are stored;
-    :func:`configure_answer_store` sets that again. Stored rows stay: the new
-    settings' fingerprint simply no longer matches the old ones.
+    :func:`configure_answer_store` sets that again. Stored rows under the old
+    settings no longer match the new fingerprint, and the next stored answer
+    prunes them. A cache built before the reset stops writing to ``app.db``.
     """
     global _search_result_cache, _cache_generation, _answer_store
     with _search_result_cache_lock:
