@@ -253,6 +253,7 @@ KNOWN_ANSWERS: dict[str, KnownAnswer] = {
         ("Home insurance policy renewal",),
         status="partial",
         partial_reason="no receipt found for the 2025 renewal",
+        tags=("Insurance",),
     ),
     "what is the excess on the car insurance": KnownAnswer(
         "The car insurance excess is **400 EUR**; the annual premium is 540.00 EUR [{0}].",
@@ -546,6 +547,17 @@ def _extremes(start: int) -> list[dict]:
         f"excepted. Schedule {n} lists the fixtures covered by this clause."
         for n in range(1, 61)
     )
+
+    def wording(part: str) -> str:
+        """About 30,000 characters of a home policy's terms, far more than one lookup reads whole."""
+        return "\n\n".join(
+            f"Northwind Insurance home policy {part}, section {n}. Cover under this section "
+            f"applies to the buildings and contents named in the schedule while the home is "
+            f"lived in. Claims must be reported within 30 days, and the excess shown in the "
+            f"schedule applies to each claim. Section {n} does not cover gradual wear."
+            for n in range(1, 121)
+        )
+
     rows = [
         (
             LONG_TITLE,
@@ -641,6 +653,20 @@ def _extremes(start: int) -> list[dict]:
             "2021-06-15",
             f"Oakridge Lettings lease, page 1 of 3. {UNREADABLE_MARKER} Signed by both parties.",
             3,
+        ),
+        # Long insurance documents: a lookup over the Insurance tag cannot read them all
+        # whole, so it notes the rest.
+        *(
+            (
+                f"Home insurance policy {part}",
+                "Northwind Insurance",
+                "Policy",
+                ["Insurance", "House"],
+                "2026-02-10",
+                wording(part),
+                40,
+            )
+            for part in ("wording", "claims guide", "terms and conditions")
         ),
     ]
     return [
