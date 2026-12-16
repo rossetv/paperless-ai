@@ -846,9 +846,36 @@ async def test_deep_search_answers_within_what_an_mcp_client_waits() -> None:
     assert result.isError is False
     kwargs = core.answer.call_args.kwargs
     # MCP clients give up at about two minutes, well before the agent's own
-    # ceiling; searching and the answering turns must both end within it.
-    assert kwargs["max_seconds"] == 90
+    # ceiling; searching and the answering turns must both end within it, and
+    # the turn that crosses the search time still has room to answer.
+    assert kwargs["max_seconds"] == 70
+    assert kwargs["answer_seconds"] >= 45
     assert kwargs["max_seconds"] + kwargs["answer_seconds"] < 120
+
+
+@pytest.mark.anyio
+async def test_a_deep_search_cut_short_does_not_send_the_caller_to_settings() -> None:
+    from search.agent import UNFINISHED_NOTE
+    from search.core import _LIMIT_REASON
+    from tests.helpers.mcp_client import connect_client
+
+    core = _make_core(
+        answer_result=dataclasses.replace(
+            make_search_result(answer=UNFINISHED_NOTE),
+            answer_status="partial",
+            status_reason=_LIMIT_REASON,
+        )
+    )
+    mcp_app = build_mcp_app(core, _make_settings(), _app_db_path())
+
+    async with connect_client(mcp_app._server) as client:
+        result = await client.call_tool("deep_search", {"question": "fuel"})
+
+    payload = json.loads(result.content[0].text)
+    assert payload["answer_status"] == "partial"
+    for text in (payload["answer"], payload["status_reason"]):
+        assert "limits" in text
+        assert "Settings" not in text
 
 
 @pytest.mark.anyio
