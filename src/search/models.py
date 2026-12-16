@@ -93,12 +93,16 @@ class RetrievalPlan:
     ``standalone_query`` is a follow-up question rewritten to stand on its own
     (earlier turns folded in); ``None`` when there was no history to fold.
     ``order`` is set when the question asks for the newest or oldest document.
+    ``set_question`` is whether answering needs every matching document (a
+    total, a count, a list, a comparison over a period); ``None`` when the
+    planner did not say.
     """
 
     specs: tuple[PlannedSpec, ...]
     clarify: ClarifyNeeded | None = None
     standalone_query: str | None = None
     order: DateOrder | None = None
+    set_question: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)

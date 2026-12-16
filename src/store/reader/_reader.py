@@ -108,21 +108,23 @@ class StoreReader:
             hits.append(KeywordHit(document=summary, snippet=snippet, rank=rank))
         return KeywordPage(hits=tuple(hits), total=total, offset=offset, limit=limit)
 
-    def count_documents(self, filters: SearchFilters) -> int:
-        """Return how many documents match *filters*, with no top-k.
+    def matching_document_ids(
+        self, filter_sets: Sequence[SearchFilters]
+    ) -> frozenset[int]:
+        """Return the ids of every document matching any of *filter_sets*, no top-k.
 
-        See :func:`store.reader._counts.count_documents`.
+        See :func:`store.reader._counts.matching_document_ids`.
         """
-        return _counts.count_documents(self._conn, self._query_lock, filters)
+        return _counts.matching_document_ids(self._conn, self._query_lock, filter_sets)
 
-    def count_keyword_documents(
+    def keyword_document_ids(
         self, terms: Sequence[str], filters: SearchFilters
-    ) -> int:
-        """Return how many documents matching *filters* hold every term.
+    ) -> frozenset[int]:
+        """Return the ids of every document matching *filters* holding every term.
 
-        See :func:`store.reader._counts.count_keyword_documents`.
+        See :func:`store.reader._counts.keyword_document_ids`.
         """
-        return _counts.count_keyword_documents(
+        return _counts.keyword_document_ids(
             self._conn, self._query_lock, terms, filters
         )
 

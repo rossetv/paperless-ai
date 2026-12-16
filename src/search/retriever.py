@@ -735,8 +735,11 @@ class Retriever:
         )
 
     def _date_slots(self) -> int:
-        """Top-k slots a date-ordered search may take: half, rounded up."""
-        return (self._settings.SEARCH_TOP_K + 1) // 2
+        """Top-k slots a date-ordered search may take.
+
+        Half, rounded down, so the best match always keeps a slot.
+        """
+        return self._settings.SEARCH_TOP_K // 2
 
     def _dated_hits(
         self,
