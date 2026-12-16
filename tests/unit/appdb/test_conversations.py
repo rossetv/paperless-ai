@@ -24,9 +24,8 @@ def _ids(conn) -> set[str]:
 def test_upgrade_from_previous_version_adds_the_table_and_keeps_rows(tmp_path) -> None:
     conn = connect(str(tmp_path / "app.db"))
     original = MIGRATIONS[:]
-    previous = MIGRATIONS[-2][0]
     try:
-        MIGRATIONS[:] = original[:-1]
+        MIGRATIONS[:] = [m for m in original if m[0] <= 13]
         run_migrations(conn)
     finally:
         MIGRATIONS[:] = original
@@ -48,7 +47,7 @@ def test_upgrade_from_previous_version_adds_the_table_and_keeps_rows(tmp_path) -
     version = conn.execute(
         "SELECT value FROM meta WHERE key = 'schema_version'"
     ).fetchone()[0]
-    assert previous == 13 and int(version) == MIGRATIONS[-1][0]
+    assert int(version) == MIGRATIONS[-1][0] and int(version) >= 14
     assert conn.execute("SELECT COUNT(*) FROM answer_cache").fetchone()[0] == 1
     assert conversations.load(conn, "x", "a") is None
     conn.close()
@@ -63,11 +62,26 @@ def test_save_then_load_round_trips_large_items(tmp_path) -> None:
     items = [{"type": "tool_result", "text": "é" * 1_000_000} for _ in range(4)]
     turns = [{"question": "q", "answer": "a"}]
 
-    conversations.save(conn, cid, "alice", items, turns)
+    assert conversations.save(conn, cid, "alice", items, turns) is True
 
     loaded = conversations.load(conn, cid, "alice")
     assert loaded is not None
     assert loaded.items == items and loaded.turns == turns
+
+
+def test_save_on_a_missing_or_foreign_conversation_returns_false_and_changes_nothing(
+    tmp_path,
+) -> None:
+    conn = _db(tmp_path)
+    cid = conversations.create(conn, "alice")
+
+    assert conversations.save(conn, "gone", "alice", ["x"], []) is False
+    assert conversations.save(conn, cid, "bob", ["x"], []) is False
+
+    assert conversations.load(conn, cid, "alice") == conversations.Conversation(
+        cid, "alice", [], []
+    )
+    assert _ids(conn) == {cid}
 
 
 def test_unknown_id_and_another_askers_conversation_load_as_none(tmp_path) -> None:
