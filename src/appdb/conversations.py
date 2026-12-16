@@ -67,10 +67,13 @@ def save(
     turns: list[dict[str, Any]],
     *,
     now: datetime | None = None,
-) -> None:
-    """Store *items* and *turns* for an existing conversation of *asker*."""
+) -> bool:
+    """Store *items* and *turns* for an existing conversation of *asker*.
+
+    Returns False when no such row exists (pruned, or not this asker's), so the
+    caller can start a new conversation."""
     with conn:
-        conn.execute(
+        cursor = conn.execute(
             "UPDATE conversations SET items_json = ?, turns_json = ?, updated_at = ? "
             "WHERE id = ? AND asker = ?",
             (
@@ -81,6 +84,7 @@ def save(
                 asker,
             ),
         )
+    return cursor.rowcount > 0
 
 
 def prune(conn: sqlite3.Connection, *, now: datetime | None = None) -> None:
