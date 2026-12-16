@@ -177,8 +177,8 @@ async function stepsFor(page: Page, field: string, writes: boolean): Promise<('I
   return (await up.getAttribute('aria-disabled')) === 'true' ? ['Decrease', 'Increase'] : ['Increase', 'Decrease'];
 }
 
-// The wide checks step "Pages at once" and "Tags per document"; the phone check steps its own, so the two writers never meet.
-const RAISED = (testInfo: TestInfo): string[] => (testInfo.title.startsWith('on a phone') ? ['OCR_DPI'] : ['PAGE_WORKERS', 'CLASSIFY_TAG_LIMIT']);
+// The wide checks step "Pages at once" and "Tags per document"; the phone check steps "Largest page image", which no other check reads, so the two writers never meet.
+const RAISED = (testInfo: TestInfo): string[] => (testInfo.title.startsWith('on a phone') ? ['OCR_MAX_SIDE'] : ['PAGE_WORKERS', 'CLASSIFY_TAG_LIMIT']);
 
 // Each test raises a setting and puts it back: within the project that writes they take turns, and
 // whatever a test leaves is set back to what the stage had.
@@ -277,7 +277,7 @@ test.describe('toast placement', () => {
     test.skip(!isPhone(testInfo), 'the wide layouts are checked above');
     const save = page.getByRole('button', { name: 'Save', exact: true });
     const toast = page.getByRole('status').filter({ hasText: 'Settings saved.' });
-    const field = 'Scan resolution';
+    const field = 'Largest page image';
     const writes = writesToStage(testInfo);
     await answerSaves(page, writes);
     await page.goto(`${stage('populated').url}/settings/reading`);

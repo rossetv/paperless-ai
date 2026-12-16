@@ -10,7 +10,10 @@ test.beforeEach(async ({ page }) => {
     document.execCommand = () => false;
   });
   await page.goto(askUrl(ASK.insurance));
-  await expect(page.getByRole('article').getByRole('button', { name: 'Copy' })).toBeVisible();
+  const copy = page.getByRole('article').getByRole('button', { name: 'Copy', exact: true });
+  await expect(copy).toBeVisible();
+  // A phone's answer is long: Copy starts below the fold. Centred, it has room on both sides of it, as the checks assume.
+  await copy.evaluate((el) => el.scrollIntoView({ block: 'center' }));
 });
 
 /**
@@ -18,7 +21,7 @@ test.beforeEach(async ({ page }) => {
  * of the window, so the note is placed by what the bar covers, not by which half it stands in.
  */
 async function barUnderCopy(page: Page, tag: 'header' | 'div', style: string): Promise<void> {
-  await page.getByRole('article').getByRole('button', { name: 'Copy' }).evaluate(
+  await page.getByRole('article').getByRole('button', { name: 'Copy', exact: true }).evaluate(
     (button, { tag, style }) => {
       const top = button.getBoundingClientRect().bottom + 4;
       const height = Math.min(window.innerHeight / 2 - 1, Math.max(80, window.innerHeight - 2 * top + 20));
@@ -33,7 +36,7 @@ async function barUnderCopy(page: Page, tag: 'header' | 'div', style: string): P
 
 /** Refuses a copy and says where its note went, beside Copy. */
 async function noteSide(page: Page): Promise<'below' | 'above'> {
-  const copy = page.getByRole('article').getByRole('button', { name: 'Copy' });
+  const copy = page.getByRole('article').getByRole('button', { name: 'Copy', exact: true });
   await copy.evaluate((el) => (el as HTMLElement).click());
   const words = page.getByText("Couldn't copy", { exact: true });
   await expect(words.locator('..')).toHaveCSS('opacity', '1');
@@ -61,7 +64,7 @@ test('a refused Copy stays below it when the bar there is off to the side', asyn
 test('in a 320 by 300 window a refused Copy whose note below would be half under the top bars goes to the clearer side', async ({ page }, testInfo) => {
   test.skip(!isPhone(testInfo), 'Only phones come this narrow.');
   await page.setViewportSize({ width: 320, height: 300 });
-  const copy = page.getByRole('article').getByRole('button', { name: 'Copy' });
+  const copy = page.getByRole('article').getByRole('button', { name: 'Copy', exact: true });
   // Copy's foot sits 8 px plus half a note above the foot of the top bars, so a note below it would be half covered.
   await copy.evaluate(async (button) => {
     let topBars = 0;
