@@ -12,6 +12,14 @@ const COPY_LABEL: Record<CopyState, string> = { idle: 'Copy', copied: 'Copied', 
 /** How long the button tells the outcome before it offers Copy again: a failure is read, so it stays longer. */
 const COPY_SHOWN_MS: Record<CopyState, number> = { idle: 0, copied: 2000, failed: 4000 };
 
+/** The nearest ancestor drawn fixed to the screen, which is where bars and the nav sit. */
+function fixedParent(el: Element): Element | null {
+  for (let node: Element | null = el; node !== null; node = node.parentElement) {
+    if (getComputedStyle(node).position === 'fixed') return node;
+  }
+  return null;
+}
+
 export interface CopyButtonProps {
   text: string;
   variant?: 'secondary' | 'ghost';
@@ -28,13 +36,13 @@ export function CopyButton({ text, variant = 'secondary', className }: CopyButto
   const [state, setState] = React.useState<CopyState>('idle');
   const anchor = React.useRef<HTMLSpanElement>(null);
   const callout = React.useRef<HTMLSpanElement>(null);
-  const [above, setAbove] = React.useState(false);
   React.useEffect(() => {
     if (state === 'idle') return undefined;
     const timer = window.setTimeout(() => setState('idle'), COPY_SHOWN_MS[state]);
     return () => window.clearTimeout(timer);
   }, [state]);
-  // Before it is drawn: keep the callout on screen, flipping above the button when there is no room below.
+  // Before it is drawn: keep the callout on screen, and flip it above the button when a fixed bar, such as
+  // the Ask box or the nav, or the screen's foot would hide it below.
   React.useLayoutEffect(() => {
     const box = callout.current;
     const host = anchor.current;
@@ -46,7 +54,12 @@ export function CopyButton({ text, variant = 'secondary', className }: CopyButto
     const room = document.documentElement.clientWidth - margin;
     const nudge = Math.max(Math.min(0, room - (place.left + size.width)), margin - place.left);
     box.style.setProperty('--nudge', `${nudge}px`);
-    setAbove(place.bottom + size.height + 96 > window.innerHeight && place.top - size.height - margin > 0);
+    const hiddenBelow = [0.1, 0.5, 0.9].some((at) => {
+      const hit = document.elementFromPoint(place.left + nudge + size.width * at, place.bottom + margin + size.height - 2);
+      return hit === null ? true : fixedParent(hit) !== null && fixedParent(hit) !== fixedParent(box);
+    });
+    if (hiddenBelow && place.top - size.height - margin > 0) box.dataset['above'] = '';
+    else delete box.dataset['above'];
   }, [state]);
   return (
     <span ref={anchor} className={styles['anchor']}>
@@ -68,7 +81,7 @@ export function CopyButton({ text, variant = 'secondary', className }: CopyButto
       <span
         ref={callout}
         aria-hidden="true"
-        className={cn(glass['glass'], glass['solid'], styles['callout'], above && styles['above'], state === 'failed' && styles['shown'])}
+        className={cn(glass['glass'], glass['solid'], styles['callout'], state === 'failed' && styles['shown'])}
       >
         <span>{COPY_LABEL.failed}</span>
         <span className={styles['hint']}>Select the text</span>

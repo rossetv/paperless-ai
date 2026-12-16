@@ -114,6 +114,8 @@ describe('Turn', () => {
 
   it('says plainly when the answer could not be copied, and never that it was', async () => {
     vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
+    // jsdom draws nothing, so it cannot say what is under a point.
+    document.elementFromPoint = () => null;
     renderTurn();
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
     expect(await screen.findByRole('status')).toHaveTextContent(/couldn.t copy/i);

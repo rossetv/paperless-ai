@@ -1,7 +1,12 @@
 import React from 'react';
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { CopyButton } from './CopyButton';
+
+beforeEach(() => {
+  // jsdom draws nothing, so it cannot say what is under a point.
+  document.elementFromPoint = () => null;
+});
 
 afterEach(() => {
   cleanup();
