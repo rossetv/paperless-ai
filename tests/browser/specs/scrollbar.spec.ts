@@ -1,9 +1,17 @@
-import { expect, isPhone, signIn, test } from '../support/app';
+import { expect, isPhone, signIn, test as base } from '../support/app';
 import { stage, user } from '../support/stage';
 
 // Classic scrollbars take width from the page only when it scrolls, so a short page and a
 // long one must still share their content edges.
-test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--disable-features=OverlayScrollbar'] } });
+// Only Chromium knows these flags: WebKit refuses to start with them, even for a test it skips.
+const test = base.extend({
+  launchOptions: [
+    async ({ browserName, launchOptions }, use) => {
+      await use(browserName === 'chromium' ? { ...launchOptions, ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--disable-features=OverlayScrollbar'] } : launchOptions);
+    },
+    { scope: 'worker' },
+  ],
+});
 
 test('a short page and a long one share their content edges when scrollbars take space', async ({ page }, testInfo) => {
   test.skip(isPhone(testInfo) || testInfo.project.name.startsWith('webkit'), 'classic scrollbars are forced in Chromium on a wide screen');
