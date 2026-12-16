@@ -1364,6 +1364,17 @@ describe('SettingsScreen', () => {
       await waitFor(() => expect(savedChanges()).toEqual({ OPENAI_API_KEY: 'sk-new' }));
     });
 
+    it('leaves no unsaved change after saving a replaced key', async () => {
+      await renderApi();
+      const openai = screen.getByRole('region', { name: 'OpenAI' });
+      await userEvent.click(within(openai).getByRole('button', { name: 'Replace' }));
+      await userEvent.type(within(openai).getByLabelText('API key'), 'sk-new');
+      await userEvent.click(screen.getByRole('button', { name: /^save/i }));
+      await screen.findByText('Settings saved.');
+      await waitFor(() => expect(document.querySelector('[data-save-bar="shown"]')).toBeNull());
+      expect(within(openai).getByRole('button', { name: 'Replace' })).toBeInTheDocument();
+    });
+
     it('keeps a closing job editor in place until its fold has played', async () => {
       let finish = (): void => undefined;
       const animate = vi.fn(() => ({

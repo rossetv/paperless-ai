@@ -74,6 +74,13 @@ describe('useUnsavedSettings', () => {
     expect(result.current.isDirty).toBe(false);
   });
 
+  it('settle() puts only the named keys back on the baseline', () => {
+    const { result } = renderHook(() => useUnsavedSettings(BASELINE));
+    act(() => result.current.setValues({ PAPERLESS_URL: 'http://y', SEARCH_TOP_K: 25 }));
+    act(() => result.current.settle(['PAPERLESS_URL']));
+    expect(result.current.changedKeys).toEqual(['SEARCH_TOP_K']);
+  });
+
   it('counts multiple distinct changed keys', () => {
     const { result } = renderHook(() => useUnsavedSettings(BASELINE));
     act(() => result.current.setValue('SEARCH_TOP_K', 25));
