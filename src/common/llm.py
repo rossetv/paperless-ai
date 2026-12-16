@@ -622,8 +622,13 @@ class OpenAIChatMixin:
         service_tier: str | None = None,
         usage_sink: list[LlmCallUsage] | None = None,
         cache_key: str | None = None,
+        deadline: float | None = None,
     ) -> str | None:
         """Run one chat completion, falling back through a chain of models.
+
+        With a *deadline* (a :func:`time.monotonic` time) every attempt is
+        held to what is left of it, and no further model is tried once it has
+        passed, so the whole chain stays within it.
 
         Tries *primary_model* then each of *fallback_models* (deduplicated) and
         returns the first successful reply's text, or ``None`` if every model
@@ -644,11 +649,19 @@ class OpenAIChatMixin:
             timeout=timeout,
             service_tier=service_tier,
         )
-        for model in models:
+        for tried, model in enumerate(models):
+            attempt = optional_params
+            if deadline is not None:
+                left = deadline - time.monotonic()
+                if tried and left <= 0:
+                    break
+                own = optional_params.get("timeout")
+                allowed = left if not isinstance(own, int | float) else min(left, own)
+                attempt = {**optional_params, "timeout": max(allowed, 1.0)}
             params: dict[str, object] = {
                 "model": model,
                 "messages": messages,
-                **optional_params,
+                **attempt,
             }
             completion = self._create_with_compat(params, model, cache_key=cache_key)
             if completion is None:

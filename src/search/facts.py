@@ -26,6 +26,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Literal, get_args
 
 from search.blocks import _UNSAFE, Block
+from search.own_reading import without_own_reading
 
 if TYPE_CHECKING:
     from search.models import AnswerStatus
@@ -772,8 +773,11 @@ def aggregate(
 
 
 _ASKS_EXCLUDED = re.compile(
-    r"\b(exclud\w*|left out|leave out|leaving out|omit\w*|ignor\w*|skipp?\w*"
-    r"|rejected|not counted|didn't count|did not count)\b",
+    r"\b(?:exclude|excluded|excludes|left out|leave out|leaving out|left off"
+    r"|omit|omitted|ignored|skipped"
+    r"|(?:not|never) (?:been )?(?:counted|included)"
+    r"|(?:was|were|is|are|did|do)(?:n['’]t| not) (?:count|counted|include|included)"
+    r")\b",
     re.IGNORECASE,
 )
 
@@ -935,8 +939,8 @@ def placeholder_values(facts: SetFacts) -> dict[str, str]:
     if facts.excluded and (facts.asked_excluded or not facts.rows):
         values["excluded"] = (
             f"{_documents(facts.excluded)} "
-            f"{'was' if facts.excluded == 1 else 'were'} judged not to be "
-            f"{facts.subject or 'what the question asks about'}"
+            f"{'was' if facts.excluded == 1 else 'were'} read and judged not to be "
+            "what the question asks about"
         )
     if facts.duplicates:
         values["duplicates"] = (
@@ -1005,12 +1009,6 @@ def _with_note(text: str, note: str) -> str:
     return f"{text}{'' if text.endswith(('.', '!', '?')) else '.'} {note}"
 
 
-_COVERAGE_WORDS = (
-    r"(?:so far|not (?:yet )?(?:been )?(?:checked|read)|haven't been (?:checked|read)"
-    r"|(?:un|not )checked|not the (?:full|whole|complete)\b[^.!?]*"
-    r"|not (?:a )?(?:full|complete)\b[^.!?]*|partial(?:ly)?|incomplete)"
-)
-_COVERAGE_SENTENCE = re.compile(_COVERAGE_WORDS, re.IGNORECASE)
 _COVERAGE_OPENING = re.compile(
     r"^(?:from|based on|going by|according to)\s+the\s+documents?\s+"
     r"(?:checked|read|reviewed)(?:\s+so far)?\s*,\s*",
@@ -1021,20 +1019,13 @@ _COVERAGE_OPENING = re.compile(
 def _without_own_coverage_note(text: str) -> str:
     """*text* without the writer's own caveat about how much was checked.
 
-    The app adds that note itself, once. Only a sentence with no figure, no
-    placeholder and no citation is dropped whole, and an opening clause like
-    "From the documents checked so far," is cut, so no figure is touched.
+    The app adds that note itself, once: a whole sentence about the writer's
+    own reading goes (:func:`~search.own_reading.without_own_reading`), and an
+    opening clause like "From the documents checked so far," is cut.
     """
-    kept = []
-    for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
-        bare = not re.search(r"\d|\{\{|\[", sentence)
-        if bare and _COVERAGE_SENTENCE.search(sentence):
-            continue
-        cut = _COVERAGE_OPENING.sub("", sentence, count=1)
-        if cut != sentence and cut:
-            cut = cut[0].upper() + cut[1:]
-        kept.append(cut)
-    return " ".join(kept) or text
+    kept = without_own_reading(text).lstrip()
+    cut = _COVERAGE_OPENING.sub("", kept, count=1)
+    return cut[:1].upper() + cut[1:] if cut != kept and cut else cut or text
 
 
 def _fill(text: str, facts: SetFacts) -> tuple[str, bool]:
