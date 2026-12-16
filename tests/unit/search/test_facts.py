@@ -335,7 +335,7 @@ def test_a_partial_total_says_so_in_its_own_words():
 
     assert "£1,284.50" in text and "(leaving out" not in text
     assert (
-        "1 document whose amount could not be confirmed is left out of these figures."
+        "1 document whose amount could not be confirmed is left out of the total."
         in text
     )
     assert text.count("checked so far") == 1
@@ -805,3 +805,33 @@ def test_the_fallback_says_the_documents_are_left_out_once():
 
     assert text.count("left out") == 1
     assert "[5]" in text and "checked so far" in text
+
+
+def test_one_figure_with_a_count_is_left_out_of_that_figure_not_these_figures():
+    facts = _total([_bill(1, "10.00"), _bill(2, "3.00"), _bill(5, None)])
+
+    total = fill_placeholders("{{total}} over {{count}}.", facts)
+    highest = fill_placeholders("The largest is {{highest}} of {{count}}.", facts)
+
+    assert "left out of the total." in total
+    assert "left out of this figure." in highest
+    assert "these figures" not in total + highest
+
+
+def test_a_missing_placeholder_with_a_figure_names_the_document_once():
+    facts = _total([_bill(1, "10.00"), _bill(5, None)])
+
+    text = fill_placeholders("You spent {{total}}. {{missing}}.", facts)
+
+    assert text.count("[5]") == 1
+    assert text.count("could not be confirmed") == 0
+    assert "so it is left out of the total." in text
+
+
+def test_the_fallback_never_uses_the_per_figure_qualifier():
+    facts = _total([_bill(1, "10.00"), _bill(5, None)], order=[1, 5, 7])
+
+    text = fallback_answer(facts)
+
+    assert "(leaving out" not in text
+    assert text.count("[5]") == 1
