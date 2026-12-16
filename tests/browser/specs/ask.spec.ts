@@ -380,11 +380,10 @@ test('text in a block is shown as written, its markup never drawn', async ({ pag
   await capture(page, testInfo, 'table-and-facts');
 });
 
-test('an answer from part of a set says how much it read and shows no total', async ({ page }, testInfo) => {
+test('a set answer that counts only some of its matches says how many in words and shows no total', async ({ page }, testInfo) => {
   await page.goto(askUrl(PARTIAL));
   const turn = answers(page);
-  await expect(turn.getByText(/^Partly answered from 3 documents/)).toBeVisible();
-  await expect(turn.getByText(/^Read 3 of \d+ matching documents$/)).toBeVisible();
+  await expect(turn.getByText(/^Partly answered: only 3 of 5 matching documents counted/)).toBeVisible();
   const table = turn.getByRole('region', { name: 'Bills read' });
   await expect(table).toContainText('Water');
   await expect(table).not.toContainText('Total');
