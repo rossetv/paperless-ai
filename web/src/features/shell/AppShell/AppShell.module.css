@@ -112,6 +112,13 @@
     visibility var(--duration-quick) var(--easing-linear);
 }
 
+/* The dot-only status and the account button are 44px targets: a gap of 16 keeps them 8 apart. */
+@media (width < 960px) {
+  .end {
+    gap: var(--space-16);
+  }
+}
+
 /* Until the window is 900px wide the document's column (640px plus its margins) runs under the
    wordmark, where its cream paper would hide the light text: the wordmark makes way. */
 @media (width < 900px) {
