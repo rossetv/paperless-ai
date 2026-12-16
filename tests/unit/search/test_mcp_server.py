@@ -17,7 +17,6 @@ from starlette.testclient import TestClient
 from search.mcp_server import build_mcp_app as _real_build_mcp_app
 from search.models import Continuation, Coverage, SearchResult
 from search.offload import LazySemaphore
-from search.wire.search import SYNC_TOTAL_DEADLINE_S
 from tests.helpers.factories import (
     make_search_result,
     make_search_settings,
@@ -414,23 +413,6 @@ async def test_instructions_and_tool_descriptions_warn_of_untrusted_data() -> No
     assert "untrusted" in (mcp_app._server.instructions or "").lower()
     for tool in listed.tools:
         assert "untrusted" in (tool.description or "").lower(), tool.name
-
-
-@pytest.mark.anyio
-async def test_deep_search_states_the_read_limit_the_server_uses(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from search import mcp_server
-    from tests.helpers.mcp_client import connect_client
-
-    monkeypatch.setattr(mcp_server, "READ_LIMIT", 123)
-    mcp_app = build_mcp_app(_make_core(), _make_settings(), _app_db_path())
-
-    async with connect_client(mcp_app._server) as client:
-        listed = await client.list_tools()
-
-    deep = next(tool for tool in listed.tools if tool.name == "deep_search")
-    assert "up to 123 matching documents" in (deep.description or "")
 
 
 def test_unauthenticated_request_is_rejected_with_401() -> None:
@@ -850,7 +832,7 @@ async def test_deep_search_trims_surrounding_whitespace() -> None:
 
 
 @pytest.mark.anyio
-async def test_deep_search_reads_as_many_as_asked_within_the_short_deadline() -> None:
+async def test_deep_search_answers_within_what_an_mcp_client_waits() -> None:
     from tests.helpers.mcp_client import connect_client
 
     core = _make_core()
@@ -858,16 +840,42 @@ async def test_deep_search_reads_as_many_as_asked_within_the_short_deadline() ->
 
     async with connect_client(mcp_app._server) as client:
         result = await client.call_tool(
-            "deep_search",
-            {"question": "how much did I spend on fuel", "read_limit": 812},
+            "deep_search", {"question": "how much did I spend on fuel"}
         )
 
     assert result.isError is False
     kwargs = core.answer.call_args.kwargs
-    assert kwargs["read_limit"] == 812
-    # MCP clients give up waiting well before the stream's reading deadline.
-    assert kwargs["deadline_s"] == 45
-    assert kwargs["total_deadline_s"] == SYNC_TOTAL_DEADLINE_S
+    # MCP clients give up at about two minutes, well before the agent's own
+    # ceiling; searching and the answering turns must both end within it, and
+    # the turn that crosses the search time still has room to answer.
+    assert kwargs["max_seconds"] == 70
+    assert kwargs["answer_seconds"] >= 45
+    assert kwargs["max_seconds"] + kwargs["answer_seconds"] < 120
+
+
+@pytest.mark.anyio
+async def test_a_deep_search_cut_short_does_not_send_the_caller_to_settings() -> None:
+    from search.agent import UNFINISHED_NOTE
+    from search.core import _LIMIT_REASON
+    from tests.helpers.mcp_client import connect_client
+
+    core = _make_core(
+        answer_result=dataclasses.replace(
+            make_search_result(answer=UNFINISHED_NOTE),
+            answer_status="partial",
+            status_reason=_LIMIT_REASON,
+        )
+    )
+    mcp_app = build_mcp_app(core, _make_settings(), _app_db_path())
+
+    async with connect_client(mcp_app._server) as client:
+        result = await client.call_tool("deep_search", {"question": "fuel"})
+
+    payload = json.loads(result.content[0].text)
+    assert payload["answer_status"] == "partial"
+    for text in (payload["answer"], payload["status_reason"]):
+        assert "limits" in text
+        assert "Settings" not in text
 
 
 @pytest.mark.anyio
@@ -932,3 +940,55 @@ async def test_deep_search_says_why_it_is_partial_and_how_many_were_noted() -> N
     payload = json.loads(result.content[0].text)
     assert payload["status_reason"] == "no receipt found for the 2026 renewal"
     assert payload["coverage"]["noted"] == 13
+
+
+@pytest.mark.anyio
+async def test_deep_search_answers_with_the_agent_and_keeps_no_conversation() -> None:
+    from search.models import PhaseRecord
+    from tests.helpers.mcp_client import connect_client
+
+    step = PhaseRecord("semantic_search", 'Searched "x"', {"query": "x"}, None, None, 5)
+    core = _make_core(
+        answer_result=dataclasses.replace(
+            _answer_result(), steps=(step,), conversation_id=None
+        )
+    )
+    mcp_app = build_mcp_app(core, _make_settings(), _app_db_path())
+
+    async with connect_client(mcp_app._server) as client:
+        result = await client.call_tool(
+            "deep_search", {"question": "What does the invoice cover?"}
+        )
+
+    kwargs = core.answer.call_args.kwargs
+    assert kwargs.get("owner") is None
+    assert kwargs.get("conversation_id") is None
+    payload = json.loads(result.content[0].text)
+    assert "Acme Ltd" in payload["answer"]
+    # The agent's steps, like the trace, are for the web app.
+    assert "steps" not in payload
+
+
+@pytest.mark.anyio
+async def test_deep_search_with_a_model_that_cannot_call_tools_says_so() -> None:
+    from common.tool_chat import ToolsUnsupported
+    from tests.helpers.mcp_client import connect_client
+
+    core = _make_core()
+    core.answer.side_effect = ToolsUnsupported("The model tiny cannot use tools.")
+    mcp_app = build_mcp_app(core, _make_settings(), _app_db_path())
+
+    async with connect_client(mcp_app._server) as client:
+        result = await client.call_tool("deep_search", {"question": "Invoice?"})
+
+    assert result.isError is True
+    assert "cannot use tools" in result.content[0].text
+
+
+def test_the_answering_agent_is_never_given_deep_search() -> None:
+    from search import agent
+    from search.agent_tools import AGENT_TOOLS
+
+    offered = {spec.name for spec in AGENT_TOOLS} | {agent.FINAL_ANSWER_TOOL.name}
+
+    assert "deep_search" not in offered

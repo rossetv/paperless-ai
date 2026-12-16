@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import type { PhaseRecord } from '../../api/types';
 import {
   buildAskRequest,
+  conversationIdOf,
+  traceRecords,
   historyOf,
   plainAnswer,
   progressSteps,
@@ -112,6 +114,12 @@ describe('readAnswer', () => {
   it('reads a marker that cites several sources at once', () => {
     const [units] = readAnswer('Both say so [7, 9]', sources);
     expect(units?.at(-1)?.cites.map((c) => c.n)).toEqual([1, 2]);
+  });
+
+  it('numbers the agent\'s [doc id] citations the same way, however it groups them', () => {
+    expect(plainAnswer('Paid 39.99 EUR [doc 7][doc 9].', sources)).toBe('Paid 39.99 EUR [1] [2].');
+    expect(plainAnswer('Both [Doc 7, doc 9] and [doc 9,7]', sources)).toBe('Both [1] [2] and [2] [1]');
+    expect(plainAnswer('See [doc 42] here', sources, true)).toBe('See here');
   });
 
   it('keeps a marker naming no source as text, or drops it when asked', () => {
@@ -230,5 +238,52 @@ describe('progressSteps', () => {
 
   it('shows one step for an answer found from earlier', () => {
     expect(progressSteps([record('cache')], null, 10)).toEqual([{ key: 'cache', label: 'Found this answer from earlier', done: true }]);
+  });
+});
+
+describe('follow-ups continue the conversation', () => {
+  it('sends the previous answer\'s conversation id, and none for a new question', () => {
+    expect(buildAskRequest('q', FILTERS, [], [], undefined, 'c-1')).toMatchObject({ conversation_id: 'c-1' });
+    expect(buildAskRequest('q', FILTERS, [], [])).not.toHaveProperty('conversation_id');
+  });
+
+  it('takes the id from the latest turn only', () => {
+    const first = { ...turn('q1', 'a1'), result: result({ conversation_id: 'c-1' }) };
+    const second = { ...turn('q2', 'a2'), result: result({ conversation_id: 'c-2' }) };
+    expect(conversationIdOf([first, second])).toBe('c-2');
+    expect(conversationIdOf([])).toBeUndefined();
+    expect(conversationIdOf([turn('q', 'a')])).toBeUndefined();
+  });
+});
+
+describe('traceRecords', () => {
+  it('prefers the agent steps and falls back to the old trace', () => {
+    const old = [record('plan')];
+    expect(traceRecords(result({ trace: { phases: old } }))).toBe(old);
+    const steps = traceRecords(result({ steps: [{ phase: 'semantic_search', detail: { query: 'x', results: 2 } }, {}] }));
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({ phase: 'semantic_search', detail: { query: 'x', results: 2 }, tokens: null });
+  });
+});
+
+describe('progressSteps for the agent', () => {
+  it('shows each tool step in words, then the one running', () => {
+    const steps = progressSteps(
+      [record('semantic_search', { query: 'electricity bill', results: 12 }), record('fetch_documents', { document_ids: [1, 2, 3], chars: 41_000 })],
+      'answer',
+      10,
+    );
+    expect(steps.map((s) => s.label)).toEqual([
+      "Searched 'electricity bill' · 12 results",
+      'Read 3 documents · 41k characters',
+      'Writing the answer',
+    ]);
+    expect(steps.map((s) => s.done)).toEqual([true, true, false]);
+    expect(new Set(steps.map((s) => s.key)).size).toBe(3);
+  });
+
+  it('shows a running first tool and never crashes on an unknown one', () => {
+    expect(progressSteps([], 'keyword_search', 10).map((s) => s.label)).toEqual(['Looking up keywords']);
+    expect(progressSteps([record('mystery')], null, 10).map((s) => s.label)).toEqual(['Used mystery']);
   });
 });

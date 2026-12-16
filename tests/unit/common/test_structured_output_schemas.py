@@ -75,13 +75,7 @@ def _nodes(node: object):
 
 def test_the_app_schemas_are_found() -> None:
     names = {name.rsplit(".", 1)[1] for name in _SCHEMAS}
-    assert {
-        "PLANNER_JSON_SCHEMA",
-        "SYNTHESISER_JSON_SCHEMA",
-        "NOTE_JSON_SCHEMA",
-        "SCAN_JSON_SCHEMA",
-        "CLASSIFICATION_JSON_SCHEMA",
-    } <= names
+    assert {"CLASSIFICATION_JSON_SCHEMA"} <= names
 
 
 @pytest.mark.parametrize("name", sorted(_SCHEMAS))

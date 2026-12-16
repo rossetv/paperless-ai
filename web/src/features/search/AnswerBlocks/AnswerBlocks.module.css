@@ -374,6 +374,38 @@
   fill: var(--colour-accent);
 }
 
+/* An unfinished period is drawn open: an outline in place of a fill, and "~" before its value. */
+.bar-partial {
+  fill: none;
+  stroke: var(--colour-text-tertiary);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+}
+
+.bar-partial.lit {
+  fill: none;
+  stroke: var(--colour-accent);
+}
+
+.dot-partial {
+  stroke-dasharray: 2 2;
+}
+
+/* An empty period is a short dashed tick on the baseline and a break in the line. */
+.gap-mark {
+  stroke: var(--colour-text-tertiary);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 3;
+}
+
+.chart-notes {
+  margin: var(--space-12) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-secondary);
+}
+
 .line {
   fill: none;
   stroke: var(--colour-text-secondary);
@@ -477,6 +509,16 @@
   inset: 0 auto 0 0;
   border-radius: 0 var(--radius-thumb) var(--radius-thumb) 0;
   background-color: var(--bar);
+}
+
+.hbar-partial {
+  border: var(--space-1) dashed var(--colour-text-tertiary);
+  border-left: 0;
+  background: none;
+}
+
+.hbar-gap .hbar-track {
+  border-bottom: var(--space-1) dashed var(--colour-text-tertiary);
 }
 
 .hbar-avg {
@@ -701,4 +743,30 @@
   font-size: var(--font-size-footnote);
   line-height: var(--line-height-snug);
   color: var(--colour-text-secondary);
+}
+
+/* A drawn figure sits in the same hairline frame, on the page's own surface so a dark figure keeps its contrast. */
+.svg-figure {
+  margin: 0;
+  border: var(--space-1) solid var(--colour-line);
+  border-radius: var(--radius-small);
+  padding: var(--space-12);
+}
+
+/* Capped both ways, so a very tall or wide figure shrinks to fit instead of stretching the page. */
+.svg-image {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 70vh;
+  object-fit: contain;
+  margin: 0 auto;
+}
+
+.svg-caption {
+  margin-top: var(--space-12);
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-snug);
+  color: var(--colour-text-tertiary);
 }

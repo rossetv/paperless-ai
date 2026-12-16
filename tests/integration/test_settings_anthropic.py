@@ -221,7 +221,7 @@ def test_providers_answers_each_provider_with_defaults_and_models(
         "effort": "none",
     }
     assert anthropic_defaults["answer"] == {
-        "model": "claude-opus-5-5",
+        "model": "claude-sonnet-5-5",
         "effort": "medium",
     }
     assert providers["ollama"]["models"] == []
@@ -316,9 +316,7 @@ def test_providers_keeps_the_recommended_models_by_name_when_the_key_does_not_li
     with _fake(_FakeClient(models=[("claude-old-1", "Claude Old 1")])):
         models = _providers(client)["anthropic"]["models"]
     assert [(m["id"], m["label"], m["current"]) for m in models] == [
-        ("claude-opus-5-5", "Claude Opus 5.5", True),
         ("claude-sonnet-5-5", "Claude Sonnet 5.5", True),
-        ("claude-haiku-5-5", "Claude Haiku 5.5", True),
         ("claude-old-1", "Claude Old 1", False),
     ]
 
@@ -334,7 +332,6 @@ def test_providers_keeps_a_current_model_a_saved_job_uses_by_name_when_the_key_d
         models = _providers(client)["anthropic"]["models"]
     assert [(m["id"], m["label"], m["current"]) for m in models] == [
         ("claude-fable-5-2", "Claude Fable 5.2", True),
-        ("claude-opus-5-5", "Claude Opus 5.5", True),
         ("claude-sonnet-5-5", "Claude Sonnet 5.5", True),
         ("claude-haiku-5-5", "Claude Haiku 5.5", True),
         ("claude-old-1", "Claude Old 1", False),

@@ -42,8 +42,13 @@ export interface TableBlock {
 
 export interface ChartPoint {
   label: string;
+  /** Zero for a gap, which has no value to draw. */
   value: number;
   cites: Cites;
+  /** Some documents of this period were not read or confirmed, so the value may be low. */
+  partial: boolean;
+  /** No document was found in this period; drawn as a break. */
+  gap: boolean;
 }
 
 export interface ChartBlock {
@@ -74,7 +79,15 @@ export interface FactsBlock {
   items: { label: string; value: string; cites: Cites }[];
 }
 
-export type Block = FigureBlock | TableBlock | ChartBlock | TimelineBlock | FactsBlock;
+/** A figure the agent drew, as sanitised SVG text; shown only as an image, never as markup. */
+export interface SvgBlock {
+  type: 'svg';
+  svg: string;
+  title: string;
+  caption: string | null;
+}
+
+export type Block = FigureBlock | TableBlock | ChartBlock | TimelineBlock | FactsBlock | SvgBlock;
 
 const MAX_BLOCKS = 6;
 const LOCALE = 'en-GB';
@@ -146,6 +159,58 @@ export function chartValue(block: ChartBlock, value: number, whole = false): str
   return block.currency !== null
     ? formatMoney(value, block.currency, whole)
     : formatNumber(value, block.unit);
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** A period label as words: "2026-02" is "Feb 2026", "2026" stays; anything else is kept as sent. */
+function periodWords(label: string): { month: string | null; year: string } | null {
+  const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(label);
+  if (m !== null) return { month: MONTHS[Number(m[2]) - 1]!, year: m[1]! };
+  return /^\d{4}$/.test(label) ? { month: null, year: label } : null;
+}
+
+/** A run of consecutive periods as words: "Feb–Mar 2026", "Dec 2025–Feb 2026", "2021–2023". */
+function runWords(labels: string[]): string {
+  const first = periodWords(labels[0]!);
+  const last = periodWords(labels[labels.length - 1]!);
+  if (first === null || last === null) return labels.join(', ');
+  const start = first.month !== null ? `${first.month} ${first.year}` : first.year;
+  const end = last.month !== null ? `${last.month} ${last.year}` : last.year;
+  if (labels.length === 1) return start;
+  if (first.year === last.year && first.month !== null && last.month !== null) {
+    return `${first.month}–${last.month} ${first.year}`;
+  }
+  return `${start}–${end}`;
+}
+
+/**
+ * What a chart leaves out, in words, so no gap or unfinished period is shown by
+ * shape or tone alone: the empty stretches, then the periods with unconfirmed amounts.
+ */
+export function chartNotes(block: ChartBlock): string[] {
+  const notes: string[] = [];
+  const runs: string[][] = [];
+  let open = false;
+  for (const p of block.points) {
+    if (!p.gap) {
+      open = false;
+    } else if (open) {
+      runs[runs.length - 1]!.push(p.label);
+    } else {
+      runs.push([p.label]);
+      open = true;
+    }
+  }
+  if (runs.length > 0) notes.push(`No documents found for ${runs.map(runWords).join(', ')}`);
+  const partial = block.points.filter((p) => p.partial);
+  const read = block.points.filter((p) => !p.gap);
+  if (partial.length > 0 && partial.length === read.length) {
+    notes.push('Some amounts in every period are not confirmed');
+  } else if (partial.length > 0) {
+    notes.push(`Some amounts in ${partial.map((p) => runWords([p.label])).join(', ')} not confirmed`);
+  }
+  return notes;
 }
 
 /**
@@ -243,12 +308,20 @@ function readChart(raw: Raw, cite: (v: unknown) => Cites): ChartBlock | null {
   const points: ChartPoint[] = [];
   for (const point of rawPoints) {
     const label = isRecord(point) ? text(point['label'], 12) : null;
-    const value = isRecord(point) ? finite(point['value']) : null;
-    if (label === null || value === null || !isRecord(point)) return null;
-    points.push({ label, value, cites: cite(point['cite']) });
+    if (label === null || !isRecord(point)) return null;
+    if (point['gap'] === true) {
+      if (point['value'] !== null) return null;
+      points.push({ label, value: 0, cites: [], partial: false, gap: true });
+      continue;
+    }
+    const value = finite(point['value']);
+    if (value === null) return null;
+    points.push({ label, value, cites: cite(point['cite']), partial: point['partial'] === true, gap: false });
   }
+  const read = points.filter((p) => !p.gap);
+  if (read.length === 0) return null;
   // A bar starts at zero, so a negative amount has no honest bar.
-  if (kind === 'bar' && points.some((p) => p.value < 0)) return null;
+  if (kind === 'bar' && read.some((p) => p.value < 0)) return null;
   const currency = currencyCode(raw['currency']);
   const highlightLabel = text(raw['highlight'], 12);
   const highlight =
@@ -262,7 +335,7 @@ function readChart(raw: Raw, cite: (v: unknown) => Cites): ChartBlock | null {
     points,
     highlight: highlight >= 0 ? highlight : null,
     average:
-      raw['average'] === true ? points.reduce((sum, p) => sum + p.value, 0) / points.length : null,
+      raw['average'] === true ? read.reduce((sum, p) => sum + p.value, 0) / read.length : null,
   };
 }
 
@@ -296,12 +369,25 @@ function readFacts(raw: Raw, cite: (v: unknown) => Cites): FactsBlock | null {
   return { type: 'facts', title, cites: shared.cites, items: shared.parts };
 }
 
+/** The server's own cap on a figure's text. */
+export const MAX_SVG_CHARS = 200_000;
+
+function readSvg(raw: Raw): SvgBlock | null {
+  const svg = raw['svg'];
+  const title = text(raw['title'], 120);
+  if (typeof svg !== 'string' || title === null) return null;
+  if (svg.length > MAX_SVG_CHARS || !svg.trimStart().startsWith('<svg')) return null;
+  const caption = raw['caption'] === undefined || raw['caption'] === null ? null : text(raw['caption'], 300);
+  return { type: 'svg', svg, title, caption };
+}
+
 const READERS: Record<Block['type'], (raw: Raw, cite: (v: unknown) => Cites) => Block | null> = {
   figure: readFigure,
   table: readTable,
   chart: readChart,
   timeline: readTimeline,
   facts: readFacts,
+  svg: readSvg,
 };
 
 /**
@@ -322,13 +408,11 @@ export function readBlocks(raw: unknown, sources: readonly SourceDocument[]): Bl
   };
   const blocks: Block[] = [];
   for (const item of raw) {
-    if (
-      !isRecord(item) ||
-      typeof item['type'] !== 'string' ||
-      !Object.hasOwn(READERS, item['type'])
-    )
-      continue;
-    const block = READERS[item['type'] as Block['type']](item, cite);
+    if (!isRecord(item)) continue;
+    // The figure may be tagged by `kind`, since a chart's own `kind` already means bar or line.
+    const type = item['type'] ?? (item['kind'] === 'svg' ? 'svg' : undefined);
+    if (typeof type !== 'string' || !Object.hasOwn(READERS, type)) continue;
+    const block = READERS[type as Block['type']](item, cite);
     if (block === null) continue;
     if (block.type === 'figure' && blocks.some((b) => b.type === 'figure')) continue;
     blocks.push(block);

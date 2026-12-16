@@ -5,13 +5,11 @@ An injected clock makes TTL expiry deterministic without sleeping.
 
 from __future__ import annotations
 
-from dataclasses import replace
 
 from search.cache import (
     SearchResultCache,
     build_cache_key,
     get_search_result_cache,
-    is_cacheable,
     reset_search_result_cache,
 )
 from store.reader import SearchFilters
@@ -165,76 +163,6 @@ class TestBound:
         assert cache.size() <= _MAX_ENTRIES
 
 
-class TestIsCacheable:
-    """Answered (sourced), clarify, and no-match all cache; the synth final-mode
-    fallback never does. A no-match relies on the index-version key for
-    invalidation, not a timer."""
-
-    def test_answer_with_sources_is_cacheable(self) -> None:
-        result = make_search_result(
-            answer="A real answer [1].", sources=(make_source_document(),)
-        )
-        assert is_cacheable(result) is True
-
-    def test_empty_answer_is_not_cacheable(self) -> None:
-        result = make_search_result(answer="", sources=(make_source_document(),))
-        assert is_cacheable(result) is False
-
-    def test_answered_without_sources_is_not_cacheable(self) -> None:
-        result = make_search_result(answer="text", sources=())
-        assert is_cacheable(result) is False
-
-    def test_no_match_is_cacheable(self) -> None:
-        # A no-match is cached too; the index version evicts it when the corpus
-        # changes.
-        from search.core import _NO_MATCHES_ANSWER
-
-        result = make_search_result(
-            answer=_NO_MATCHES_ANSWER, sources=(), outcome_kind="no_match"
-        )
-        assert is_cacheable(result) is True
-
-    def test_no_match_from_a_building_index_is_not_cacheable(self) -> None:
-        # The corpus may not change the cache version while it fills.
-        from search.core import _NO_MATCHES_ANSWER
-
-        result = replace(
-            make_search_result(
-                answer=_NO_MATCHES_ANSWER, sources=(), outcome_kind="no_match"
-            ),
-            no_match_reason="index_building",
-        )
-        assert is_cacheable(result) is False
-
-    def test_clarify_is_cacheable(self) -> None:
-        from search.core import _CLARIFY_ANSWER
-
-        result = make_search_result(
-            answer=_CLARIFY_ANSWER, sources=(), outcome_kind="clarify"
-        )
-        assert is_cacheable(result) is True
-
-    def test_synth_final_fallback_sentinel_is_not_cacheable(self) -> None:
-        # An "answered" outcome carrying the degrade sentinel must never cache, so
-        # a model recovery is visible on the very next query.
-        from search.synthesizer import _FALLBACK_FINAL_ANSWER
-
-        result = make_search_result(
-            answer=_FALLBACK_FINAL_ANSWER, sources=(make_source_document(),)
-        )
-        assert is_cacheable(result) is False
-
-    def test_a_refused_answer_is_not_cacheable(self) -> None:
-        # Otherwise the same question gets the refusal from the cache for the
-        # whole TTL, even once another model or rewording would answer it.
-        from search.synthesizer import _REFUSED_FINAL_ANSWER
-
-        result = make_search_result(
-            answer=_REFUSED_FINAL_ANSWER, sources=(make_source_document(),)
-        )
-        assert is_cacheable(result) is False
-
-
 class TestTraceCostRoundTrip:
     """A populated trace + cost summary survives the cache byte-for-byte, and a
     cache hit emits exactly one ``cache`` phase before returning the cached
@@ -357,70 +285,3 @@ def test_the_same_documents_in_another_order_make_the_same_key() -> None:
         )
 
     assert _key(filters=scoped((9, 4, 7))) == _key(filters=scoped((4, 7, 9)))
-
-
-class TestNotFoundCacheable:
-    """A not-found answer has no sources and is still worth caching."""
-
-    def test_a_not_found_answer_is_cacheable(self) -> None:
-        result = replace(
-            make_search_result(answer="No council tax bill for 2019.", sources=()),
-            answer_status="not_found",
-        )
-        assert is_cacheable(result) is True
-
-    def test_a_degraded_answer_marked_not_found_is_still_not_cacheable(self) -> None:
-        from search.synthesizer import _FALLBACK_FINAL_ANSWER, _REFUSED_FINAL_ANSWER
-
-        for answer in (_FALLBACK_FINAL_ANSWER, _REFUSED_FINAL_ANSWER):
-            result = replace(
-                make_search_result(answer=answer, sources=()),
-                answer_status="not_found",
-            )
-            assert is_cacheable(result) is False
-
-    def test_an_empty_not_found_answer_is_not_cacheable(self) -> None:
-        result = replace(
-            make_search_result(answer="", sources=()), answer_status="not_found"
-        )
-        assert is_cacheable(result) is False
-
-
-def test_a_larger_read_limit_makes_a_different_key() -> None:
-    first = build_cache_key(
-        query="gas in 2025", filters=None, index_version="1:1", read_limit=None
-    )
-    rest = build_cache_key(
-        query="gas in 2025", filters=None, index_version="1:1", read_limit=812
-    )
-    assert first != rest
-
-
-class TestSetAnswerCacheable:
-    """A set question stopped by the moment is asked again, not served again."""
-
-    @staticmethod
-    def _partial(reason: str):
-        from search.models import Continuation
-
-        return replace(
-            make_search_result(
-                answer="You paid £10.00 so far [1].",
-                sources=(make_source_document(),),
-            ),
-            answer_status="partial",
-            continuation=Continuation(read_limit=300, remaining=5, reason=reason),  # type: ignore[arg-type]
-        )
-
-    def test_a_partial_stopped_by_time_errors_or_quota_is_not_cacheable(self) -> None:
-        for reason in ("time", "errors", "quota"):
-            assert is_cacheable(self._partial(reason)) is False, reason
-
-    def test_a_partial_stopped_at_the_read_limit_is_cacheable(self) -> None:
-        assert is_cacheable(self._partial("limit")) is True
-
-    def test_a_set_answer_the_model_did_not_write_is_not_cacheable(self) -> None:
-        result = make_search_result(
-            answer="12 documents match.", sources=(make_source_document(),)
-        )
-        assert is_cacheable(result, written=False) is False

@@ -1,29 +1,26 @@
-"""Typed parts of an answer beside its prose: figure, table, chart, timeline, facts.
+"""Typed parts of an answer beside its prose: figure, table, chart, timeline,
+facts, and a drawing (svg).
 
-The synthesiser may return a ``blocks`` list with its answer. It is written
-from untrusted document text, so :func:`read_blocks` keeps only blocks that
-are whole and well formed, and rebuilds each from known keys: a block with a
-field of the wrong type, too long, holding markup or a link, a number that is
-not finite, or citing no document among the answer's sources is dropped,
-never passed on. Every field stays a plain string or number; the app draws
-the blocks itself as text.
+The answering agent may send a ``blocks`` list with its answer. It is written
+from untrusted document text, so :func:`validate_agent_blocks` keeps only
+blocks that are whole and well formed, and rebuilds each from known keys: a
+block with a field of the wrong type, too long, holding markup or a link, or a
+number that is not finite is dropped, never passed on. Every field stays a
+plain string or number; the app draws the blocks itself as text. A drawing is
+kept only as :func:`search.svg.sanitize_svg` cleans it.
 
-Each block cites document ids in ``cite`` lists, as the prose's ``[id]``
-markers do. An id outside the sources is removed from its list.
-
-A sum, average or count is only as whole as the documents it was made from:
-when the answer read only part of the matching set, a table keeps its rows but
-loses its total (and any row written as one), a chart loses its average line,
-and a figure, fact or event the model flagged as a sum, average or count is
-dropped. Without the flag, the label stands in.
+Each block may cite document ids in ``cite`` lists; only plain positive ids
+are kept.
 """
 
 from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping
 from datetime import date
+
+from search.svg import sanitize_svg
 
 Block = dict[str, object]
 _Cite = Callable[[object], list[int]]
@@ -48,11 +45,6 @@ _UNSAFE = re.compile(
     re.IGNORECASE,
 )
 _COLUMN_KINDS = ("text", "date", "money", "number")
-# Read only when a figure comes without its ``aggregate`` flag; English only.
-_AGGREGATE_LABEL = re.compile(
-    r"\b(?:total|sum|average|mean|count|number of|altogether|combined|overall)\b",
-    re.IGNORECASE,
-)
 _TONES = ("up", "down", "flat")
 
 
@@ -195,24 +187,41 @@ def _table(raw: Mapping[str, object], cite: _Cite) -> Block:
     }
 
 
-def _chart(raw: Mapping[str, object], cite: _Cite) -> Block:
+def _chart(raw: Mapping[str, object], cite: _Cite, *, gaps: bool = False) -> Block:
+    """A bar or line chart; with *gaps*, a point with a null value is a gap."""
     kind = raw.get("kind")
     if kind not in ("bar", "line"):
         raise _Invalid
     points: list[Block] = []
     for raw_point in _list(raw.get("points"), 3, 24):
         point = _record(raw_point)
+        if point.get("gap") is True or (gaps and point.get("value") is None):
+            # An empty period inside the range: a break, with no value to draw.
+            if point.get("value") is not None:
+                raise _Invalid
+            points.append(
+                {
+                    "label": _text(point.get("label"), 12),
+                    "value": None,
+                    "cite": [],
+                    "gap": True,
+                }
+            )
+            continue
         value = _finite(point.get("value"))
         # A bar starts at zero, so a negative amount has no honest bar.
         if kind == "bar" and value < 0:
             raise _Invalid
-        points.append(
-            {
-                "label": _text(point.get("label"), 12),
-                "value": value,
-                "cite": cite(point.get("cite")),
-            }
-        )
+        read: Block = {
+            "label": _text(point.get("label"), 12),
+            "value": value,
+            "cite": cite(point.get("cite")),
+        }
+        if isinstance(point.get("partial"), bool):
+            read["partial"] = point["partial"]
+        points.append(read)
+    if all(p.get("gap") for p in points):
+        raise _Invalid
     currency = _currency(raw.get("currency"))
     highlight = _optional_text(raw.get("highlight"), 12)
     return {
@@ -266,6 +275,18 @@ def _facts(raw: Mapping[str, object], cite: _Cite) -> Block:
     }
 
 
+def _svg(raw: Mapping[str, object], _cite: _Cite) -> Block:
+    svg = sanitize_svg(raw.get("svg"))
+    if svg is None:
+        raise _Invalid
+    return {
+        "type": "svg",
+        "svg": svg,
+        "title": _text(raw.get("title"), 120),
+        "caption": _optional_text(raw.get("caption"), 200),
+    }
+
+
 _READERS: dict[str, Callable[[Mapping[str, object], _Cite], Block]] = {
     "figure": _figure,
     "table": _table,
@@ -273,21 +294,6 @@ _READERS: dict[str, Callable[[Mapping[str, object], _Cite], Block]] = {
     "timeline": _timeline,
     "facts": _facts,
 }
-
-_PARTS = ("rows", "points", "events", "items")
-
-
-def _cites_any(block: Block) -> bool:
-    """Whether the block, or any of its parts, cites at least one source."""
-    if block.get("cite"):
-        return True
-    for key in _PARTS:
-        parts = block.get(key)
-        if isinstance(parts, list) and any(
-            isinstance(p, dict) and p.get("cite") for p in parts
-        ):
-            return True
-    return False
 
 
 # A label that is nothing but the name of a sum, average or count: the backstop
@@ -302,41 +308,6 @@ def _flag(raw: Mapping[str, object]) -> bool | None:
     return flag if isinstance(flag, bool) else None
 
 
-def _is_aggregate_figure(raw: Mapping[str, object]) -> bool:
-    """Whether a figure is a sum, average or count: its flag, else its label."""
-    flag = _flag(raw)
-    if flag is not None:
-        return flag
-    label = raw.get("label")
-    return isinstance(label, str) and bool(_AGGREGATE_LABEL.search(label))
-
-
-def _cited(raw: object) -> set[int]:
-    """The distinct document ids a raw part cites."""
-    cite = raw.get("cite") if isinstance(raw, dict) else None
-    if not isinstance(cite, list):
-        return set()
-    return {n for n in cite if isinstance(n, int) and not isinstance(n, bool)}
-
-
-def _spans_documents(raw: object) -> bool:
-    """Whether a raw part states a value drawn from more than one document."""
-    return len(_cited(raw)) > 1
-
-
-def _is_aggregate_part(raw: object, label_key: str) -> bool:
-    """Whether a fact or event is a sum, average or count: flagged, or named one.
-
-    One citing several documents is not, by that alone: a renewal date can
-    rest on the policy and its letter.
-    """
-    if not isinstance(raw, dict):
-        return False
-    text = raw.get(label_key)
-    named = isinstance(text, str) and bool(_AGGREGATE_NAME.fullmatch(text))
-    return _flag(raw) is True or named
-
-
 def _named_total(raw: Mapping[str, object]) -> bool:
     """Whether a row's first non-blank text cell is nothing but an aggregate's name."""
     cells = raw.get("cells")
@@ -346,11 +317,6 @@ def _named_total(raw: Mapping[str, object]) -> bool:
         else None
     )
     return first is not None and bool(_AGGREGATE_NAME.fullmatch(first))
-
-
-def _is_total_row(raw: object) -> bool:
-    """Whether a row is a sum, average or count: flagged, or named as one."""
-    return isinstance(raw, dict) and (_flag(raw) is True or _named_total(raw))
 
 
 def _without_counted_rows(raw: Mapping[str, object]) -> Mapping[str, object]:
@@ -384,164 +350,53 @@ def _has_total(raw: Mapping[str, object]) -> bool:
     return isinstance(label, str) and bool(label.strip())
 
 
-def _without_parts(
-    raw: Mapping[str, object], key: str, drop: Callable[[object], bool]
-) -> Mapping[str, object]:
-    parts = raw.get(key)
-    if not isinstance(parts, list):
-        return raw
-    return {**raw, key: [part for part in parts if not drop(part)]}
-
-
-def _without_aggregates(raw: Mapping[str, object]) -> Mapping[str, object] | None:
-    """The raw block with every sum, average and count taken off, before it is read.
-
-    ``None`` drops the block; a part list left empty fails its reader.
-    """
-    kind = raw.get("type")
-    if kind == "figure":
-        return None if _is_aggregate_figure(raw) or _spans_documents(raw) else raw
-    if kind == "chart":
-        return {**_without_parts(raw, "points", _spans_documents), "average": False}
-    if kind == "table":
-        return {**_without_parts(raw, "rows", _is_total_row), "total": None}
-    if kind == "facts":
-        return _without_parts(raw, "items", lambda p: _is_aggregate_part(p, "label"))
-    if kind == "timeline":
-        return _without_parts(raw, "events", lambda p: _is_aggregate_part(p, "title"))
-    return raw
-
-
-def _marks_sum(part: object, kind: object) -> bool:
-    """Whether a row, fact or event says it is a sum of a set: its flag, or,
-    without one (a model with no schema), a label that is nothing but an
-    aggregate's name on a part citing several documents. Named so from one
-    document, it is that document's own total, as for a figure."""
-    if not isinstance(part, dict):
-        return False
-    flag = _flag(part)
-    if flag is not None:
-        return flag
-    if not _spans_documents(part):
-        return False
-    if kind == "table":
-        return _named_total(part)
-    label = part.get("title" if kind == "timeline" else "label")
-    return isinstance(label, str) and bool(_AGGREGATE_NAME.fullmatch(label))
-
-
-def _aggregate_parts(block: Mapping[str, object]) -> list[object]:
-    """The parts of a raw block that add up several documents.
-
-    A figure citing several documents, a part that says it is a sum, every
-    row under a table total and every point under a chart average. A figure
-    from one document (its own total) and a fact or event with several
-    sources are single values, not sums of a set.
-    """
-    kind = block.get("type")
-    if kind == "figure":
-        return [block] if _spans_documents(block) else []
-    parts_key = {
-        "table": "rows",
-        "facts": "items",
-        "timeline": "events",
-        "chart": "points",
-    }.get(str(kind))
-    parts = block.get(parts_key) if parts_key else None
-    if not isinstance(parts, list):
+def _cite_any(value: object) -> list[int]:
+    """The distinct positive document ids of a ``cite`` list, capped."""
+    if not isinstance(value, list):
         return []
-    adds_all = (kind == "table" and _has_total(block)) or (
-        kind == "chart" and block.get("average") is True
-    )
-    if adds_all:
-        return list(parts)
-    return [p for p in parts if _marks_sum(p, kind)]
+    ids = [
+        n
+        for n in value[:_MAX_CITES]
+        if isinstance(n, int) and not isinstance(n, bool) and n > 0
+    ]
+    return list(dict.fromkeys(ids))
 
 
-def states_aggregate(raw: object) -> bool:
-    """Whether the model's raw blocks add up more than one document.
+def validate_agent_blocks(raw: object) -> list[Block]:
+    """Return the well-formed blocks the answering agent sent, in order.
 
-    True for a figure over several documents, any part that says it is a
-    sum, a table total over rows from several documents, and a chart average:
-    each means the answer sums a set, whatever the question looked like.
+    Each block of a known type (``svg`` may also be named by ``kind``) is kept
+    when it is whole and well formed and dropped when it is not; anything that
+    is not a list gives none. No block needs a citation, and a chart may hold
+    gaps (a null value). At most :data:`MAX_BLOCKS`, with at most one figure.
     """
     if not isinstance(raw, list):
-        return False
-    for block in raw:
-        if not isinstance(block, dict):
-            continue
-        kind = block.get("type")
-        parts = _aggregate_parts(block)
-        if kind == "chart" and block.get("average") is True:
-            return True
-        if kind == "table" and _has_total(block):
-            spanned = set().union(*(_cited(p) for p in parts))
-            if len(spanned) > 1 or any(_marks_sum(p, kind) for p in parts):
-                return True
-        elif kind != "chart" and parts:
-            return True
-    return False
-
-
-def aggregate_citations(raw: object) -> set[int]:
-    """Every document the model's raw sums, averages and counts cite."""
-    if not isinstance(raw, list):
-        return set()
-    cited: set[int] = set()
-    for block in raw:
-        if isinstance(block, dict):
-            for part in _aggregate_parts(block):
-                cited |= _cited(part)
-    return cited
-
-
-def read_blocks(
-    raw: object, source_ids: Collection[int], *, aggregates: bool = True
-) -> tuple[Block, ...]:
-    """Return the well-formed blocks of *raw*, in order, citing only *source_ids*.
-
-    At most :data:`MAX_BLOCKS`, with at most one figure. Anything that is not
-    a list gives none. With *aggregates* false (the answer read only part of
-    the matching set) no total, average or aggregate figure is kept.
-    """
-    if not isinstance(raw, list):
-        return ()
-    allowed = frozenset(source_ids)
-
-    def cite(value: object) -> list[int]:
-        if not isinstance(value, list):
-            return []
-        ids = [
-            n
-            for n in value[:_MAX_CITES]
-            if isinstance(n, int) and not isinstance(n, bool) and n in allowed
-        ]
-        return list(dict.fromkeys(ids))
-
+        return []
     blocks: list[Block] = []
     for item in raw:
         if not isinstance(item, dict):
             continue
         kind = item.get("type")
-        reader = _READERS.get(kind) if isinstance(kind, str) else None
-        if reader is None:
-            continue
-        source = item if aggregates else _without_aggregates(item)
-        if source is None:
-            continue
-        if kind == "table" and _has_total(source):
+        if kind is None and item.get("kind") == "svg":
+            kind = "svg"
+        if kind == "table" and _has_total(item):
             # The app adds the rows up itself; a row that already sums them
             # would be counted twice.
-            source = _without_counted_rows(source)
+            item = _without_counted_rows(item)
         try:
-            block = reader(source, cite)
+            if kind == "chart":
+                block = _chart(item, _cite_any, gaps=True)
+            elif kind == "svg":
+                block = _svg(item, _cite_any)
+            elif isinstance(kind, str) and kind in _READERS:
+                block = _READERS[kind](item, _cite_any)
+            else:
+                continue
         except _Invalid:
-            continue
-        if not _cites_any(block):
             continue
         if block["type"] == "figure" and any(b["type"] == "figure" for b in blocks):
             continue
         blocks.append(block)
         if len(blocks) == MAX_BLOCKS:
             break
-    return tuple(blocks)
+    return blocks

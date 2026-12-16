@@ -283,16 +283,14 @@ class TestAnthropicProvider:
 
     @patch("common.library_setup.build_anthropic_client")
     @patch("common.library_setup.atexit.register")
-    def test_a_notes_step_alone_on_anthropic_builds_the_client(
+    def test_a_retired_notes_step_on_anthropic_builds_no_client(
         self, mock_register, mock_build
     ):
-        import common.llm as llm_mod
-
         setup_libraries(
             self._settings(step_provider="openai", notes_provider="anthropic")
         )
 
-        assert llm_mod._openai_holder.get("anthropic") is mock_build.return_value
+        mock_build.assert_not_called()
 
     @patch("common.library_setup.build_anthropic_client")
     @patch("common.library_setup.atexit.register")

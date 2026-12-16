@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import type { PhaseRecord, SearchPhase } from '../../../api/types';
+import type { LegacyPhase, PhaseRecord, SearchPhase } from '../../../api/types';
 import type { PipelineStage } from './stages';
 import { formatCostLabel, formatModelLabel, ordinal } from './costFormat';
 import {
@@ -19,10 +19,11 @@ import {
   str,
   verdictsOf,
 } from './detailAccessors';
+import { isToolPhase, toolStepRunning, toolStepSummary } from './toolSteps';
 import styles from './phaseStages.module.css';
 
 /** Labels for an active phase, before its record (with the server's label) arrives. */
-const PHASE_LABELS: Record<SearchPhase, string> = {
+const PHASE_LABELS: Record<LegacyPhase, string> = {
   plan: 'Planning the query',
   resolve: 'Resolving filters',
   retrieve: 'Retrieving documents',
@@ -856,6 +857,16 @@ export function phaseDetailNode(record: PhaseRecord): React.ReactNode {
   }
 }
 
+/** One agent step as a trace row: what it did in words, and its cost when it has one. */
+function toolStage(record: PhaseRecord): PipelineStage {
+  const costLabel = formatCostLabel(record.tokens ?? null, record.cost ?? null);
+  return {
+    label: toolStepSummary(record.phase, record.detail ?? {}),
+    detail: '',
+    ...(costLabel !== undefined ? { costLabel } : {}),
+  };
+}
+
 /**
  * Maps completed phases to `done` rows, plus a trailing `active` row for
  * `activePhase`. Pass null for a finished trace.
@@ -869,6 +880,7 @@ export function phaseToStages(
     planRecord !== undefined ? objList(planRecord.detail, 'specs') : [];
 
   const stages: PipelineStage[] = records.map((record) => {
+    if (isToolPhase(record.phase)) return toolStage(record);
     const detailNode = phaseDetailNode(record);
     const summary = phaseSummary(record);
     const model = str(record.detail, 'model');
@@ -890,7 +902,7 @@ export function phaseToStages(
   // No duplicate row can persist: the reducer clears activePhase on phase_done.
   if (activePhase !== null) {
     stages.push({
-      label: PHASE_LABELS[activePhase],
+      label: isToolPhase(activePhase) ? toolStepRunning(activePhase) : PHASE_LABELS[activePhase as LegacyPhase],
       detail: '',
     });
   }

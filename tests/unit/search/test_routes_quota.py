@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -27,21 +26,15 @@ from search.deps import get_current_user, require_role
 from search.offload import LazySemaphore
 from search.routes import _search_stream, build_api_router
 from search.setup import SetupState
-from search.wire.search import SYNC_TOTAL_DEADLINE_S
+from common.llm import LlmCallUsage
 from search.wire import SearchRequest
 from store import SchemaNotReadyError
 from tests.helpers.factories import (
-    make_facet_set,
     make_search_result,
     make_search_settings,
     make_search_stats,
 )
-from tests.helpers.llm import (
-    ScriptedLLMClient,
-    answered_response_json,
-    planner_response_json,
-)
-from tests.helpers.search import build_search_core, mint_api_key
+from tests.helpers.search import mint_api_key
 
 _QUOTA = 1000
 
@@ -99,74 +92,19 @@ def _fresh_core() -> MagicMock:
     return core
 
 
-_PLANNER_TOKENS = 300
+_SPENT_TOKENS = 300
 
 
-class _BilledLLMClient(ScriptedLLMClient):
-    """Every chat call reports :data:`_PLANNER_TOKENS` tokens used."""
+def _core_that_spends_then_fails(error: Exception) -> MagicMock:
+    """A core whose agent bills tokens through on_usage and then raises."""
+    core = MagicMock()
 
-    def route(self, **kwargs: Any) -> Any:
-        completion = super().route(**kwargs)
-        completion.usage = SimpleNamespace(
-            prompt_tokens=200,
-            completion_tokens=100,
-            total_tokens=_PLANNER_TOKENS,
-            completion_tokens_details=None,
-        )
-        return completion
+    def _answer(*, on_usage: Any, **_kwargs: Any) -> Any:
+        on_usage(LlmCallUsage("m", "openai", 200, 100, 0, _SPENT_TOKENS))
+        raise error
 
-
-def _core_failing_after_the_planner(error: Exception) -> Any:
-    """A real pipeline whose planner bills tokens and whose retrieval raises."""
-    store_reader = MagicMock()
-    store_reader.list_facets.return_value = make_facet_set()
-    store_reader.vector_search.side_effect = error
-    store_reader.keyword_search.side_effect = error
-    embedding_client = MagicMock()
-    embedding_client.embed.return_value = [[0.1, 0.2, 0.3]]
-    return build_search_core(
-        settings=make_search_settings(SEARCH_CACHE_TTL_SECONDS=0),
-        llm_client=_BilledLLMClient(
-            planner_response=planner_response_json(),
-            synthesiser_responses=[
-                answered_response_json("Answer [1].", citations=[1])
-            ],
-        ),
-        store_reader=store_reader,
-        embedding_client=embedding_client,
-    )
-
-
-class _UnreadableChoice:
-    @property
-    def message(self) -> Any:
-        raise RuntimeError("unreadable reply")
-
-
-class _BrokenReplyLLMClient(_BilledLLMClient):
-    """Bills every call, but reading the reply's text raises."""
-
-    def route(self, **kwargs: Any) -> Any:
-        completion = super().route(**kwargs)
-        completion.choices = [_UnreadableChoice()]
-        return completion
-
-
-def _core_failing_inside_the_planner() -> Any:
-    """A real pipeline whose planner call bills tokens and then raises."""
-    store_reader = MagicMock()
-    store_reader.list_facets.return_value = make_facet_set()
-    return build_search_core(
-        settings=make_search_settings(SEARCH_CACHE_TTL_SECONDS=0),
-        llm_client=_BrokenReplyLLMClient(
-            planner_response=planner_response_json(),
-            synthesiser_responses=[
-                answered_response_json("Answer [1].", citations=[1])
-            ],
-        ),
-        store_reader=store_reader,
-        embedding_client=MagicMock(),
-    )
+    core.answer.side_effect = _answer
+    return core
 
 
 def _client(path: str, core: MagicMock) -> TestClient:
@@ -324,7 +262,7 @@ async def test_tokens_spent_before_a_failed_search_count_against_the_key(
     tmp_path: Path,
 ) -> None:
     path, _raw_key, key_id = _app_db_with_key(tmp_path)
-    core = _core_failing_after_the_planner(SchemaNotReadyError("rebuilding"))
+    core = _core_that_spends_then_fails(SchemaNotReadyError("rebuilding"))
 
     with pytest.raises(HTTPException) as raised:
         await routes._search(
@@ -338,7 +276,7 @@ async def test_tokens_spent_before_a_failed_search_count_against_the_key(
         )
 
     assert raised.value.status_code == 503
-    assert _tokens_used(path, key_id) == _PLANNER_TOKENS
+    assert _tokens_used(path, key_id) == _SPENT_TOKENS
 
 
 @pytest.mark.anyio
@@ -346,7 +284,7 @@ async def test_tokens_spent_before_a_failed_stream_count_against_the_key(
     tmp_path: Path,
 ) -> None:
     path, _raw_key, key_id = _app_db_with_key(tmp_path)
-    core = _core_failing_after_the_planner(RuntimeError("store fault"))
+    core = _core_that_spends_then_fails(RuntimeError("store fault"))
 
     resp = await _search_stream(
         SearchRequest(query="when does my boiler warranty expire?"),
@@ -359,83 +297,40 @@ async def test_tokens_spent_before_a_failed_stream_count_against_the_key(
     lines = await _lines(resp)
 
     assert (lines[-1]["type"], lines[-1]["kind"]) == ("error", "internal")
-    assert _tokens_used(path, key_id) == _PLANNER_TOKENS
+    assert _tokens_used(path, key_id) == _SPENT_TOKENS
 
 
 @pytest.mark.anyio
-async def test_tokens_spent_inside_the_phase_that_fails_count_against_the_key(
+async def test_a_plain_search_may_spend_only_what_is_left_of_the_quota(
     tmp_path: Path,
 ) -> None:
     path, _raw_key, key_id = _app_db_with_key(tmp_path)
+    _spend(path, key_id, 30)
+    core = _fresh_core()
 
-    with pytest.raises(RuntimeError):
-        await routes._search(
-            SearchRequest(query="when does my boiler warranty expire?"),
-            _core_failing_inside_the_planner(),
-            LazySemaphore(1),
-            asker=None,
-            app_db_path=path,
-            api_key_id=key_id,
-            quota=_QUOTA,
-        )
-
-    assert _tokens_used(path, key_id) == _PLANNER_TOKENS
-
-
-@pytest.mark.anyio
-async def test_tokens_spent_inside_the_phase_that_fails_a_stream_count_against_the_key(
-    tmp_path: Path,
-) -> None:
-    path, _raw_key, key_id = _app_db_with_key(tmp_path)
-
-    resp = await _search_stream(
-        SearchRequest(query="when does my boiler warranty expire?"),
-        _core_failing_inside_the_planner(),
+    await routes._search(
+        SearchRequest(query="gas bill"),
+        core,
         LazySemaphore(1),
+        asker=None,
         app_db_path=path,
         api_key_id=key_id,
         quota=_QUOTA,
     )
-    lines = await _lines(resp)
 
-    assert (lines[-1]["type"], lines[-1]["kind"]) == ("error", "internal")
-    assert _tokens_used(path, key_id) == _PLANNER_TOKENS
-
-
-def test_search_with_a_key_may_spend_only_what_is_left_of_its_quota(
-    tmp_path: Path,
-) -> None:
-    path, raw_key, key_id = _app_db_with_key(tmp_path)
-    _spend(path, key_id, 300)
-    core = _fresh_core()
-    client = _client(path, core)
-
-    response = client.post(
-        "/api/search",
-        json={"query": "how much did I spend on fuel", "read_limit": 812},
-        headers={"Authorization": f"Bearer {raw_key}"},
-    )
-
-    assert response.status_code == 200
-    kwargs = core.answer.call_args.kwargs
-    assert kwargs["token_allowance"] == _QUOTA - 300
-    assert kwargs["read_limit"] == 812
-    # A synchronous caller is answered from what was read well before it
-    # would give up waiting.
-    assert kwargs["deadline_s"] == 45
-    assert kwargs["total_deadline_s"] == SYNC_TOTAL_DEADLINE_S
+    assert core.answer.call_args.kwargs["token_allowance"] == _QUOTA - 30
 
 
 @pytest.mark.anyio
-async def test_stream_with_a_key_may_spend_only_what_is_left_of_its_quota(
+async def test_a_streamed_search_may_spend_only_what_is_left_of_the_quota(
     tmp_path: Path,
 ) -> None:
     path, _raw_key, key_id = _app_db_with_key(tmp_path)
-    _spend(path, key_id, 300)
+    _spend(path, key_id, 30)
     core = _fresh_core()
 
     resp = await _search_stream(
-        SearchRequest(query="how much did I spend on fuel"),
+        SearchRequest(query="gas bill"),
         core,
         LazySemaphore(1),
         app_db_path=path,
@@ -444,4 +339,4 @@ async def test_stream_with_a_key_may_spend_only_what_is_left_of_its_quota(
     )
     await _lines(resp)
 
-    assert core.answer.call_args.kwargs["token_allowance"] == _QUOTA - 300
+    assert core.answer.call_args.kwargs["token_allowance"] == _QUOTA - 30

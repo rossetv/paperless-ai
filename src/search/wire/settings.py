@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+)
 
 # Generous for a real save, yet small enough that an oversized payload cannot
 # hold the SQLite write lock and block other writers.
@@ -151,27 +157,31 @@ class StepModelsResponse(BaseModel):
 
 
 class StepModelResponse(BaseModel):
-    """A step that uses one model (the search planner, judge and answer)."""
+    """A step that uses one model (the search judge and answer)."""
 
     model: str
     effort: str
 
 
 class ReaderStepResponse(BaseModel):
-    """The set-question reader and the lookup noter: a model only, with no thinking setting."""
+    """A retired step that has a model only, with no thinking setting."""
 
     model: str
 
 
 class ProviderStepDefaults(BaseModel):
-    """The model and effort a step gets when it is switched to a provider."""
+    """The model and effort a step gets when it is switched to a provider.
+
+    ``planner``, ``reader`` and ``notes`` are retired steps, kept so a client
+    that still reads them keeps working; nothing uses them.
+    """
 
     ocr: StepModelsResponse
     classify: StepModelsResponse
-    planner: StepModelResponse
+    planner: StepModelResponse | None = None
     judge: StepModelResponse
-    reader: ReaderStepResponse
-    notes: ReaderStepResponse
+    reader: ReaderStepResponse | None = None
+    notes: ReaderStepResponse | None = None
     answer: StepModelResponse
 
 
@@ -180,6 +190,8 @@ class ProviderModelResponse(BaseModel):
 
     A price is ``None`` when the price book does not know the model. ``current``
     marks the provider's present generation, as opposed to older listed models.
+    ``can_answer`` is ``False`` for a model that cannot call tools, so cannot be
+    the answering agent, and ``None`` when that is not known.
     """
 
     id: str
@@ -188,6 +200,17 @@ class ProviderModelResponse(BaseModel):
     output_per_mtok: float | None
     cache_read_per_mtok: float | None
     current: bool
+    can_answer: bool | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unknown_can_answer(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
+        # Only an Ollama model with a known answer carries it.
+        data = handler(self)
+        if data.get("can_answer") is None:
+            data.pop("can_answer", None)
+        return data
 
 
 class EmbeddingModelResponse(BaseModel):

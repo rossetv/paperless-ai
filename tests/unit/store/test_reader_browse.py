@@ -484,3 +484,11 @@ def test_a_title_stored_as_bytes_does_not_break_sorting_or_text_search(
 
     assert by_title.total == 2
     assert 1 in {d.id for d in searched.documents}
+
+
+def test_document_ids_scope_the_listing_and_its_total(populated_db: str) -> None:
+    reader = open_reader(populated_db)
+    page = reader.list_documents(_query(document_ids=(2,)))
+    reader.close()
+    assert [d.id for d in page.documents] == [2]
+    assert page.total == 1

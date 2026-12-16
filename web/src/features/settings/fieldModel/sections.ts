@@ -77,6 +77,9 @@ const tag = (key: string, label: string, hint: string): SettingsField => ({
   control: { kind: 'tag' },
 });
 
+const AGENT_LIMIT_HINT =
+  'When the limit is reached, the answer is given from what was found and says what was not checked.';
+
 const TAG_ONLY_IF_SHARED = 'Only needed when more than one copy of this app shares a Paperless.';
 
 /** Every settings page that edits keys, in the order the navigation lists them. */
@@ -209,15 +212,11 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
           provider('CLASSIFY_PROVIDER'),
           listModel('CLASSIFY_MODELS'),
           effort('CLASSIFY_REASONING_EFFORT'),
-          provider('SEARCH_PLANNER_PROVIDER'),
-          oneModel('SEARCH_PLANNER_MODEL'),
-          effort('SEARCH_PLANNER_REASONING_EFFORT'),
-          provider('SEARCH_NOTES_PROVIDER'),
-          oneModel('SEARCH_NOTES_MODEL'),
-          provider('SEARCH_READER_PROVIDER'),
-          oneModel('SEARCH_READER_MODEL'),
           provider('SEARCH_ANSWER_PROVIDER'),
-          oneModel('SEARCH_ANSWER_MODEL'),
+          {
+            ...oneModel('SEARCH_ANSWER_MODEL'),
+            hint: 'The answering agent: one AI model searches and reads your archive to answer each question. It must be able to call tools.',
+          },
           effort('SEARCH_ANSWER_REASONING_EFFORT'),
           {
             key: 'EMBEDDING_PROVIDER',
@@ -399,7 +398,7 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
     path: '/settings/search',
     title: 'Search and answers',
     lede: 'Which documents an answer draws on, how it is made, and how the search index is kept.',
-    jobs: ['planner', 'notes', 'reader', 'answer', 'index'],
+    jobs: ['answer', 'index'],
     groups: [
       {
         id: 'retrieval',
@@ -425,25 +424,11 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
             control: { kind: 'number', min: 0, max: 1, step: 0.01 },
           },
         ],
-        advanced: [
-          {
-            key: 'SEARCH_LOOKUP_CANDIDATES',
-            label: 'Documents looked at',
-            hint: 'How many documents a question gathers and notes before it answers. More finds more, and costs more. Default 50.',
-            control: { kind: 'number', min: 10, max: 200 },
-          },
-          {
-            key: 'SEARCH_LOOKUP_READ_TOKENS',
-            label: 'Reading in full',
-            hint: 'How much text, in tokens, a question reads word for word; the rest it knows from their notes. Default 48,000.',
-            control: { kind: 'number', min: 8_000, max: 100_000, suffix: 'tokens' },
-          },
-        ],
       },
       {
         id: 'answering',
         title: 'How answers are made',
-        subtitle: 'Knowing who is asking, and how hard a question tries before it gives up.',
+        subtitle: 'Knowing who is asking, and how much an answer may search and read before it must give one.',
         fields: [
           {
             key: 'SEARCH_IDENTITY_AWARE',
@@ -454,10 +439,22 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
         ],
         advanced: [
           {
-            key: 'SEARCH_MAX_REFINEMENTS',
-            label: 'Extra searches',
-            hint: 'How many more times a question may search when the first try finds too little. Each one adds cost and time. Default 1.',
-            control: { kind: 'number', min: 0, max: 10 },
+            key: 'SEARCH_AGENT_MAX_STEPS',
+            label: 'Most searches and reads per answer',
+            hint: `${AGENT_LIMIT_HINT} Default 30.`,
+            control: { kind: 'number', min: 5, max: 100 },
+          },
+          {
+            key: 'SEARCH_AGENT_MAX_TOOL_CHARS',
+            label: 'Most text an answer may read',
+            hint: `${AGENT_LIMIT_HINT} Counted in characters, 600,000 by default.`,
+            control: { kind: 'number', min: 50_000, max: 3_000_000, step: 50_000, suffix: 'characters' },
+          },
+          {
+            key: 'SEARCH_AGENT_MAX_SECONDS',
+            label: 'Longest an answer may take',
+            hint: `${AGENT_LIMIT_HINT} Default 4 minutes.`,
+            control: { kind: 'duration', min: 30, max: 900, units: ['seconds', 'minutes'] },
           },
           {
             key: 'SEARCH_RELEVANCE_TIER_GOOD',

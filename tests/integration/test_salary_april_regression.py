@@ -7,21 +7,12 @@ filter can tell them apart.
 
 from __future__ import annotations
 
-from datetime import date
 from typing import Any
 
-from search.models import FilterCandidates, PlannedSpec, RetrievalPlan
-from search.retriever import Retriever, resolve_specs
+from search.retriever import Retriever, raw_rag_plan, resolve_specs
 from store.models import ChunkInput, DocumentMeta
-from store.reader import StoreReader
+from store.reader import SearchFilters, StoreReader
 from store.writer import StoreWriter
-from tests.helpers.llm import (
-    ScriptedLLMClient,
-    _make_spec,
-    answered_response_json,
-    planner_response_json,
-)
-from tests.helpers.search import build_search_core
 from tests.integration.conftest import (
     AXIS_BOILER as _AXIS_SALARY,
     make_axis_embedding_client as _make_embedding_client,
@@ -113,38 +104,15 @@ class TestDateFilterExcludesDecoys:
                 _make_embedding_client(_AXIS),
             )
 
-            # Build two date-scoped planned specs mirroring the planner output
-            # for "What was my salary in April 2025?".
-            april_filter = FilterCandidates(
-                correspondent=None,
-                document_type=None,
-                tags=(),
-                date_from="2025-04-01",
-                date_to="2025-04-30",
-            )
-            planned_specs = (
-                PlannedSpec(
-                    mode="semantic",
-                    semantic="my salary gross pay April 2025",
-                    keywords=(),
-                    filter_guess=april_filter,
-                    rationale="primary date-scoped salary spec",
-                ),
-                PlannedSpec(
-                    mode="semantic",
-                    semantic="my income April 2025",
-                    keywords=(),
-                    filter_guess=april_filter,
-                    rationale="secondary date-scoped income spec",
-                ),
-            )
-            plan = RetrievalPlan(specs=planned_specs)
-            facets = store_reader.list_facets()
             specs = resolve_specs(
-                plan,
-                facets,
-                ui_filters=None,
-                today=date(2025, 6, 10),
+                raw_rag_plan("my salary gross pay April 2025"),
+                ui_filters=SearchFilters(
+                    date_from="2025-04-01",
+                    date_to="2025-04-30",
+                    correspondent_id=None,
+                    document_type_id=None,
+                    tag_ids=(),
+                ),
             )
 
             chunks, _signal = retriever.retrieve(specs)
@@ -164,76 +132,6 @@ class TestDateFilterExcludesDecoys:
             assert _DOC_JAN not in returned_doc_ids, (
                 f"doc #{_DOC_JAN} (created 2025-01-05) must be excluded "
                 "by the April date filter"
-            )
-        finally:
-            store_reader.close()
-
-
-class TestFullPipelineAprilSalary:
-    """End-to-end: "What was my salary in April 2025?" cites the April doc."""
-
-    def test_april_salary_query_cites_april_payslip(self, tmp_path: Any) -> None:
-        """The full pipeline answers the April salary query citing only doc #750."""
-        settings = _make_settings(tmp_path)
-        store_writer = StoreWriter(settings)
-        try:
-            _seed_all(store_writer)
-        finally:
-            store_writer.close()
-
-        store_reader = StoreReader(settings)
-        try:
-            llm_client = ScriptedLLMClient(
-                planner_response=planner_response_json(
-                    specs=[
-                        # Two date-scoped specs (exclude the decoys via date filter).
-                        _make_spec(
-                            semantic="my salary gross pay April 2025",
-                            date_from="2025-04-01",
-                            date_to="2025-04-30",
-                            rationale="primary date-scoped salary spec",
-                        ),
-                        _make_spec(
-                            semantic="my income April 2025",
-                            date_from="2025-04-01",
-                            date_to="2025-04-30",
-                            rationale="secondary date-scoped income spec",
-                        ),
-                        # One broad spec without date — recall floor;
-                        # may surface a decoy, which only the citations keep out.
-                        _make_spec(
-                            semantic="my 2025 employment income",
-                            rationale="broad recall spec",
-                        ),
-                    ]
-                ),
-                synthesiser_responses=[
-                    answered_response_json(
-                        f"Your gross pay in April 2025 was £11,923.08 [{_DOC_APRIL}].",
-                        citations=[_DOC_APRIL],
-                    )
-                ],
-            )
-            core = build_search_core(
-                settings=settings,
-                llm_client=llm_client,
-                store_reader=store_reader,
-                embedding_client=_make_embedding_client(_AXIS),
-            )
-            result = core.answer("What was my salary in April 2025?")
-
-            source_ids = {source.document_id for source in result.sources}
-
-            # The April payslip must be the (sole) cited source.
-            assert _DOC_APRIL in source_ids, (
-                f"doc #{_DOC_APRIL} (April 2025 payslip) must appear in result.sources"
-            )
-            # The decoys must not appear in the final answer's sources.
-            assert _DOC_FEB not in source_ids, (
-                f"doc #{_DOC_FEB} (February decoy) must not appear in result.sources"
-            )
-            assert _DOC_JAN not in source_ids, (
-                f"doc #{_DOC_JAN} (January decoy) must not appear in result.sources"
             )
         finally:
             store_reader.close()

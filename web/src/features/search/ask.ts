@@ -5,6 +5,7 @@
  */
 
 import type { FilterRequest, PhaseProgress, PhaseRecord, SearchPhase, SourceDocument } from '../../api/types';
+import { isToolPhase, toolStepRunning, toolStepSummary } from './trace/toolSteps';
 import type { AnswerStatus, AskRequest, AskResponse, AskSource, HistoryTurn } from '../../api/ask';
 
 /** How many earlier turns a follow-up carries; the server refuses more. */
@@ -32,14 +33,33 @@ export function buildAskRequest(
   documentIds: number[],
   history: HistoryTurn[],
   readLimit?: number,
+  conversationId?: string,
 ): AskRequest {
   const ids = scopeIds(documentIds);
   return {
     query,
     filters: ids.length > 0 ? { ...filters, document_ids: ids } : filters,
     ...(history.length > 0 ? { history } : {}),
+    ...(conversationId !== undefined ? { conversation_id: conversationId } : {}),
     ...(readLimit !== undefined ? { read_limit: readLimit } : {}),
   };
+}
+
+/** The conversation the latest answer belongs to, for a follow-up to continue; none for a new question. */
+export function conversationIdOf(turns: AskTurn[]): string | undefined {
+  const id = turns[turns.length - 1]?.result.conversation_id;
+  return typeof id === 'string' && id !== '' ? id : undefined;
+}
+
+/** The steps a finished answer shows: the agent's own list, else the old trace's phases. */
+export function traceRecords(result: AskResponse): PhaseRecord[] {
+  const steps = result.steps;
+  if (!Array.isArray(steps) || steps.length === 0) return result.trace.phases;
+  return steps.flatMap((step) =>
+    typeof step.phase === 'string'
+      ? [{ label: step.phase, detail: {}, tokens: null, cost: null, ms: 0, ...step, phase: step.phase } as PhaseRecord]
+      : [],
+  );
 }
 
 /** The last turns, bounded as the server accepts them, for a follow-up to be read against. */
@@ -106,7 +126,8 @@ export interface Unit {
 
 export type Paragraph = Unit[];
 
-const MARKER = /\[(\d+(?:\s*,\s*\d+)*)\]/g;
+/** `[7]`, `[7, 9]`, and the agent's own `[doc 7]` and `[doc 7, doc 9]`. */
+const MARKER = /\[((?:doc\s*)?\d+(?:\s*,\s*(?:doc\s*)?\d+)*)\]/gi;
 
 /** Plain and `**bold**` runs; an unpaired marker stays text. */
 function boldRuns(text: string): { bold: boolean; value: string }[] {
@@ -147,7 +168,7 @@ export function readAnswer(
         for (const match of run.value.matchAll(MARKER)) {
           addText(run.value.slice(last, match.index), run.bold);
           last = match.index + match[0].length;
-          const ids = (match[1] ?? '').split(',').map((id) => Number.parseInt(id.trim(), 10));
+          const ids = (match[1] ?? '').split(',').map((id) => Number.parseInt(id.replace(/\D/g, ''), 10));
           const known = ids.map((id) => numberOf.get(id));
           if (known.every((n) => n !== undefined)) {
             const cites = known.map((n) => ({ kind: 'cite', n }) as Cite);
@@ -247,6 +268,15 @@ function setSteps(
   return steps;
 }
 
+/** One line per tool step the agent has taken, then the one it is taking. */
+function toolProgressSteps(records: readonly PhaseRecord[], active: SearchPhase | null): ProgressStep[] {
+  const steps: ProgressStep[] = records
+    .filter((r) => isToolPhase(r.phase))
+    .map((r, i) => ({ key: `step-${i}`, label: toolStepSummary(r.phase, r.detail ?? {}), done: true }));
+  if (active !== null) steps.push({ key: `step-${steps.length}`, label: toolStepRunning(active), done: false });
+  return steps;
+}
+
 /**
  * The few plain steps a search shows while it runs, from the pipeline's
  * phases: searching, noting or reading what was found, ordering it,
@@ -258,6 +288,9 @@ export function progressSteps(
   documentCount: number | null,
   progress: PhaseProgress | null = null,
 ): ProgressStep[] {
+  if (active !== null ? isToolPhase(active) : records.some((r) => isToolPhase(r.phase))) {
+    return toolProgressSteps(records, active);
+  }
   const ran = (phase: SearchPhase): boolean => active === phase || records.some((r) => r.phase === phase);
 
   if (ran('cache')) {

@@ -44,19 +44,16 @@ In the setup wizard, point Paperless at the printed fake URL with token `stage-p
 
 ## The sample archive
 
-`sample.py` holds the invented documents: a household set, extremes (a very long title, correspondent and tag, one document with 40 tags, empty fields, German, Japanese and Arabic text, 4,812 pages, a 60-clause contract, a blank page, a scan the indexer always fails on, and three long home insurance documents), then generated bulk. The stage sets `SEARCH_LOOKUP_READ_TOKENS` to its 8,000 minimum, so a lookup over those long documents notes the ones it cannot read whole. The fake AI answers these questions the same way every time:
+`sample.py` holds the invented documents: a household set, extremes (a very long title, correspondent and tag, one document with 40 tags, empty fields, German, Japanese and Arabic text, 4,812 pages, a 60-clause contract, a blank page, a scan the indexer always fails on, and three long home insurance documents), then generated bulk. The fake AI plays the answering agent's tool loop the same way every time: it calls `semantic_search` with the question, then `fetch_documents` for the documents it will cite, then `final_answer`. For these questions:
 
-- "How much was the electricity bill in March 2026?" cites the March bill.
+- "How much was the electricity bill in March 2026?" cites the March bill; a month in the question becomes a date filter on the search.
 - "When does the boiler warranty end?" cites the boiler service.
-- "What is the excess on the home insurance?" cites the home and car policies.
-- "What did the electricity and water bills come to?" counts 3 of the 5 Utilities documents, so it answers in part ("only 3 of 5 matching documents counted") and its total is left out.
+- "What is the excess on the home insurance?" cites the home and car policies; the follow-up "And on the car?" is answered from those results with no new tool call.
 - "How has the broadband bill changed month by month?" draws a bar chart of the monthly price, cites two documents side by side in its prose and in one table row.
-- "Did I pay the home insurance renewal in 2025?" cites the renewal notice and answers in part, with the reason "no receipt found for the 2025 renewal"; it searches the Insurance tag, so the long insurance documents are noted.
-- "What is the wifi password at the beach house?" finds nothing.
-- "stuff" asks for more detail.
-- Eight phrasings of "add up all my receipts" (for example "What is the total of all my receipts?") are a set question: the planner reads every Receipt document, 480 in the bulk, which is more than one read covers. The fake reader takes each document's amount from its `NN.NN EUR` text, matches by the type in the header, and takes 0.15 s a call so the progress shows. The answer is written with placeholders the app fills.
+- "What is the wifi password at the beach house?" searches, then answers `not_found` with no sources.
+- "stuff" asks for more detail without searching.
 
-The fake AI also plays the note writer (one note per document, a receipt's `NN.NN EUR` as its amount, the first line of its text as its contents) and the candidate scanner (a score by the share of the question's words a document holds, and the first line holding one as its quote). Every answer carries `request_ids` (always empty) and `partial_reason`.
+Any other question is answered from what its search finds: the documents dated in a month it names, else the two closest. A chat call without tools (OCR, classification) gets an empty object.
 
 The first five answers also carry blocks (a figure, a table, a chart, a timeline, facts); the insurance answer's facts hold Markdown and an HTML entity, which the app must show as typed.
 

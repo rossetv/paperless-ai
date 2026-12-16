@@ -119,6 +119,22 @@ describe('AnswerBlocks', () => {
     expect(screen.getAllByRole('button', { name: /^(Jan|Feb|Mar|Apr): €/ })).toHaveLength(4);
   });
 
+  it('says in words which months are empty and which amounts are not confirmed', () => {
+    const points = [
+      { label: '2026-01', value: 10, cite: [40], partial: false },
+      { label: '2026-02', value: null, cite: [], gap: true },
+      { label: '2026-03', value: null, cite: [], gap: true },
+      { label: '2026-04', value: 7, cite: [41], partial: true },
+    ];
+    const container = draw([chart('line', { average: false, highlight: null, points })]);
+    expect(screen.getByText('No documents found for Feb–Mar 2026')).toBeInTheDocument();
+    expect(screen.getByText('Some amounts in Apr 2026 not confirmed')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '2026-02: no documents found' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '2026-04: €7.00, some amounts not confirmed, source 2' })).toBeInTheDocument();
+    // The line breaks at the gap: two separate strokes, not one running through it.
+    expect(container.querySelector('path')?.getAttribute('d')?.match(/M/g)).toHaveLength(2);
+  });
+
   it('lays bars down in rows when the space is phone-narrow', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 340 } as DOMRect);
     const container = draw([chart('bar')]);
@@ -164,5 +180,21 @@ describe('AnswerFigure', () => {
     expect(screen.getByText('€1,284.50')).toBeInTheDocument();
     expect(screen.getByText('€321 less')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Source 1: Document 40' })).toBeInTheDocument();
+  });
+});
+
+describe('svg figure', () => {
+  it('draws the figure as an image, never as markup, with its caption', () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>window.x=1</script></svg>';
+    const view = draw([{ type: 'svg', svg, title: 'Spend by month', caption: 'Amounts in euro' }]);
+    const img = within(view).getByRole('img', { name: 'Spend by month' });
+    expect(img.getAttribute('src')).toMatch(/^data:image\/svg\+xml/);
+    expect(view.querySelector('svg, script')).toBeNull();
+    expect(within(view).getByText('Amounts in euro')).toBeTruthy();
+  });
+
+  it('draws nothing for a broken figure', () => {
+    const view = draw([{ type: 'svg', svg: 'not svg', title: 'Bad' }]);
+    expect(view.querySelector('img')).toBeNull();
   });
 });

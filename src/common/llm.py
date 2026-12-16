@@ -336,6 +336,11 @@ def is_anthropic_client_ready() -> bool:
     return _openai_holder.is_ready("anthropic")
 
 
+def get_chat_client(provider: str) -> _ChatClient:
+    """Return the chat client installed for *provider*."""
+    return _openai_holder.get(provider)
+
+
 def set_chat_client(provider: str, client: _ChatClient | None) -> None:
     """Install (``client``) or clear (``None``) the registry slot for *provider*."""
     _openai_holder.init(provider, client)
@@ -657,7 +662,11 @@ class OpenAIChatMixin:
                     break
                 own = optional_params.get("timeout")
                 allowed = left if not isinstance(own, int | float) else min(left, own)
-                attempt = {**optional_params, "timeout": max(allowed, 1.0)}
+                attempt = {
+                    **optional_params,
+                    "timeout": max(allowed, 1.0),
+                    "deadline": deadline,
+                }
             params: dict[str, object] = {
                 "model": model,
                 "messages": messages,

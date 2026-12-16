@@ -255,13 +255,7 @@ async def test_keyword_search_matches_document_text_not_its_metadata(
         ],
     )
     settings = make_search_settings()
-    core = SearchCore(
-        settings,
-        open_reader(db_path),
-        planner=MagicMock(),
-        retriever=MagicMock(),
-        synthesizer=MagicMock(),
-    )
+    core = SearchCore(settings, open_reader(db_path), MagicMock())
     app = build_mcp_app(
         lambda _p: core, "unused-app-db-path", search_semaphore=LazySemaphore(0)
     )
