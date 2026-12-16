@@ -12,22 +12,39 @@ const COPY_LABEL: Record<CopyState, string> = { idle: 'Copy', copied: 'Copied', 
 /** How long the button tells the outcome before it offers Copy again: a failure is read, so it stays longer. */
 const COPY_SHOWN_MS: Record<CopyState, number> = { idle: 0, copied: 2000, failed: 4000 };
 
+/** The fixed bars (the top row, the nav, the fades, the Ask and document bars) are the only things the note can land under. */
+const FIXED_BARS = `header, .${glass['glass']}, div[aria-hidden="true"]`;
+
+interface Bar {
+  top: number;
+  bottom: number;
+}
+
 /**
- * The band of the screen the page shows through: below the fixed top bars and their fade, above the
- * fixed bottom bars and theirs. What is fixed is read from the page, so a bar that moves or grows is counted.
+ * The fixed bars that are drawn and that the note, spanning `left`..`right`, would sit under. What is fixed is
+ * read from the page, so a bar that moves or grows is counted; one that is hidden, or that is out to the side, is not.
  */
-function visibleBand(host: Element): { top: number; bottom: number } {
-  let top = 0;
-  let bottom = window.innerHeight;
-  for (const el of document.body.querySelectorAll('*')) {
-    if (el.contains(host) || getComputedStyle(el).position !== 'fixed') continue;
+function barsOver(host: Element, left: number, right: number): Bar[] {
+  const bars: Bar[] = [];
+  for (const el of document.body.querySelectorAll(FIXED_BARS)) {
+    if (el.contains(host)) continue;
+    const style = getComputedStyle(el);
+    if (style.position !== 'fixed' || style.visibility === 'hidden' || Number.parseFloat(style.opacity) === 0) continue;
     const r = el.getBoundingClientRect();
-    // Not a backdrop that spans the screen, and not something with no extent.
+    // Not a backdrop that spans the screen, not something with no extent, not beside the note.
     if (r.height === 0 || r.width === 0 || r.height > window.innerHeight / 2) continue;
-    if (r.top + r.height / 2 < window.innerHeight / 2) top = Math.max(top, r.bottom);
-    else bottom = Math.min(bottom, r.top);
+    if (r.right <= left || r.left >= right) continue;
+    bars.push({ top: r.top, bottom: r.bottom });
   }
-  return { top, bottom };
+  return bars;
+}
+
+/** How much of a note of `height` whose top is at `top` is off the screen or under a bar. */
+function covered(top: number, height: number, bars: Bar[]): number {
+  const bottom = top + height;
+  let hidden = Math.max(0, -top) + Math.max(0, bottom - window.innerHeight);
+  for (const bar of bars) hidden += Math.max(0, Math.min(bottom, bar.bottom) - Math.max(top, bar.top));
+  return hidden;
 }
 
 export interface CopyButtonProps {
@@ -64,13 +81,11 @@ export function CopyButton({ text, variant = 'secondary', className }: CopyButto
     const room = document.documentElement.clientWidth - margin;
     const nudge = Math.max(Math.min(0, room - (place.left + size.width)), margin - place.left);
     box.style.setProperty('--nudge', `${nudge}px`);
-    const band = visibleBand(host);
-    const roomBelow = band.bottom - (place.bottom + margin);
-    const roomAbove = place.top - margin - band.top;
-    const fitsBelow = roomBelow >= size.height;
-    const fitsAbove = roomAbove >= size.height;
-    // Below the button, else above it, else wherever there is more room.
-    if (fitsBelow || (!fitsAbove && roomBelow >= roomAbove)) delete box.dataset['above'];
+    const bars = barsOver(host, place.left + nudge, place.left + nudge + size.width);
+    const below = covered(place.bottom + margin, size.height, bars);
+    const above = covered(place.top - margin - size.height, size.height, bars);
+    // Below the button, and above it only when that is clearer.
+    if (below === 0 || above >= below) delete box.dataset['above'];
     else box.dataset['above'] = '';
   }, [state]);
   return (
