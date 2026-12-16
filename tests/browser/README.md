@@ -51,9 +51,12 @@ In the setup wizard, point Paperless at the printed fake URL with token `stage-p
 - "What is the excess on the home insurance?" cites the home and car policies.
 - "What did the electricity and water bills come to?" reads 3 of the 5 Utilities documents, so it answers in part and its total is left out.
 - "How has the broadband bill changed month by month?" draws a bar chart of the monthly price, cites two documents side by side in its prose and in one table row.
+- "Did I pay the home insurance renewal in 2025?" cites the renewal notice and answers in part, with the reason "no receipt found for the 2025 renewal".
 - "What is the wifi password at the beach house?" finds nothing.
 - "stuff" asks for more detail.
 - Eight phrasings of "add up all my receipts" (for example "What is the total of all my receipts?") are a set question: the planner reads every Receipt document, 480 in the bulk, which is more than one read covers. The fake reader takes each document's amount from its `NN.NN EUR` text, matches by the type in the header, and takes 0.15 s a call so the progress shows. The answer is written with placeholders the app fills.
+
+The fake AI also plays the note writer (one note per document, a receipt's `NN.NN EUR` as its amount, the first line of its text as its contents) and the candidate scanner (a score by the share of the question's words a document holds, and the first line holding one as its quote). Every answer carries `request_ids` (always empty) and `partial_reason`.
 
 The first five answers also carry blocks (a figure, a table, a chart, a timeline, facts); the insurance answer's facts hold Markdown and an HTML entity, which the app must show as typed.
 

@@ -20,6 +20,7 @@ import struct
 import threading
 import time
 import zlib
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -551,6 +552,10 @@ def _question(user: str) -> str:
 def _kind(system: str, schema: str | None) -> str:
     if schema:
         return schema
+    if "document note writer" in system:
+        return "search_document_note"
+    if "candidate scanner" in system:
+        return "search_candidate_scan"
     if "search-query planning engine" in system:
         return "search_query_plan"
     if "document-relevance judge" in system:
@@ -687,6 +692,11 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
     if kind == "search_document_facts":
         time.sleep(READ_DELAY)
         return _read_facts(user)
+    if kind == "search_document_note":
+        time.sleep(READ_DELAY)
+        return _notes(user)
+    if kind == "search_candidate_scan":
+        return _scan(question, user)
     if kind == "search_set_answer":
         return _set_answer(ids)
     if kind == "search_set_members":
@@ -708,12 +718,9 @@ def _read_facts(user: str) -> dict:
     """The fact reader's reply: an entry whose header's type is Receipt is a
     receipt, with its EUR total quoted; anything else is a letter."""
     documents = []
-    for entry in re.split(r"^<<<ENTRY [^>]*>>>$", user, flags=re.M)[1:]:
-        header = _ENTRY_HEADER.search(entry)
-        if header is None:
-            continue
+    for header, text in _entries(user):
         receipt = header[2].strip() == "Receipt"
-        amount = _AMOUNT.search(entry[header.end() :]) if receipt else None
+        amount = _AMOUNT.search(text) if receipt else None
         documents.append(
             {
                 "document_id": int(header[1]),
@@ -739,6 +746,68 @@ def _read_facts(user: str) -> dict:
     return {"documents": documents}
 
 
+def _entries(user: str) -> Iterator[tuple[re.Match[str], str]]:
+    """Each fenced document of a reader's turn: its label match and its text."""
+    for entry in re.split(r"^<<<ENTRY [^>]*>>>$", user, flags=re.M)[1:]:
+        header = _ENTRY_HEADER.search(entry)
+        if header is not None:
+            yield header, entry[header.end() :].strip()
+
+
+def _notes(user: str) -> dict:
+    """The note writer's reply: a receipt is noted with its EUR total, anything
+    else as a letter, and the first line of the text is its contents."""
+    notes = []
+    for header, text in _entries(user):
+        receipt = header[2].strip() == "Receipt"
+        amount = _AMOUNT.search(text) if receipt else None
+        notes.append(
+            {
+                "document_id": int(header[1]),
+                "kind": "receipt" if receipt else "letter",
+                "issuer": "",
+                "issued": "",
+                "period_from": "",
+                "period_to": "",
+                "amounts": (
+                    [
+                        {
+                            "label": "total",
+                            "value": amount[1],
+                            "currency": "EUR",
+                            "unit": "",
+                            "quote": amount[0],
+                        }
+                    ]
+                    if amount
+                    else []
+                ),
+                "references": [],
+                "contents": (text.splitlines() or [""])[0][:200],
+            }
+        )
+    return {"notes": notes}
+
+
+def _scan(question: str, user: str) -> dict:
+    """The candidate scanner's reply: each document is scored by the share of
+    the question's words it holds, with the first line that has one as its quote."""
+    words = set(_words(question))
+    candidates = []
+    for header, text in _entries(user):
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        quote = next((ln for ln in lines if words & set(_words(ln))), "")
+        held = words & set(_words(text))
+        candidates.append(
+            {
+                "document_id": int(header[1]),
+                "score": round(len(held) / len(words), 2) if words else 0.0,
+                "quote": quote[:80],
+            }
+        )
+    return {"candidates": candidates}
+
+
 def _members(user: str) -> dict:
     """The membership judge's reply: a receipt counts, by its total."""
     rows = re.findall(r"^\[(\d+)\].*\|\| read as: ([a-z ]+?) \|", user, re.M)
@@ -757,6 +826,8 @@ def _set_answer(ids: list[int]) -> dict:
         "answer": (f"Your receipts come to {{{{total}}}}, from {{{{count}}}}.{marks}"),
         "citations": cited,
         "answer_status": "direct",
+        "request_ids": [],
+        "partial_reason": "",
     }
 
 
@@ -783,6 +854,8 @@ def _answer(
             "adjustment": "",
             "answer_status": known.status,
             "blocks": [_cite_ids(block, cited) for block in known.blocks],
+            "request_ids": [],
+            "partial_reason": known.partial_reason,
         }
     elif ids and month:
         # A question about a month is a listing: name each document and its day.
@@ -807,7 +880,14 @@ def _answer(
     else:
         cited = []
         text = "Nothing in your documents answers that."
-    return {"outcome": "answered", "answer": text, "citations": cited, "adjustment": ""}
+    return {
+        "outcome": "answered",
+        "answer": text,
+        "citations": cited,
+        "adjustment": "",
+        "request_ids": [],
+        "partial_reason": "",
+    }
 
 
 def _cite_ids(value: Any, cited: list[int]) -> Any:

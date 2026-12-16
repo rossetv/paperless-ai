@@ -435,6 +435,8 @@ def test_anthropic_messages_answer_with_the_same_json(ai: FakeAI) -> None:
 
 _READER_SYSTEM = "You are a document fact reader. Copy the values you are asked for."
 _WRITER_SYSTEM = "You are a set-answer writer. Write the answer from the figures."
+_NOTE_SYSTEM = "You are a document note writer for a personal document archive."
+_SCAN_SYSTEM = "You are a candidate scanner for a personal document archive."
 
 
 def _reader_turn(entries: list[tuple[int, str, str, str]]) -> str:
@@ -573,3 +575,102 @@ def test_the_fakes_serve_a_fact_reader_call_over_http(ai: FakeAI) -> None:
     reply = _chat(_openai(ai), _READER_SYSTEM, user)
 
     assert reply["documents"][0]["amounts"][0]["value"] == "8.25"
+
+
+def test_the_note_writer_notes_each_document_and_quotes_a_receipts_total(
+    quick_reads: None,
+) -> None:
+    user = _reader_turn(
+        [
+            (11, "Vet visit", "Receipt", "Vet visit, paid 42.50 EUR.\nThank you."),
+            (12, "Boiler letter", "Letter", "Your service is due."),
+        ]
+    )
+
+    reply = fakes.chat_reply(_NOTE_SYSTEM, user, None)
+
+    by_id = {n["document_id"]: n for n in reply["notes"]}
+    assert by_id[11]["kind"] == "receipt"
+    assert by_id[11]["amounts"] == [
+        {
+            "label": "total",
+            "value": "42.50",
+            "currency": "EUR",
+            "unit": "",
+            "quote": "42.50 EUR",
+        }
+    ]
+    assert by_id[11]["contents"] == "Vet visit, paid 42.50 EUR."
+    assert (by_id[12]["kind"], by_id[12]["amounts"]) == ("letter", [])
+    assert set(by_id[12]) == set(by_id[11])
+
+
+def test_the_scanner_scores_by_the_questions_words_and_quotes_a_line(
+    quick_reads: None,
+) -> None:
+    user = _reader_turn(
+        [
+            (5, "Renewal", "Policy", "Intro.\nThe boiler warranty ends in 2026."),
+            (6, "Other", "Letter", "Nothing relevant."),
+        ]
+    ).replace("add up all my receipts", "when does the boiler warranty end")
+
+    reply = fakes.chat_reply(_SCAN_SYSTEM, user, "search_candidate_scan")
+
+    by_id = {c["document_id"]: c for c in reply["candidates"]}
+    assert by_id[5]["quote"] == "The boiler warranty ends in 2026."
+    assert by_id[5]["score"] > by_id[6]["score"]
+    assert by_id[6]["quote"] == ""
+
+
+def test_the_scanner_is_found_by_its_prompt_when_no_schema_is_named() -> None:
+    reply = fakes.chat_reply(
+        _SCAN_SYSTEM, _reader_turn([(5, "A", "Letter", "x")]), None
+    )
+
+    assert [c["document_id"] for c in reply["candidates"]] == [5]
+
+
+def test_the_note_writer_is_served_over_http(ai: FakeAI, quick_reads: None) -> None:
+    user = _reader_turn([(21, "Vet visit", "Receipt", "Paid 8.25 EUR.")])
+
+    reply = _chat(_openai(ai), _NOTE_SYSTEM, user)
+
+    assert reply["notes"][0]["amounts"][0]["value"] == "8.25"
+
+
+@pytest.mark.parametrize("question", list(KNOWN_ANSWERS))
+def test_every_answer_asks_for_no_documents_and_gives_its_partial_reason(
+    ai: FakeAI, question: str
+) -> None:
+    known = KNOWN_ANSWERS[question]
+    ids = list(range(40, 40 + len(known.titles)))
+    user = build_synthesiser_user_message(
+        question,
+        [(i, "Text.") for i in ids],
+        documents_by_id={
+            i: (t, "2026-01-01") for i, t in zip(ids, known.titles, strict=True)
+        },
+    )
+
+    reply = _chat(_openai(ai), SYNTHESISER_SYSTEM_PROMPT, user)
+
+    assert reply["request_ids"] == []
+    assert reply["partial_reason"] == known.partial_reason
+
+
+def test_one_scripted_lookup_is_partial_with_a_reason() -> None:
+    known = KNOWN_ANSWERS["did i pay the home insurance renewal in 2025"]
+
+    assert known.status == "partial"
+    assert known.partial_reason == "no receipt found for the 2025 renewal"
+
+
+def test_an_unscripted_answer_asks_for_no_documents_and_gives_no_reason() -> None:
+    user = build_synthesiser_user_message(
+        "something unscripted", [(3, "Text.")], documents_by_id={3: ("Doc", None)}
+    )
+
+    reply = fakes.chat_reply(SYNTHESISER_SYSTEM_PROMPT, user, None)
+
+    assert (reply["request_ids"], reply["partial_reason"]) == ([], "")
