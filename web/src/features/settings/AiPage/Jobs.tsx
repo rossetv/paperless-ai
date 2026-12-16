@@ -13,6 +13,7 @@ import { jobSummary, modelIds, shownEffort, toStrings } from '../aiSummary';
 import {
   applyIndexProvider,
   applyStepProvider,
+  defaultModel,
   embeddingDimensions,
   jobDef,
   providersByJob,
@@ -64,11 +65,11 @@ function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, re
   const recommended =
     index
       ? (catalogue?.providers[provider].embedding_default ?? undefined)
-      : defaults === undefined
+      : defaults === undefined || catalogue === undefined || step === undefined
         ? undefined
         : 'models' in defaults
           ? defaults.models[0]
-          : defaults.model;
+          : defaultModel(toStrings(values), step, provider, catalogue);
   const options = modelOptions(catalogue, provider, recommended, index);
   const editorRef = React.useRef<HTMLDivElement>(null);
   // Where the provider choice sat when it was clicked: a switch can open a key row above it or
