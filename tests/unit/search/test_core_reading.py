@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 
 from search.cache import reset_search_result_cache
 from search.core import _aggregates_allowed, _MatchSet
-from search.lookup_path import Candidate, Reading, fill
+from search.lookup_path import SMALL_SET, Candidate, Reading, fill
 from search.models import Coverage, RetrievedChunk
 from search.prompts import MAX_NOTE_LINES
 from store import StoreError
@@ -250,7 +250,9 @@ def test_a_refinement_notes_only_what_it_cannot_read_and_has_not_noted() -> None
     assert entries == [["2"], ["1"]]
 
 
-def test_past_the_listing_s_limit_no_candidate_is_noted_and_left_unlisted() -> None:
+def test_a_candidate_setting_past_the_listing_s_limit_is_held_to_what_can_be_listed() -> (
+    None
+):
     reset_search_result_cache()
     many = MAX_NOTE_LINES + 30
 
@@ -284,7 +286,7 @@ def test_past_the_listing_s_limit_no_candidate_is_noted_and_left_unlisted() -> N
     noted = {i for p in llm_client.note_prompts for i in _ENTRY.findall(p)}
     _, _, listing = prompt.partition("<<<NOTES ")
     listed = set(re.findall(r"^\[(\d+)\]", listing, re.MULTILINE))
-    assert len(listed) == MAX_NOTE_LINES
+    assert MAX_NOTE_LINES - SMALL_SET - 5 < len(listed) <= MAX_NOTE_LINES - SMALL_SET
     assert noted == listed
     assert result.coverage is not None
-    assert result.coverage.noted == MAX_NOTE_LINES
+    assert result.coverage.noted == len(listed)

@@ -726,7 +726,7 @@ class SearchCore:
             tele,
             query=asked,
             facets=facets,
-            limit=self._settings.SEARCH_LOOKUP_CANDIDATES,
+            limit=_candidate_limit(self._settings),
         )
         chunks, signal = retrieved.chunks, retrieved.signal
         if signal.embedding_out_of_credit:
@@ -1322,7 +1322,7 @@ class SearchCore:
         writes in its place is not kept as final (``request.written``).
         """
         candidates = [chosen, *(i for i in order if i != chosen)][
-            : self._settings.SEARCH_LOOKUP_CANDIDATES
+            : _candidate_limit(self._settings)
         ]
         documents_by_id = dict(documents)
         lookup = _Lookup(
@@ -1897,11 +1897,12 @@ class SearchCore:
     ) -> None:
         """Add the candidates of *found* and *also* not taken in yet, ahead
         of those taken in before."""
+        room = MAX_NOTE_LINES - len(lookup.candidates)
         new = lookup_path.gather(
             [chunk for chunk in found if chunk.document_id not in lookup.candidates],
             [i for i in also if i not in lookup.candidates],
             self._store_reader,
-        )
+        )[: max(room, 0)]
         if not new:
             return
         ids = [candidate.document_id for candidate in new]
@@ -2081,7 +2082,10 @@ class SearchCore:
             order = [*inside, *(i for i in order if i not in match_set.ids)]
         if first is not None and first in lookup.candidates:
             order = [first, *(i for i in order if i != first)]
-        tokens = self._settings.SEARCH_LOOKUP_READ_TOKENS * (2 if small else 1)
+        tokens = min(
+            self._settings.SEARCH_LOOKUP_READ_TOKENS * (2 if small else 1),
+            lookup_path.MAX_READ_TOKENS,
+        )
         reading = lookup_path.fill([lookup.candidates[i] for i in order], tokens)
         match_set = self._joined(match_set, {c.document_id for c in reading.chunks})
         if set_question and match_set is not None and not match_set.dropped:
@@ -2350,7 +2354,7 @@ class SearchCore:
             return outcome, prior_specs, match_set
 
         new_chunks, _signal = self._retriever.retrieve(
-            new_specs, order, limit=self._settings.SEARCH_LOOKUP_CANDIDATES
+            new_specs, order, limit=_candidate_limit(self._settings)
         )
         match_set = _union(match_set, self._match_set(new_specs))
         if _dated(new_specs):
@@ -3087,6 +3091,14 @@ def _kept_readings(
         and (key := fact_key(document, stamp)) is not None
     }
     return FactCache(store[0]).get_many(keys)
+
+
+def _candidate_limit(settings: Settings) -> int:
+    """How many candidates one retrieval may bring: the setting, less the room
+    a small matching set may take, so the answer step can list every one."""
+    return min(
+        settings.SEARCH_LOOKUP_CANDIDATES, MAX_NOTE_LINES - lookup_path.SMALL_SET
+    )
 
 
 def _partial_reason(

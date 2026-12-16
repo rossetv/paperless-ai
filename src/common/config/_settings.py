@@ -698,7 +698,6 @@ def _build_settings_reporting_missing(
         ocr_provider,
         classify_provider,
         planner_provider,
-        judge_provider,
         answer_provider,
         reader_provider,
         notes_provider,
@@ -743,9 +742,10 @@ def _build_settings_reporting_missing(
         planner_provider,
         default_efforts_for(planner_provider).planner,
     )
-    judge_effort = effort(
+    # Ignored, so kept as written: a hidden key must not refuse a save.
+    judge_effort = _get_str_env(
+        source,
         "SEARCH_JUDGE_REASONING_EFFORT",
-        judge_provider,
         default_efforts_for(judge_provider).judge,
     )
     answer_effort = effort(

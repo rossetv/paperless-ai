@@ -10,6 +10,7 @@ import json
 import math
 import re
 import threading
+from dataclasses import replace
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,11 @@ import pytest
 from search import fact_reader, lookup_path, note_reader
 from search.cache import reset_search_result_cache
 from search.core import SearchCore
-from search.models import SearchResult
+from search.core import _Lookup
+from search.models import RetrievedChunk, SearchResult
+from search.prompts import MAX_NOTE_LINES
+from search.retriever import Retriever
+from search.synthesizer import Synthesizer
 from store.models import SearchFilters
 from store.reader import StoreReader
 from store.writer import StoreWriter
@@ -402,6 +407,97 @@ def test_a_booklet_of_many_parts_is_noted_in_a_few_calls_and_still_listed(
     assert note_reader.PARTIAL_NOTE in _noted(prompt)[booklet]
     booklet_calls = [p for p in llm.note_prompts if f"[{booklet}]" in p]
     assert 0 < len(booklet_calls) <= lookup_path.MAX_NOTE_PARTS
+
+
+def test_the_candidate_limit_leaves_room_for_a_small_set_in_the_listing(
+    store: StoreReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = CASES["evidence-on-part-six"]
+    limits: list[int | None] = []
+    retrieve = Retriever.retrieve
+
+    def spy(self: Retriever, specs: Any, order: Any = None, limit: Any = None) -> Any:
+        limits.append(limit)
+        return retrieve(self, specs, order, limit)
+
+    monkeypatch.setattr(Retriever, "retrieve", spy)
+
+    _ask(store, case, [_answer(1)], SEARCH_LOOKUP_CANDIDATES=200)
+
+    assert 200 not in limits
+    assert 200 - lookup_path.SMALL_SET in limits
+
+
+def test_a_lookup_never_holds_more_candidates_than_the_listing_can_show(
+    store: StoreReader,
+) -> None:
+    case = CASES["evidence-on-part-six"]
+    core = build_search_core(
+        settings=make_search_settings(
+            INDEX_DB_PATH=store._db_path, EMBEDDING_DIMENSIONS=DIMENSIONS
+        ),
+        llm_client=RecordingLLM(case.plan_json, []),
+        store_reader=store,
+        embedding_client=FakeEmbeddingClient(),
+    )
+    lookup = _Lookup("q", weak=None, can_ask=False)
+    for i in range(10_000, 10_000 + MAX_NOTE_LINES - 1):
+        lookup.candidates[i] = lookup_path.Candidate(i, (), ())
+    found = [
+        RetrievedChunk(
+            chunk_id=i, document_id=i, text="t", page_hint=None, rrf_score=1.0
+        )
+        for i in (1, 2, 3)
+    ]
+
+    core._gather(lookup, found, (), {})
+
+    assert len(lookup.candidates) == MAX_NOTE_LINES
+
+
+def test_the_answer_step_reads_within_the_ceiling_however_large_the_budget(
+    store: StoreReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = CASES["evidence-on-part-six"]
+    budgets: list[int] = []
+    fill = lookup_path.fill
+
+    def spy(candidates: Any, budget: int) -> Any:
+        budgets.append(budget)
+        return fill(candidates, budget)
+
+    monkeypatch.setattr(lookup_path, "fill", spy)
+
+    _ask(store, case, [_answer(1)], SEARCH_LOOKUP_READ_TOKENS=200_000)
+
+    assert budgets
+    assert max(budgets) == lookup_path.MAX_READ_TOKENS
+    assert (
+        lookup_path.MAX_READ_TOKENS + lookup_path.FETCH_TOKENS
+        < lookup_path.MAX_ANSWER_TOKENS
+    )
+
+
+def test_a_candidate_not_listed_is_not_fetched_even_when_the_answer_asks_for_it(
+    store: StoreReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = CASES["answer-behind-fifteen-letters"]
+    synthesise = Synthesizer.synthesise
+    calls: list[int] = []
+
+    def asking(self: Synthesizer, query: str, chunks: Any, **kwargs: Any) -> Any:
+        outcome = synthesise(self, query, chunks, **kwargs)
+        calls.append(len(chunks))
+        if len(calls) == 1:
+            # Read whole, so a candidate of the lookup, but never listed.
+            return replace(outcome, request_ids=(chunks[0].document_id,))
+        return outcome
+
+    monkeypatch.setattr(Synthesizer, "synthesise", asking)
+
+    _ask(store, case, [_answer(1)])
+
+    assert len(calls) == 1
 
 
 def test_a_weak_match_is_answered_by_the_model_with_at_most_twenty_notes(
