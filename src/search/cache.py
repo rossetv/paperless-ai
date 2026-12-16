@@ -31,7 +31,6 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from pathlib import Path
 import structlog
 from pydantic import TypeAdapter, ValidationError
 
@@ -92,11 +91,24 @@ _FINGERPRINT_EXTRA = frozenset(
 
 
 def _read_source(module: str) -> bytes:
-    """Return *module*'s source without importing it; empty when absent."""
+    """Return *module*'s source through its loader, without importing it.
+
+    Empty when the module is absent or its source cannot be read (a zip or
+    frozen build): the fingerprint must never stop the server.
+    """
     spec = importlib.util.find_spec(module)
     if spec is None or spec.origin is None:
         return b""
-    return Path(spec.origin).read_bytes()
+    get_data = getattr(spec.loader, "get_data", None)
+    if get_data is None:
+        return b""
+    try:
+        return bytes(get_data(spec.origin))
+    except OSError as exc:
+        log.warning(
+            "search.cache_source_unreadable", module=module, error=type(exc).__name__
+        )
+        return b""
 
 
 @functools.cache
@@ -315,10 +327,18 @@ class SearchResultCache:
             return None
 
     def _save(self, key: _CacheKey, result: SearchResult) -> None:
-        if self._app_db_path is None or self._generation != _cache_generation:
+        if self._app_db_path is None:
             return
+        # Held across the check and the write, so a settings save (which takes
+        # it to bump the generation) cannot slip between them.
+        with _write_lock:
+            if self._generation != _cache_generation:
+                return
+            self._write(self._app_db_path, key, result)
+
+    def _write(self, app_db_path: str, key: _CacheKey, result: SearchResult) -> None:
         try:
-            conn = connect(self._app_db_path)
+            conn = connect(app_db_path)
             try:
                 answer_cache.save(
                     conn,
@@ -346,6 +366,8 @@ class SearchResultCache:
 
 _search_result_cache: SearchResultCache | None = None
 _search_result_cache_lock = threading.Lock()
+# Serialises app.db answer writes against the generation bump.
+_write_lock = threading.Lock()
 # Bumped by every reset, so a core built before a settings save can tell its
 # answers belong to a cache that has since been dropped.
 _cache_generation = 0
@@ -390,7 +412,7 @@ def reset_search_result_cache() -> None:
     prunes them. A cache built before the reset stops writing to ``app.db``.
     """
     global _search_result_cache, _cache_generation, _answer_store
-    with _search_result_cache_lock:
+    with _write_lock, _search_result_cache_lock:
         _search_result_cache = None
         _answer_store = None
         _cache_generation += 1

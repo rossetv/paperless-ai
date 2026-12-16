@@ -117,5 +117,6 @@ def test_pruning_keeps_only_current_rows(tmp_path) -> None:
 
     answer_cache.prune(conn, fingerprint="f", now=_NOON)
 
-    assert _keys(conn) == {"current"}
+    # Another index version stays: after a restore it may be the current one.
+    assert _keys(conn) == {"current", "old-index"}
     conn.close()
