@@ -116,13 +116,19 @@ export interface Cost {
   saved_usd?: number | null;
 }
 
-/** The pipeline phases in execution order; `cache` appears only on a cache hit. */
+/**
+ * The pipeline phases in execution order; `cache` appears only on a cache hit.
+ * A lookup notes its candidates (`note`) and may put them in order (`order`)
+ * before the answer is written.
+ */
 export type SearchPhase =
   | 'plan'
   | 'resolve'
   | 'retrieve'
   | 'gate'
   | 'judge'
+  | 'note'
+  | 'order'
   | 'synthesise'
   | 'replan'
   | 'refine'
@@ -184,7 +190,8 @@ export interface PhaseDoneEvent extends PhaseRecord {
 
 /**
  * How far a long phase has got (`type: "phase_progress"`): `done` of `total`
- * documents checked. It updates the live steps and never enters the trace.
+ * documents checked (`read`) or noted (`note`). It updates the live steps and
+ * never enters the trace.
  */
 export interface PhaseProgressEvent {
   type: 'phase_progress';
