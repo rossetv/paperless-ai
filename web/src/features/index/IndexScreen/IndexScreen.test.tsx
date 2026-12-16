@@ -403,9 +403,14 @@ describe('IndexScreen', () => {
   });
 
   describe('Check Paperless now', () => {
-    function start(cycles: unknown[] = [{ ...REBUILD_CYCLE, id: 5, summary: {} }]): () => void {
+    function start(cycles: unknown[] = [{ ...REBUILD_CYCLE, id: 5, summary: {} }], atPress?: number[]): () => void {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
       load({ cycles });
+      // The list read when the button is pressed, which may differ from what the page held.
+      if (atPress !== undefined) {
+        const documents = atPress.map((id) => ({ ...FAILED[0]!, document_id: id }));
+        mocks.failed['refetch'] = vi.fn().mockResolvedValue({ isSuccess: true, data: { documents } });
+      }
       mocks.reconcile.mockImplementation((_arg: unknown, options: { onSuccess: () => void }) => options.onSuccess());
       const refresh = view();
       fireEvent.click(screen.getByRole('button', { name: 'Check Paperless now' }));
@@ -441,8 +446,8 @@ describe('IndexScreen', () => {
     });
 
     /** Finishes the check with a sync that failed `failed` documents, the failed list then holding `after`. */
-    async function finish(failed: number, after: number[]): Promise<void> {
-      const refresh = start([{ ...REBUILD_CYCLE, id: 5, ok: false, summary: { indexed: 0, failed: 1 } }]);
+    async function finish(failed: number, after: number[], atPress: number[] = [7]): Promise<void> {
+      const refresh = start([{ ...REBUILD_CYCLE, id: 5, ok: false, summary: { indexed: 0, failed: 1 } }], atPress);
       const documents = after.map((id) => ({ ...FAILED[0]!, document_id: id }));
       mocks.failed = { isError: false, data: { documents: FAILED }, refetch: vi.fn().mockResolvedValue({ isSuccess: true, data: { documents } }) };
       mocks.activity = {
@@ -456,6 +461,12 @@ describe('IndexScreen', () => {
     it('says a document that failed before still could not be indexed', async () => {
       await finish(1, [7]);
       expect(screen.getByText('Checked Paperless: 1 document still couldn’t be indexed.')).toBeInTheDocument();
+    });
+
+    it('takes the earlier failures from a read made when the button is pressed, not from a stale list', async () => {
+      // The page held [7]; by the press a background cycle had failed 9 as well.
+      await finish(2, [7, 9], [7, 9]);
+      expect(screen.getByText('Checked Paperless: 2 documents still couldn’t be indexed.')).toBeInTheDocument();
     });
 
     it('calls a different failed document new, though the count is the same', async () => {

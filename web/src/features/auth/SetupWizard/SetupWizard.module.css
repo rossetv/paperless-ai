@@ -181,3 +181,8 @@
   align-items: flex-start;
   gap: var(--space-16);
 }
+
+/* The same 44px target the rest of the wizard's actions have. */
+.retry button {
+  height: var(--size-touch);
+}
