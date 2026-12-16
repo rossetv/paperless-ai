@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import date
 
 from search.matching import find_candidates
 from search.models import RetrievalSpec
@@ -12,6 +13,9 @@ from store.models import SearchFilters, TaxonomyEntry
 GAS_SENDER = 7
 YEAR_TAG = 50
 GAS_TAG = 51
+FORM_TAG = 52
+TODAY = date(2026, 12, 16)
+YEAR = replace(_EMPTY_FILTERS, tag_ids=(YEAR_TAG,))
 
 
 @dataclass(frozen=True)
@@ -33,6 +37,7 @@ class _Store:
         return [
             TaxonomyEntry("tag", YEAR_TAG, "2025"),
             TaxonomyEntry("tag", GAS_TAG, "gas"),
+            TaxonomyEntry("tag", FORM_TAG, "1099"),
         ]
 
     def _matches(self, doc: _Doc, f: SearchFilters) -> bool:
@@ -97,7 +102,7 @@ def test_a_year_tag_does_not_list_every_document_of_that_year() -> None:
         _spec("keyword", year),
     ]
 
-    found = find_candidates(_archive(), specs, {}, floor=0.0)
+    found = find_candidates(_archive(), specs, {}, floor=0.0, today=TODAY)
 
     assert found is not None
     assert found.ids == set(range(1, 13)) | {20}
@@ -112,6 +117,61 @@ def test_a_tag_that_is_not_a_year_still_lists_everything_tagged_with_it() -> Non
         [_spec("semantic", replace(_EMPTY_FILTERS, tag_ids=(GAS_TAG,)))],
         {},
         floor=0.0,
+        today=TODAY,
     )
 
     assert found is not None and found.ids == {30}
+
+
+def test_a_plan_with_only_year_tags_lists_nothing_beyond_its_hits() -> None:
+    store = _archive()
+    for i in range(500, 560):
+        store.docs[i] = _Doc(f"2026-0{(i % 3) + 1}-15", None, frozenset(), "receipt")
+
+    found = find_candidates(
+        store,
+        [_spec("semantic", YEAR), _spec("keyword", YEAR)],
+        {},
+        floor=0.0,
+        today=TODAY,
+    )
+
+    assert found is not None and found.ids == set(range(1, 13)) | {20}
+
+
+def test_a_four_digit_tag_that_cannot_be_a_year_still_lists_its_documents() -> None:
+    store = _Store(
+        {
+            1: _Doc("2025-02-01", None, frozenset({FORM_TAG}), "form"),
+            2: _Doc("2024-02-01", None, frozenset({FORM_TAG}), "form"),
+        }
+    )
+
+    found = find_candidates(
+        store,
+        [_spec("semantic", replace(_EMPTY_FILTERS, tag_ids=(FORM_TAG,)))],
+        {},
+        floor=0.0,
+        today=TODAY,
+    )
+
+    assert found is not None and found.ids == {1, 2}
+
+
+def test_a_sender_with_a_year_tag_keeps_tagged_and_dated_documents_of_that_year() -> (
+    None
+):
+    store = _archive()
+    # The tag names the year billed; the date is when the statement came.
+    store.docs[900] = _Doc("2026-06-01", GAS_SENDER, frozenset({YEAR_TAG}), "statement")
+    store.docs[901] = _Doc("2025-03-01", GAS_SENDER, frozenset(), "statement")
+
+    found = find_candidates(
+        store,
+        [_spec("semantic", replace(YEAR, correspondent_id=GAS_SENDER))],
+        {},
+        floor=0.0,
+        today=TODAY,
+    )
+
+    assert found is not None and {900, 901} <= found.ids
