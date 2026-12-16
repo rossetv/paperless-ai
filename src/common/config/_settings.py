@@ -1033,10 +1033,10 @@ def _build_settings_reporting_missing(
         ),
         SEARCH_LOOKUP_READ_TOKENS=_require_at_least_one(
             "SEARCH_LOOKUP_READ_TOKENS",
-            _get_int_env(source, "SEARCH_LOOKUP_READ_TOKENS", 48_000),
+            # What the answer step can be given is search.lookup_path.MAX_READ_TOKENS;
+            # a larger stored value is cut to it, and only a save is refused.
+            min(_get_int_env(source, "SEARCH_LOOKUP_READ_TOKENS", 48_000), 100_000),
             minimum=8_000,
-            # What the answer step can be given: search.lookup_path.MAX_READ_TOKENS.
-            maximum=100_000,
         ),
         SEARCH_LOOKUP_SCAN=_get_bool_env(source, "SEARCH_LOOKUP_SCAN", False),
         SEARCH_JUDGE_REASONING_EFFORT=judge_effort,
