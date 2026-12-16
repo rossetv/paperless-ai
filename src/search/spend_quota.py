@@ -2,7 +2,9 @@
 
 One query is bounded by its LLM budget, but nothing else bounds cumulative
 spend: a leaked API key could run queries back to back. :func:`check_quota`
-runs before the pipeline and :func:`record_usage` after it.
+runs before the pipeline and :func:`record_usage` after it. Never mid-query:
+a set question is given :func:`remaining_tokens` as its allowance instead,
+and stops reading before it would pass it.
 
 The quota is on by default. With it set to ``0``, or for a cookie caller, both
 steps do no I/O. The cap is soft: the check is repeated once a search slot is
@@ -52,8 +54,19 @@ async def check_quota(*, api_key_id: int | None, quota: int, app_db_path: str) -
 
     ``quota`` is ``SEARCH_KEY_DAILY_TOKEN_QUOTA``; ``0`` disables the check.
     """
+    await remaining_tokens(api_key_id=api_key_id, quota=quota, app_db_path=app_db_path)
+
+
+async def remaining_tokens(
+    *, api_key_id: int | None, quota: int, app_db_path: str
+) -> int | None:
+    """Return the tokens the key may still spend today, after the same check.
+
+    ``None`` when no quota applies: it is ``0`` or the caller is a cookie
+    user. Raises :class:`QuotaExceededError` when nothing is left.
+    """
     if not _is_quota_active(quota, api_key_id):
-        return
+        return None
     # Narrows the type for the closure; _is_quota_active guarantees it.
     assert api_key_id is not None
     tokens_used = await run_blocking(lambda: _read_tokens_used(app_db_path, api_key_id))
@@ -65,6 +78,7 @@ async def check_quota(*, api_key_id: int | None, quota: int, app_db_path: str) -
             tokens_used=tokens_used,
         )
         raise QuotaExceededError(quota=quota, tokens_used=tokens_used)
+    return quota - tokens_used
 
 
 async def record_usage(

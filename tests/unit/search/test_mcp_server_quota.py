@@ -421,3 +421,24 @@ async def test_tokens_spent_inside_the_phase_that_fails_a_deep_search_count_agai
 
     assert result.isError is True
     assert _tokens_used(app_db_path) == 30
+
+
+@pytest.mark.anyio
+async def test_deep_search_may_spend_only_what_is_left_of_the_quota(
+    app_db_path: str,
+) -> None:
+    from tests.helpers.mcp_client import connect_client
+
+    conn = connect(app_db_path)
+    try:
+        add_usage(conn, 7, utc_today(), tokens=30, calls=1)
+    finally:
+        conn.close()
+    core = _make_core()
+    app = _build(core, app_db_path)
+
+    async with connect_client(app._server) as client:
+        result = await client.call_tool("deep_search", {"question": "fuel"})
+
+    assert result.isError is False
+    assert core.answer.call_args.kwargs["token_allowance"] == QUOTA - 30
