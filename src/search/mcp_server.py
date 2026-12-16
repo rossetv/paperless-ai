@@ -46,7 +46,7 @@ from search.agent_tools import (
 )
 from search.api_keys import SCOPE_MCP, resolve_api_key
 from search.auth import SESSION_COOKIE_NAME, extract_bearer
-from search.core import _LIMIT_REASON, TokenTally
+from search.core import _LIMIT_REASON, AnswerModelError, TokenTally
 from search.deps import refresh_last_seen, touch_api_key
 from search.errors import ProviderOutOfCreditError
 from search.identity import mcp_asker, resolve_asker
@@ -291,7 +291,7 @@ def _run_search_tool(
             result_count=len(result.sources),
             document_ids=_logged_document_ids(result),
         )
-    except (ProviderOutOfCreditError, ToolsUnsupported) as exc:
+    except (ProviderOutOfCreditError, ToolsUnsupported, AnswerModelError) as exc:
         raise ToolError(str(exc)) from None
     except Exception:
         log.exception(error_event)

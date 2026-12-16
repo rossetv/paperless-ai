@@ -216,6 +216,7 @@ def test_each_ceiling_still_ends_in_the_last_text(tools, monkeypatch, ceiling) -
     result = _run(model, monkeypatch, settings=_settings(**ceiling))
 
     assert result.budget_reached is True
+    assert result.cut_off is False
     assert result.answer == "Found part of it."
     assert LIMIT_TEXT in [i["content"] for i in result.items if i["role"] == "tool"]
     # Two turns once the limit is reached, then the loop stops; a result cut
@@ -378,6 +379,7 @@ def test_a_full_context_window_is_not_asked_again_and_the_answer_is_partial(
     assert len(model.requests) == 1
     assert result.answer == "Cut off mid"
     assert result.budget_reached is True
+    assert result.cut_off is True
 
 
 @pytest.mark.parametrize("final", [False, True], ids=["text", "final_answer"])

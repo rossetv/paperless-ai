@@ -96,6 +96,11 @@ _LIMIT_REASON = (
     "the search limits set in Settings were reached before everything could be checked"
 )
 
+_CUT_OFF_REASON = (
+    "the answer was too long and was cut off; ask for a shorter answer or a "
+    "narrower question"
+)
+
 _REFUSED = (
     "The AI model declined to answer this question. Try asking it in other words."
 )
@@ -374,7 +379,13 @@ class SearchCore:
                 if run.not_found
                 else "direct"
             ),
-            status_reason=_LIMIT_REASON if run.budget_reached else None,
+            status_reason=(
+                _CUT_OFF_REASON
+                if run.cut_off
+                else _LIMIT_REASON
+                if run.budget_reached
+                else None
+            ),
             blocks=tuple(run.blocks),
             steps=steps,
         )
