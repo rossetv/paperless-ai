@@ -14,6 +14,7 @@ export const CATALOGUE: ProviderCatalogue = {
         classify: { models: ['gpt-6-luna', 'gpt-6.1-terra'], effort: 'low' },
         planner: { model: 'gpt-6.1-terra', effort: 'medium' },
         judge: { model: 'gpt-6-luna', effort: 'low' },
+        reader: { model: 'gpt-6.1-terra' },
         answer: { model: 'gpt-6.1-terra', effort: 'medium' },
       },
       models: [model('gpt-6-luna', 'gpt-6-luna', 0.25, 2), model('gpt-6.1-terra', 'gpt-6.1-terra', 1.25, 10)],
@@ -29,6 +30,7 @@ export const CATALOGUE: ProviderCatalogue = {
         classify: { models: ['claude-sonnet-5-5'], effort: 'low' },
         planner: { model: 'claude-sonnet-5-5', effort: 'medium' },
         judge: { model: 'claude-sonnet-5-5', effort: 'low' },
+        reader: { model: 'claude-sonnet-5-5' },
         answer: { model: 'claude-opus-5-5', effort: 'medium' },
       },
       models: [
@@ -43,6 +45,7 @@ export const CATALOGUE: ProviderCatalogue = {
         classify: { models: ['gemma3:12b'], effort: 'low' },
         planner: { model: 'gemma3:27b', effort: 'medium' },
         judge: { model: 'gemma3:12b', effort: 'low' },
+        reader: { model: 'gemma3:27b' },
         answer: { model: 'gemma3:27b', effort: 'medium' },
       },
       models: [],

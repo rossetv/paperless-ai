@@ -81,6 +81,10 @@ describe('buildAskRequest', () => {
     expect(body.filters).toMatchObject({ document_ids: [4, 5] });
     expect(body.history).toEqual([{ question: 'a', answer: 'b' }]);
   });
+
+  it('sends a read limit only when one is given', () => {
+    expect(buildAskRequest('q', FILTERS, [], [], 812)).toEqual({ query: 'q', filters: FILTERS, read_limit: 812 });
+  });
 });
 
 describe('shownSources', () => {
@@ -148,6 +152,54 @@ describe('progressSteps', () => {
 
   it('says plainly when the search found nothing', () => {
     expect(progressSteps([record('retrieve', { chunk_count: 0, doc_count: 0 })], null, 10)[0]?.label).toBe('Found nothing that matches');
+  });
+
+  it('counts the matching documents of a set question, then how many are checked, in tens, under one key', () => {
+    const matched = [record('plan'), record('match', { matched: 812, reading: 300 })];
+    const checking = progressSteps(matched, 'read', 2421, { phase: 'read', done: 147, total: 300 });
+    expect(checking.map((s) => [s.key, s.label, s.done])).toEqual([
+      ['search', 'Found 812 matching documents', true],
+      ['read', 'Checking 140 of 300 documents', false],
+    ]);
+    const finished = progressSteps([...matched, record('read', { read: 300 })], 'synthesise', 2421, { phase: 'read', done: 300, total: 300 });
+    expect(finished.map((s) => [s.key, s.label, s.done])).toEqual([
+      ['search', 'Found 812 matching documents', true],
+      ['read', 'Checked 300 documents', true],
+      ['write', 'Writing the answer', false],
+    ]);
+  });
+
+  it('says a set question waits for another to finish, then moves on to checking under the same key', () => {
+    const matched = [record('plan'), record('match', { matched: 812, reading: 300 })];
+    const waiting = progressSteps(matched, 'read', 2421, { phase: 'wait', done: 0, total: 0 });
+    expect(waiting.map((s) => [s.key, s.label, s.done])).toEqual([
+      ['search', 'Found 812 matching documents', true],
+      ['read', 'Waiting for another question to finish', false],
+    ]);
+    const checking = progressSteps(matched, 'read', 2421, { phase: 'read', done: 10, total: 300 });
+    expect(checking[1]?.key).toBe('read');
+    expect(checking[1]?.label).toBe('Checking 10 of 300 documents');
+  });
+
+  it('shows no step for a progress name it does not know', () => {
+    const matched = [record('plan'), record('match', { matched: 812, reading: 300 })];
+    const steps = progressSteps(matched, null, 2421, { phase: 'later' as 'wait', done: 1, total: 2 });
+    expect(steps.map((s) => s.key)).toEqual(['search']);
+  });
+
+  it('shows the last few of a set being checked as they are, not rounded down', () => {
+    const steps = progressSteps([record('match', { matched: 296 })], 'read', 2421, { phase: 'read', done: 296, total: 296 });
+    expect(steps[1]?.label).toBe('Checking 296 of 296 documents');
+  });
+
+  it('says the newest documents are being checked for a question about the latest one', () => {
+    const steps = progressSteps([record('plan', { intent: 'latest' }), record('match', { matched: 40 })], 'read', 2421, { phase: 'read', done: 8, total: 40 });
+    expect(steps[1]?.label).toBe('Checking the newest documents');
+  });
+
+  it('shows the usual steps when a set question falls back to searching', () => {
+    const steps = progressSteps([record('match', { matched: 0 }), record('retrieve', { chunk_count: 3, doc_count: 2 })], 'judge', 2421);
+    expect(steps.map((s) => s.label)).toEqual(['Found 3 passages in 2 documents', 'Reading the closest matches']);
   });
 
   it('shows one step for an answer found from earlier', () => {

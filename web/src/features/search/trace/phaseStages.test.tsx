@@ -539,6 +539,14 @@ function makeGateRecord(documents: Record<string, unknown>[]): PhaseRecord {
 }
 
 describe('phaseSummary', () => {
+  it('match and read: say how many documents matched, were checked and matched on reading', () => {
+    const at = (phase: PhaseRecord['phase'], detail: Record<string, unknown>): string | null =>
+      render(<>{phaseSummary({ phase, label: phase, detail, tokens: null, cost: null, ms: 1 })}</>).container.textContent;
+    expect(at('match', { matched: 1812, reading: 300 })).toBe('1,812 matching documents');
+    expect(at('read', { read: 300, matching: 104, failed: 0 })).toBe('300 checked, 104 match');
+    expect(at('read', { read: 280, matching: 90, failed: 16 })).toBe('280 checked, 90 match · 16 could not be read');
+  });
+
   it('plan: shows N searches planned', () => {
     const record = makePlanRecord(3);
     const { container } = render(<>{phaseSummary(record)}</>);

@@ -19,6 +19,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from search.errors import LlmBudgetExceededError
+from search.models import PhaseProgress
 from search.offload import LazySemaphore
 from search.routes import _search_stream
 from search.trace import PhaseStart
@@ -185,7 +186,7 @@ async def test_stream_ends_with_error_frame_when_the_quota_cannot_be_read(
     async def _unreadable(**_kwargs: Any) -> None:
         raise RuntimeError("app.db unavailable")
 
-    monkeypatch.setattr("search.routes.check_quota", _unreadable)
+    monkeypatch.setattr("search.routes.remaining_tokens", _unreadable)
 
     resp = await _search_stream(
         _request(),
@@ -210,10 +211,10 @@ async def test_disconnect_keeps_the_slot_until_the_pipeline_ends(
         lambda **kwargs: recorded.append(kwargs["tokens"]),
     )
 
-    async def _within_quota(**_kwargs: Any) -> None:
-        return None
+    async def _within_quota(**_kwargs: Any) -> int:
+        return 10_000
 
-    monkeypatch.setattr("search.routes.check_quota", _within_quota)
+    monkeypatch.setattr("search.routes.remaining_tokens", _within_quota)
     finish_pipeline = threading.Event()
 
     def _long_answer(*, on_event: Any, **_kwargs: Any) -> Any:
@@ -338,3 +339,76 @@ async def test_stream_recording_failure_does_not_break_the_stream(
 
     # The result frame is unaffected by the recording failure.
     assert lines[-1]["type"] == "result"
+
+
+@pytest.mark.anyio
+async def test_stream_sends_reading_progress_between_the_phases() -> None:
+    core = MagicMock()
+
+    def _answer(*, on_event: Any, **_kwargs: Any) -> Any:
+        on_event(PhaseStart("read", "Checking documents"))
+        on_event(PhaseProgress(phase="read", done=140, total=300))
+        return make_search_result()
+
+    core.answer.side_effect = _answer
+
+    resp = await _search_stream(_request(), core, _noop_semaphore(), asker=None)
+    lines = await _lines(resp)
+
+    assert [line["type"] for line in lines] == [
+        "phase_start",
+        "phase_progress",
+        "result",
+    ]
+    assert lines[1] == {
+        "type": "phase_progress",
+        "seq": 2,
+        "phase": "read",
+        "done": 140,
+        "total": 300,
+    }
+
+
+@pytest.mark.anyio
+async def test_stream_passes_the_read_limit_and_the_long_reading_deadline() -> None:
+    core = _emitting_core()
+
+    resp = await _search_stream(
+        SearchRequest(query="how much did I spend on fuel", read_limit=812),
+        core,
+        _noop_semaphore(),
+        asker=None,
+    )
+    await _lines(resp)
+
+    kwargs = core.answer.call_args.kwargs
+    assert kwargs["read_limit"] == 812
+    assert kwargs["deadline_s"] == 600
+    assert kwargs["token_allowance"] is None
+
+
+@pytest.mark.anyio
+async def test_a_client_that_goes_away_tells_the_pipeline_to_stop() -> None:
+    seen_stop: list[threading.Event] = []
+    finish_pipeline = threading.Event()
+
+    def _long_answer(*, on_event: Any, should_stop: Any, **_kwargs: Any) -> Any:
+        seen_stop.append(should_stop)
+        on_event(PhaseStart("read", "Checking documents"))
+        finish_pipeline.wait(timeout=5.0)
+        return make_search_result()
+
+    core = MagicMock()
+    core.answer.side_effect = _long_answer
+    resp = await _search_stream(_request(), core, _noop_semaphore(), asker=None)
+    body = resp.body_iterator
+    try:
+        async with asyncio.timeout(5.0):
+            await body.__anext__()  # type: ignore[attr-defined]
+        assert not seen_stop[0].is_set()
+
+        await body.aclose()  # type: ignore[attr-defined]
+
+        assert seen_stop[0].is_set()
+    finally:
+        finish_pipeline.set()

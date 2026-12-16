@@ -13,6 +13,7 @@ import { jobSummary, modelIds, shownEffort, toStrings } from '../aiSummary';
 import {
   applyIndexProvider,
   applyStepProvider,
+  defaultModel,
   embeddingDimensions,
   jobDef,
   providersByJob,
@@ -26,7 +27,7 @@ import { ProviderChoice } from './ProviderChoice';
 import { JobSummaryLines } from './ProviderMark';
 import styles from './AiPage.module.css';
 
-const QUESTION_JOBS: readonly Step[] = ['planner', 'judge', 'answer'];
+const QUESTION_JOBS: readonly Step[] = ['planner', 'judge', 'reader', 'answer'];
 // Anthropic has no embeddings API.
 const INDEX_PROVIDERS: readonly LlmProvider[] = ['openai', 'ollama'];
 
@@ -64,11 +65,11 @@ function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, re
   const recommended =
     index
       ? (catalogue?.providers[provider].embedding_default ?? undefined)
-      : defaults === undefined
+      : defaults === undefined || catalogue === undefined || step === undefined
         ? undefined
         : 'models' in defaults
           ? defaults.models[0]
-          : defaults.model;
+          : defaultModel(toStrings(values), step, provider, catalogue);
   const options = modelOptions(catalogue, provider, recommended, index);
   const editorRef = React.useRef<HTMLDivElement>(null);
   // Where the provider choice sat when it was clicked: a switch can open a key row above it or
@@ -103,14 +104,17 @@ function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, re
     onChangeMany({ EMBEDDING_MODEL: next, ...(dimensions === undefined ? {} : { EMBEDDING_DIMENSIONS: String(dimensions) }) });
   };
 
-  // The judge follows the question job's provider until one is chosen for it.
+  // The judge follows the question job's provider, and the reader the answer job's, until one is
+  // chosen for it.
+  const leader = job === 'judge' ? 'planner' : job === 'reader' ? 'answer' : undefined;
   const follows =
-    job === 'judge' && unsetKeys.has(def.provider) && values[def.provider] === saved[def.provider]
-      ? 'Follows Understanding questions until you choose one here.'
+    leader !== undefined && unsetKeys.has(def.provider) && values[def.provider] === saved[def.provider]
+      ? `Follows ${jobDef(leader).label} until you choose one here.`
       : undefined;
   const locked = catalogue === undefined;
   const providerHint = locked ? (catalogueFailed ? CATALOGUE_FAILED : CATALOGUE_LOADING) : follows;
-  const thinking = effortOptions(provider, models);
+  const third = def.third;
+  const thinking = third === undefined ? [] : effortOptions(provider, models);
   const dimensions = typeof values['EMBEDDING_DIMENSIONS'] === 'number' ? values['EMBEDDING_DIMENSIONS'] : 0;
   const knownWidth = index ? embeddingDimensions(catalogue, String(values[def.model] ?? '')) : undefined;
   // A model's own width needs no choosing; a saved width that differs from it stays editable.
@@ -166,15 +170,15 @@ function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, re
           />
         </SettingRow>
       )}
-      {!index && thinking.length > 0 && (
+      {!index && third !== undefined && thinking.length > 0 && (
         <SettingRow label="Thinking" hint="More thinking gives better results, slower and at a higher cost.">
           <span className={styles['thinking']}>
             <SelectField
-              id={`setting-${def.third}`}
+              id={`setting-${third}`}
               label={`${def.label} thinking`}
               options={thinking}
-              value={shownEffort(provider, models, String(values[def.third] ?? ''))}
-              onChange={(next) => onChange(def.third, next)}
+              value={shownEffort(provider, models, String(values[third] ?? ''))}
+              onChange={(next) => onChange(third, next)}
             />
           </span>
         </SettingRow>
@@ -245,7 +249,8 @@ function unfold(element: HTMLDivElement): void {
 function JobRow(props: JobRowProps): React.ReactElement {
   const { job, open, onToggle, values, saved, catalogue, reindexKeys } = props;
   const def = jobDef(job);
-  const reindexPending = [def.provider, def.model, def.third].some((key) => reindexing({ values, saved, reindexKeys }, key));
+  const keys = [def.provider, def.model, ...(def.third === undefined ? [] : [def.third])];
+  const reindexPending = keys.some((key) => reindexing({ values, saved, reindexKeys }, key));
   const { present, leaving, ref } = usePresence<HTMLDivElement>(open, fold);
   // Opened on arrival (a link to the job) it is simply there; opened by hand it grows.
   const opened = React.useRef(open);
@@ -257,7 +262,7 @@ function JobRow(props: JobRowProps): React.ReactElement {
     <div
       className={cn(styles['job'], open && styles['job-open'])}
       id={`job-${job}`}
-      data-keys={`${def.provider} ${def.model} ${def.third}`}
+      data-keys={keys.join(' ')}
     >
       <button
         type="button"

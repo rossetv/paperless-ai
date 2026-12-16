@@ -32,6 +32,8 @@ const PHASE_LABELS: Record<SearchPhase, string> = {
   replan: 'Re-planning',
   refine: 'Refining the answer',
   cache: 'Served from cache',
+  match: 'Finding every match',
+  read: 'Checking documents',
 };
 
 /** Stacks short text lines; null for an empty list so the caller can fall back. */
@@ -387,6 +389,24 @@ export function phaseSummary(record: PhaseRecord): React.ReactNode {
             Passed {plural(evaluated, 'document')}
           </span>
           {bestText}
+        </>
+      );
+    }
+    case 'match': {
+      const matched = num(d, 'matched') ?? 0;
+      return (
+        <span className={styles['accent']}>
+          {`${matched.toLocaleString('en-GB')} matching document${matched === 1 ? '' : 's'}`}
+        </span>
+      );
+    }
+    case 'read': {
+      const failed = num(d, 'failed') ?? 0;
+      return (
+        <>
+          <span className={styles['accent']}>{(num(d, 'read') ?? 0).toLocaleString('en-GB')} checked</span>
+          {`, ${(num(d, 'matching') ?? 0).toLocaleString('en-GB')} match`}
+          {failed > 0 ? ` · ${failed.toLocaleString('en-GB')} could not be read` : ''}
         </>
       );
     }

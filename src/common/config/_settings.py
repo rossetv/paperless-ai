@@ -73,6 +73,7 @@ class ProviderDefaults:
     planner_model: str
     answer_model: str
     judge_model: str
+    reader_model: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +101,7 @@ def default_models_for(
             planner_model="gemma3:12b",
             answer_model="gemma3:27b",
             judge_model="gemma3:12b",
+            reader_model="gemma3:27b",
         )
     if provider == "anthropic":
         return ProviderDefaults(
@@ -108,6 +110,7 @@ def default_models_for(
             planner_model="claude-sonnet-5-5",
             answer_model="claude-opus-5-5",
             judge_model="claude-sonnet-5-5",
+            reader_model="claude-sonnet-5-5",
         )
     return ProviderDefaults(
         ocr_models=["gpt-6-luna", "gpt-6.1-terra"],
@@ -115,6 +118,7 @@ def default_models_for(
         planner_model="gpt-6.1-terra",
         answer_model="gpt-6.1-terra",
         judge_model="gpt-6-luna",
+        reader_model="gpt-6.1-terra",
     )
 
 
@@ -164,12 +168,14 @@ class Settings:
     ANTHROPIC_API_KEY: str
 
     # Per-step providers; each defaults to LLM_PROVIDER (the judge to the
-    # planner). common.llm routes each step to its provider's client.
+    # planner, the set reader to the answer step). common.llm routes each step
+    # to its provider's client.
     OCR_PROVIDER: Literal["openai", "ollama", "anthropic"]
     CLASSIFY_PROVIDER: Literal["openai", "ollama", "anthropic"]
     SEARCH_PLANNER_PROVIDER: Literal["openai", "ollama", "anthropic"]
     SEARCH_JUDGE_PROVIDER: Literal["openai", "ollama", "anthropic"]
     SEARCH_ANSWER_PROVIDER: Literal["openai", "ollama", "anthropic"]
+    SEARCH_READER_PROVIDER: Literal["openai", "ollama", "anthropic"]
 
     OCR_MODELS: list[str]
     CLASSIFY_MODELS: list[str]
@@ -357,6 +363,12 @@ class Settings:
     ``ollama`` it still follows the planner default (``gemma3:12b``). Set
     independently to run the judge on a cheaper or sharper model than the
     planner."""
+    SEARCH_READER_MODEL: str
+    """The model that reads every candidate document of a set question ("how
+    much did I spend on gas in 2025") and copies out what each one is and the
+    amounts it states. Defaults per provider to ``claude-sonnet-5-5``
+    (Anthropic), ``gpt-6.1-terra`` (OpenAI) or ``gemma3:27b`` (Ollama). It only
+    describes documents; which ones count is decided by the answer model."""
     SEARCH_JUDGE_REASONING_EFFORT: str
     """Reasoning effort for the judge (``none``/``low``/``medium``/``high``/``xhigh``).
     Defaults to ``none`` — a coarse on-topic classification that does not need
@@ -670,6 +682,9 @@ def _build_settings_reporting_missing(
     answer_provider = _resolve_step_provider(
         source, "SEARCH_ANSWER_PROVIDER", llm_provider
     )
+    reader_provider = _resolve_step_provider(
+        source, "SEARCH_READER_PROVIDER", answer_provider
+    )
 
     # One shared Ollama connection, resolved if any step uses Ollama.
     any_ollama = "ollama" in (
@@ -678,6 +693,7 @@ def _build_settings_reporting_missing(
         planner_provider,
         judge_provider,
         answer_provider,
+        reader_provider,
         embedding_provider,
     )
     ollama_base_url = (
@@ -691,6 +707,12 @@ def _build_settings_reporting_missing(
     default_planner_model = default_models_for(planner_provider).planner_model
     default_answer_model = default_models_for(answer_provider).answer_model
     default_judge_model = default_models_for(judge_provider).judge_model
+    default_reader_model = default_models_for(reader_provider).reader_model
+    if reader_provider == "ollama" and answer_provider == "ollama":
+        # A local install runs the models it has pulled: the answer job's.
+        default_reader_model = _get_str_env(
+            source, "SEARCH_ANSWER_MODEL", default_answer_model
+        )
 
     def effort(var_name: str, provider: str, default: str) -> str:
         return _resolve_reasoning_effort(source, var_name, default, provider)
@@ -725,6 +747,7 @@ def _build_settings_reporting_missing(
         "SEARCH_PLANNER_PROVIDER": planner_provider,
         "SEARCH_JUDGE_PROVIDER": judge_provider,
         "SEARCH_ANSWER_PROVIDER": answer_provider,
+        "SEARCH_READER_PROVIDER": reader_provider,
     }
     anthropic_steps = [k for k, v in step_providers.items() if v == "anthropic"]
 
@@ -808,6 +831,7 @@ def _build_settings_reporting_missing(
         SEARCH_PLANNER_PROVIDER=planner_provider,
         SEARCH_JUDGE_PROVIDER=judge_provider,
         SEARCH_ANSWER_PROVIDER=answer_provider,
+        SEARCH_READER_PROVIDER=reader_provider,
         OCR_MODELS=_get_csv_env(
             source,
             "OCR_MODELS",
@@ -975,6 +999,9 @@ def _build_settings_reporting_missing(
         SEARCH_JUDGE_RATIONALES=_get_bool_env(source, "SEARCH_JUDGE_RATIONALES", True),
         SEARCH_JUDGE_MODEL=_get_str_env(
             source, "SEARCH_JUDGE_MODEL", default_judge_model
+        ),
+        SEARCH_READER_MODEL=_get_str_env(
+            source, "SEARCH_READER_MODEL", default_reader_model
         ),
         SEARCH_JUDGE_REASONING_EFFORT=judge_effort,
         SEARCH_GATE_ADEQUACY=_get_bool_env(source, "SEARCH_GATE_ADEQUACY", True),

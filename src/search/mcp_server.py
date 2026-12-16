@@ -41,6 +41,7 @@ from search.spend_quota import (
     check_quota,
     mcp_api_key_id,
     record_usage,
+    remaining_tokens,
 )
 from search.wire import (
     MAX_QUERY_LENGTH,
@@ -48,6 +49,8 @@ from search.wire import (
     normalise_query,
     to_search_filters,
 )
+from search.set_path import READ_LIMIT
+from search.wire.search import MAX_READ_LIMIT, SYNC_READ_DEADLINE_S
 from store import SearchFilters
 
 if TYPE_CHECKING:
@@ -225,6 +228,11 @@ _UNTRUSTED_TOOL_NOTE = (
 )
 _SEARCH_UNTRUSTED_FIELDS = ("answer", "sources", "plan")
 
+_QUOTA_REACHED_MESSAGE = (
+    "Daily LLM token quota for this API key has been reached; "
+    "it resets at UTC midnight."
+)
+
 
 def _dumps_untrusted(payload: dict[str, Any], fields: tuple[str, ...]) -> str:
     """Serialise a tool result with the untrusted-data notice keys first."""
@@ -379,7 +387,7 @@ def _register_search_tools(
 
     async def _run_tool(
         tool: str,
-        build_output: Callable[[SearchCore], _ToolOutput],
+        build_output: Callable[[SearchCore, int | None], _ToolOutput],
         *,
         bills_llm: bool,
         cache_hits: list[None] | None = None,
@@ -390,8 +398,9 @@ def _register_search_tools(
         *build_output* runs on a worker thread, which does not inherit
         contextvars, so callers must read any contextvar on the loop and
         capture it. With *bills_llm* the per-key spend quota is checked before
-        the body (again once the slot is held) and the query's tokens are
-        recorded after (none when *cache_hits* shows a cached answer). A body
+        the body (again once the slot is held, when what is left of it is
+        passed to *build_output* as the token allowance; ``None`` otherwise)
+        and the query's tokens are recorded after (none when *cache_hits* shows a cached answer). A body
         that fails is charged for the tokens *spent* by its LLM calls. A body
         that succeeds is logged as ``mcp.tool_completed`` under *tool*, with
         the caller's key id and the ids of the documents it returned or drew
@@ -407,10 +416,15 @@ def _register_search_tools(
                     api_key_id=api_key_id, quota=quota, app_db_path=app_db_path
                 )
             except QuotaExceededError as exc:
-                raise ToolError(
-                    "Daily LLM token quota for this API key has been reached; "
-                    "it resets at UTC midnight."
-                ) from exc
+                raise ToolError(_QUOTA_REACHED_MESSAGE) from exc
+
+        async def _allowance() -> int | None:
+            try:
+                return await remaining_tokens(
+                    api_key_id=api_key_id, quota=quota, app_db_path=app_db_path
+                )
+            except QuotaExceededError as exc:
+                raise ToolError(_QUOTA_REACHED_MESSAGE) from exc
 
         if bills_llm:
             await _enforce_quota()
@@ -420,12 +434,13 @@ def _register_search_tools(
 
         async def _run_holding_slot() -> str:
             try:
+                allowance = None
                 if bills_llm:
                     # Calls queued for a slot passed the first check before
                     # any of them recorded usage; look again now they have run.
-                    await _enforce_quota()
+                    allowance = await _allowance()
                 try:
-                    output = await run_blocking(lambda: build_output(core))
+                    output = await run_blocking(lambda: build_output(core, allowance))
                 except Exception:
                     if bills_llm and spent is not None and spent.total:
                         await record_usage(
@@ -483,6 +498,7 @@ def _register_search_tools(
                 str | None,
                 Callable[[], None],
                 TokenTally,
+                int | None,
             ],
             SearchResult,
         ],
@@ -495,7 +511,7 @@ def _register_search_tools(
         cache_hits: list[None] = []
         spent = TokenTally()
 
-        def _build(core: SearchCore) -> _ToolOutput:
+        def _build(core: SearchCore, allowance: int | None) -> _ToolOutput:
             asker = resolve_asker(
                 raw_asker, identity_aware=core.settings.SEARCH_IDENTITY_AWARE
             )
@@ -509,6 +525,7 @@ def _register_search_tools(
                     asker_arg,
                     lambda: cache_hits.append(None),
                     spent,
+                    allowance,
                 ),
                 error_event=error_event,
                 asker=asker,
@@ -538,8 +555,8 @@ def _register_search_tools(
             "semantic_search",
             query=query,
             filters=filters,
-            core_call=lambda core, text, ui_filters, asker, _hit, _spent: core.retrieve(
-                query=text, ui_filters=ui_filters
+            core_call=lambda core, text, ui_filters, asker, _hit, _spent, _allowance: (
+                core.retrieve(query=text, ui_filters=ui_filters)
             ),
             error_event="mcp.semantic_search_error",
             bills_llm=False,
@@ -553,24 +570,37 @@ def _register_search_tools(
             "answer plus sources. Spends the archive owner's paid LLM API "
             "budget on every call. Prefer semantic_search and synthesise "
             "yourself; only call this when you truly cannot. Optional 'filters' "
-            "narrows results." + _UNTRUSTED_TOOL_NOTE
+            "narrows results. A question about a whole set (a total, a count, "
+            f"every bill of a kind) reads up to {READ_LIMIT} matching documents; "
+            "when the "
+            "result has a 'continuation', ask again with its 'read_limit' "
+            f"(at most {MAX_READ_LIMIT}) to read the rest, at further cost."
+            + _UNTRUSTED_TOOL_NOTE
         ),
     )
     async def deep_search(
         question: str,
         filters: dict[str, Any] | None = None,
+        read_limit: int | None = None,
     ) -> str:
         """Call core.answer and return the SearchResult as JSON."""
+        if read_limit is not None and not 1 <= read_limit <= MAX_READ_LIMIT:
+            raise ToolError(f"read_limit must be from 1 to {MAX_READ_LIMIT}")
         return await _dispatch(
             "deep_search",
             query=question,
             filters=filters,
-            core_call=lambda core, text, ui_filters, asker, hit, spent: core.answer(
-                query=text,
-                ui_filters=ui_filters,
-                asker=asker,
-                on_cache_hit=hit,
-                on_usage=spent,
+            core_call=lambda core, text, ui_filters, asker, hit, spent, allowance: (
+                core.answer(
+                    query=text,
+                    ui_filters=ui_filters,
+                    asker=asker,
+                    on_cache_hit=hit,
+                    on_usage=spent,
+                    read_limit=read_limit,
+                    token_allowance=allowance,
+                    deadline_s=SYNC_READ_DEADLINE_S,
+                )
             ),
             error_event="mcp.deep_search_error",
             bills_llm=True,
@@ -589,7 +619,7 @@ def _register_search_tools(
     async def list_filters() -> str:
         """Return the filter catalogue (taxonomy + counts + date range) as JSON."""
 
-        def _build(core: SearchCore) -> _ToolOutput:
+        def _build(core: SearchCore, _allowance: int | None) -> _ToolOutput:
             try:
                 catalog = core.list_filters()
             except Exception:
@@ -657,7 +687,7 @@ def _register_search_tools(
         except ValueError as exc:
             raise ToolError(str(exc)) from None
 
-        def _build(core: SearchCore) -> _ToolOutput:
+        def _build(core: SearchCore, _allowance: int | None) -> _ToolOutput:
             try:
                 page = core.keyword_search(
                     query, ui_filters, bounded_limit, bounded_offset
@@ -719,7 +749,7 @@ def _register_search_tools(
         if any(i <= 0 for i in ids):
             raise ToolError("document_ids must be positive integers")
 
-        def _build(core: SearchCore) -> _ToolOutput:
+        def _build(core: SearchCore, _allowance: int | None) -> _ToolOutput:
             client = paperless_factory(core.settings)
             try:
                 docs = core.fetch_documents(ids, client)
@@ -777,7 +807,8 @@ def build_mcp_app(
             "- list_filters() — free. Every correspondent, document type, and "
             "tag in the archive (with counts) plus the date range. Call first "
             "to discover exact, valid filter ids before filtering.\n"
-            "- deep_search(question, filters?) — COSTLY, last resort. Runs the "
+            "- deep_search(question, filters?, read_limit?) — COSTLY, last "
+            "resort. Runs the "
             "archive's server-side agentic pipeline and returns a written "
             "answer; spends the owner's paid LLM budget every call. Prefer "
             "semantic_search + your own synthesis; use only when explicitly "

@@ -93,6 +93,39 @@ PLANNER_JSON_SCHEMA: dict[str, object] = {
                 ]
             },
             "set_question": {"type": "boolean"},
+            # No unions here: Claude caps union-typed parameters, so "none" is "".
+            "intent": {
+                "type": "string",
+                "enum": [
+                    "lookup",
+                    "total",
+                    "count",
+                    "list",
+                    "compare",
+                    "trend",
+                    "latest",
+                    "earliest",
+                ],
+            },
+            "criteria": {"type": "string"},
+            "fields": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "name": {"type": "string"},
+                        "kind": {
+                            "type": "string",
+                            "enum": ["money", "number", "date", "text"],
+                        },
+                        "description": {"type": "string"},
+                    },
+                    "required": ["name", "kind", "description"],
+                },
+            },
+            "measure": {"type": "string"},
+            "group_by": {"type": "string"},
         },
         "required": [
             "specs",
@@ -100,6 +133,11 @@ PLANNER_JSON_SCHEMA: dict[str, object] = {
             "standalone_query",
             "order",
             "set_question",
+            "intent",
+            "criteria",
+            "fields",
+            "measure",
+            "group_by",
         ],
     },
 }
@@ -300,7 +338,12 @@ keys:
   "clarify": {"reason": string} | null,
   "standalone_query": string | null,
   "order": "newest" | "oldest" | null,
-  "set_question": true | false
+  "set_question": true | false,
+  "intent": "lookup" | "total" | "count" | "list" | "compare" | "trend" | "latest" | "earliest",
+  "criteria": string,
+  "fields": [{"name": string, "kind": "money" | "number" | "date" | "text", "description": string}, ...],
+  "measure": string,
+  "group_by": string
 }
 
 ``set_question`` is true when answering needs every matching document, in
@@ -308,6 +351,39 @@ whatever language the question is asked: a total, an average, a count, a list,
 "every"/"all" of something, or a comparison over a period ("how much did I
 spend on gas in 2025", "list my payslips", "wie viel insgesamt").  It is false
 for a lookup of one document or one value ("what is on my latest invoice").
+
+``intent`` says what kind of answer the question needs.  "lookup" is one
+document or one value ("what is my policy number").  "total" adds amounts up,
+"count" counts documents, "list" names every one, "compare" sets groups side by
+side, "trend" follows an amount over time, and "latest"/"earliest" picks the
+newest/oldest document of a kind.  Anything except "lookup" means every
+matching document will be read, one by one, by a cheaper model that is told
+only ``criteria`` and ``fields``.  So:
+
+- ``criteria`` is one plain sentence that lets someone holding just one
+  document decide whether it counts.  Name the kind of document, the sender
+  when known, and the period, and say whether the period is the issue date or
+  the period the document covers (default: issue date).  Example: "A gas bill
+  from Calder Gas issued in 2025; a credit note or refund from them counts as a
+  negative amount".
+- ``fields`` are the values to copy from each matching document, at most 4,
+  each with a snake_case ``name`` and a ``description`` precise enough to tell
+  it apart from other numbers on the page ("the total charged for this billing
+  period, not the previous balance or the amount carried forward").
+- ``measure`` names the money or number field to add up for total, compare and
+  trend; "" otherwise.
+- ``group_by`` is "month" or "year" for a trend, "sender" or "type" or a text
+  field's name for a compare, "" otherwise.
+- Still emit the specs as usual: a filtered spec that names the kind of
+  document, plus at least one unfiltered semantic spec.  The searches find
+  candidates and the reader decides.  Name the sender and the type on the
+  filtered spec when the question or the taxonomy gives them, and the period
+  the question names on every spec.  Keep the semantic text to the kind of
+  document ("Calder Gas gas bill"), not a general topic ("energy costs"):
+  every document close to it is read.
+
+For a lookup, ``criteria``, ``measure`` and ``group_by`` are "" and ``fields``
+is empty.
 
 ``order`` is "newest" when the question asks for the latest, most recent or
 last document of a kind ("my latest gas bill", "the last payslip"), "oldest"

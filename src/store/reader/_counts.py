@@ -11,8 +11,10 @@ import sqlite3
 import threading
 from collections.abc import Collection, Sequence
 
+import sqlite_vec
+
 from store.migrations import STEMMED_FTS_TABLE, StoreError, stemmed_fts_exists
-from store.models import ChunkHit, SearchFilters
+from store.models import ChunkHit, DocumentStamp, SearchFilters
 from store.reader._filters import MAX_FTS_TERMS, build_filters, build_match_expr
 from store.reader._ranked import _stemmed_match, _with_match
 
@@ -138,6 +140,61 @@ def chunk_counts(
     except sqlite3.Error as exc:
         raise StoreError("chunk_counts query failed") from exc
     return {int(row[0]): int(row[1]) for row in rows}
+
+
+def similar_document_scores(
+    conn: sqlite3.Connection,
+    query_lock: threading.Lock,
+    query_embedding: Sequence[float],
+    filters: SearchFilters,
+) -> dict[int, float]:
+    """Return each document matching *filters* with its best chunk similarity.
+
+    Similarity is ``1 - cosine distance`` of the nearest chunk. There is no
+    top-k: every matching document that has a chunk is returned.
+    """
+    query_blob = sqlite_vec.serialize_float32(list(query_embedding))
+    where_clause, params = build_filters(filters)
+    sql = (
+        "SELECT c.document_id, MIN(vec_distance_cosine(c.embedding, ?)) AS distance "
+        "FROM chunks c JOIN documents d ON d.id = c.document_id "
+        f"{where_clause} GROUP BY c.document_id"  # nosec B608 - build_filters() output: fixed SQL + ? placeholders
+    )
+    try:
+        with query_lock:
+            rows = conn.execute(sql, [query_blob, *params]).fetchall()
+    except sqlite3.Error as exc:
+        raise StoreError("similar_document_scores query failed") from exc
+    return {int(row[0]): 1.0 - float(row[1]) for row in rows}
+
+
+def document_stamps(
+    conn: sqlite3.Connection,
+    query_lock: threading.Lock,
+    document_ids: Collection[int],
+) -> dict[int, DocumentStamp]:
+    """Return the date and content hash of each of *document_ids*; absent ids are left out.
+
+    The ids travel as one JSON parameter, so a set of any size binds.
+    """
+    if not document_ids:
+        return {}
+    sql = (
+        "SELECT id, created, content_hash FROM documents "
+        "WHERE id IN (SELECT value FROM json_each(?))"
+    )
+    try:
+        with query_lock:
+            rows = conn.execute(sql, [json.dumps(sorted(document_ids))]).fetchall()
+    except sqlite3.Error as exc:
+        raise StoreError("document_stamps query failed") from exc
+    return {
+        int(row[0]): DocumentStamp(
+            created=None if row[1] is None else str(row[1]),
+            content_hash=str(row[2]),
+        )
+        for row in rows
+    }
 
 
 def documents_by_date(

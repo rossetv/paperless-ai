@@ -32,6 +32,7 @@ _STEP_PROVIDER_KEYS = (
     "SEARCH_PLANNER_PROVIDER",
     "SEARCH_JUDGE_PROVIDER",
     "SEARCH_ANSWER_PROVIDER",
+    "SEARCH_READER_PROVIDER",
     "EMBEDDING_PROVIDER",
 )
 
@@ -42,6 +43,7 @@ _STEP_LABELS = {
     "SEARCH_PLANNER_PROVIDER": "Understanding questions",
     "SEARCH_JUDGE_PROVIDER": "Checking documents",
     "SEARCH_ANSWER_PROVIDER": "Writing answers",
+    "SEARCH_READER_PROVIDER": "Reading documents",
     "EMBEDDING_PROVIDER": "Search index",
 }
 
@@ -161,19 +163,21 @@ def _settings_to_str_map() -> dict[str, str | None]:
 _CODED_DEFAULTS: dict[str, str | None] = _settings_to_str_map()
 
 # Step keys whose default depends on other settings: a provider falls back to
-# LLM_PROVIDER (the judge's to the planner's), and a model or effort to the
-# default of its step's resolved provider.
+# LLM_PROVIDER (the judge's to the planner's, the reader's to the answer
+# step's), and a model or effort to the default of its step's resolved provider.
 _RESOLVED_DEFAULT_KEYS = (
     "OCR_PROVIDER",
     "CLASSIFY_PROVIDER",
     "SEARCH_PLANNER_PROVIDER",
     "SEARCH_JUDGE_PROVIDER",
     "SEARCH_ANSWER_PROVIDER",
+    "SEARCH_READER_PROVIDER",
     "OCR_MODELS",
     "CLASSIFY_MODELS",
     "SEARCH_PLANNER_MODEL",
     "SEARCH_JUDGE_MODEL",
     "SEARCH_ANSWER_MODEL",
+    "SEARCH_READER_MODEL",
     "OCR_REASONING_EFFORT",
     "CLASSIFY_REASONING_EFFORT",
     "SEARCH_PLANNER_REASONING_EFFORT",

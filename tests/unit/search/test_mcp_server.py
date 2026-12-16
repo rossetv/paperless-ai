@@ -15,7 +15,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from search.mcp_server import build_mcp_app as _real_build_mcp_app
-from search.models import SearchResult
+from search.models import Continuation, SearchResult
 from search.offload import LazySemaphore
 from tests.helpers.factories import (
     make_search_result,
@@ -413,6 +413,23 @@ async def test_instructions_and_tool_descriptions_warn_of_untrusted_data() -> No
     assert "untrusted" in (mcp_app._server.instructions or "").lower()
     for tool in listed.tools:
         assert "untrusted" in (tool.description or "").lower(), tool.name
+
+
+@pytest.mark.anyio
+async def test_deep_search_states_the_read_limit_the_server_uses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from search import mcp_server
+    from tests.helpers.mcp_client import connect_client
+
+    monkeypatch.setattr(mcp_server, "READ_LIMIT", 123)
+    mcp_app = build_mcp_app(_make_core(), _make_settings(), _app_db_path())
+
+    async with connect_client(mcp_app._server) as client:
+        listed = await client.list_tools()
+
+    deep = next(tool for tool in listed.tools if tool.name == "deep_search")
+    assert "up to 123 matching documents" in (deep.description or "")
 
 
 def test_unauthenticated_request_is_rejected_with_401() -> None:
@@ -829,3 +846,65 @@ async def test_deep_search_trims_surrounding_whitespace() -> None:
     if passed_query is None and call_args.args:
         passed_query = call_args.args[0]
     assert passed_query == "what is owed?"
+
+
+@pytest.mark.anyio
+async def test_deep_search_reads_as_many_as_asked_within_the_short_deadline() -> None:
+    from tests.helpers.mcp_client import connect_client
+
+    core = _make_core()
+    mcp_app = build_mcp_app(core, _make_settings(), _app_db_path())
+
+    async with connect_client(mcp_app._server) as client:
+        result = await client.call_tool(
+            "deep_search",
+            {"question": "how much did I spend on fuel", "read_limit": 812},
+        )
+
+    assert result.isError is False
+    kwargs = core.answer.call_args.kwargs
+    assert kwargs["read_limit"] == 812
+    # MCP clients give up waiting well before the stream's reading deadline.
+    assert kwargs["deadline_s"] == 45
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("read_limit", [0, 2001])
+async def test_deep_search_refuses_a_read_limit_outside_1_to_2000(
+    read_limit: int,
+) -> None:
+    from tests.helpers.mcp_client import connect_client
+
+    core = _make_core()
+    mcp_app = build_mcp_app(core, _make_settings(), _app_db_path())
+
+    async with connect_client(mcp_app._server) as client:
+        result = await client.call_tool(
+            "deep_search", {"question": "fuel", "read_limit": read_limit}
+        )
+
+    assert result.isError is True
+    core.answer.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_deep_search_returns_how_to_read_the_rest() -> None:
+    from tests.helpers.mcp_client import connect_client
+
+    core = _make_core(
+        answer_result=dataclasses.replace(
+            _answer_result(),
+            continuation=Continuation(read_limit=812, remaining=512, reason="time"),
+        )
+    )
+    mcp_app = build_mcp_app(core, _make_settings(), _app_db_path())
+
+    async with connect_client(mcp_app._server) as client:
+        result = await client.call_tool("deep_search", {"question": "fuel"})
+
+    payload = json.loads(result.content[0].text)
+    assert payload["continuation"] == {
+        "read_limit": 812,
+        "remaining": 512,
+        "reason": "time",
+    }

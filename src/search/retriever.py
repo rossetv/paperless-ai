@@ -579,7 +579,7 @@ class Retriever:
         self._store_reader = store_reader
         self._embedding_client = embedding_client
 
-    def _embed_queries(self, texts: list[str]) -> tuple[list[list[float]], bool]:
+    def embed(self, texts: list[str]) -> tuple[list[list[float]], bool]:
         """Embed *texts*; on failure return no vectors.
 
         A search must not 500 because the embedding backend is down; it just
@@ -673,7 +673,7 @@ class Retriever:
             spec for spec in specs if spec.mode == "semantic" and spec.semantic
         ]
         embeddings, out_of_credit = (
-            self._embed_queries([spec.semantic for spec in semantic_specs])  # type: ignore[misc]
+            self.embed([spec.semantic for spec in semantic_specs])  # type: ignore[misc]
             if semantic_specs
             else ([], False)
         )

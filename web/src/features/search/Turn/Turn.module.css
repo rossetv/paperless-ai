@@ -135,13 +135,22 @@
   color: var(--colour-accent);
 }
 
-/* Sits under the status line's words, past its 16px icon, as a footnote to it. */
+/* Sits under the status line's words, past its 16px icon, as a footnote to it. The offer to read
+   more follows its words, or goes under them where the line is too narrow for both. */
 .coverage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8) var(--space-12);
   margin: calc(-1 * var(--space-14)) 0 var(--space-20);
   padding-left: calc(var(--space-16) + var(--space-10));
   font-size: var(--font-size-footnote);
   color: var(--colour-text-tertiary);
   animation: step-fade var(--duration-standard) var(--easing-out) both;
+}
+
+.coverage p {
+  margin: 0;
 }
 
 /* The figure leads a new answer in, before its words. */
@@ -151,11 +160,6 @@
     step-rise var(--duration-standard) var(--easing-spring) both;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .rise {
-    animation: step-fade var(--duration-standard) var(--easing-out) both;
-  }
-}
 
 .note {
   margin: 0;
@@ -205,13 +209,19 @@
   animation: step-fade var(--duration-standard) var(--easing-out) var(--settle) both;
 }
 
+/* Nothing fades or rises in under reduced motion: zeroed motion tokens alone still leave WebKit playing the fade. */
 @media (prefers-reduced-motion: reduce) {
-  .spin {
-    animation-duration: calc(var(--duration-spin) * 2);
+  .step,
+  .status,
+  .coverage,
+  .rise,
+  .settle,
+  .done .icon {
+    animation: none;
   }
 
-  .settle {
-    animation-delay: initial;
+  .spin {
+    animation-duration: calc(var(--duration-spin) * 2);
   }
 }
 

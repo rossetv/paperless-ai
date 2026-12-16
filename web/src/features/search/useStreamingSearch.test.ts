@@ -666,6 +666,51 @@ describe('useStreamingSearch', () => {
       expect(result.current.state.result?.answer).toBe('kept');
     });
 
+    it('reads more of the same question when given a read limit, and shows that answer again on return', async () => {
+      mockStreamSearch.mockResolvedValue({ body: {} } as Response);
+      mockParseNdjson
+        .mockReturnValueOnce(eventsGen([{ type: 'result', seq: 1, result: makeResponse('300 read') }]))
+        .mockReturnValueOnce(eventsGen([{ type: 'result', seq: 1, result: makeResponse('812 read') }]));
+      const first = renderHook(() => useStreamingSearch(), { wrapper });
+      await act(async () => {
+        first.result.current.run('q', EMPTY_FILTERS);
+      });
+      await waitFor(() => expect(first.result.current.state.result?.answer).toBe('300 read'));
+      await act(async () => {
+        first.result.current.run('q', EMPTY_FILTERS, { readLimit: 812 });
+      });
+      await waitFor(() => expect(first.result.current.state.result?.answer).toBe('812 read'));
+      expect(mockStreamSearch.mock.calls[1]?.[0]).toMatchObject({ query: 'q', read_limit: 812 });
+      expect(first.result.current.state.readLimit).toBe(812);
+      first.unmount();
+      mockStreamSearch.mockClear();
+
+      const { result } = renderHook(() => useStreamingSearch(), { wrapper });
+      await act(async () => {
+        result.current.run('q', EMPTY_FILTERS, { reuseKept: true });
+      });
+      expect(mockStreamSearch).not.toHaveBeenCalled();
+      expect(result.current.state.result?.answer).toBe('812 read');
+    });
+
+    it('keeps the latest progress of a long phase while it runs', async () => {
+      mockStreamSearch.mockResolvedValue({ body: {} } as Response);
+      mockParseNdjson.mockReturnValue(
+        (async function* () {
+          yield { type: 'phase_start', seq: 1, phase: 'read', label: 'Checking documents' } as StreamEvent;
+          yield { type: 'phase_progress', seq: 2, phase: 'read', done: 40, total: 300 } as StreamEvent;
+          yield { type: 'phase_progress', seq: 3, phase: 'read', done: 140, total: 300 } as StreamEvent;
+          await new Promise<void>(() => {});
+        })(),
+      );
+      const { result } = renderHook(() => useStreamingSearch(), { wrapper });
+      await act(async () => {
+        result.current.run('q', EMPTY_FILTERS);
+      });
+      await waitFor(() => expect(result.current.state.progress).toEqual({ phase: 'read', done: 140, total: 300 }));
+      expect(result.current.state.activePhase).toBe('read');
+    });
+
     it('forgets the thread on reset', async () => {
       mockStreamSearch.mockResolvedValue({ body: {} } as Response);
       mockParseNdjson.mockReturnValue(neverGen());

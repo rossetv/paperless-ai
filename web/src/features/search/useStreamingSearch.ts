@@ -19,6 +19,7 @@ import { queryKeys } from '../../api/hooks/keys';
 import type {
   FilterRequest,
   MeResponse,
+  PhaseProgress,
   PhaseRecord,
   SearchPhase,
 } from '../../api/types';
@@ -45,11 +46,15 @@ export interface StreamingSearchState {
   /** The filters and document scope the query ran with. */
   filters: FilterRequest | null;
   documentIds: number[];
+  /** How many matching documents the question was asked to read; null for the server's own number. */
+  readLimit: number | null;
   /** The finished turns of the thread before this one, oldest first. */
   earlier: AskTurn[];
   /** Completed phases, in order. */
   phaseRecords: PhaseRecord[];
   activePhase: SearchPhase | null;
+  /** How far the latest long phase has got; null until one reports. */
+  progress: PhaseProgress | null;
   result: AskResponse | null;
   error: StreamFailure | null;
 }
@@ -59,16 +64,19 @@ const INITIAL_STATE: StreamingSearchState = {
   query: null,
   filters: null,
   documentIds: [],
+  readLimit: null,
   earlier: [],
   phaseRecords: [],
   activePhase: null,
+  progress: null,
   result: null,
   error: null,
 };
 
 type Action =
-  | { type: 'start'; query: string; filters: FilterRequest; documentIds: number[]; earlier: AskTurn[] }
+  | { type: 'start'; query: string; filters: FilterRequest; documentIds: number[]; readLimit: number | null; earlier: AskTurn[] }
   | { type: 'phaseStart'; phase: SearchPhase }
+  | { type: 'progress'; progress: PhaseProgress }
   | { type: 'phaseDone'; record: PhaseRecord }
   | { type: 'result'; result: AskResponse }
   | { type: 'error'; error: StreamFailure }
@@ -86,14 +94,18 @@ function reducer(
         query: action.query,
         filters: action.filters,
         documentIds: action.documentIds,
+        readLimit: action.readLimit,
         earlier: action.earlier,
         phaseRecords: [],
         activePhase: null,
+        progress: null,
         result: null,
         error: null,
       };
     case 'phaseStart':
       return { ...state, activePhase: action.phase };
+    case 'progress':
+      return { ...state, progress: action.progress };
     case 'phaseDone':
       // Clear the active phase so a finished row never shows "in progress" in
       // the gap before the next phase_start.
@@ -169,8 +181,8 @@ interface KeptSearch {
   state: StreamingSearchState;
 }
 
-const searchKey = (query: string, filters: FilterRequest, documentIds: number[]): string =>
-  `${query}\u0000${JSON.stringify(filters)}\u0000${documentIds.join(',')}`;
+const searchKey = (query: string, filters: FilterRequest, documentIds: number[], readLimit: number | null): string =>
+  `${query}\u0000${JSON.stringify(filters)}\u0000${documentIds.join(',')}\u0000${readLimit ?? ''}`;
 
 /** Router location state of a link back to the results, which shows the kept answer like Back. */
 export const RETURN_TO_RESULTS = { returnToResults: true } as const;
@@ -184,6 +196,8 @@ export interface RunOptions {
   reuseKept?: boolean;
   /** Runs even when this same search is the current one, as a question asked again. */
   again?: boolean;
+  /** Reads this many of a set question's matching documents, as when reading the rest of them. */
+  readLimit?: number;
 }
 
 export interface UseStreamingSearch {
@@ -252,17 +266,22 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
   const run = useCallback((query: string, filters: FilterRequest, options: RunOptions = {}): void => {
     const documentIds = scopeIds(options.documentIds ?? []);
     const earlier = options.earlier ?? [];
-    const key = searchKey(query, filters, documentIds);
+    const readLimit = options.readLimit ?? null;
+    const key = searchKey(query, filters, documentIds, readLimit);
     const status = stateRef.current.status;
-    if (options.again !== true && keyRef.current === key && (status === 'done' || status === 'streaming')) {
+    // A run that names no read limit, as from the link, is the search already shown however far it read.
+    const shown = options.readLimit === undefined ? searchKey(query, filters, documentIds, stateRef.current.readLimit) : key;
+    if (options.again !== true && keyRef.current === shown && (status === 'done' || status === 'streaming')) {
       return;
     }
     if (options.reuseKept === true) {
       const entry = queryClient.getQueryData<KeptSearch>(KEPT_QUERY_KEY);
-      if (entry !== undefined && entry.key === key && entry.userId === currentUserId()) {
+      // The link holds no read limit, so going back to a question shows it however much of it was read.
+      const wanted = options.readLimit === undefined && entry !== undefined ? searchKey(query, filters, documentIds, entry.state.readLimit ?? null) : key;
+      if (entry !== undefined && entry.key === wanted && entry.userId === currentUserId()) {
         controllerRef.current?.abort();
         runIdRef.current += 1;
-        keyRef.current = key;
+        keyRef.current = entry.key;
         dispatch({ type: 'replace', state: entry.state });
         return;
       }
@@ -277,7 +296,7 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
     const isCurrent = (): boolean =>
       runId === runIdRef.current && !controller.signal.aborted;
 
-    dispatch({ type: 'start', query, filters, documentIds, earlier });
+    dispatch({ type: 'start', query, filters, documentIds, readLimit, earlier });
 
     let quiet: number | undefined;
     const heard = (): void => {
@@ -295,7 +314,7 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
       try {
         // fetch rejects with a TypeError when the network fails.
         const response = await streamSearch(
-          buildAskRequest(query, filters, documentIds, historyOf(earlier)),
+          buildAskRequest(query, filters, documentIds, historyOf(earlier), readLimit ?? undefined),
           controller.signal,
         ).catch((err: unknown) => {
           throw err instanceof TypeError ? new RequestNotSent() : err;
@@ -325,6 +344,9 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
                   ms: event.ms,
                 },
               });
+              break;
+            case 'phase_progress':
+              dispatch({ type: 'progress', progress: { phase: event.phase, done: event.done, total: event.total } });
               break;
             case 'result':
               dispatch({ type: 'result', result: event.result as AskResponse });

@@ -6,7 +6,7 @@ import sqlite3
 
 from appdb.migrations import run_migrations
 
-SCHEMA_VERSION: int = 12
+SCHEMA_VERSION: int = 13
 
 # v1: users and sessions. role and status are CHECK-constrained so a bad write
 # fails at the database. sessions.token_hash is the SHA-256 hex of the cookie
@@ -244,6 +244,32 @@ CREATE TABLE IF NOT EXISTS answer_cache (
 
 CREATE INDEX IF NOT EXISTS idx_answer_cache_asker_created
     ON answer_cache (asker, created_at);
+"""
+
+
+# v13: document_facts, what the reader found in one document for one question's
+# criteria and fields; set_plans, the plan of a set question. Both are keyed by
+# a hash of everything that identifies them, so a re-ask reads only what is new.
+SCHEMA_V13: str = """
+CREATE TABLE IF NOT EXISTS document_facts (
+    key_hash    TEXT PRIMARY KEY,
+    document_id INTEGER NOT NULL,
+    facts_json  TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_document_facts_created
+    ON document_facts (created_at);
+
+CREATE TABLE IF NOT EXISTS set_plans (
+    key_hash   TEXT PRIMARY KEY,
+    asker      TEXT NOT NULL,
+    plan_json  TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_set_plans_asker_created
+    ON set_plans (asker, created_at);
 """
 
 

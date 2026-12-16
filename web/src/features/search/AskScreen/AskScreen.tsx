@@ -65,7 +65,7 @@ function threadOf(state: StreamingSearchState, query: string, filters: FilterReq
         ? { status: 'error', error: state.error, phaseRecords: state.phaseRecords }
         : state.status === 'stopped'
           ? { status: 'stopped', phaseRecords: state.phaseRecords }
-          : { status: 'streaming', phaseRecords: state.phaseRecords, activePhase: state.activePhase };
+          : { status: 'streaming', phaseRecords: state.phaseRecords, activePhase: state.activePhase, progress: state.progress };
   return [
     ...state.earlier.map((turn) => ({
       question: turn.question,
@@ -75,6 +75,11 @@ function threadOf(state: StreamingSearchState, query: string, filters: FilterReq
     })),
     { question: query, documentIds: state.documentIds, filters: state.filters ?? filters, state: current },
   ];
+}
+
+/** A run option for a read limit, left out when there is none. */
+function readLimitOf(readLimit: number | null | undefined): { readLimit?: number } {
+  return readLimit == null ? {} : { readLimit };
 }
 
 function filterLabel(filters: FilterRequest, facets: FacetsResponse | undefined): string | null {
@@ -256,15 +261,27 @@ export function AskScreen(): React.ReactElement {
     setQuery(query, { filters: EMPTY_FILTERS, documentIds: [], replace: true });
   }
 
-  // Asked again in place of the current turn, even when it finished.
+  // Asked again in place of the current turn, even when it finished, reading as many documents as it was asked to.
   function retry(): void {
-    run(query, filters, { documentIds, earlier: state.earlier, again: true });
+    run(query, filters, { documentIds, earlier: state.earlier, again: true, ...readLimitOf(state.readLimit) });
+  }
+
+  // The newest turn reads more of its documents in place, held at its height so nothing below it moves up meanwhile.
+  const [heldHeight, setHeldHeight] = React.useState<number | null>(null);
+  React.useEffect(() => {
+    if (state.status !== 'streaming') setHeldHeight(null);
+  }, [state.status]);
+  function readRest(readLimit: number): void {
+    if (answering) return;
+    const last = threadRef.current?.lastElementChild;
+    setHeldHeight(last instanceof HTMLElement ? last.getBoundingClientRect().height : null);
+    run(query, filters, { documentIds, earlier: state.earlier, again: true, readLimit });
   }
 
   // An older turn is asked again as a new turn, as it was first asked.
-  function askAgain(turn: ThreadTurn): void {
+  function askAgain(turn: ThreadTurn, readLimit?: number): void {
     if (answering) return;
-    run(turn.question, turn.filters, { documentIds: turn.documentIds, earlier: finishedTurns(), again: true });
+    run(turn.question, turn.filters, { documentIds: turn.documentIds, earlier: finishedTurns(), again: true, ...readLimitOf(readLimit) });
     setQuery(turn.question, { filters: turn.filters, documentIds: turn.documentIds, aboutIds: scopeIds(scope), replace: true });
   }
 
@@ -388,6 +405,8 @@ export function AskScreen(): React.ReactElement {
                     onOpenSource={openSource}
                     onOpenDocument={(id) => openDocument(id)}
                     onRetry={isLast ? retry : () => askAgain(turn)}
+                    onReadRest={isLast ? readRest : (readLimit) => askAgain(turn, readLimit)}
+                    holdHeight={isLast ? heldHeight : null}
                     onNewQuestion={newQuestion}
                     onAskAbout={askAbout}
                     onAskEverything={askEverything}
