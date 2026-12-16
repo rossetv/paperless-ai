@@ -7,6 +7,7 @@ import { cn } from '../../../lib/cn';
 import { COPY_FAILED, copyText } from '../../../lib/copyText';
 import {
   axisTicks,
+  chartNotes,
   chartValue,
   formatMoney,
   formatNumber,
@@ -18,6 +19,7 @@ import {
   type FigureBlock,
   type TableBlock,
   type TableColumn,
+  type SvgBlock,
   type TimelineBlock,
 } from '../blocks';
 import styles from './AnswerBlocks.module.css';
@@ -227,6 +229,7 @@ const BAR_MAX = 34;
 const BAR_RADIUS = 4;
 const LABEL_MIN_STRIDE = 34;
 const NARROW = 480;
+const GAP_MARK = 14;
 
 /** A bar with its top corners rounded, standing on the baseline. */
 function barPath(x: number, y: number, w: number, h: number): string {
@@ -239,8 +242,15 @@ function AnswerChart({ block, titleId, ...cite }: CiteProps & { block: ChartBloc
   const width = useWidth(box, 640);
   const [active, setActive] = React.useState<number | null>(null);
   const horizontal = block.kind === 'bar' && width < NARROW;
-  const max = Math.max(...block.points.map((p) => p.value), block.average ?? 0);
-  const min = block.kind === 'line' ? Math.min(0, ...block.points.map((p) => p.value)) : 0;
+  const read = block.points.filter((p) => !p.gap);
+  const max = Math.max(...read.map((p) => p.value), block.average ?? 0);
+  const min = block.kind === 'line' ? Math.min(0, ...read.map((p) => p.value)) : 0;
+  const notes = chartNotes(block);
+  // A point's value as words; a gap and an unfinished period say so, not only look it.
+  const said = (p: ChartBlock['points'][number]): string =>
+    p.gap
+      ? 'no documents found'
+      : `${chartValue(block, p.value)}${p.partial ? ', some amounts not confirmed' : ''}`;
   const ticks = axisTicks(max - min).map((t) => t + min);
   const top = ticks[ticks.length - 1] ?? max;
   const shown = active ?? block.highlight;
@@ -252,7 +262,7 @@ function AnswerChart({ block, titleId, ...cite }: CiteProps & { block: ChartBloc
   const point = (i: number): React.HTMLAttributes<HTMLButtonElement> & { 'aria-label': string } => {
     const p = block.points[i]!;
     return {
-      'aria-label': `${p.label}: ${chartValue(block, p.value)}${sourceWords(p.cites)}`,
+      'aria-label': `${p.label}: ${said(p)}${sourceWords(p.cites)}`,
       onPointerEnter: () => {
         setActive(i);
         cite.onPointCite?.(p.cites[0] ?? null);
@@ -277,7 +287,7 @@ function AnswerChart({ block, titleId, ...cite }: CiteProps & { block: ChartBloc
     active !== null ? (
       <span className={styles['readout']} aria-hidden="true">
         <span className={styles['readout-label']}>{block.points[active]!.label}</span>
-        {chartValue(block, block.points[active]!.value)}
+        {said(block.points[active]!)}
       </span>
     ) : block.average !== null ? (
       <span className={styles['readout']}>
@@ -294,15 +304,17 @@ function AnswerChart({ block, titleId, ...cite }: CiteProps & { block: ChartBloc
           <li key={i}>
             <button
               type="button"
-              className={cn(styles['hbar'], shown === i && styles['lit'])}
+              className={cn(styles['hbar'], shown === i && styles['lit'], p.gap && styles['hbar-gap'])}
               {...point(i)}
             >
               <span className={styles['hbar-label']}>{p.label}</span>
               <span className={styles['hbar-track']}>
-                <span
-                  className={styles['hbar-fill']}
-                  style={{ width: `${(p.value / top) * 100}%` }}
-                />
+                {!p.gap && (
+                  <span
+                    className={cn(styles['hbar-fill'], p.partial && styles['hbar-partial'])}
+                    style={{ width: `${(p.value / top) * 100}%` }}
+                  />
+                )}
                 {block.average !== null && (
                   <span
                     className={styles['hbar-avg']}
@@ -310,7 +322,9 @@ function AnswerChart({ block, titleId, ...cite }: CiteProps & { block: ChartBloc
                   />
                 )}
               </span>
-              <span className={styles['hbar-value']}>{chartValue(block, p.value, shown !== i)}</span>
+              <span className={styles['hbar-value']}>
+                {p.gap ? 'None found' : `${p.partial ? '~' : ''}${chartValue(block, p.value, shown !== i)}`}
+              </span>
             </button>
           </li>
         ))}
@@ -347,30 +361,50 @@ function AnswerChart({ block, titleId, ...cite }: CiteProps & { block: ChartBloc
             </g>
           ))}
           {block.kind === 'bar' ? (
-            block.points.map((p, i) => (
-              <path
-                key={i}
-                d={barPath(cx(i) - barWidth / 2, y(p.value), barWidth, y(min) - y(p.value))}
-                className={cn(styles['bar'], shown === i && styles['lit'])}
-              />
-            ))
+            block.points.map((p, i) =>
+              p.gap ? (
+                <line
+                  key={i}
+                  x1={cx(i)}
+                  x2={cx(i)}
+                  y1={y(min)}
+                  y2={y(min) - GAP_MARK}
+                  className={styles['gap-mark']}
+                />
+              ) : (
+                <path
+                  key={i}
+                  d={barPath(cx(i) - barWidth / 2, y(p.value), barWidth, y(min) - y(p.value))}
+                  className={cn(styles['bar'], p.partial && styles['bar-partial'], shown === i && styles['lit'])}
+                />
+              ),
+            )
           ) : (
             <path
               d={block.points
-                .map((p, i) => `${i === 0 ? 'M' : 'L'}${cx(i)} ${y(p.value)}`)
+                .map((p, i) => (p.gap ? '' : `${i === 0 || block.points[i - 1]!.gap ? 'M' : 'L'}${cx(i)} ${y(p.value)}`))
                 .join('')}
               className={styles['line']}
             />
           )}
           {block.kind === 'line' &&
             block.points.map((p, i) =>
-              labelled(i) ? (
+              p.gap ? (
+                <line
+                  key={i}
+                  x1={cx(i)}
+                  x2={cx(i)}
+                  y1={y(min)}
+                  y2={y(min) - GAP_MARK}
+                  className={styles['gap-mark']}
+                />
+              ) : labelled(i) || p.partial || block.points[i - 1]?.gap || block.points[i + 1]?.gap ? (
                 <circle
                   key={i}
                   cx={cx(i)}
                   cy={y(p.value)}
                   r={4}
-                  className={cn(styles['dot'], shown === i && styles['lit'])}
+                  className={cn(styles['dot'], p.partial && styles['dot-partial'], shown === i && styles['lit'])}
                 />
               ) : null,
             )}
@@ -384,7 +418,7 @@ function AnswerChart({ block, titleId, ...cite }: CiteProps & { block: ChartBloc
             />
           )}
           {block.points.map((p, i) =>
-            labelled(i) ? (
+            labelled(i) && !p.gap ? (
               <text
                 key={i}
                 x={cx(i)}
@@ -392,6 +426,7 @@ function AnswerChart({ block, titleId, ...cite }: CiteProps & { block: ChartBloc
                 textAnchor="middle"
                 className={cn(styles['value'], shown === i && styles['value-lit'])}
               >
+                {p.partial ? '~' : ''}
                 {chartValue(block, p.value, shown !== i)}
               </text>
             ) : null,
@@ -439,6 +474,13 @@ function AnswerChart({ block, titleId, ...cite }: CiteProps & { block: ChartBloc
         {readout}
       </figcaption>
       {plot}
+      {notes.length > 0 && (
+        <ul className={styles['chart-notes']}>
+          {notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      )}
       <table className="visually-hidden" aria-labelledby={block.title !== null ? titleId : undefined}>
         <thead>
           <tr>
@@ -451,7 +493,7 @@ function AnswerChart({ block, titleId, ...cite }: CiteProps & { block: ChartBloc
           {block.points.map((p, i) => (
             <tr key={i}>
               <th scope="row">{p.label}</th>
-              <td>{chartValue(block, p.value)}</td>
+              <td>{said(p)}</td>
               <td>{p.cites.join(', ')}</td>
             </tr>
           ))}
@@ -545,6 +587,19 @@ function AnswerFacts({ block, ...cite }: CiteProps & { block: FactsBlock }): Rea
   );
 }
 
+// ---------- svg figure ----------
+
+function AnswerSvg({ block }: { block: SvgBlock }): React.ReactElement {
+  // An image never runs script, whatever the text holds.
+  const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(block.svg)}`;
+  return (
+    <figure className={styles['svg-figure']}>
+      <img className={styles['svg-image']} src={src} alt={block.title} />
+      {block.caption !== null && <figcaption className={styles['svg-caption']}>{block.caption}</figcaption>}
+    </figure>
+  );
+}
+
 // ---------- the list ----------
 
 export interface AnswerBlocksProps extends CiteProps {
@@ -596,6 +651,7 @@ export function AnswerBlocks({
             {block.type === 'chart' && <AnswerChart block={block} titleId={titleId} {...cite} />}
             {block.type === 'timeline' && <AnswerTimeline block={block} {...cite} />}
             {block.type === 'facts' && <AnswerFacts block={block} {...cite} />}
+            {block.type === 'svg' && <AnswerSvg block={block} />}
           </section>
         );
       })}
