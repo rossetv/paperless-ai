@@ -4,11 +4,11 @@
 together and assembles the public :class:`~search.models.SearchResult`. It
 imports neither FastAPI nor MCP.
 
-- ``answer(query, ui_filters)`` — plan, gather the lookup's candidates, note
-  every one, read the best whole, synthesise, and refine while the
-  synthesiser asks for more (:mod:`search.lookup_path`); a set question reads
-  every candidate instead (:mod:`search.set_path`). Backs ``/api/search`` and
-  the MCP ``deep_search`` tool.
+- ``answer(query, ui_filters)`` — the answering agent (:mod:`search.agent`)
+  searches and reads the archive with its tools and writes the answer,
+  continuing a stored conversation. Backs ``/api/search`` and the MCP
+  ``deep_search`` tool. ``_pipeline_answer`` and the stages below it are no
+  longer reached.
 - ``retrieve(query, ui_filters)`` — plan-free hybrid retrieval on the raw query
   with zero chat LLM calls. Backs the MCP ``semantic_search`` tool, where the
   calling agent does its own synthesis at no cost to the archive owner.
@@ -32,16 +32,20 @@ if a logic regression ever tries an extra call.
 from __future__ import annotations
 
 import re
+import sqlite3
 import threading
 import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 
+from appdb import conversations
+from appdb.connection import connect
 from common.llm import CALL_OUT_OF_CREDIT
+from search.agent_prompt import user_message
 from search.blocks import aggregate_citations, read_blocks, states_aggregate
 from search.cache import (
     answer_store,
@@ -95,6 +99,7 @@ from search.models import (
     SearchMode,
     SearchResult,
     SearchStats,
+    SearchTrace,
     SourceDocument,
 )
 from search.refinement import (
@@ -129,7 +134,7 @@ from search.set_path import (
     kept_plan,
     read_limit_of,
 )
-from search.sources import assemble_sources
+from search.sources import _paperless_url, assemble_sources
 from search.text import (
     is_trivial_query,
 )
@@ -145,6 +150,7 @@ if TYPE_CHECKING:
     from common.config import Settings
     from common.llm import LlmCallUsage
     from common.paperless import PaperlessClient
+    from search.agent import AgentStep
     from search.cache import _CacheKey
     from search.models import FetchedDocument
     from search.note_prompts import DocumentNote
@@ -403,9 +409,9 @@ class SearchCore:
         self,
         settings: Settings,
         store_reader: StoreReader,
-        planner: QueryPlanner,
+        planner: QueryPlanner | None,
         retriever: Retriever,
-        synthesizer: Synthesizer,
+        synthesizer: Synthesizer | None,
         fact_reader: FactReader | None = None,
         strong_reader: FactReader | None = None,
         membership_judge: MembershipJudge | None = None,
@@ -414,9 +420,10 @@ class SearchCore:
     ) -> None:
         self._settings = settings
         self._store_reader = store_reader
-        self._planner = planner
+        # Only _pipeline_answer reads these; answer() never does.
+        self._planner = cast("QueryPlanner", planner)
         self._retriever = retriever
-        self._synthesizer = synthesizer
+        self._synthesizer = cast("Synthesizer", synthesizer)
         self._note_reader = note_reader or NoteReader(settings)
         self._scanner = scanner or CandidateScanner(settings)
         self._set_reader = SetReader(
@@ -439,6 +446,11 @@ class SearchCore:
         """
         return self._settings
 
+    @property
+    def store_reader(self) -> StoreReader:
+        """The index reader the archive tools read through."""
+        return self._store_reader
+
     def _relevance_thresholds(self) -> RelevanceThresholds:
         """Build the relevance-badge cut-points from the live settings.
 
@@ -453,6 +465,183 @@ class SearchCore:
         )
 
     def answer(
+        self,
+        query: str,
+        ui_filters: SearchFilters | None = None,
+        asker: str | None = None,
+        on_event: OnEvent | None = None,
+        on_cache_hit: Callable[[], None] | None = None,
+        on_usage: Callable[[LlmCallUsage], None] | None = None,
+        history: tuple[tuple[str, str], ...] = (),
+        *,
+        conversation_id: str | None = None,
+        owner: str | None = None,
+        app_db_path: str | None = None,
+    ) -> SearchResult:
+        """Answer *query* with the answering agent, continuing a conversation.
+
+        The agent searches and reads the archive with its tools, every call
+        bounded by *ui_filters*, and its earlier turns are replayed to it.
+        Conversations are kept in *app_db_path* for *owner*; without both the
+        answer stands alone. A *conversation_id* that is unknown, pruned or
+        another owner's starts a new conversation, as does none; *history*
+        then seeds it with earlier ``(question, answer)`` turns.
+
+        An unchanged question in an unchanged conversation, over an unchanged
+        index and settings, is answered from the result cache with no model
+        call. Asking the conversation's last question again is the same
+        question, and adds no turn.
+
+        Args:
+            asker: Sanitised display name of the requester; part of the cache
+                key so users never share each other's answers.
+            on_event: Fed a :class:`~search.trace.PhaseStart` and a
+                :class:`~search.models.PhaseRecord` per agent step, the phase
+                being the tool's name or ``"answer"``. A cache hit emits a
+                single ``cache`` phase.
+            on_cache_hit: Called once when the result is served from the cache.
+            on_usage: Called with each model call's usage as the call returns,
+                so a caller can charge a search that raises for what it spent.
+
+        Raises:
+            ToolsUnsupported: the answer model cannot call tools.
+        """
+        # Imported here: search.agent reaches this module through its tools.
+        from search import agent  # noqa: PLC0415
+
+        started = time.monotonic()
+        thread = _open_thread(app_db_path, owner, conversation_id, history)
+        prior = thread.turns
+        repeat = bool(prior) and _same_question(str(prior[-1]["question"]), query)
+        if repeat:
+            prior = prior[:-1]
+        cache = None
+        cache_key = None
+        if (
+            self._settings.SEARCH_CACHE_TTL_SECONDS > 0
+            and self._cache_generation == cache_generation()
+        ):
+            cache = get_search_result_cache(self._settings.SEARCH_CACHE_TTL_SECONDS)
+            cache_key = self._cache_key(
+                query,
+                ui_filters,
+                asker,
+                tuple((str(t["question"]), str(t["answer"])) for t in prior),
+            )
+        if cache is not None and cache_key is not None:
+            cached = cache.get(cache_key)
+            if cached is not None:
+                log.info("search.cache_hit", query_length=len(query))
+                if on_event is not None:
+                    self._emit_cache_phase(on_event, cached)
+                if on_cache_hit is not None:
+                    on_cache_hit()
+                kept_id = thread.id
+                if not repeat:
+                    items: list[dict[str, Any]] = [
+                        *thread.items,
+                        {
+                            "role": "user",
+                            "text": user_message(query, date.today().isoformat()),
+                        },
+                        {
+                            "role": "assistant",
+                            "text": cached.answer,
+                            "tool_calls": [],
+                            "raw": None,
+                        },
+                    ]
+                    turns: list[dict[str, Any]] = [
+                        *thread.turns,
+                        {"question": query, "answer": cached.answer},
+                    ]
+                    kept_id = _save_thread(app_db_path, owner, thread.id, items, turns)
+                return replace(cached, conversation_id=kept_id)
+
+        def forward(step: AgentStep) -> None:
+            if on_event is None:
+                return
+            phase = "answer" if step.kind == "answer" else step.tool
+            if step.finished is None:
+                on_event(
+                    PhaseStart(phase=phase, label=step.summary, detail=step.detail)
+                )
+            elif step.kind != "answer":
+                on_event(_step_record(step))
+
+        run = agent.run_agent(
+            self,
+            question=query,
+            items=thread.items,
+            ui_filters=ui_filters,
+            settings=self._settings,
+            emit=forward,
+            usage_sink=_UsageSink(on_usage),
+        )
+        steps = tuple(
+            _answer_record(step, run.usage)
+            if step.kind == "answer"
+            else _step_record(step)
+            for step in run.steps
+        )
+        if on_event is not None and steps and steps[-1].phase == "answer":
+            on_event(steps[-1])
+        result = SearchResult(
+            answer=run.answer,
+            sources=self._agent_sources(run.source_ids),
+            plan=RetrievalPlan(specs=()),
+            stats=SearchStats(
+                llm_calls=run.usage.llm_calls,
+                latency_ms=_elapsed_ms(started),
+                refined=False,
+                trace=SearchTrace(phases=steps),
+                cost=run.usage,
+            ),
+            answer_status="partial" if run.budget_reached else "direct",
+            status_reason=_LIMIT_REASON if run.budget_reached else None,
+            blocks=tuple(run.blocks),
+            steps=steps,
+        )
+        if (
+            cache is not None
+            and cache_key is not None
+            and not run.budget_reached
+            and run.answer
+            and run.answer != agent.UNFINISHED_NOTE
+        ):
+            cache.put(cache_key, result)
+        kept_id = _save_thread(
+            app_db_path,
+            owner,
+            thread.id,
+            run.items,
+            [*thread.turns, {"question": query, "answer": run.answer}],
+        )
+        return replace(result, conversation_id=kept_id)
+
+    def _agent_sources(self, ids: Sequence[int]) -> tuple[SourceDocument, ...]:
+        """The answer's sources, in its order; one the index no longer has
+        keeps its id and link."""
+        if not ids:
+            return ()
+        indexed = {doc.id: doc for doc in self._store_reader.get_documents(list(ids))}
+        base = self._settings.PAPERLESS_PUBLIC_URL
+        return tuple(
+            SourceDocument(
+                document_id=doc_id,
+                title=doc.title if doc else None,
+                correspondent=doc.correspondent if doc else None,
+                document_type=doc.document_type if doc else None,
+                created=doc.created if doc else None,
+                snippet="",
+                paperless_url=_paperless_url(base, doc_id),
+                score=0.0,
+            )
+            for doc_id in ids
+            for doc in (indexed.get(doc_id),)
+        )
+
+    def _pipeline_answer(
         self,
         query: str,
         ui_filters: SearchFilters | None = None,
@@ -2674,7 +2863,7 @@ class SearchCore:
     @staticmethod
     def _emit_refine_marker(
         adjustment: str,
-        new_specs_detail: list[dict[str, object]],
+        new_specs_detail: list[dict[str, Any]],
         carried_over: int,
         *,
         noop: bool,
@@ -2826,7 +3015,105 @@ class SearchCore:
         )
 
 
-def _block_cites(raw: list[dict[str, object]]) -> list[int]:
+_LIMIT_REASON = (
+    "the search limits set in Settings were reached before everything could be checked"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _Thread:
+    """A conversation to continue: its stored id (None when new), the model
+    items and the question/answer turns so far."""
+
+    id: str | None
+    items: list[dict[str, Any]]
+    turns: list[dict[str, Any]]
+
+
+def _open_thread(
+    app_db_path: str | None,
+    owner: str | None,
+    conversation_id: str | None,
+    history: tuple[tuple[str, str], ...],
+) -> _Thread:
+    """Load *owner*'s conversation, or start one seeded with *history*."""
+    if app_db_path and owner and conversation_id:
+        try:
+            conn = connect(app_db_path)
+            try:
+                found = conversations.load(conn, conversation_id, owner)
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            log.warning("search.conversation_load_failed", error=type(exc).__name__)
+            found = None
+        if found is not None:
+            return _Thread(found.id, list(found.items), list(found.turns))
+    items: list[dict[str, Any]] = []
+    for question, answer in history:
+        items.append({"role": "user", "text": question})
+        items.append(
+            {"role": "assistant", "text": answer, "tool_calls": [], "raw": None}
+        )
+    turns: list[dict[str, Any]] = [{"question": q, "answer": a} for q, a in history]
+    return _Thread(None, items, turns)
+
+
+def _save_thread(
+    app_db_path: str | None,
+    owner: str | None,
+    conversation_id: str | None,
+    items: list[dict[str, Any]],
+    turns: list[dict[str, Any]],
+) -> str | None:
+    """Store the conversation and return its id: a new one when it had none
+    or its row is gone. None when nothing is kept; a database fault is
+    logged, never raised, since the answer is already written."""
+    if not (app_db_path and owner):
+        return None
+    try:
+        conn = connect(app_db_path)
+        try:
+            if conversation_id is None or not conversations.save(
+                conn, conversation_id, owner, items, turns
+            ):
+                conversations.prune(conn)
+                conversation_id = conversations.create(conn, owner)
+                conversations.save(conn, conversation_id, owner, items, turns)
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        log.warning("search.conversation_save_failed", error=type(exc).__name__)
+    return conversation_id
+
+
+def _same_question(left: str, right: str) -> bool:
+    return " ".join(left.split()).casefold() == " ".join(right.split()).casefold()
+
+
+def _step_record(step: AgentStep) -> PhaseRecord:
+    finished = step.finished if step.finished is not None else step.started
+    phase = "answer" if step.kind == "answer" else step.tool
+    return PhaseRecord(
+        phase=phase,
+        label=step.summary,
+        detail=step.detail,
+        tokens=None,
+        cost=None,
+        ms=int((finished - step.started) * 1000),
+    )
+
+
+def _answer_record(step: AgentStep, usage: CostSummary) -> PhaseRecord:
+    """The answer step, carrying the tokens and cost of the whole run."""
+    return replace(
+        _step_record(step),
+        tokens=usage.tokens,
+        cost=Cost(usage.usd, usage.local, usage.cache_saved_usd),
+    )
+
+
+def _block_cites(raw: list[dict[str, Any]]) -> list[int]:
     """Every document the raw blocks of a set answer cite, in order."""
     cites: list[object] = []
     for block in raw:
@@ -3356,7 +3643,7 @@ def _filter_detail(plan: RetrievalPlan | None) -> dict[str, object]:
     return detail
 
 
-def _spec_detail(plan: RetrievalPlan | None) -> list[dict[str, object]]:
+def _spec_detail(plan: RetrievalPlan | None) -> list[dict[str, Any]]:
     """Build the plan phase's ``specs`` detail — one entry per planned spec."""
     if plan is None:
         return []
@@ -3373,7 +3660,7 @@ def _spec_detail(plan: RetrievalPlan | None) -> list[dict[str, object]]:
 
 def _spec_detail_for_resolved(
     specs: tuple[RetrievalSpec, ...],
-) -> list[dict[str, object]]:
+) -> list[dict[str, Any]]:
     """Render resolved specs for the ``refine`` phase's ``new_specs`` detail."""
     return [
         {
@@ -3463,7 +3750,7 @@ def _resolved_spec_detail(
             )
             dtype_detail = {"id": applied_id, "name": name, "method": m.method}
 
-    tag_details: list[dict[str, object]] = []
+    tag_details: list[dict[str, Any]] = []
     applied_tag_ids = set(spec.filters.tag_ids)
     for tag_guess in guess.tags:
         m = _match_name(tag_guess, facets.tags)
@@ -3502,12 +3789,12 @@ def _dropped_guesses(
     plan: RetrievalPlan,
     specs: tuple[RetrievalSpec, ...],
     facets: FacetSet,
-) -> list[dict[str, object]]:
+) -> list[dict[str, Any]]:
     """List the name guesses that did not resolve, with reason and candidates.
 
     One entry per dropped tag. Dates are deterministic and never reported here.
     """
-    dropped: list[dict[str, object]] = []
+    dropped: list[dict[str, Any]] = []
     for spec_index, (planned, _resolved) in enumerate(zip(plan.specs, specs)):
         guess = planned.filter_guess
         if guess.correspondent is not None:
@@ -3546,7 +3833,7 @@ def _trace_snippet(text: str) -> str:
 def _trace_chunks(
     chunks: list[RetrievedChunk],
     documents_by_id: dict[int, IndexedDocument],
-) -> list[dict[str, object]]:
+) -> list[dict[str, Any]]:
     """Serialise *chunks* for the retrieve-phase trace detail.
 
     Sorted by ``vector_similarity`` descending, ``None`` last. ``snippet`` is
@@ -3576,7 +3863,7 @@ def _trace_chunks(
 def _gate_documents(
     chunks: list[RetrievedChunk],
     documents_by_id: dict[int, IndexedDocument],
-) -> list[dict[str, object]]:
+) -> list[dict[str, Any]]:
     """Serialise per-document best similarity for the gate-phase trace detail.
 
     One row per document, sorted by best similarity descending. Documents with

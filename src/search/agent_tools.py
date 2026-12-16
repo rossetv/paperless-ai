@@ -107,12 +107,13 @@ def dumps_untrusted(payload: dict[str, Any], fields: tuple[str, ...]) -> str:
 def serialise_result(result: SearchResult) -> str:
     """Serialise a SearchResult to JSON, dropping what only the web app uses.
 
-    The ids of the documents the synthesiser was given are for the log, the
-    reasoning trace and the answer's blocks for the web app.
+    The ids of the documents the synthesiser was given are for the log; the
+    reasoning trace, the agent's steps, the conversation and the answer's
+    blocks are for the web app.
     """
     payload = dataclasses.asdict(result)
-    payload.pop("synthesised_document_ids", None)
-    payload.pop("blocks", None)
+    for key in ("synthesised_document_ids", "blocks", "steps", "conversation_id"):
+        payload.pop(key, None)
     stats = payload.get("stats")
     if isinstance(stats, dict):
         stats.pop("trace", None)
@@ -401,7 +402,7 @@ def _within_ui_filters(core: SearchCore, ids: list[int], ui: SearchFilters) -> s
     if not scope:
         return set()
     return set(
-        core._store_reader.matching_document_ids(
+        core.store_reader.matching_document_ids(
             [dataclasses.replace(ui, document_ids=tuple(scope))]
         )
     )

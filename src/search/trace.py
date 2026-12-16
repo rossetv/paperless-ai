@@ -31,6 +31,7 @@ class PhaseStart:
 
     phase: str
     label: str
+    detail: dict[str, object] | None = None
 
 
 #: What the ``on_event`` callback receives: a start marker, then the done
