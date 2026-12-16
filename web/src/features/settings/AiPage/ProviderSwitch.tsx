@@ -11,6 +11,7 @@ import { modelIds, modelLabel, toStrings } from '../aiSummary';
 import { JOBS, PROVIDER_NAMES, STEPS, applyGlobalProvider, describeSetup, jobDef } from '../providerSwitch';
 import type { SetupDescription, Step } from '../providerSwitch';
 import type { PageProps } from '../pageProps';
+import { isConfigured } from '../useConnectionStatus';
 import { dollars } from './ModelPicker';
 import { CATALOGUE_FAILED, CATALOGUE_LOADING } from './Jobs';
 import { PROVIDERS } from './Keys';
@@ -19,12 +20,6 @@ import styles from './AiPage.module.css';
 
 const ALL_JOBS = 'Reads scans, sorts documents and writes answers. Each job’s model is below.';
 const MIXED = 'Mixed: each job is set below.';
-
-/** A key or address is there; a cleared secret reads as empty. */
-function hasValue(values: Record<string, string>, key: string): boolean {
-  const value = values[key];
-  return value !== undefined && value !== 'null' && value.trim() !== '';
-}
 
 function chain(catalogue: ProviderCatalogue | undefined, raw: string | undefined): string {
   const ids = modelIds(raw);
@@ -85,9 +80,9 @@ export function ProviderSwitch({
           value={setupNow.kind === 'single' ? setupNow.provider : ''}
           providers={PROVIDERS}
           details={{
-            openai: hasValue(now, 'OPENAI_API_KEY') ? 'Cloud, key added' : 'Cloud, no key yet',
-            anthropic: hasValue(now, 'ANTHROPIC_API_KEY') ? 'Cloud, key added' : 'Cloud, no key yet',
-            ollama: hasValue(now, 'OLLAMA_BASE_URL') ? 'Runs on your machine' : 'Your machine, no address yet',
+            openai: isConfigured('openai', values) ? 'Cloud, key added' : 'Cloud, no key yet',
+            anthropic: isConfigured('anthropic', values) ? 'Cloud, key added' : 'Cloud, no key yet',
+            ollama: isConfigured('ollama', values) ? 'Runs on your machine' : 'Your machine, no address yet',
           }}
           onChange={choose}
           disabled={locked}
