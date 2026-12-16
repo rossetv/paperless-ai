@@ -202,6 +202,32 @@ describe('progressSteps', () => {
     expect(steps.map((s) => s.label)).toEqual(['Found 3 passages in 2 documents', 'Reading the closest matches']);
   });
 
+  it('counts the found documents being noted, in tens, then how many were noted, under one key', () => {
+    const found = [record('retrieve', { chunk_count: 120, doc_count: 50 })];
+    const noting = progressSteps(found, 'note', 2421, { phase: 'note', done: 18, total: 50 });
+    expect(noting.map((s) => [s.key, s.label, s.done])).toEqual([
+      ['search', 'Found 120 passages in 50 documents', true],
+      ['note', 'Noting 10 of 50 documents', false],
+    ]);
+    expect(progressSteps(found, 'note', 2421)[1]?.label).toBe('Noting the documents found');
+    const writing = progressSteps([...found, record('note', { done: 50, total: 50, from_cache: 20 })], 'synthesise', 2421);
+    expect(writing.map((s) => [s.key, s.label, s.done])).toEqual([
+      ['search', 'Found 120 passages in 50 documents', true],
+      ['note', 'Noted 50 documents', true],
+      ['write', 'Writing the answer', false],
+    ]);
+  });
+
+  it('shows ordering while the question-aware scan runs, and only when it ran', () => {
+    const noted = [record('retrieve', { chunk_count: 120, doc_count: 50 }), record('note', { done: 50, total: 50 })];
+    const ordering = progressSteps(noted, 'order', 2421);
+    expect(ordering.map((s) => [s.key, s.label, s.done])).toContainEqual(['order', 'Ordering them by the question', false]);
+    const scanned = progressSteps([...noted, record('order', { scanned: true })], 'synthesise', 2421);
+    expect(scanned.map((s) => [s.key, s.label, s.done])).toContainEqual(['order', 'Ordered them by the question', true]);
+    const kept = progressSteps([...noted, record('order', { scanned: false })], 'synthesise', 2421);
+    expect(kept.map((s) => s.key)).toEqual(['search', 'note', 'write']);
+  });
+
   it('shows one step for an answer found from earlier', () => {
     expect(progressSteps([record('cache')], null, 10)).toEqual([{ key: 'cache', label: 'Found this answer from earlier', done: true }]);
   });
