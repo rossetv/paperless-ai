@@ -409,7 +409,9 @@ def test_the_fallback_answer_states_the_total_and_what_was_checked():
     text = fallback_answer(facts)
 
     assert "together they come to £10.00." in text
-    assert "Checked 1 of 2" in text
+    assert text.endswith(
+        "Only 1 of 2 documents that could match have been checked so far, so these figures are partial."
+    )
     assert "{{" not in text
 
 
@@ -726,3 +728,35 @@ def test_a_partial_count_of_every_document_checked_does_not_repeat_its_number():
     facts = _total(read, order=[1, 2, 3, 4, 5], intent="count")
 
     assert fill_placeholders("{{count}}", facts).startswith("3 documents. Only 3 of 5")
+
+
+def test_the_fallback_answer_of_a_partly_read_set_says_in_one_sentence_it_is_partial():
+    facts = _total([_bill(1, "5.00"), _bill(2, "10.00")], order=[1, 2, 3, 4, 5])
+
+    assert fallback_answer(facts) == (
+        "2 documents match; together they come to £15.00. Only 2 of 5 documents "
+        "that could match have been checked so far, so these figures are partial."
+    )
+
+
+def test_a_text_giving_only_one_of_the_two_counts_still_gets_the_partial_sentence():
+    facts = _total([_bill(1, "10.00")], order=[1, 2])
+
+    text = fill_placeholders("Total {{total}} from the {{checked}} read.", facts)
+
+    assert text.startswith("Total £10.00 from the 1 read.")
+    assert text.endswith("so this figure is partial.")
+
+
+def test_nothing_read_yet_is_worded_as_none_and_one_figure_as_this_figure():
+    unread = _total([], order=[1, 2, 3])
+    one = _total([_bill(1, "10.00")], order=[1, 2])
+
+    assert fill_placeholders("{{count}}", unread).endswith(
+        "None of the 3 documents that could match have been checked yet, "
+        "so this figure is partial."
+    )
+    assert fill_placeholders("{{count}}", one).endswith(
+        "Only 1 of 2 documents that could match have been checked so far, "
+        "so this figure is partial."
+    )
