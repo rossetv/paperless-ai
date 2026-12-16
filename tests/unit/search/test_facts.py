@@ -22,6 +22,7 @@ from search.facts import (
     fallback_answer,
     facts_for,
     fill_placeholders,
+    read_amount,
     read_value,
 )
 
@@ -545,7 +546,8 @@ def test_the_amount_counted_is_the_first_label_chosen_that_the_document_states()
         _READ_BILL,
         member=True,
         fields=(AMOUNT, PAID_ON),
-        labels=("amount due", "total due", "previous balance"),
+        labels={"amount": ("amount due", "total due", "previous balance")},
+        dates={"paid_on": "issued"},
     )
 
     assert facts.matches
@@ -553,19 +555,70 @@ def test_the_amount_counted_is_the_first_label_chosen_that_the_document_states()
     assert facts.values["paid_on"].value == date(2025, 3, 5)
 
 
+def test_each_field_is_filled_only_from_what_was_chosen_for_it():
+    payslip = DocumentReading(
+        8,
+        kind="payslip",
+        issued=date(2025, 3, 28),
+        period_from=date(2025, 3, 1),
+        amounts=(_due("2400.00", "net pay"), _due("3100.00", "gross pay")),
+    )
+    net = FactField("net_pay", "money", "net pay")
+    gross = FactField("gross_pay", "money", "gross pay")
+    tax = FactField("tax", "money", "tax paid")
+    due = FactField("next_payment_due", "date", "when the next payment is due")
+    started = FactField("period_start", "date", "the first day it covers")
+
+    facts = facts_for(
+        payslip,
+        member=True,
+        fields=(net, gross, tax, due, started),
+        labels={"net_pay": ("net pay",), "gross_pay": ("gross pay",)},
+        dates={"next_payment_due": "none", "period_start": "period start"},
+    )
+
+    assert facts.values["net_pay"].value == Decimal("2400.00")
+    assert facts.values["gross_pay"].value == Decimal("3100.00")
+    assert "tax" not in facts.values and "next_payment_due" not in facts.values
+    assert facts.values["period_start"].value == date(2025, 3, 1)
+
+
+def test_a_quantity_fills_a_number_field_and_never_a_money_one():
+    used = LabelledAmount("energy used", Decimal("412"), "", "412 kWh", "kWh")
+    reading = DocumentReading(7, kind="bill", amounts=(used,))
+    kwh = FactField("kwh", "number", "energy used")
+
+    facts = facts_for(
+        reading,
+        member=True,
+        fields=(kwh, AMOUNT),
+        labels={"kwh": ("energy used",), "amount": ("energy used",)},
+        dates={},
+    )
+
+    assert facts.values["kwh"].value == Decimal("412")
+    assert "amount" not in facts.values
+
+
 def test_two_different_amounts_under_the_label_chosen_count_as_unconfirmed():
     reading = DocumentReading(
         7, kind="statement", amounts=(_due("10.00"), _due("12.00"))
     )
 
-    facts = facts_for(reading, member=True, fields=(AMOUNT,), labels=("total due",))
+    facts = facts_for(
+        reading,
+        member=True,
+        fields=(AMOUNT,),
+        labels={"amount": ("total due",)},
+        dates={},
+    )
 
     assert "amount" not in facts.values
     assert facts.unconfirmed == ("amount",)
 
 
 def test_with_no_label_chosen_no_amount_counts():
-    facts = facts_for(_READ_BILL, member=True, fields=(AMOUNT,), labels=())
+    facts = facts_for(_READ_BILL, member=True, fields=(AMOUNT,), labels={}, dates={})
 
     assert facts.values == {} and facts.unconfirmed == ()
 
@@ -574,10 +627,52 @@ def test_a_text_field_naming_the_sender_is_the_issuer_and_any_other_is_left_empt
     supplier = FactField("supplier_name", "text", "who sent it")
     tariff = FactField("tariff", "text", "the tariff")
 
-    facts = facts_for(_READ_BILL, member=True, fields=(supplier, tariff), labels=())
+    facts = facts_for(
+        _READ_BILL, member=True, fields=(supplier, tariff), labels={}, dates={}
+    )
 
     assert facts.values["supplier_name"].value == "Calder Gas"
     assert "tariff" not in facts.values
+
+
+def test_a_quantity_is_read_with_its_unit_and_checked_like_any_number():
+    text = "Energy used this month: 1,412 kWh"
+
+    found = read_amount(
+        "energy used", "1412", currency="", quote="1,412 kWh", text=text, unit="kWh"
+    )
+    wrong = read_amount(
+        "energy used", "412", currency="", quote="1,412 kWh", text=text, unit="kWh"
+    )
+
+    assert found == LabelledAmount(
+        "energy used", Decimal("1412"), "", "1,412 kWh", "kWh"
+    )
+    assert wrong is None
+
+
+@pytest.mark.parametrize(
+    ("value", "currency"),
+    [
+        ("€1284.50", "GBP"),  # the value names another currency than the field
+        ("1284.50 USD", "GBP"),
+        ("1284.50 ABC", ""),  # three letters that are no currency
+    ],
+)
+def test_a_value_whose_currency_conflicts_or_is_not_a_currency_is_dropped(
+    value, currency
+):
+    quote = "Total due £1,284.50"
+
+    assert read_value(AMOUNT, value, currency=currency, quote=quote, text=quote) is None
+
+
+def test_a_currency_field_that_is_not_an_iso_code_counts_as_not_shown():
+    quote = "Total due 1,284.50"
+
+    found = read_value(AMOUNT, "1284.50", currency="XYZ", quote=quote, text=quote)
+
+    assert found is not None and found.currency == ""
 
 
 def test_documents_read_and_left_out_are_counted_and_named_in_the_answer():

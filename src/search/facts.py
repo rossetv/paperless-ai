@@ -70,7 +70,21 @@ _UNDATED = "Undated"
 
 _NUMBER = re.compile(r"-?\d{1,12}(?:\.\d{1,4})?")
 _ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
-_CURRENCY = re.compile(r"[A-Z]{3}")
+_GROUPED_WHOLE = re.compile(r"-?\d{1,3}(?:,\d{3})+(?:\.\d{1,4})?")
+#: ISO 4217 currency codes in use; any other three letters name no currency.
+CURRENCY_CODES: frozenset[str] = frozenset(
+    """
+    AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB
+    BRL BSD BTN BWP BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP
+    DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF
+    IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK
+    LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN
+    NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF
+    SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND
+    TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VES VND VUV WST XAF XCD XCG XOF XPF
+    YER ZAR ZMW ZWG
+    """.split()
+)
 # A number as documents print it: grouped (1,284.00 / 1.284,00 / 1 284,00) or
 # plain (1284.00 / 1284,00). A three-digit tail after one separator is read
 # both ways, as thousands and as a fraction.
@@ -88,13 +102,18 @@ _SIGN_AFTER = re.compile(
 )
 _PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_]+)\s*\}\}")
 _SYMBOLS = {"GBP": "£", "EUR": "€", "USD": "$"}
-_CODES = {symbol: code for code, symbol in _SYMBOLS.items()}
+_CODES = {
+    **{symbol: code for code, symbol in _SYMBOLS.items()},
+    "¥": "JPY",
+    "₹": "INR",
+}
 # A money value as a reader may write it: a sign, a currency symbol or code
 # before or after, and commas between groups of three digits.
 _WRITTEN_MONEY = re.compile(
-    r"(?P<sign_a>[-−])?\s*(?P<before>[£€$]|[A-Z]{3}(?=[\s\d-]))?\s*(?P<sign_b>[-−])?\s*"
+    r"(?P<sign_a>[-−])?\s*(?P<before>[£€$¥₹]|[A-Z]{3}(?=[\s\d-]))?\s*"
+    r"(?P<sign_b>[-−])?\s*"
     r"(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d{1,4})?|\d{1,12}(?:\.\d{1,4})?)"
-    r"\s*(?P<after>[£€$]|[A-Z]{3})?"
+    r"\s*(?P<after>[£€$¥₹]|[A-Z]{3})?"
 )
 _CENT = Decimal("0.01")
 
@@ -166,7 +185,11 @@ AMOUNT_KINDS: frozenset[str] = frozenset(
 )
 _MAX_LABEL = 40
 _MAX_ISSUER = 80
+_MAX_UNIT = 16
 _MONEY = FactField("amount", "money", "")
+_QUANTITY = FactField("quantity", "number", "")
+#: What a date field may be filled from, as the membership step names it.
+DATE_SOURCES = ("issued", "period start", "period end")
 # A text field the issuer answers, by the words its name is made of.
 _ISSUER_FIELD = re.compile(
     r"(?:^|_)(?:issuer|sender|supplier|from|company|provider|employer|merchant|"
@@ -176,12 +199,15 @@ _ISSUER_FIELD = re.compile(
 
 @dataclass(frozen=True, slots=True)
 class LabelledAmount:
-    """An amount a document states, with what the document calls it."""
+    """An amount a document states, with what the document calls it: money
+    (``unit`` empty) or a quantity in ``unit`` (kWh, hours, miles…), whose
+    ``currency`` is empty."""
 
     label: str
     value: Decimal
     currency: str
     quote: str
+    unit: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,14 +248,19 @@ def document_kind(kind: str) -> str:
 
 
 def read_amount(
-    label: str, value: str, *, currency: str, quote: str, text: str
+    label: str, value: str, *, currency: str, quote: str, text: str, unit: str = ""
 ) -> LabelledAmount | None:
-    """A labelled amount, kept only when :func:`read_value` confirms it."""
-    found = read_value(_MONEY, value, currency=currency, quote=quote, text=text)
+    """A labelled amount, kept only when :func:`read_value` confirms it: a
+    quantity when it has a *unit*, else money."""
+    unit = " ".join(unit.split())
+    if len(unit) > _MAX_UNIT or _UNSAFE.search(unit):
+        return None
+    kind = _QUANTITY if unit else _MONEY
+    found = read_value(kind, value, currency=currency, quote=quote, text=text)
     name = amount_label(label)
     if found is None or not name or not isinstance(found.value, Decimal):
         return None
-    return LabelledAmount(name, found.value, found.currency, found.quote)
+    return LabelledAmount(name, found.value, found.currency, found.quote, unit)
 
 
 def read_date(value: str, text: str) -> date | None:
@@ -255,10 +286,11 @@ def merge_readings(readings: Sequence[DocumentReading]) -> DocumentReading:
     that names each fact gives it, and every amount any part found is kept."""
     first = readings[0]
     kinds = [r.kind for r in readings if r.kind != "other"]
-    amounts: dict[tuple[str, Decimal, str], LabelledAmount] = {}
+    amounts: dict[tuple[str, Decimal, str, str], LabelledAmount] = {}
     for reading in readings:
         for found in reading.amounts:
-            amounts.setdefault((found.label, found.value, found.currency), found)
+            key = (found.label, found.value, found.currency, found.unit)
+            amounts.setdefault(key, found)
     return DocumentReading(
         document_id=first.document_id,
         kind=kinds[0] if kinds else "other",
@@ -275,13 +307,17 @@ def merge_readings(readings: Sequence[DocumentReading]) -> DocumentReading:
 
 
 def _chosen_amount(
-    reading: DocumentReading, labels: Sequence[str]
+    reading: DocumentReading, labels: Sequence[str], *, money: bool
 ) -> tuple[LabelledAmount | None, bool]:
-    """The amount under the first of *labels* the document states, and
-    whether a value was seen but cannot stand (unconfirmed, or two
-    different values under one label)."""
+    """The amount under the first of *labels* the document states (money,
+    or else any amount), and whether a value was seen but cannot stand
+    (unconfirmed, or two different values under one label)."""
     for label in (amount_label(name) for name in labels):
-        found = {(a.value, a.currency): a for a in reading.amounts if a.label == label}
+        found = {
+            (a.value, a.currency, a.unit): a
+            for a in reading.amounts
+            if a.label == label and not (money and a.unit)
+        }
         if len(found) == 1:
             return next(iter(found.values())), False
         if found or label in reading.unconfirmed:
@@ -289,30 +325,47 @@ def _chosen_amount(
     return None, False
 
 
+def _date_of(reading: DocumentReading, source: str) -> date | None:
+    if source == "issued":
+        return reading.issued
+    if source == "period start":
+        return reading.period_from
+    if source == "period end":
+        return reading.period_to
+    return None
+
+
 def facts_for(
     reading: DocumentReading,
     *,
     member: bool,
     fields: Sequence[FactField],
-    labels: Sequence[str],
+    labels: Mapping[str, Sequence[str]],
+    dates: Mapping[str, str],
 ) -> DocumentFacts:
     """One question's view of *reading*: whether it counts, and each field's
-    value: a money or number field from the amount under the first of
-    *labels* it states, a date from the date it was issued (else the end of
-    the period it covers), and a text field naming a sender from its issuer.
+    value. A money or number field takes the amount under the first of the
+    labels chosen for it (*labels*, by field name, for this document's kind);
+    a date field the date chosen for it (*dates*: one of
+    :data:`DATE_SOURCES`); a text field naming a sender the issuer. A field
+    with nothing chosen for it is left empty.
     """
     values: dict[str, FactValue] = {}
     unconfirmed: list[str] = []
     for fact_field in fields:
         if fact_field.kind in ("money", "number"):
-            found, doubtful = _chosen_amount(reading, labels)
+            found, doubtful = _chosen_amount(
+                reading,
+                labels.get(fact_field.name, ()),
+                money=fact_field.kind == "money",
+            )
             if found is not None:
                 currency = found.currency if fact_field.kind == "money" else ""
                 values[fact_field.name] = FactValue(found.value, currency, found.quote)
             elif doubtful:
                 unconfirmed.append(fact_field.name)
         elif fact_field.kind == "date":
-            day = reading.issued or reading.period_to
+            day = _date_of(reading, dates.get(fact_field.name, ""))
             if day is not None:
                 values[fact_field.name] = FactValue(day, "", "")
         elif reading.issuer and _ISSUER_FIELD.search(fact_field.name.casefold()):
@@ -435,7 +488,10 @@ def _written_money(value: str) -> tuple[str, str] | None:
         return None
     sign = "-" if found["sign_a"] or found["sign_b"] else ""
     named = found["before"] or found["after"] or ""
-    return f"{sign}{found['number'].replace(',', '')}", _CODES.get(named, named)
+    code = _CODES.get(named, named)
+    if code and code not in CURRENCY_CODES:
+        return None
+    return f"{sign}{found['number'].replace(',', '')}", code
 
 
 def read_value(
@@ -447,8 +503,10 @@ def read_value(
     (case and whitespace aside), and the quote must show it: the same number,
     sign and decimal point included, or the date's year. A money value may be
     written with its currency, before or after, and with commas between
-    thousands; the currency it names counts when *currency* gives none. An
-    empty value (not stated) is ``None`` too.
+    thousands; the currency it names must agree with *currency* when both
+    name one. A currency is an ISO 4217 code (or, in the value, a symbol);
+    anything else counts as not shown. An empty value (not stated) is
+    ``None`` too.
     """
     value = value.strip()
     quote = quote.strip()
@@ -463,7 +521,13 @@ def read_value(
         if written is None:
             return None
         value, named = written
-        currency = currency.strip() or named
+        given = currency.strip().upper()
+        given = given if given in CURRENCY_CODES else ""
+        if named and given and named != given:
+            return None
+        currency = named or given
+    elif fact_field.kind == "number" and _GROUPED_WHOLE.fullmatch(value):
+        value = value.replace(",", "")
     if fact_field.kind in ("money", "number"):
         if not _NUMBER.fullmatch(value):
             return None
@@ -483,8 +547,7 @@ def read_value(
         if len(value) > _MAX_TEXT or _UNSAFE.search(value):
             return None
         parsed = value
-    code = currency.strip().upper() if fact_field.kind == "money" else ""
-    return FactValue(parsed, code if _CURRENCY.fullmatch(code) else "", quote)
+    return FactValue(parsed, currency if fact_field.kind == "money" else "", quote)
 
 
 # --------------------------------------------------------------------------

@@ -157,7 +157,9 @@ def fact_reader_response_json(documents: list[dict[str, Any]]) -> str:
                     "period_from": "",
                     "period_to": "",
                     **d,
-                    "amounts": [{"currency": "", **a} for a in d.get("amounts", [])],
+                    "amounts": [
+                        {"currency": "", "unit": "", **a} for a in d.get("amounts", [])
+                    ],
                 }
                 for d in documents
             ]
@@ -169,17 +171,24 @@ def membership_response_json(
     excluded: list[int] | tuple[int, ...] = (),
     *,
     subject: str = "",
-    amounts: dict[str, list[str]] | None = None,
+    amounts: dict[str, dict[str, list[str]]] | None = None,
+    dates: dict[str, str] | None = None,
 ) -> str:
     """Return a set membership judge's reply: the documents left out, what
-    the question counts, and the amount labels that count by kind."""
+    the question counts, the amount labels that fill each field by kind
+    (``{field: {kind: labels}}``) and the date that fills each date field."""
     return json.dumps(
         {
             "subject": subject,
             "excluded": list(excluded),
             "amounts": [
-                {"kind": kind, "labels": labels}
-                for kind, labels in (amounts or {}).items()
+                {"field": name, "kind": kind, "labels": labels}
+                for name, by_kind in (amounts or {}).items()
+                for kind, labels in by_kind.items()
+            ],
+            "dates": [
+                {"field": name, "source": source}
+                for name, source in (dates or {}).items()
             ],
         }
     )

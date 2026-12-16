@@ -271,6 +271,7 @@ def _reading(
             currency=_text(entry, "currency"),
             quote=_text(entry, "quote"),
             text=text,
+            unit=_text(entry, "unit"),
         )
         if checked is None:
             unconfirmed.append(_text(entry, "label"))

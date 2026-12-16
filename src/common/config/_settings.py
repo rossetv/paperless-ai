@@ -708,6 +708,11 @@ def _build_settings_reporting_missing(
     default_answer_model = default_models_for(answer_provider).answer_model
     default_judge_model = default_models_for(judge_provider).judge_model
     default_reader_model = default_models_for(reader_provider).reader_model
+    if reader_provider == "ollama" and answer_provider == "ollama":
+        # A local install runs the models it has pulled: the answer job's.
+        default_reader_model = _get_str_env(
+            source, "SEARCH_ANSWER_MODEL", default_answer_model
+        )
 
     def effort(var_name: str, provider: str, default: str) -> str:
         return _resolve_reasoning_effort(source, var_name, default, provider)

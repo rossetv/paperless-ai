@@ -312,6 +312,8 @@ _BUSY_REST = (
     "Other questions that read many documents are running right now, so the "
     "rest could not be checked. Try again in a moment."
 )
+#: Documents a latest or earliest question has decided at a time.
+_DECIDE_STEP = 8
 #: Most sources a set answer lists.
 _MAX_SET_SOURCES = 60
 #: Most documents the ``read`` phase's trace lists.
@@ -929,8 +931,14 @@ class SearchCore:
             )
 
         def first_member(readings: list[DocumentReading]) -> bool:
-            decide(readings)
-            return any(membership.members.get(r.document_id) for r in readings)
+            # A few at a time, in reading order, so no more is decided than
+            # it takes to reach the first document that counts.
+            for start in range(0, len(readings), _DECIDE_STEP):
+                step = readings[start : start + _DECIDE_STEP]
+                decide(step)
+                if any(membership.members.get(r.document_id) for r in step):
+                    return True
+            return False
 
         outcome = self._set_reader.read(
             reading,
@@ -946,11 +954,17 @@ class SearchCore:
             spent=lambda: tele.tokens_so_far() + sum(call.total for call in sink),
         )
         read_ids = [i for i in order if i in outcome.facts]
-        if not first_match and outcome.stopped != "cancelled":
-            decide([outcome.facts[i] for i in read_ids])
+        gone = request.bounds.should_stop
+        cancelled = outcome.stopped == "cancelled" or (gone is not None and gone())
         if first_match:
+            if not cancelled:
+                # Reading may have had nothing left to read (every document
+                # kept from before), so nothing was decided while it read.
+                first_member([outcome.facts[i] for i in read_ids])
             # Past the first document that counts nothing needs deciding.
             read_ids = [i for i in read_ids if i in membership.members]
+        elif not cancelled:
+            decide([outcome.facts[i] for i in read_ids])
         set_facts = aggregate(
             order,
             [
@@ -960,6 +974,7 @@ class SearchCore:
                         member=membership.members.get(document_id, False),
                         fields=plan.fields,
                         labels=membership.labels_for(outcome.facts[document_id].kind),
+                        dates=membership.dates,
                     ),
                     title=documents[document_id].title,
                     created=documents[document_id].created,
@@ -977,7 +992,7 @@ class SearchCore:
             measure=plan.measure,
             group_by=plan.group_by,
             subject=membership.subject,
-            decided=not membership.failed,
+            decided=not membership.failed and not cancelled,
         )
         tele.done(
             "read",
