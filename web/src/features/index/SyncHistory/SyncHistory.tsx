@@ -28,7 +28,7 @@ function RunningRebuild({ started, progress }: { started: string; progress: Sync
         </time>
       </div>
       <p className={styles['detail']}>
-        {progress === null ? 'Clearing the index' : progress.done > 0 ? progressText(progress.done, progress.total) : 'Starting'}
+        {progress !== null && progress.done > 0 ? progressText(progress.done, progress.total) : 'Getting ready'}
       </p>
     </li>
   );
