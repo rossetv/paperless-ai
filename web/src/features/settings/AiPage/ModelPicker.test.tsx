@@ -21,6 +21,24 @@ describe('modelOptions', () => {
   });
 });
 
+describe('an Ollama model that cannot call tools', () => {
+  it('reads as unable to answer questions in the picker', () => {
+    const catalogue: ProviderCatalogue = {
+      providers: {
+        ...CATALOGUE.providers,
+        ollama: {
+          ...CATALOGUE.providers.ollama,
+          models: [
+            { id: 'tiny:1b', label: 'tiny:1b · cannot answer questions (no tool support)', input_per_mtok: null, output_per_mtok: null, cache_read_per_mtok: null, current: true, can_answer: false },
+          ],
+        },
+      },
+    };
+    const option = modelOptions(catalogue, 'ollama', undefined).find((o) => o.id === 'tiny:1b');
+    expect(option?.label).toContain('cannot answer questions');
+  });
+});
+
 describe('ModelPicker', () => {
   it('shows a recommended model as itself, not as Other with a typed id', () => {
     const options = modelOptions(LISTED_WITHOUT_DEFAULTS, 'anthropic', 'claude-sonnet-5-5');

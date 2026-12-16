@@ -15,9 +15,6 @@ const SETTINGS = {
   LLM_PROVIDER: 'openai',
   OCR_PROVIDER: 'openai',
   CLASSIFY_PROVIDER: 'openai',
-  SEARCH_PLANNER_PROVIDER: 'openai',
-  SEARCH_NOTES_PROVIDER: 'openai',
-  SEARCH_READER_PROVIDER: 'openai',
   SEARCH_ANSWER_PROVIDER: 'openai',
   OPENAI_API_KEY: '********',
   OLLAMA_BASE_URL: 'http://ollama.lan:11434/v1/',
@@ -29,12 +26,8 @@ const SETTINGS = {
   SEARCH_MAX_REFINEMENTS: 1,
   SEARCH_LOOKUP_CANDIDATES: 50,
   SEARCH_LOOKUP_READ_TOKENS: 48_000,
-  SEARCH_PLANNER_MODEL: 'gpt-5.4-mini',
-  SEARCH_PLANNER_REASONING_EFFORT: 'low',
   SEARCH_ANSWER_MODEL: 'gpt-5.4',
   SEARCH_ANSWER_REASONING_EFFORT: 'medium',
-  SEARCH_NOTES_MODEL: 'gpt-6-luna',
-  SEARCH_READER_MODEL: 'gpt-5.4',
   SEARCH_MAX_CONCURRENT: 4,
   SEARCH_SESSION_TTL: 604800,
   SEARCH_SERVER_HOST: '0.0.0.0',
@@ -972,9 +965,6 @@ describe('SettingsScreen', () => {
     const STEP_PROVIDER_KEYS = [
       'OCR_PROVIDER',
       'CLASSIFY_PROVIDER',
-      'SEARCH_PLANNER_PROVIDER',
-      'SEARCH_NOTES_PROVIDER',
-      'SEARCH_READER_PROVIDER',
       'SEARCH_ANSWER_PROVIDER',
     ];
 
@@ -1104,8 +1094,8 @@ describe('SettingsScreen', () => {
         SEARCH_ANSWER_MODEL: 'claude-opus-5-5',
         SEARCH_ANSWER_REASONING_EFFORT: 'medium',
       });
-      const answer = await openJob('Writing answers');
-      const select = within(answer).getByRole('combobox', { name: 'Writing answers model' });
+      const answer = await openJob('Answering agent');
+      const select = within(answer).getByRole('combobox', { name: 'Answering agent model' });
       expect(optionTexts(select)).toEqual([
         'Opus 5.5 · $4 / $20 · recommended',
         'Sonnet 5.5 · $2 / $10',
@@ -1114,18 +1104,17 @@ describe('SettingsScreen', () => {
         'Other model…',
       ]);
       expect(select).toHaveValue('claude-opus-5-5');
-      const ollama = await openJob('Understanding questions');
-      await userEvent.click(within(ollama).getByRole('radio', { name: 'Ollama' }));
+      await userEvent.click(within(answer).getByRole('radio', { name: 'Ollama' }));
       // An Ollama that lists nothing: the id is typed.
-      expect(within(ollama).getByRole('textbox', { name: 'Understanding questions model' })).toHaveValue('gemma3:27b');
+      expect(within(answer).getByRole('textbox', { name: 'Answering agent model' })).toHaveValue('gemma3:27b');
     });
 
     it('lets the owner type any model id under Other model', async () => {
       await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' });
-      const answer = await openJob('Writing answers');
-      expect(within(answer).queryByRole('textbox', { name: 'Writing answers model, model ID' })).toBeNull();
-      await userEvent.selectOptions(within(answer).getByRole('combobox', { name: 'Writing answers model' }), 'Other model…');
-      const box = within(answer).getByRole('textbox', { name: 'Writing answers model, model ID' });
+      const answer = await openJob('Answering agent');
+      expect(within(answer).queryByRole('textbox', { name: 'Answering agent model, model ID' })).toBeNull();
+      await userEvent.selectOptions(within(answer).getByRole('combobox', { name: 'Answering agent model' }), 'Other model…');
+      const box = within(answer).getByRole('textbox', { name: 'Answering agent model, model ID' });
       await userEvent.clear(box);
       await userEvent.type(box, 'claude-next-9');
       expect(screen.getByText(/1 unsaved change/)).toBeInTheDocument();
@@ -1134,8 +1123,8 @@ describe('SettingsScreen', () => {
 
     it('shows a stored id the catalogue does not list under Other, unchanged', async () => {
       await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-private-1' });
-      const answer = await openJob('Writing answers');
-      expect(within(answer).getByRole('textbox', { name: 'Writing answers model, model ID' })).toHaveValue('claude-private-1');
+      const answer = await openJob('Answering agent');
+      expect(within(answer).getByRole('textbox', { name: 'Answering agent model, model ID' })).toHaveValue('claude-private-1');
       expect(screen.getByText(/unsaved change/).closest('[inert]')).not.toBeNull();
     });
 
@@ -1145,16 +1134,16 @@ describe('SettingsScreen', () => {
         SEARCH_ANSWER_PROVIDER: 'anthropic',
         SEARCH_ANSWER_MODEL: 'claude-sonnet-5-5',
         SEARCH_ANSWER_REASONING_EFFORT: 'medium',
-        SEARCH_NOTES_PROVIDER: 'ollama',
-        SEARCH_NOTES_MODEL: 'gemma3:12b',
+        OCR_PROVIDER: 'ollama',
+        OCR_MODELS: ['gemma3:12b'],
       });
       // A dropdown, so six levels fit a phone as well as a wide screen.
-      const claude = within(await openJob('Writing answers')).getByRole('combobox', { name: 'Writing answers thinking' });
+      const claude = within(await openJob('Answering agent')).getByRole('combobox', { name: 'Answering agent thinking' });
       expect(within(claude).getAllByRole('option').map((o) => o.textContent)).toEqual(['Off', 'Low', 'Medium', 'High', 'Extra high', 'Max']);
       expect(claude).toHaveValue('medium');
-      const openai = within(await openJob('Understanding questions')).getByRole('combobox', { name: 'Understanding questions thinking' });
+      const openai = within(await openJob('Sorting and tagging')).getByRole('combobox', { name: 'Sorting and tagging thinking' });
       expect(within(openai).getAllByRole('option').map((o) => o.textContent)).toEqual(['Off', 'Low', 'Medium', 'High', 'Extra high']);
-      expect(within(await openJob('Noting documents')).queryByRole('combobox', { name: /thinking/ })).toBeNull();
+      expect(within(await openJob('Reading scans')).queryByRole('combobox', { name: /thinking/ })).toBeNull();
     });
 
     it('shows the saved search index width, and says when the model makes another', async () => {
@@ -1194,17 +1183,17 @@ describe('SettingsScreen', () => {
       expect(order()).toEqual(before);
     });
 
-    it('names each question job a provider runs when they are split', async () => {
+    it('names what each provider runs when the jobs are split', async () => {
       await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' });
       expect(within(screen.getByRole('region', { name: 'OpenAI' })).getByText(/^Used for:/)).toHaveTextContent(
-        'Used for: reading scans, sorting, understanding questions, noting documents, reading documents, search index',
+        'Used for: reading scans, sorting, search index',
       );
-      expect(within(screen.getByRole('region', { name: 'Anthropic' })).getByText(/^Used for:/)).toHaveTextContent('Used for: writing answers');
+      expect(within(screen.getByRole('region', { name: 'Anthropic' })).getByText(/^Used for:/)).toHaveTextContent('Used for: answers');
     });
 
     it('leaves nothing unsaved after moving a job away and back to the same models', async () => {
-      await renderApi({ ...SETTINGS, SEARCH_PLANNER_MODEL: 'gpt-6.1-terra', SEARCH_PLANNER_REASONING_EFFORT: 'medium' });
-      const planner = await openJob('Understanding questions');
+      await renderApi({ ...SETTINGS, SEARCH_ANSWER_MODEL: 'gpt-6.1-terra', SEARCH_ANSWER_REASONING_EFFORT: 'medium' });
+      const planner = await openJob('Answering agent');
       await userEvent.click(within(planner).getByRole('radio', { name: 'Anthropic' }));
       await screen.findByText(/2 unsaved changes/);
       await userEvent.click(within(planner).getByRole('radio', { name: 'OpenAI' }));
@@ -1238,13 +1227,6 @@ describe('SettingsScreen', () => {
         OCR_MODELS: ['claude-sonnet-5-5'],
         CLASSIFY_PROVIDER: 'anthropic',
         CLASSIFY_MODELS: ['claude-sonnet-5-5'],
-        SEARCH_PLANNER_PROVIDER: 'anthropic',
-        SEARCH_PLANNER_MODEL: 'claude-sonnet-5-5',
-        SEARCH_PLANNER_REASONING_EFFORT: 'medium',
-        SEARCH_NOTES_PROVIDER: 'anthropic',
-        SEARCH_NOTES_MODEL: 'claude-haiku-5-5',
-        SEARCH_READER_PROVIDER: 'anthropic',
-        SEARCH_READER_MODEL: 'claude-sonnet-5-5',
         SEARCH_ANSWER_PROVIDER: 'anthropic',
         SEARCH_ANSWER_MODEL: 'claude-opus-5-5',
         ANTHROPIC_API_KEY: '********',
@@ -1263,53 +1245,32 @@ describe('SettingsScreen', () => {
       expect(screen.getByText('Mixed: each job is set below.')).toBeInTheDocument();
     });
 
-    it('keeps an unset note writer where it is shown when only the answer job moves', async () => {
-      const notesKeys = ['SEARCH_NOTES_PROVIDER', 'SEARCH_NOTES_MODEL'];
-      await renderApi(SETTINGS, { defaultKeys: new Set(notesKeys) });
-      expect(within(await openJob('Noting documents')).getByText(/Follows Writing answers/)).toBeInTheDocument();
-      await userEvent.click(within(await openJob('Writing answers')).getByRole('radio', { name: 'Anthropic' }));
-      await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
-      await waitFor(() =>
-        expect(savedChanges()).toMatchObject({
-          SEARCH_ANSWER_PROVIDER: 'anthropic',
-          SEARCH_NOTES_PROVIDER: 'openai',
-          SEARCH_NOTES_MODEL: 'gpt-6-luna',
-        }),
-      );
-    });
-
-    it('keeps an unset reader where it is shown when only the answer job moves', async () => {
-      const readerKeys = ['SEARCH_READER_PROVIDER', 'SEARCH_READER_MODEL'];
-      await renderApi(SETTINGS, { defaultKeys: new Set(readerKeys) });
-      expect(within(await openJob('Reading documents')).getByText(/Follows Writing answers/)).toBeInTheDocument();
-      await userEvent.click(within(await openJob('Writing answers')).getByRole('radio', { name: 'Anthropic' }));
-      await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
-      await waitFor(() =>
-        expect(savedChanges()).toMatchObject({
-          SEARCH_ANSWER_PROVIDER: 'anthropic',
-          SEARCH_READER_PROVIDER: 'openai',
-          SEARCH_READER_MODEL: 'gpt-5.4',
-        }),
-      );
-    });
-
-    it('leaves a note writer saved on its own provider out of an answer-job-only save', async () => {
-      await renderApi(SETTINGS);
-      await userEvent.click(within(await openJob('Writing answers')).getByRole('radio', { name: 'Anthropic' }));
-      await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
-      await waitFor(() => expect(savedChanges()).not.toHaveProperty('SEARCH_NOTES_PROVIDER'));
-    });
-
-    it('moves the note writer with the whole-screen switch and leaves no judge row on the page', async () => {
+    it('moves the answering agent with the whole-screen switch and leaves no judge row on the page', async () => {
       await renderApi();
       expect(screen.queryByRole('group', { name: 'Checking documents' })).toBeNull();
       expect(screen.queryByText('Checking documents')).toBeNull();
       await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Provider for every job' })).getByRole('radio', { name: 'Anthropic' }));
       await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
       await waitFor(() =>
-        expect(savedChanges()).toMatchObject({ SEARCH_NOTES_PROVIDER: 'anthropic', SEARCH_NOTES_MODEL: 'claude-haiku-5-5' }),
+        expect(savedChanges()).toMatchObject({ SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' }),
       );
+      expect(savedChanges()).not.toHaveProperty('SEARCH_NOTES_PROVIDER');
       expect(savedChanges()).not.toHaveProperty('SEARCH_JUDGE_PROVIDER');
+    });
+
+    it('ignores the retired planner, reader and notes keys a server may still send', async () => {
+      await renderApi({ ...SETTINGS, SEARCH_PLANNER_MODEL: 'gpt-5.4-mini', SEARCH_NOTES_PROVIDER: 'ollama', SEARCH_READER_MODEL: 'gpt-5.4' });
+      expect(await openJob('Answering agent')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^(Understanding questions|Noting documents|Reading documents)/ })).toBeNull();
+    });
+
+    it('shows the answering agent limits with how answers are made', async () => {
+      const router = await renderApi();
+      await act(() => router.navigate('/settings/search'));
+      await screen.findByText('How answers are made');
+      for (const label of ['Most searches and reads per answer', 'Most text an answer may read', 'Longest an answer may take']) {
+        expect(screen.getByText(label)).toBeInTheDocument();
+      }
     });
 
     it('never offers Anthropic for the search index, and the switch leaves the index alone', async () => {
@@ -1522,13 +1483,13 @@ describe('SettingsScreen', () => {
       const scroll = vi.fn();
       Element.prototype.scrollIntoView = scroll;
       await renderApi(SETTINGS, {}, '/settings/ai#job-answer');
-      expect(screen.getByRole('button', { name: /^Writing answers/ })).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('button', { name: /^Answering agent/ })).toHaveAttribute('aria-expanded', 'true');
       await waitFor(() => expect(scroll).toHaveBeenCalled());
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     });
   });
 
-  it('renders each of the 80 keys on exactly one page, and every AI choice on the AI page alone', async () => {
+  it('renders each of the 76 keys on exactly one page, and every AI choice on the AI page alone', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     const router = renderScreen('/settings');
     await screen.findByRole('heading', { level: 1, name: 'Overview' });
@@ -1543,7 +1504,7 @@ describe('SettingsScreen', () => {
       expect([...shown].sort()).toEqual([...pageKeys(page)].sort());
       for (const key of shown) homes.set(key, [...(homes.get(key) ?? []), page.id]);
     }
-    expect(homes.size).toBe(80);
+    expect(homes.size).toBe(76);
     for (const [key, pages] of homes) {
       expect(pages, key).toHaveLength(1);
       if (/^(OCR|CLASSIFY|SEARCH_[A-Z]+|EMBEDDING)_(PROVIDER|MODELS?|REASONING_EFFORT)$/.test(key)) expect(pages).toEqual(['ai']);

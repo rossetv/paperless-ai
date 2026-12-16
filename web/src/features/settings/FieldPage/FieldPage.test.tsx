@@ -55,7 +55,6 @@ function renderPage(id: 'paperless' | 'search', extra: Partial<PageProps> = {}) 
           onReject={vi.fn()}
           reindexKeys={new Set(['CHUNK_SIZE'])}
           defaultKeys={new Set()}
-          unsetKeys={new Set()}
           catalogue={undefined}
           catalogueFailed={false}
           connections={{ status: () => ({ tone: 'ok', label: 'Connected · 12 documents' }), test: vi.fn() }}
@@ -120,9 +119,6 @@ describe('FieldPage', () => {
     renderPage('search');
     const links = within(screen.getByRole('group', { name: 'AI models' })).getAllByRole('link');
     expect(links.map((link) => link.getAttribute('href'))).toEqual([
-      '/settings/ai#job-planner',
-      '/settings/ai#job-notes',
-      '/settings/ai#job-reader',
       '/settings/ai#job-answer',
       '/settings/ai#job-index',
     ]);

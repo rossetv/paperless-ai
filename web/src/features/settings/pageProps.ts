@@ -20,8 +20,6 @@ export interface PageProps {
   reindexKeys: ReadonlySet<string>;
   /** Keys whose shown value is their default. */
   defaultKeys: ReadonlySet<string>;
-  /** Keys with no value of their own, which the server resolves. */
-  unsetKeys: ReadonlySet<string>;
   catalogue: ProviderCatalogue | undefined;
   catalogueFailed: boolean;
   connections: ConnectionStatus;

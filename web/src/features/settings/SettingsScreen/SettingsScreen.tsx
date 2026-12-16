@@ -63,19 +63,8 @@ function toDraft(items: SettingItem[]): SettingsDraft {
 /** The settings that hold a job's models as a list, tried in turn. */
 const MODEL_LIST_KEYS = JOBS.filter((def) => def.list).map((def) => def.model);
 
-/** Jobs whose unset provider follows another job's on the server: the keys to pin, and the leader. */
-const FOLLOWERS = [
-  { leader: 'SEARCH_ANSWER_PROVIDER', keys: ['SEARCH_NOTES_PROVIDER', 'SEARCH_NOTES_MODEL'] },
-  { leader: 'SEARCH_ANSWER_PROVIDER', keys: ['SEARCH_READER_PROVIDER', 'SEARCH_READER_MODEL'] },
-] as const;
-
 function reindexKeySet(items: SettingItem[]): Set<string> {
   return new Set(items.filter((i) => i.requires_reindex).map((i) => i.key));
-}
-
-/** Keys with no value of their own: the server resolves them. */
-function unsetKeySet(items: SettingItem[]): Set<string> {
-  return new Set(items.filter((i) => i.source === 'default').map((i) => i.key));
 }
 
 /**
@@ -104,7 +93,6 @@ function defaultKeySet(items: SettingItem[], draft: SettingsDraft, baseline: Set
 function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElement {
   const baseline = React.useMemo(() => toDraft(items), [items]);
   const reindexKeys = React.useMemo(() => reindexKeySet(items), [items]);
-  const unsetKeys = React.useMemo(() => unsetKeySet(items), [items]);
   const { draft, setValue, setValues, changedKeys, isDirty: draftDirty, changedValues, discard, settle } =
     useUnsavedSettings(baseline);
   // Numbers typed out of range, by key. They never reach the draft, yet they are unsaved work:
@@ -282,17 +270,6 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
     for (const [key, value] of Object.entries(changedValues())) {
       changes[key] = serialiseValue(value);
     }
-    // An unset note writer or reader follows the answer job's provider on the server, so a change
-    // to that would move them unseen; pin them to what the screen shows.
-    for (const { leader, keys } of FOLLOWERS) {
-      if (!(leader in changes) || !unsetKeys.has(keys[0])) continue;
-      for (const key of keys) {
-        const value = draft[key];
-        if (!(key in changes) && unsetKeys.has(key) && value !== undefined) {
-          changes[key] = serialiseValue(value);
-        }
-      }
-    }
     if (Object.keys(changes).length === 0) return;
     const fromKeyboard = keyboardRef.current;
     setSaveError(null);
@@ -349,7 +326,6 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
     onReject: handleReject,
     reindexKeys,
     defaultKeys,
-    unsetKeys,
     catalogue: catalogueQuery.data,
     catalogueFailed: catalogueQuery.isError,
     connections,
