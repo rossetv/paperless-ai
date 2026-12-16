@@ -150,6 +150,8 @@ class KnownAnswer:
     status: str = "direct"
     tags: tuple[str, ...] = ()
     """Tag names the planner limits the search to, so the matching set is counted."""
+    partial_reason: str = ""
+    """Why a partial answer is partial, in a few words."""
 
 
 # Keys are questions lower-cased, without a trailing "?". "{0}", "{1}" in the
@@ -243,6 +245,14 @@ KNOWN_ANSWERS: dict[str, KnownAnswer] = {
                 ],
             },
         ),
+    ),
+    # A lookup that finds the renewal notice but not the receipt it was asked for.
+    "did i pay the home insurance renewal in 2025": KnownAnswer(
+        "The home insurance renewal notice shows **312.50 EUR** due on 1 March 2026 "
+        "[{0}]. I found no receipt showing the 2025 renewal was paid.",
+        ("Home insurance policy renewal",),
+        status="partial",
+        partial_reason="no receipt found for the 2025 renewal",
     ),
     "what is the excess on the car insurance": KnownAnswer(
         "The car insurance excess is **400 EUR**; the annual premium is 540.00 EUR [{0}].",
