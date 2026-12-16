@@ -402,23 +402,40 @@ describe('IndexScreen', () => {
     }
   });
 
-  it('shows the check is working, then says what it found', () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      const daemon = (name: string): DaemonStatus => ({ name, state: 'running', detail: 'retrying after error: Paperless is not answering', processed_count: 1, last_heartbeat: NOW, waiting: 'retrying' });
-      load({ status: { health: 'degraded', daemons: [daemon('ocr'), daemon('classifier'), daemon('indexer')] } });
+  describe('Check Paperless now', () => {
+    function start(): () => void {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+      load({ cycles: [{ ...REBUILD_CYCLE, id: 5, summary: {} }] });
       mocks.reconcile.mockImplementation((_arg: unknown, options: { onSuccess: () => void }) => options.onSuccess());
-      view();
+      const refresh = view();
       fireEvent.click(screen.getByRole('button', { name: 'Check Paperless now' }));
       expect(screen.getByRole('button', { name: 'Checking…' })).toBeDisabled();
-      expect(mocks.pollingBusy).toBe(true);
-      expect(screen.queryByText('Paperless is still not answering.')).not.toBeInTheDocument();
-      act(() => vi.advanceTimersByTime(9_000));
-      expect(screen.getByRole('button', { name: 'Check Paperless now' })).toBeEnabled();
-      expect(screen.getByText('Paperless is still not answering.')).toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
+      return refresh;
     }
+
+    afterEach(() => vi.useRealTimers());
+
+    it('stays busy until a newer cycle appears, then says what it found', () => {
+      const refresh = start();
+      act(() => vi.advanceTimersByTime(30_000));
+      expect(screen.getByRole('button', { name: 'Checking…' })).toBeDisabled();
+      mocks.activity = {
+        isError: false,
+        data: { cycles: [{ ...REBUILD_CYCLE, id: 6, summary: { indexed: 2 }, detail: 'indexed 2, 0 failed' }, { ...REBUILD_CYCLE, id: 5 }] },
+        refetch: vi.fn(),
+      };
+      refresh();
+      expect(screen.getByRole('button', { name: 'Check Paperless now' })).toBeEnabled();
+      expect(screen.getByText('Sync finished.')).toBeInTheDocument();
+    });
+
+    it('says the check is still running, with no verdict, when no cycle comes in time', () => {
+      start();
+      act(() => vi.advanceTimersByTime(61_000));
+      expect(screen.getByRole('button', { name: 'Check Paperless now' })).toBeEnabled();
+      expect(screen.getByText(/still being checked/)).toBeInTheDocument();
+      expect(screen.queryByText(/answering/)).not.toBeInTheDocument();
+    });
   });
 
   it('says in words that a worker is retrying or paused, and keeps the server\'s detail line', () => {
