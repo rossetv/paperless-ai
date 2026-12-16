@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from search.core import SearchCore
+from search.fact_reader import FactReader
 from search.judge import RelevanceJudge
 from search.planner import QueryPlanner
 from search.retriever import Retriever
@@ -33,6 +34,8 @@ def build_search_core(
     synthesizer._create_completion = llm_client.route  # type: ignore[method-assign]
     judge = RelevanceJudge(settings)
     judge._create_completion = llm_client.route  # type: ignore[method-assign]
+    fact_reader = FactReader(settings)
+    fact_reader._create_completion = llm_client.route  # type: ignore[method-assign]
     return SearchCore(
         settings=settings,
         store_reader=store_reader,
@@ -40,6 +43,7 @@ def build_search_core(
         retriever=retriever,
         synthesizer=synthesizer,
         judge=judge,
+        fact_reader=fact_reader,
     )
 
 

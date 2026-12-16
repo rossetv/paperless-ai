@@ -1,0 +1,368 @@
+"""A set question through SearchCore.answer: read every candidate, work it out in code.
+
+A small real store with the bag-of-words embeddings of the eval archive, a
+scripted planner, a fact reader that copies the amount line of each document
+it is shown, and a writer that uses placeholders.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterator
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
+
+import openai
+import pytest
+
+from appdb.connection import connect
+from appdb.schema import ensure_schema
+from search.cache import configure_answer_store, reset_search_result_cache
+from search.errors import ProviderOutOfCreditError
+from search.facts import format_amount
+from search.models import PhaseProgress, PhaseRecord, SearchResult
+from store.models import ChunkInput, DocumentMeta, TaxonomyEntry
+from store.reader import StoreReader
+from store.writer import StoreWriter
+from tests.eval.archive import DIMENSIONS, FakeEmbeddingClient, fake_embedding
+from tests.helpers.factories import make_search_settings
+from tests.helpers.llm import (
+    ScriptedLLMClient,
+    _make_spec,
+    answered_response_json,
+    fact_reader_response_json,
+    planner_response_json,
+    set_answer_response_json,
+)
+from tests.helpers.search import build_search_core
+
+CALDER, COUNCIL = 1, 2
+BILL, LETTER = 1, 2
+# Fourteen filed bills, one filed with no sender, then letters about gas.
+BILLS = range(1, 15)
+UNFILED_BILL = 15
+LETTERS = range(20, 26)
+AMOUNTS = {i: Decimal(f"{10 + i}.25") for i in [*BILLS, UNFILED_BILL]}
+TOTAL = sum(AMOUNTS.values(), Decimal(0))
+QUESTION = "How much did I pay Calder Gas in 2025?"
+
+
+def _bill_text(doc_id: int) -> str:
+    return (
+        f"Calder Gas gas bill number {doc_id}. Previous balance 99.99 GBP.\n"
+        f"Total due {AMOUNTS[doc_id]} GBP"
+    )
+
+
+@pytest.fixture(scope="module")
+def store_settings(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Any]:
+    path: Path = tmp_path_factory.mktemp("set-core") / "index.db"
+    settings = make_search_settings(
+        INDEX_DB_PATH=str(path), EMBEDDING_DIMENSIONS=DIMENSIONS
+    )
+    writer = StoreWriter(settings)
+    try:
+        writer.refresh_taxonomy(
+            [
+                TaxonomyEntry("correspondent", CALDER, "Calder Gas"),
+                TaxonomyEntry("correspondent", COUNCIL, "Town Council"),
+                TaxonomyEntry("document_type", BILL, "Bill"),
+                TaxonomyEntry("document_type", LETTER, "Letter"),
+            ]
+        )
+        docs: list[tuple[int, str, int | None, int | None, str]] = [
+            (i, f"Gas bill {i}", CALDER, BILL, f"2025-{i % 12 + 1:02d}-0{i % 9 + 1}")
+            for i in BILLS
+        ]
+        docs.append((UNFILED_BILL, "Scan", None, None, "2025-06-20"))
+        docs += [
+            (i, f"Letter {i}", COUNCIL, LETTER, f"2026-01-{i:02d}") for i in LETTERS
+        ]
+        for doc_id, title, sender, kind, created in docs:
+            text = (
+                _bill_text(doc_id)
+                if doc_id in AMOUNTS
+                else "Town Council letter about gas safety checks in flats."
+            )
+            writer.upsert_document(
+                DocumentMeta(
+                    id=doc_id,
+                    title=title,
+                    correspondent_id=sender,
+                    document_type_id=kind,
+                    tag_ids=(),
+                    created=created,
+                    modified="2026-01-01T12:00:00+00:00",
+                    content_hash=f"hash-{doc_id}",
+                    page_count=1,
+                ),
+                [ChunkInput(0, text, 1, tuple(fake_embedding(f"{title} {text}")))],
+            )
+    finally:
+        writer.close()
+    yield settings
+
+
+@pytest.fixture
+def reader(store_settings: Any) -> Iterator[StoreReader]:
+    store = StoreReader(store_settings)
+    yield store
+    store.close()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_cache() -> Iterator[None]:
+    reset_search_result_cache()
+    yield
+    reset_search_result_cache()
+
+
+_AMOUNT = re.compile(r"Total due (\d+\.\d\d) GBP")
+
+
+def _read_amounts(user: str) -> str:
+    """The fact reader: a document with an amount line is a matching bill."""
+    documents = []
+    for entry in re.split(r"<<<ENTRY [^>]*>>>\n", user)[1:]:
+        header, _, text = entry.partition("\n")
+        found = re.match(r"\[(\d+)\]", header)
+        assert found is not None
+        amount = _AMOUNT.search(text)
+        documents.append(
+            {
+                "document_id": int(found.group(1)),
+                "matches": amount is not None,
+                "values": (
+                    [
+                        {
+                            "field": "amount",
+                            "value": amount.group(1),
+                            "currency": "GBP",
+                            "quote": amount.group(0),
+                        }
+                    ]
+                    if amount
+                    else []
+                ),
+            }
+        )
+    return fact_reader_response_json(documents)
+
+
+def _plan(intent: str = "total", **extra: Any) -> str:
+    plan = json.loads(
+        planner_response_json(
+            specs=[
+                _make_spec(
+                    semantic="Calder Gas gas bill total due",
+                    correspondent="Calder Gas",
+                    document_type="Bill",
+                ),
+                _make_spec(semantic="Calder Gas gas bill total due"),
+            ]
+        )
+    )
+    plan.update(
+        intent=intent,
+        criteria="A gas bill from Calder Gas",
+        fields=[{"name": "amount", "kind": "money", "description": "the amount due"}],
+        measure="amount" if intent == "total" else "",
+        group_by="",
+        set_question=True,
+        order=None,
+        **extra,
+    )
+    return json.dumps(plan)
+
+
+class _Client(ScriptedLLMClient):
+    """The scripted model; it counts the documents the fact reader is shown."""
+
+    def __init__(self, plan: str, **kw: Any) -> None:
+        super().__init__(
+            planner_response=plan,
+            synthesiser_responses=kw.pop(
+                "synthesiser", [answered_response_json("The newest [14].", [14])]
+            ),
+            fact_reader_response=self._read,
+            set_answer_response=set_answer_response_json(
+                "You paid {{total}} over {{count}}."
+            ),
+            **kw,
+        )
+        self.documents_read: list[int] = []
+
+    def _read(self, user: str) -> str:
+        reply = _read_amounts(user)
+        self.documents_read += [
+            d["document_id"] for d in json.loads(reply)["documents"]
+        ]
+        return reply
+
+
+def _ask(
+    reader: StoreReader,
+    client: ScriptedLLMClient,
+    *,
+    events: list[object] | None = None,
+    settings: dict[str, Any] | None = None,
+    **kw: Any,
+) -> SearchResult:
+    core = build_search_core(
+        settings=make_search_settings(
+            EMBEDDING_DIMENSIONS=DIMENSIONS,
+            LLM_MAX_CONCURRENT=4,
+            SEARCH_RELEVANCE_MIN_SIMILARITY=0.6,
+            **(settings or {}),
+        ),
+        llm_client=client,
+        store_reader=reader,
+        embedding_client=FakeEmbeddingClient(),
+    )
+    return core.answer(
+        QUESTION, on_event=events.append if events is not None else None, **kw
+    )
+
+
+def _phases(result: SearchResult) -> dict[str, PhaseRecord]:
+    return {p.phase: p for p in result.stats.trace.phases}
+
+
+def test_a_total_reads_every_candidate_and_adds_them_up_in_code(
+    reader: StoreReader,
+) -> None:
+    client = _Client(_plan())
+    events: list[object] = []
+
+    result = _ask(reader, client, events=events)
+
+    # More than a lookup reads (SEARCH_TOP_K is 10), the unfiled bill too.
+    assert set(AMOUNTS) <= set(client.documents_read)
+    assert format_amount(TOTAL, "GBP") in result.answer
+    assert result.answer_status == "direct"
+    assert result.coverage is not None
+    assert result.coverage.read == result.coverage.matched
+    assert result.continuation is None
+    phases = _phases(result)
+    assert phases["plan"].detail["intent"] == "total"
+    assert phases["match"].detail["matched"] == result.coverage.matched
+    assert phases["read"].detail["matching"] == len(AMOUNTS)
+    assert "retrieve" not in phases
+    assert any(
+        isinstance(e, PhaseProgress) and e.phase == "read" and e.done == e.total
+        for e in events
+    )
+    figure = next(b for b in result.blocks if b["type"] == "figure")
+    assert figure["value"] == format_amount(TOTAL, "GBP")
+
+
+def test_a_read_limit_leaves_an_honest_partial_and_asking_on_reads_only_the_rest(
+    reader: StoreReader, tmp_path: Path
+) -> None:
+    app_db = str(tmp_path / "app.db")
+    conn = connect(app_db)
+    ensure_schema(conn)
+    conn.close()
+    configure_answer_store(app_db, "fingerprint")
+    cache_on = {"SEARCH_CACHE_TTL_SECONDS": 3600}
+
+    first_client = _Client(_plan())
+    first = _ask(reader, first_client, settings=cache_on, read_limit=5)
+
+    assert first.answer_status == "partial"
+    assert first.continuation is not None
+    assert first.continuation.reason == "limit"
+    assert first.coverage is not None and first.coverage.read == 5
+    assert first.continuation.read_limit == first.coverage.matched
+    assert format_amount(TOTAL, "GBP") not in first.answer
+    assert not any(b["type"] == "figure" for b in first.blocks)
+
+    rest = _Client(_plan())
+    second = _ask(
+        reader, rest, settings=cache_on, read_limit=first.continuation.read_limit
+    )
+
+    assert rest.planner_calls == 0  # the kept plan, so the cached facts match
+    assert not set(rest.documents_read) & set(first_client.documents_read)
+    assert len(rest.documents_read) == first.continuation.remaining
+    assert format_amount(TOTAL, "GBP") in second.answer
+    assert second.answer_status == "direct"
+
+
+def test_an_out_of_credit_fact_reader_fails_the_question_outright(
+    reader: StoreReader,
+) -> None:
+    class _Refusing(_Client):
+        def route(
+            self, *, model: str, messages: list[dict[str, Any]], **kw: Any
+        ) -> Any:
+            if "You are a document fact reader" in messages[0]["content"]:
+                raise openai.RateLimitError(
+                    message="You exceeded your current quota",
+                    response=MagicMock(status_code=429, headers={}),
+                    body={"code": "insufficient_quota"},
+                )
+            return super().route(model=model, messages=messages, **kw)
+
+    with pytest.raises(ProviderOutOfCreditError):
+        _ask(reader, _Refusing(_plan()))
+
+
+def test_a_latest_question_reads_newest_first_and_answers_from_the_first_match(
+    reader: StoreReader,
+) -> None:
+    client = _Client(_plan("latest"))
+
+    result = _ask(reader, client)
+
+    newest_bill = max(BILLS, key=lambda i: (f"2025-{i % 12 + 1:02d}-0{i % 9 + 1}", i))
+    assert client.fact_reader_calls == 1
+    assert client.synthesiser_calls == 1
+    assert client.set_answer_calls == 0
+    assert newest_bill in result.synthesised_document_ids
+    assert result.answer_status == "direct"
+    assert result.continuation is None
+
+
+def test_a_set_question_that_matches_nothing_takes_the_lookup_path(
+    reader: StoreReader,
+) -> None:
+    plan = json.loads(_plan())
+    plan["specs"] = [_make_spec(mode="keyword", semantic=None, keywords=["zebra"])]
+    client = _Client(json.dumps(plan))
+
+    result = _ask(reader, client)
+
+    phases = _phases(result)
+    assert "match" not in phases and "retrieve" in phases
+    assert client.fact_reader_calls == 0
+
+
+def test_a_question_out_of_time_is_an_uncached_partial(reader: StoreReader) -> None:
+    cache_on = {"SEARCH_CACHE_TTL_SECONDS": 3600}
+    client = _Client(_plan())
+
+    first = _ask(reader, client, settings=cache_on, deadline_s=0)
+    _ask(reader, client, settings=cache_on, deadline_s=0)
+
+    assert first.answer_status == "partial"
+    assert first.continuation is not None and first.continuation.reason == "time"
+    assert client.fact_reader_calls == 0
+    assert client.planner_calls == 2  # not served from the cache
+
+
+def test_an_answer_built_without_the_writer_is_shown_but_not_cached(
+    reader: StoreReader,
+) -> None:
+    cache_on = {"SEARCH_CACHE_TTL_SECONDS": 3600}
+    client = _Client(_plan())
+    client._set_answer_response = "not an answer"
+
+    first = _ask(reader, client, settings=cache_on)
+    _ask(reader, client, settings=cache_on)
+
+    assert format_amount(TOTAL, "GBP") in first.answer
+    assert client.planner_calls == 2

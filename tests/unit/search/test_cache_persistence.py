@@ -10,6 +10,7 @@ from appdb.connection import connect
 from appdb.schema import ensure_schema
 from search.cache import (
     SearchResultCache,
+    answer_store,
     build_cache_key,
     configure_answer_store,
     get_search_result_cache,
@@ -133,6 +134,62 @@ class TestTidy:
 
     def test_a_missing_table_is_not_an_error(self, tmp_path) -> None:
         tidy_answer_store(str(tmp_path / "bare.db"), ttl_seconds=0, fingerprint="f")
+
+
+def _set_rows(app_db: str) -> tuple[int, int]:
+    conn = connect(app_db)
+    try:
+        facts = conn.execute("SELECT COUNT(*) FROM document_facts").fetchone()[0]
+        plans = conn.execute("SELECT COUNT(*) FROM set_plans").fetchone()[0]
+        return facts, plans
+    finally:
+        conn.close()
+
+
+def _keep_set_rows(app_db: str, now=None) -> None:
+    from appdb import set_reads
+
+    conn = connect(app_db)
+    try:
+        set_reads.save_facts(conn, [("k1", 1, "{}")], now=now)
+        set_reads.save_plan(conn, key_hash="p1", asker="Alice", plan_json="{}", now=now)
+    finally:
+        conn.close()
+
+
+class TestTidySetReads:
+    def test_turning_caching_off_deletes_every_set_fact_and_plan(self, app_db) -> None:
+        _keep_set_rows(app_db)
+        tidy_answer_store(app_db, ttl_seconds=0, fingerprint="f1")
+        assert _set_rows(app_db) == (0, 0)
+
+    def test_with_caching_on_only_old_set_facts_and_plans_go(self, app_db) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        _keep_set_rows(app_db, now=datetime.now(timezone.utc) - timedelta(days=40))
+        tidy_answer_store(app_db, ttl_seconds=14400, fingerprint="f1")
+        assert _set_rows(app_db) == (0, 0)
+        _keep_set_rows(app_db)
+        tidy_answer_store(app_db, ttl_seconds=14400, fingerprint="f1")
+        assert _set_rows(app_db) == (1, 1)
+
+
+def test_an_answer_that_read_fewer_documents_is_not_served_for_more(app_db) -> None:
+    def key(read_limit):
+        return build_cache_key(
+            query="q", filters=None, index_version="1:1", read_limit=read_limit
+        )
+
+    _cache(app_db).put(key(300), make_search_result(answer="kept"))
+    assert _cache(app_db).get(key(812)) is None
+    assert _cache(app_db).get(key(300)) is not None
+
+
+def test_the_answer_store_names_where_answers_persist(app_db) -> None:
+    configure_answer_store(app_db, "f1")
+    assert answer_store() == (app_db, "f1")
+    reset_search_result_cache()
+    assert answer_store() is None
 
 
 class TestUnreadableSource:
