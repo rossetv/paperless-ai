@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from common.llm import LlmCallUsage as LlmCallUsage  # re-exported for consumers
+from search.facts import FactField, Intent
 from search.relevance import RelevanceTier
 from store.models import SearchFilters
 
@@ -25,8 +26,15 @@ NoMatchReason = Literal[
 #: ``"partial"`` (some of it), ``"not_found"`` (the documents do not hold it).
 AnswerStatus = Literal["direct", "partial", "not_found"]
 
-#: How a coverage count was made: by metadata filters, by keywords, or both.
-CoverageBasis = Literal["filters", "keywords", "filters_and_keywords"]
+#: How a coverage count was made: by metadata filters, by keywords, or both;
+#: ``"similarity"`` when only closeness to the question matched, ``"mixed"``
+#: when closeness and filters or keywords did.
+CoverageBasis = Literal[
+    "filters", "keywords", "filters_and_keywords", "similarity", "mixed"
+]
+
+#: Why a set question stopped before reading every candidate.
+ContinuationReason = Literal["limit", "time", "errors", "quota"]
 
 #: The planner's date order for a question about the newest or oldest document.
 DateOrder = Literal["newest", "oldest"]
@@ -99,6 +107,14 @@ class RetrievalPlan:
     ``set_question`` is whether answering needs every matching document (a
     total, a count, a list, a comparison over a period); ``None`` when the
     planner did not say.
+
+    ``intent`` is the kind of answer the question needs; anything but
+    ``"lookup"`` reads every matching document. For those, ``criteria`` is the
+    sentence that decides whether one document counts, ``fields`` the values
+    to copy from each, ``measure`` the name of the money or number field to
+    add up (``""`` for none) and ``group_by`` ``"month"``, ``"year"``,
+    ``"sender"``, ``"type"``, a text field's name or ``""``. A lookup leaves
+    them at their defaults.
     """
 
     specs: tuple[PlannedSpec, ...]
@@ -106,6 +122,11 @@ class RetrievalPlan:
     standalone_query: str | None = None
     order: DateOrder | None = None
     set_question: bool | None = None
+    intent: Intent = "lookup"
+    criteria: str = ""
+    fields: tuple[FactField, ...] = ()
+    measure: str = ""
+    group_by: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,7 +274,8 @@ class Coverage:
     searches were meant for: those matching each search's sender, type, tag
     or chosen-documents filter, each semantic search's date range, and each
     filtered keyword search's terms. ``basis`` says which kinds went in:
-    ``"filters"``, ``"keywords"`` or ``"filters_and_keywords"``. With nothing
+    ``"filters"``, ``"keywords"`` or ``"filters_and_keywords"``, and for a
+    set question also ``"similarity"`` or ``"mixed"``. With nothing
     else to count, an unfiltered keyword search counts alone. ``None``, with
     a ``None`` basis, when nothing could be counted. ``read`` is how many
     documents of that set the answer step read, so ``read >= matched`` means
@@ -263,6 +285,31 @@ class Coverage:
     matched: int | None
     read: int
     basis: CoverageBasis | None
+
+
+@dataclass(frozen=True, slots=True)
+class PhaseProgress:
+    """How far a running phase has got: ``done`` of ``total`` items.
+
+    Sent to the live stream only, never kept in the trace.
+    """
+
+    phase: str
+    done: int
+    total: int
+
+
+@dataclass(frozen=True, slots=True)
+class Continuation:
+    """What is left of a set question's candidates, and how to read it.
+
+    ``read_limit`` is the value to send to carry on, ``remaining`` how many
+    candidates were left unread, and ``reason`` why reading stopped.
+    """
+
+    read_limit: int
+    remaining: int
+    reason: ContinuationReason
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,6 +366,9 @@ class SearchResult:
     coverage: Coverage | None = None
     """How many documents matched and how many the answer read; ``None`` when
     no answer was written."""
+    continuation: Continuation | None = None
+    """How to read the candidates a set question left unread; ``None`` when
+    every candidate was read, and for every lookup."""
 
 
 @dataclass(frozen=True, slots=True)
