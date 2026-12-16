@@ -109,6 +109,47 @@ class TestDescribeError:
         assert "x" * 300 in describe_error(error)
         assert "x" * 301 not in describe_error(error)
 
+    def test_an_openai_key_rejection_logs_no_message(self):
+        error = openai.AuthenticationError(
+            message="Incorrect API key provided",
+            response=MagicMock(status_code=401, headers={}),
+            body={
+                "message": "Incorrect API key provided: sk-proj-****abcd.",
+                "type": "invalid_request_error",
+                "code": "invalid_api_key",
+            },
+        )
+
+        described = describe_error(error)
+
+        assert "status=401" in described
+        assert "abcd" not in described
+        assert "message=" not in described
+
+    def test_an_anthropic_permission_refusal_logs_no_message(self):
+        error = _anthropic_status_error(
+            anthropic.PermissionDeniedError, 403, "key sk-ant-api03-abcdefghijklmnop"
+        )
+
+        described = describe_error(error)
+
+        assert "status=403" in described
+        assert "abcdefgh" not in described
+
+    def test_a_key_quoted_in_a_rejection_is_masked(self):
+        error = _anthropic_status_error(
+            anthropic.BadRequestError,
+            400,
+            "bad header sk-ant-api03-AbCdEf123456_xyz and token "
+            "Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0Lz in request",
+        )
+
+        described = describe_error(error)
+
+        assert "bad header" in described
+        assert "AbCdEf123456" not in described
+        assert "Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0Lz" not in described
+
     def test_a_server_error_keeps_its_api_message_out(self):
         error = _anthropic_status_error(anthropic.InternalServerError, 500, "upstream")
 

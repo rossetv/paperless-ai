@@ -6,8 +6,10 @@ on three fictional invoices, so no archive is read and nothing personal is
 sent. Each run costs one answer call per provider (a few cents at most).
 
 Settings come from an env file (``KEY=VALUE`` lines, such as the app's own),
-which must hold the key of each provider checked; models and efforts default
-as the app's do. Nothing from the file is printed::
+which must hold the key of each provider checked. Each check runs the answer
+step on the provider it names, with the provider's default model unless the
+file sets one for that same provider. It prints the provider and model that
+answered, and nothing from the file::
 
     PYTHONPATH=src python scripts/check_answer.py path/to/.env anthropic openai
 
@@ -23,6 +25,7 @@ from pathlib import Path
 from common.concurrency import llm_limiter
 from common.config import build_settings_lenient
 from common.library_setup import setup_libraries
+from common.llm import LlmCallUsage
 from search.blocks import read_blocks
 from search.models import Answered, RetrievedChunk
 from search.synthesizer import Synthesizer
@@ -57,8 +60,29 @@ def _read_env(path: Path) -> dict[str, str]:
     return env
 
 
+def settings_source(env: dict[str, str], provider: str) -> dict[str, str]:
+    """*env* with the answer step, and its fallback models, on *provider*.
+
+    A model the env sets is kept only when the env runs that step on
+    *provider* too; otherwise the provider's default model is used.
+    """
+    llm = env.get("LLM_PROVIDER", "openai").strip().lower()
+    steps = {
+        "SEARCH_ANSWER_PROVIDER": ("SEARCH_ANSWER_MODEL",),
+        "CLASSIFY_PROVIDER": ("CLASSIFY_MODELS",),
+    }
+    source = dict(env)
+    for provider_key, model_keys in steps.items():
+        if env.get(provider_key, llm).strip().lower() != provider:
+            for key in model_keys:
+                source.pop(key, None)
+        source[provider_key] = provider
+    source["LLM_PROVIDER"] = provider
+    return source
+
+
 def _check(env: dict[str, str], provider: str) -> bool:
-    settings, _missing = build_settings_lenient({**env, "LLM_PROVIDER": provider})
+    settings, _missing = build_settings_lenient(settings_source(env, provider))
     setup_libraries(settings)
     llm_limiter.init(settings.LLM_MAX_CONCURRENT)
     chunks = [
@@ -67,15 +91,19 @@ def _check(env: dict[str, str], provider: str) -> bool:
         )
         for doc_id, text in _INVOICES
     ]
-    outcome = Synthesizer(settings).synthesise(_QUESTION, chunks, mode="final")
+    usage: list[LlmCallUsage] = []
+    outcome = Synthesizer(settings).synthesise(
+        _QUESTION, chunks, mode="final", usage_sink=usage
+    )
+    used = ", ".join(f"{u.provider} {u.model}" for u in usage) or "no call billed"
     if not isinstance(outcome, Answered):
-        print(f"{provider}: FAIL, no answer ({type(outcome).__name__})")
+        print(f"{provider} ({used}): FAIL, no answer ({type(outcome).__name__})")
         return False
     blocks = read_blocks(list(outcome.blocks), [doc_id for doc_id, _ in _INVOICES])
     kinds = ", ".join(str(block["type"]) for block in blocks) or "none"
     ok = outcome.answer_status != "not_found" and bool(blocks)
     print(
-        f"{provider} ({settings.SEARCH_ANSWER_MODEL}): {'OK' if ok else 'FAIL'}, "
+        f"{provider} ({used}): {'OK' if ok else 'FAIL'}, "
         f"status={outcome.answer_status}, citations={list(outcome.citations)}, "
         f"blocks={kinds} ({len(outcome.blocks)} written)"
     )

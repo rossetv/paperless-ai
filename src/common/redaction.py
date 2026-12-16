@@ -9,6 +9,7 @@ refused, and it is the API's text, not the request's.
 
 from __future__ import annotations
 
+import re
 import traceback
 from types import TracebackType
 
@@ -21,13 +22,25 @@ ExcInfo = tuple[type[BaseException], BaseException, TracebackType | None]
 
 _API_MESSAGE_LIMIT = 300
 
+# A rejected key is quoted back in part ("sk-proj-****abcd"), so these carry
+# no message at all.
+_KEY_REJECTION_STATUSES = frozenset({401, 403})
+
+# Anything shaped like a key or token: an sk-/pk-/rk- prefix, a bearer value,
+# or a long run of word characters holding a digit.
+_KEY_LIKE = re.compile(
+    r"\b(?:sk|pk|rk)-[\w*.\-]+"
+    r"|(?i:bearer)\s+\S+"
+    r"|\b(?=[\w\-]*\d)[\w\-]{24,}"
+)
+
 
 def describe_error(exc: BaseException) -> str:
     """Class name plus HTTP status, provider ``code`` and ``param`` when present.
 
-    Never includes the exception's message. On a 4xx it adds the error type
-    and message from the provider's response body, the message cut to
-    300 characters.
+    Never includes the exception's message. On a 4xx other than 401 and 403
+    it adds the error type and message from the provider's response body,
+    anything key-like masked and the message cut to 300 characters.
     """
     parts = [type(exc).__name__]
     status = getattr(exc, "status_code", None)
@@ -40,7 +53,11 @@ def describe_error(exc: BaseException) -> str:
         value = getattr(exc, attr, None)
         if isinstance(value, str | int) and not isinstance(value, bool):
             parts.append(f"{attr}={value}")
-    if isinstance(status, int) and 400 <= status < 500:
+    if (
+        isinstance(status, int)
+        and 400 <= status < 500
+        and status not in _KEY_REJECTION_STATUSES
+    ):
         parts.extend(_api_error(getattr(exc, "body", None)))
     return " ".join(parts)
 
@@ -58,7 +75,8 @@ def _api_error(body: object) -> list[str]:
         parts.append(f"type={kind}")
     message = fields.get("message")
     if isinstance(message, str) and message.strip():
-        text = " ".join(message.split())[:_API_MESSAGE_LIMIT]
+        text = _KEY_LIKE.sub("[redacted]", " ".join(message.split()))
+        text = text[:_API_MESSAGE_LIMIT]
         parts.append(f'message="{text}"')
     return parts
 
