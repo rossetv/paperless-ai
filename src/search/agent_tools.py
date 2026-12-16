@@ -408,6 +408,14 @@ def _within_ui_filters(core: SearchCore, ids: list[int], ui: SearchFilters) -> s
     )
 
 
+def _indexed_ids(core: SearchCore, ids: list[int]) -> set[int]:
+    """The ids the index holds, so a refusal can tell filtered from absent."""
+    if not ids:
+        return set()
+    unfiltered = SearchFilters(None, None, None, None, (), tuple(ids))
+    return set(core.store_reader.matching_document_ids([unfiltered]))
+
+
 def _fetch(core: SearchCore, args: dict[str, Any], ctx: ToolContext) -> ToolOutput:
     ids, offset, max_chars = fetch_params(args)
     allowed = (
@@ -437,8 +445,17 @@ def _fetch(core: SearchCore, args: dict[str, Any], ctx: ToolContext) -> ToolOutp
         if doc.truncated:
             entry["next_offset"] = offset + doc.returned_chars
         by_id[doc.document_id] = entry
+    refused = [i for i in ids if i not in allowed]
+    indexed = _indexed_ids(core, refused)
     documents = [
-        by_id[i] if i in allowed else {"id": i, "error": "outside the filters you set"}
+        by_id[i]
+        if i in allowed
+        else {
+            "id": i,
+            "error": "outside the filters you set"
+            if i in indexed
+            else "not in the index",
+        }
         for i in ids
         if i in by_id or i not in allowed
     ]
@@ -478,10 +495,16 @@ def _list_filters(
             "document_types": [dataclasses.asdict(f) for f in catalog.document_types],
             "tags": [dataclasses.asdict(f) for f in catalog.tags],
         }
+    note = (
+        {"note": "Counts cover the whole archive, not your filters."}
+        if ctx.ui_filters is not None
+        else {}
+    )
     text = dumps_untrusted(
         {
             **groups,
             "date_range": {"earliest": catalog.earliest, "latest": catalog.latest},
+            **note,
         },
         ("correspondents", "document_types", "tags"),
     )

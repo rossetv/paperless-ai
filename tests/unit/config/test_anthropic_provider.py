@@ -26,7 +26,7 @@ class TestProviderSelection:
         assert s.LLM_PROVIDER == "anthropic"
         assert [getattr(s, k) for k in _STEP_KEYS] == ["anthropic"] * 5
 
-    @pytest.mark.parametrize("key", _STEP_KEYS)
+    @pytest.mark.parametrize("key", [k for k in _STEP_KEYS if "PLANNER" not in k])
     def test_each_step_accepts_anthropic_alone(self, key: str) -> None:
         s = build_settings({**_BASE, "ANTHROPIC_API_KEY": "sk-ant", key: "anthropic"})
         assert getattr(s, key) == "anthropic"
@@ -157,7 +157,6 @@ class TestDefaults:
 _EFFORT_KEYS = (
     ("OCR_REASONING_EFFORT", "OCR_PROVIDER"),
     ("CLASSIFY_REASONING_EFFORT", "CLASSIFY_PROVIDER"),
-    ("SEARCH_PLANNER_REASONING_EFFORT", "SEARCH_PLANNER_PROVIDER"),
     ("SEARCH_ANSWER_REASONING_EFFORT", "SEARCH_ANSWER_PROVIDER"),
 )
 
@@ -193,9 +192,20 @@ class TestMaxEffort:
 
         assert s.SEARCH_JUDGE_PROVIDER == s.SEARCH_PLANNER_PROVIDER
 
+    def test_a_stale_retired_key_never_fails_building_settings(self) -> None:
+        s = build_settings(
+            {
+                **_BASE,
+                "SEARCH_PLANNER_REASONING_EFFORT": "max",
+                "SEARCH_PLANNER_PROVIDER": "gemini",
+                "SEARCH_READER_PROVIDER": "gemini",
+                "SEARCH_NOTES_PROVIDER": "gemini",
+            }
+        )
+        assert s.LLM_PROVIDER == "openai"
+
     def test_max_follows_the_step_not_the_deployment(self) -> None:
         env = {**_ANTHROPIC, "SEARCH_ANSWER_PROVIDER": "openai"}
-        build_settings({**env, "SEARCH_PLANNER_REASONING_EFFORT": "max"})
         with pytest.raises(ValueError, match="SEARCH_ANSWER_REASONING_EFFORT"):
             build_settings({**env, "SEARCH_ANSWER_REASONING_EFFORT": "max"})
 

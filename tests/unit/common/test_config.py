@@ -966,7 +966,7 @@ class TestPerStepProviders:
         for key in _STEP_PROVIDER_KEYS:
             assert getattr(s, key) == "ollama"
 
-    def test_judge_seeds_from_planner_not_llm_provider(self, mocker):
+    def test_a_retired_planner_provider_does_not_move_the_judge(self, mocker):
         s = _build(
             mocker,
             {
@@ -975,9 +975,9 @@ class TestPerStepProviders:
                 "OLLAMA_BASE_URL": _OLLAMA_URL,
             },
         )
-        assert s.SEARCH_PLANNER_PROVIDER == "ollama"
-        assert s.SEARCH_JUDGE_PROVIDER == "ollama"  # mirrors the planner
-        assert s.SEARCH_ANSWER_PROVIDER == "openai"  # seeds from LLM_PROVIDER
+        assert s.SEARCH_PLANNER_PROVIDER == "openai"
+        assert s.SEARCH_JUDGE_PROVIDER == "openai"
+        assert s.SEARCH_ANSWER_PROVIDER == "openai"
         assert s.OCR_PROVIDER == "openai"
 
     def test_explicit_judge_overrides_planner_seed(self, mocker):

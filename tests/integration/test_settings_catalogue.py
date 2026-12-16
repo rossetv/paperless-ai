@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from appdb import config as config_store
+from common.config import default_models_for
 from search import settings_routes
 from tests.integration.accounts_helpers import (
     build_account_client,
@@ -76,10 +77,25 @@ def test_each_provider_names_its_search_index_models_with_their_dimensions(
     assert providers["anthropic"]["embedding_default"] is None
 
 
-def test_each_provider_names_only_the_steps_still_in_use(admin_client) -> None:
+def test_each_provider_still_names_the_retired_steps_for_older_clients(
+    admin_client,
+) -> None:
     client, _ = admin_client
-    for provider in _providers(client).values():
-        assert set(provider["defaults"]) == {"ocr", "classify", "judge", "answer"}
+    for name, provider in _providers(client).items():
+        defaults = provider["defaults"]
+        assert set(defaults) == {
+            "ocr",
+            "classify",
+            "planner",
+            "judge",
+            "reader",
+            "notes",
+            "answer",
+        }
+        models = default_models_for(name)
+        assert defaults["planner"]["model"] == models.planner_model
+        assert defaults["reader"] == {"model": models.reader_model}
+        assert defaults["notes"] == {"model": models.notes_model}
 
 
 def test_without_an_address_ollama_lists_nothing_and_asks_nothing(admin_client) -> None:
@@ -230,6 +246,30 @@ def test_a_hanging_ollama_host_ends_the_checks_at_one_shared_deadline(
         release.set()
     assert found == {"a:1": None, "b:1": None, "nomic-embed-text": None}
     assert elapsed < 2
+
+
+def test_checks_cancelled_at_the_deadline_leave_those_models_unknown(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings_routes, "_OLLAMA_SHOW_DEADLINE", 0.3)
+    # One worker: the second check is still queued, so it is cancelled.
+    monkeypatch.setattr(settings_routes, "_OLLAMA_SHOW_WORKERS", 1)
+    release = threading.Event()
+
+    def show(request: httpx.Request) -> httpx.Response:
+        release.wait(5)
+        return httpx.Response(200, json={"capabilities": ["tools"]})
+
+    real = httpx.Client
+    try:
+        with patch(
+            "search.settings_routes.httpx.Client",
+            lambda **kw: real(transport=_ollama_transport(show)),
+        ):
+            found = settings_routes._fetch_ollama_models(_OLLAMA_URL)
+    finally:
+        release.set()
+    assert found == {"a:1": None, "b:1": None, "nomic-embed-text": None}
 
 
 def test_tool_checks_are_remembered_including_the_ones_that_failed() -> None:

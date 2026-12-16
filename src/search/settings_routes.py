@@ -73,6 +73,7 @@ from search.wire.settings import (
     ProviderModelResponse,
     ProvidersResponse,
     ProviderStepDefaults,
+    ReaderStepResponse,
     StepModelResponse,
     StepModelsResponse,
 )
@@ -660,7 +661,10 @@ def _provider_defaults(
         classify=StepModelsResponse(
             models=models.classify_models, effort=efforts.classify
         ),
+        planner=StepModelResponse(model=models.planner_model, effort=efforts.planner),
         judge=StepModelResponse(model=models.judge_model, effort=efforts.judge),
+        reader=ReaderStepResponse(model=models.reader_model),
+        notes=ReaderStepResponse(model=models.notes_model),
         answer=StepModelResponse(model=models.answer_model, effort=efforts.answer),
     )
 
@@ -716,7 +720,9 @@ def _ollama_tool_support(
         pool.shutdown(wait=False, cancel_futures=True)
         expiry = time.monotonic() + _OLLAMA_SHOW_TTL
         for model_id, future in futures.items():
-            done = future.done() and future.exception() is None
+            done = (
+                future.done() and not future.cancelled() and future.exception() is None
+            )
             result = future.result() if done else None
             found[model_id] = result
             _ollama_tools_cache[(native_url, model_id)] = (expiry, result)
