@@ -225,6 +225,8 @@ function setSteps(
   const read = lastRecord(records, 'read');
   if (read !== undefined) {
     steps.push({ key: 'read', label: `Checked ${plural(count(read, 'read') ?? 0, 'document')}`, done: true });
+  } else if (progress?.phase === 'wait' && active !== 'synthesise') {
+    steps.push({ key: 'read', label: 'Waiting for another question to finish', done: false });
   } else if (active === 'read' || progress?.phase === 'read') {
     const intent = lastRecord(records, 'plan')?.detail['intent'];
     let label: string;
