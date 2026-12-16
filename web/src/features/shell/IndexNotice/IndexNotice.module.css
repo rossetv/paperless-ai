@@ -42,10 +42,30 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Until the window is wide enough for the nav to sit clear of the longest words, they would
-   cover the wordmark, the nav or the account button: the dot stays and the words stay for a
-   screen reader. */
+/* The short words are for the middle widths only. */
+.short {
+  display: none;
+}
+
+/* Below 960px the full words would run under the nav, which is centred: a short form takes
+   their place for a person who sees. The full words stay for a screen reader. */
 @media (width < 960px) {
+  .text {
+    position: absolute;
+    width: var(--space-1);
+    height: var(--space-1);
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .short {
+    display: inline;
+  }
+}
+
+/* Under 800px even the short form does not fit beside the nav: the dot stays. */
+@media (width < 800px) {
   .notice {
     width: var(--size-control);
     padding: 0;
@@ -57,12 +77,7 @@
     inset: calc((var(--size-touch) - var(--size-control)) / -2);
   }
 
-  .text {
-    position: absolute;
-    width: var(--space-1);
-    height: var(--space-1);
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  .short {
+    display: none;
   }
 }

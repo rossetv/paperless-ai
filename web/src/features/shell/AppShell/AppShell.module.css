@@ -113,7 +113,7 @@
 }
 
 /* The dot-only status and the account button are 44px targets: a gap of 16 keeps them 8 apart. */
-@media (width < 960px) {
+@media (width < 800px) {
   .end {
     gap: var(--space-16);
   }

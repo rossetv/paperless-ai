@@ -27,6 +27,13 @@ describe('IndexNotice', () => {
     expect(screen.getByRole('link', { name: 'Index offline' })).toHaveAttribute('href', '/index');
   });
 
+  it('offers a one-word form for a middle-width window and keeps the full words as the name', () => {
+    renderWith({ data: { health: 'down', daemons: [] } });
+    const link = screen.getByRole('link', { name: 'Index offline' });
+    expect(link).toHaveTextContent('Offline');
+    expect(screen.getByText('Offline')).toHaveAttribute('aria-hidden', 'true');
+  });
+
   it('says some workers stopped when the index is degraded', () => {
     renderWith({ data: { health: 'degraded', daemons: [] } });
     expect(screen.getByRole('status')).toHaveTextContent('Some workers stopped');
@@ -86,7 +93,7 @@ describe('IndexNotice', () => {
 
   it('says the index is being rebuilt before the rebuild has counted what is left', () => {
     renderWith({ data: { health: 'ok', daemons: [], rebuilding: '2026-12-15T09:00:00Z', sync_progress: { done: 0, total: null } } });
-    expect(screen.getByRole('status')).toHaveTextContent(/^Rebuilding index$/);
+    expect(screen.getByRole('link', { name: 'Rebuilding index' })).toBeInTheDocument();
   });
 
   it('says the status is unavailable when the server cannot give it', () => {
