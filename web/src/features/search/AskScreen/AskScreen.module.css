@@ -25,3 +25,35 @@
     min-height: calc(100dvh - var(--safe-top) - var(--space-64) - var(--space-56) - var(--safe-bottom) - var(--space-96));
   }
 }
+
+/* A still copy of the view that just went, fading where it stood; see LeavesInPlace. */
+.leaving {
+  position: fixed;
+  margin: 0;
+  pointer-events: none;
+  transform-origin: 50% 0;
+}
+
+/* Frozen as it was: the copy's own entrances do not play again. */
+.leaving * {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* The view that takes the place of one just gone comes in as that one fades out. Opacity only:
+   a transform here would hold the answer's fixed callouts. */
+.arriving {
+  animation: arrive var(--duration-standard) var(--easing-out) calc(var(--duration-quick) / 2) both;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arriving {
+    animation: none;
+  }
+}

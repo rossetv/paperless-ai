@@ -21,6 +21,7 @@ import { matchesMedia } from '../../../lib/motion';
 import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
 import { AskBar } from '../AskBar/AskBar';
 import { IdleView } from '../IdleView/IdleView';
+import { LeavesInPlace } from './LeavesInPlace';
 import { Turn, type IndexWork, type TurnState } from '../Turn/Turn';
 import { datesLabel, hasActiveFilters } from '../filters';
 import type { AskResponse, AskSource } from '../../../api/ask';
@@ -166,6 +167,13 @@ export function AskScreen(): React.ReactElement {
   }, [unauthenticated, queryClient]);
 
   const idle = query === '' || unauthenticated;
+  // Once the screen has gone from the home to an answer or back, each view arrives in place of the other.
+  const [shownIdle, setShownIdle] = React.useState(idle);
+  const [switched, setSwitched] = React.useState(false);
+  if (shownIdle !== idle) {
+    setShownIdle(idle);
+    setSwitched(true);
+  }
   const turns = idle ? [] : threadOf(state, query, filters, documentIds);
   const current = turns[turns.length - 1];
   const answering = current?.state.status === 'streaming';
@@ -326,51 +334,56 @@ export function AskScreen(): React.ReactElement {
 
   return (
     <>
-      {idle ? (
-        <IdleView
-          onAsk={ask}
-          lastQuestion={kept?.query ?? null}
-          onOpenLast={openLast}
-          slotRef={setSlot}
-          scopeCount={scope.length}
-        />
-      ) : (
-        <>
-          <h1 className="visually-hidden">Ask</h1>
-          <div ref={threadRef} className={turns.length > 1 ? styles['thread-many'] : styles['thread']}>
-            {turns.map((turn, i) => {
-              const isLast = i === turns.length - 1;
-              const scoped = turn.documentIds.length > 0;
-              const only = turn.documentIds.length === 1 ? turn.documentIds[0] : undefined;
-              const named = only !== undefined ? (known.get(only) ?? (isLast ? urlScopeLabel : null)) : null;
-              const context = scoped
-                ? `About ${named ?? plural(turn.documentIds.length, 'document')}`
-                : filterLabel(turn.filters, facets);
-              return (
-                <Turn
-                  key={i}
-                  question={turn.question}
-                  context={context}
-                  state={turn.state}
-                  last={isLast}
-                  live={isLast && liveQuery === turn.question}
-                  documentCount={documentCount}
-                  narrowed={scoped || hasActiveFilters(turn.filters)}
-                  indexWork={turn.state.status === 'done' ? indexWorkOf(turn.state.result, indexWork) : (indexWork ?? 'rebuild')}
-                  asksAgain={isLast && !retrySpent}
-                  admin={admin}
-                  onOpenSource={openSource}
-                  onOpenDocument={(id) => openDocument(id)}
-                  onRetry={isLast ? retry : () => askAgain(turn)}
-                  onNewQuestion={newQuestion}
-                  onAskAbout={askAbout}
-                  onAskEverything={askEverything}
-                />
-              );
-            })}
-          </div>
-        </>
-      )}
+      {/* Holds the views, so a copy of one leaving fades over the rest and goes with the screen. */}
+      <div>
+        {idle ? (
+          <LeavesInPlace key="idle" arrives={switched}>
+            <IdleView
+              onAsk={ask}
+              lastQuestion={kept?.query ?? null}
+              onOpenLast={openLast}
+              slotRef={setSlot}
+              scopeCount={scope.length}
+            />
+          </LeavesInPlace>
+        ) : (
+          <LeavesInPlace key="thread" arrives={switched}>
+            <h1 className="visually-hidden">Ask</h1>
+            <div ref={threadRef} className={turns.length > 1 ? styles['thread-many'] : styles['thread']}>
+              {turns.map((turn, i) => {
+                const isLast = i === turns.length - 1;
+                const scoped = turn.documentIds.length > 0;
+                const only = turn.documentIds.length === 1 ? turn.documentIds[0] : undefined;
+                const named = only !== undefined ? (known.get(only) ?? (isLast ? urlScopeLabel : null)) : null;
+                const context = scoped
+                  ? `About ${named ?? plural(turn.documentIds.length, 'document')}`
+                  : filterLabel(turn.filters, facets);
+                return (
+                  <Turn
+                    key={i}
+                    question={turn.question}
+                    context={context}
+                    state={turn.state}
+                    last={isLast}
+                    live={isLast && liveQuery === turn.question}
+                    documentCount={documentCount}
+                    narrowed={scoped || hasActiveFilters(turn.filters)}
+                    indexWork={turn.state.status === 'done' ? indexWorkOf(turn.state.result, indexWork) : (indexWork ?? 'rebuild')}
+                    asksAgain={isLast && !retrySpent}
+                    admin={admin}
+                    onOpenSource={openSource}
+                    onOpenDocument={(id) => openDocument(id)}
+                    onRetry={isLast ? retry : () => askAgain(turn)}
+                    onNewQuestion={newQuestion}
+                    onAskAbout={askAbout}
+                    onAskEverything={askEverything}
+                  />
+                );
+              })}
+            </div>
+          </LeavesInPlace>
+        )}
+      </div>
       <p className="visually-hidden" aria-live="polite">
         {announcement}
       </p>
