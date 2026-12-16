@@ -17,6 +17,7 @@ archive reads. It imports neither FastAPI nor MCP.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from collections.abc import Mapping, Sequence
@@ -396,11 +397,7 @@ class SearchCore:
                 snippet=passages.get(doc_id, ""),
                 paperless_url=_paperless_url(base, doc_id),
                 score=0.0,
-                passages=(
-                    (SourcePassage(text=passages[doc_id], page_hint=None),)
-                    if passages.get(doc_id)
-                    else ()
-                ),
+                passages=_quote(passages.get(doc_id, "")),
             )
             for doc_id in ids
             for doc in (indexed.get(doc_id),)
@@ -575,6 +572,18 @@ class SearchCore:
             max_chars,
             offset,
         )
+
+
+# The OCR text's page markers, as the reading view treats them.
+_PAGE_MARKER = re.compile(r"--- Page \d+(?: \([^)]+\))? ---")
+
+
+def _quote(text: str) -> tuple[SourcePassage, ...]:
+    """A source's passage as the document view matches it against the text:
+    no page markers and no ellipsis the preview added."""
+    quote = " ".join(_PAGE_MARKER.sub(" ", text).split())
+    quote = quote.removeprefix("…").removesuffix("…").strip()
+    return (SourcePassage(text=quote, page_hint=None),) if quote else ()
 
 
 @dataclass(frozen=True, slots=True)
