@@ -12,12 +12,22 @@ const COPY_LABEL: Record<CopyState, string> = { idle: 'Copy', copied: 'Copied', 
 /** How long the button tells the outcome before it offers Copy again: a failure is read, so it stays longer. */
 const COPY_SHOWN_MS: Record<CopyState, number> = { idle: 0, copied: 2000, failed: 4000 };
 
-/** The nearest ancestor drawn fixed to the screen, which is where bars and the nav sit. */
-function fixedParent(el: Element): Element | null {
-  for (let node: Element | null = el; node !== null; node = node.parentElement) {
-    if (getComputedStyle(node).position === 'fixed') return node;
+/**
+ * The band of the screen the page shows through: below the fixed top bars and their fade, above the
+ * fixed bottom bars and theirs. What is fixed is read from the page, so a bar that moves or grows is counted.
+ */
+function visibleBand(host: Element): { top: number; bottom: number } {
+  let top = 0;
+  let bottom = window.innerHeight;
+  for (const el of document.body.querySelectorAll('*')) {
+    if (el.contains(host) || getComputedStyle(el).position !== 'fixed') continue;
+    const r = el.getBoundingClientRect();
+    // Not a backdrop that spans the screen, and not something with no extent.
+    if (r.height === 0 || r.width === 0 || r.height > window.innerHeight / 2) continue;
+    if (r.top + r.height / 2 < window.innerHeight / 2) top = Math.max(top, r.bottom);
+    else bottom = Math.min(bottom, r.top);
   }
-  return null;
+  return { top, bottom };
 }
 
 export interface CopyButtonProps {
@@ -41,8 +51,8 @@ export function CopyButton({ text, variant = 'secondary', className }: CopyButto
     const timer = window.setTimeout(() => setState('idle'), COPY_SHOWN_MS[state]);
     return () => window.clearTimeout(timer);
   }, [state]);
-  // Before it is drawn: keep the callout on screen, and flip it above the button when a fixed bar, such as
-  // the Ask box or the nav, or the screen's foot would hide it below.
+  // Before it is drawn: keep the callout on screen and clear of the fixed bars, below the button or, when
+  // there is no room, above it.
   React.useLayoutEffect(() => {
     const box = callout.current;
     const host = anchor.current;
@@ -54,12 +64,14 @@ export function CopyButton({ text, variant = 'secondary', className }: CopyButto
     const room = document.documentElement.clientWidth - margin;
     const nudge = Math.max(Math.min(0, room - (place.left + size.width)), margin - place.left);
     box.style.setProperty('--nudge', `${nudge}px`);
-    const hiddenBelow = [0.1, 0.5, 0.9].some((at) => {
-      const hit = document.elementFromPoint(place.left + nudge + size.width * at, place.bottom + margin + size.height - 2);
-      return hit === null ? true : fixedParent(hit) !== null && fixedParent(hit) !== fixedParent(box);
-    });
-    if (hiddenBelow && place.top - size.height - margin > 0) box.dataset['above'] = '';
-    else delete box.dataset['above'];
+    const band = visibleBand(host);
+    const roomBelow = band.bottom - (place.bottom + margin);
+    const roomAbove = place.top - margin - band.top;
+    const fitsBelow = roomBelow >= size.height;
+    const fitsAbove = roomAbove >= size.height;
+    // Below the button, else above it, else wherever there is more room.
+    if (fitsBelow || (!fitsAbove && roomBelow >= roomAbove)) delete box.dataset['above'];
+    else box.dataset['above'] = '';
   }, [state]);
   return (
     <span ref={anchor} className={styles['anchor']}>
