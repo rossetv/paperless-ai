@@ -19,12 +19,16 @@ MAX_PER_ASKER = 200
 
 @dataclass(frozen=True)
 class Conversation:
-    """One stored conversation: model *items* and display/cache *turns*."""
+    """One stored conversation: model *items* and display/cache *turns*.
+
+    *version* changes on every save, so a save can tell whether another one
+    came in since this was loaded."""
 
     id: str
     asker: str
     items: list[Any]
     turns: list[dict[str, Any]]
+    version: str
 
 
 def create(conn: sqlite3.Connection, asker: str, *, now: datetime | None = None) -> str:
@@ -46,7 +50,8 @@ def load(
 ) -> Conversation | None:
     """Return the conversation, or None when unknown or owned by another asker."""
     row = conn.execute(
-        "SELECT items_json, turns_json FROM conversations WHERE id = ? AND asker = ?",
+        "SELECT items_json, turns_json, updated_at FROM conversations "
+        "WHERE id = ? AND asker = ?",
         (conversation_id, asker),
     ).fetchone()
     if row is None:
@@ -56,6 +61,7 @@ def load(
         asker=asker,
         items=json.loads(row["items_json"]),
         turns=json.loads(row["turns_json"]),
+        version=row["updated_at"],
     )
 
 
@@ -66,16 +72,22 @@ def save(
     items: list[Any],
     turns: list[dict[str, Any]],
     *,
-    expected_turns: int | None = None,
+    expected_version: str | None = None,
     now: datetime | None = None,
 ) -> bool:
     """Store *items* and *turns* for an existing conversation of *asker*.
 
-    With *expected_turns* the row is written only while it still holds that
-    many turns, so a save from another tab in the meantime is not overwritten.
+    With *expected_version* the row is written only while it still holds the
+    :attr:`Conversation.version` it was loaded with, so a save from another
+    tab in the meantime, even one that kept the number of turns, is not
+    overwritten.
 
     Returns False when no such row exists (pruned, or not this asker's) or it
     has moved on, so the caller can start a new conversation."""
+    when = now or datetime.now(timezone.utc)
+    if when.isoformat() == expected_version:
+        # Two saves in the same instant must still leave different versions.
+        when += timedelta(microseconds=1)
     sql = (
         "UPDATE conversations SET items_json = ?, turns_json = ?, updated_at = ? "
         "WHERE id = ? AND asker = ?"
@@ -83,13 +95,13 @@ def save(
     params: list[Any] = [
         json.dumps(items),
         json.dumps(turns),
-        (now or datetime.now(timezone.utc)).isoformat(),
+        when.isoformat(),
         conversation_id,
         asker,
     ]
-    if expected_turns is not None:
-        sql += " AND json_array_length(turns_json) = ?"
-        params.append(expected_turns)
+    if expected_version is not None:
+        sql += " AND updated_at = ?"
+        params.append(expected_version)
     with conn:
         cursor = conn.execute(sql, params)
     return cursor.rowcount > 0

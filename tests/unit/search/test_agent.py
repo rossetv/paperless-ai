@@ -678,8 +678,30 @@ def test_a_run_stops_at_the_token_allowance_and_still_answers(
     assert "keyword_search" not in tools
     assert result.budget_reached is True
     assert result.answer == "Found part of it."
-    # The same grace as the other limits: two more turns, then the last text.
+    # Every further turn resends the whole conversation, so only one turn is
+    # left, told to answer, with every tool still offered.
+    assert len(model.requests) == 2
+    assert model.requests[1]["items"][-1]["content"] == agent.LAST_TURN_TEXT
+    assert [t.name for t in model.requests[1]["tools"]] == [
+        t.name for t in model.requests[0]["tools"]
+    ]
+
+
+def test_the_turn_that_crosses_the_token_allowance_leaves_one_answer_turn(
+    tools, monkeypatch
+) -> None:
+    # Each fake model call spends 120 tokens: the second crosses 200.
+    model = FakeModel(
+        _turn("", [_call("keyword_search", "k", query="letter")]),
+        _turn("Found part of it.", [_call("semantic_search", "s", query="x")]),
+        _turn("", [_call("list_filters", "l")]),
+    )
+    result = _run(model, monkeypatch, token_allowance=200)
+
+    assert tools == {"keyword_search": [{"query": "letter"}]}
     assert len(model.requests) == 3
+    assert result.answer == "Found part of it."
+    assert result.budget_reached is True
 
 
 def test_no_token_allowance_sets_no_token_ceiling(tools, monkeypatch) -> None:
@@ -766,8 +788,9 @@ def test_earlier_text_and_this_turns_reading_fit_the_models_context(
 
     sent = model.requests[1]["items"]
     read = len(sent[-1]["content"]) - len(agent.CUT_TEXT)
-    # The earlier turns and the new question, then what this turn read.
-    assert len(json.dumps(sent[: len(prior) + 1])) + read <= 6_000
+    # The earlier turns and the new question as sent, then what this turn read.
+    earlier = sum(agent._sent_chars(i) for i in sent[: len(prior) + 1])
+    assert earlier + read <= 6_000
     assert read > 0
     assert result.budget_reached is True
 
@@ -805,3 +828,82 @@ def test_an_earlier_turns_document_is_a_source_only_within_the_current_filters(
     assert result.source_ids == expected
     # Only the earlier-only id is checked; this run's results passed the filters.
     assert [f[0].document_ids for f in core.seen] == [(3,)]
+
+
+def _talky_turn(call_id: str, chars: int) -> list[dict[str, Any]]:
+    """An earlier turn whose weight is the model's own: a signed thinking block
+    and a long answer, its text kept beside the raw content that is sent."""
+    answer = "a" * chars
+    return [
+        {"role": "user", "text": f"Question {call_id}"},
+        {
+            "role": "assistant",
+            "text": "",
+            "tool_calls": [{"id": call_id, "name": "list_filters", "arguments": {}}],
+            "raw": {
+                "provider": "anthropic",
+                "content": [
+                    {"type": "thinking", "thinking": "", "signature": "s" * chars},
+                    {"type": "tool_use", "id": call_id, "name": "list_filters"},
+                ],
+            },
+        },
+        {"role": "tool", "call_id": call_id, "name": "list_filters", "content": "{}"},
+        {
+            "role": "assistant",
+            "text": answer,
+            "tool_calls": [],
+            "raw": {
+                "provider": "anthropic",
+                "content": [{"type": "text", "text": answer}],
+            },
+        },
+    ]
+
+
+def _read_one_long_document(monkeypatch, prior: list[dict[str, Any]]) -> FakeModel:
+    body = json.dumps({"documents": [{"document_id": 1, "content": "y" * 9_000}]})
+    monkeypatch.setattr(
+        agent, "AGENT_TOOLS", (_tool("fetch_documents", lambda *_: body),)
+    )
+    model = FakeModel(
+        _turn("", [_call("fetch_documents", "r", document_ids=[1])]),
+        _turn("", [_call("final_answer", "f", answer="Done.")]),
+    )
+    _run(model, monkeypatch, items=prior)
+    return model
+
+
+def test_an_earlier_answer_counts_once_against_the_reading_room(monkeypatch) -> None:
+    monkeypatch.setattr(agent, "_CONTEXT_CHARS", 8_000)
+    prior = _talky_turn("a", 1_200)
+
+    model = _read_one_long_document(monkeypatch, prior)
+
+    sent = model.requests[1]["items"]
+    assert sent[: len(prior)] == prior
+    # About 2,500 characters of it are sent, not the 3,700 its stored copy holds.
+    assert len(sent[-1]["content"]) - len(agent.CUT_TEXT) >= 5_000
+
+
+def test_a_long_conversation_drops_its_oldest_whole_turns_and_keeps_room_to_read(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(agent, "_CONTEXT_CHARS", 8_000)
+    prior = [item for n in range(5) for item in _talky_turn(f"t{n}", 500)]
+
+    model = _read_one_long_document(monkeypatch, prior)
+
+    kept = model.requests[0]["items"][:-1]
+    # Whole turns from the oldest, each tool call with its result and its
+    # thinking as it was.
+    assert 0 < len(kept) < len(prior)
+    assert kept == prior[len(prior) - len(kept) :]
+    assert kept[0]["role"] == "user"
+    read = model.requests[1]["items"][-1]["content"]
+    assert len(read) - len(agent.CUT_TEXT) >= 4_000
+
+    # Cut well below the line in one step, so the next follow-up sends the
+    # same kept history and the cached prompt holds.
+    again = _read_one_long_document(monkeypatch, [*kept, *_talky_turn("n", 500)])
+    assert again.requests[0]["items"][: len(kept)] == kept

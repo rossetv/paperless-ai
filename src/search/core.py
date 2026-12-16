@@ -285,7 +285,7 @@ class SearchCore:
                         {"question": query, "answer": cached.answer},
                     ]
                     kept_id = _save_thread(
-                        app_db_path, owner, thread.id, items, turns, len(thread.turns)
+                        app_db_path, owner, thread.id, items, turns, thread.version
                     )
                 return replace(cached, conversation_id=kept_id)
 
@@ -359,7 +359,11 @@ class SearchCore:
             and not run.budget_reached
             and run.answer
             and run.answer != agent.UNFINISHED_NOTE
-            and not _every_tool_call_failed(run.items[len(prior_items) :])
+            # The agent may drop the oldest turns, so this turn is found from
+            # its question, not from the length of what it was given.
+            and not _every_tool_call_failed(
+                run.items[len(_before_last_question(run.items)) :]
+            )
         ):
             cache.put(cache_key, result)
         kept_id = _save_thread(
@@ -368,7 +372,7 @@ class SearchCore:
             thread.id,
             run.items,
             [*prior, {"question": query, "answer": run.answer}],
-            len(thread.turns),
+            thread.version,
         )
         return replace(result, conversation_id=kept_id)
 
@@ -569,10 +573,11 @@ class SearchCore:
 
 @dataclass(frozen=True, slots=True)
 class _Thread:
-    """A conversation to continue: its stored id (None when new), the model
-    items and the question/answer turns so far."""
+    """A conversation to continue: its stored id and version (None when new),
+    the model items and the question/answer turns so far."""
 
     id: str | None
+    version: str | None
     items: list[dict[str, Any]]
     turns: list[dict[str, Any]]
 
@@ -595,7 +600,9 @@ def _open_thread(
             log.warning("search.conversation_load_failed", error=type(exc).__name__)
             found = None
         if found is not None:
-            return _Thread(found.id, list(found.items), list(found.turns))
+            return _Thread(
+                found.id, found.version, list(found.items), list(found.turns)
+            )
     items: list[dict[str, Any]] = []
     for question, answer in history:
         items.append({"role": "user", "text": question})
@@ -603,7 +610,7 @@ def _open_thread(
             {"role": "assistant", "text": answer, "tool_calls": [], "raw": None}
         )
     turns: list[dict[str, Any]] = [{"question": q, "answer": a} for q, a in history]
-    return _Thread(None, items, turns)
+    return _Thread(None, None, items, turns)
 
 
 def _save_thread(
@@ -612,11 +619,11 @@ def _save_thread(
     conversation_id: str | None,
     items: list[dict[str, Any]],
     turns: list[dict[str, Any]],
-    loaded_turns: int,
+    loaded_version: str | None,
 ) -> str | None:
     """Store the conversation and return its id: a new one when it had none,
-    its row is gone, or it no longer holds the *loaded_turns* it was read
-    with (another tab saved to it meanwhile, whose turn is kept). None when
+    its row is gone, or it is no longer at the *loaded_version* it was read
+    at (another tab saved to it meanwhile, whose turn is kept). None when
     nothing is kept; a database fault is logged, never raised, since the
     answer is already written."""
     if not (app_db_path and owner):
@@ -630,7 +637,7 @@ def _save_thread(
                 owner,
                 items,
                 turns,
-                expected_turns=loaded_turns,
+                expected_version=loaded_version,
             ):
                 conversations.prune(conn)
                 conversation_id = conversations.create(conn, owner)

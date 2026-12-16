@@ -66,11 +66,15 @@ _ANSWER_SECONDS = 120
 # How much earlier tool-result text a follow-up replays before the oldest
 # results are shortened, so a long conversation still fits the model's context.
 # Past it they are cut to half of it at once, so the shortened history stays
-# the same, and the cached prompt with it, for the next few follow-ups.
-_EARLIER_RESULTS_CHARS = 300_000
+# the same, and the cached prompt with it, for the next few follow-ups. It is
+# below the share of the context that drops whole turns, so heavy reading
+# alone shortens results and never forgets a question.
+_EARLIER_RESULTS_CHARS = 200_000
 # The most text the earlier turns and one turn's reading may add up to: a
 # 200k-token context at about 4 characters a token, less room for the prompt,
-# the tools, the answer and text that takes more tokens than that.
+# the tools, the answer and text that takes more tokens than that. Once the
+# earlier turns still take more than half of it, the oldest whole turns are
+# dropped down to a quarter, so each new turn keeps room to read.
 _CONTEXT_CHARS = 560_000
 _SUMMARY_QUERY_CHARS = 80
 _DOC_CITE = re.compile(r"\[doc\s+(\d+)\]", re.IGNORECASE)
@@ -157,11 +161,14 @@ class _Run:
         return (
             self.calls >= self.max_steps
             or self.chars >= self.max_chars
-            or (
-                self.max_tokens is not None
-                and sum(r.total for r in self.records) >= self.max_tokens
-            )
+            or self.out_of_tokens()
             or time.monotonic() >= self.soft_deadline
+        )
+
+    def out_of_tokens(self) -> bool:
+        return (
+            self.max_tokens is not None
+            and sum(r.total for r in self.records) >= self.max_tokens
         )
 
     def take(self, result: str) -> tuple[str, int] | None:
@@ -209,7 +216,7 @@ def run_agent(
     """
     started = time.monotonic()
     convo: list[dict[str, Any]] = [
-        *_shorten_earlier_results(items),
+        *_drop_oldest_turns(_shorten_earlier_results(items)),
         {"role": "user", "text": user_message(question, _today())},
     ]
     records: list[LlmCallUsage] = usage_sink if usage_sink is not None else []
@@ -219,8 +226,7 @@ def run_agent(
             0,
             min(
                 int(getattr(settings, "SEARCH_AGENT_MAX_TOOL_CHARS", 600_000)),
-                _CONTEXT_CHARS
-                - len(json.dumps(convo, ensure_ascii=False, default=str)),
+                _CONTEXT_CHARS - sum(_sent_chars(i) for i in convo),
             ),
         ),
         max_tokens=token_allowance,
@@ -370,7 +376,11 @@ def run_agent(
                 # from the whole of it.
                 run.seen_ids |= _result_ids(whole)
                 _note_passages(run.passages, whole)
-            if run.chars >= run.max_chars or any(
+            if run.out_of_tokens():
+                # Each further turn resends the whole conversation, so past
+                # the token allowance only the turn that answers is left.
+                limited, grace = True, max(grace, _GRACE_TURNS - 1)
+            elif run.chars >= run.max_chars or any(
                 step.detail.get("not_run") for _, _, step in results
             ):
                 limited = True
@@ -405,6 +415,44 @@ def _shorten_earlier_results(items: list[dict[str, Any]]) -> list[dict[str, Any]
             item = {**item, "content": SHORTENED_TEXT}
         shortened.append(item)
     return shortened
+
+
+def _drop_oldest_turns(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """*items* without their oldest whole turns once they pass half the context.
+
+    A turn is a question with every item after it up to the next one, so no
+    tool call loses its result and a kept turn keeps its thinking. They are
+    dropped down to a quarter of the context at once, so the kept history,
+    and the cached prompt with it, stays the same for the next few follow-ups.
+    """
+    total = sum(_sent_chars(i) for i in items)
+    if total <= _CONTEXT_CHARS // 2:
+        return items
+    for index, item in enumerate(items):
+        if item.get("role") == "user" and total <= _CONTEXT_CHARS // 4:
+            return items[index:]
+        total -= _sent_chars(item)
+    return []
+
+
+def _sent_chars(item: dict[str, Any]) -> int:
+    """The characters of *item* the model is sent: an assistant's raw content
+    in place of its text and calls when the provider takes it back whole."""
+    role = item.get("role")
+    if role == "tool":
+        return len(str(item.get("content", "")))
+    if role == "assistant":
+        raw = item.get("raw")
+        if (
+            isinstance(raw, dict)
+            and raw.get("provider") == "anthropic"
+            and raw.get("content")
+        ):
+            sent: object = raw["content"]
+        else:
+            sent = [item.get("text") or "", item.get("tool_calls") or []]
+        return len(json.dumps(sent, ensure_ascii=False, default=str))
+    return len(str(item.get("text", "")))
 
 
 def _turn(
