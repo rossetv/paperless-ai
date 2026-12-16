@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 
 from common.config import Settings
 from store.models import (
@@ -126,6 +126,17 @@ class StoreReader:
         """
         return _counts.keyword_document_ids(
             self._conn, self._query_lock, terms, filters
+        )
+
+    def newest_document_chunks(
+        self, document_ids: Collection[int], documents: int, per_doc: int
+    ) -> list[ChunkHit]:
+        """Return the first chunks of the newest documents among *document_ids*.
+
+        See :func:`store.reader._counts.newest_document_chunks`.
+        """
+        return _counts.newest_document_chunks(
+            self._conn, self._query_lock, document_ids, documents, per_doc
         )
 
     def documents_by_date(

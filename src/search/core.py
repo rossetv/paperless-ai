@@ -545,6 +545,10 @@ class SearchCore:
         chunks = filtered
         # A broadened retrieval dropped the filters the counts would rest on.
         match_set = None if retrieved.broadened else self._match_set(current_specs)
+        set_question = _is_set_question(plan, asked)
+        chunks, match_set = self._reading(
+            chunks, match_set, set_question, documents_by_id
+        )
 
         max_refinements = self._settings.SEARCH_MAX_REFINEMENTS
         # Every synthesis adds its documents here, the ones a later pass's
@@ -589,6 +593,7 @@ class SearchCore:
                 history=history,
                 order=plan.order,
                 match_set=match_set,
+                set_question=set_question,
             )
             refinements += 1
         refined = refinements > 0
@@ -603,7 +608,6 @@ class SearchCore:
         )
         answer_text, sources = _cited_sources(sources, outcome)
         coverage = self._coverage(match_set, chunks)
-        set_question = _is_set_question(plan, asked)
         aggregates = _aggregates_allowed(coverage, set_question)
         blocks = (
             read_blocks(
@@ -1215,6 +1219,7 @@ class SearchCore:
         history: tuple[tuple[str, str], ...] = (),
         order: DateOrder | None = None,
         match_set: _MatchSet | None = None,
+        set_question: bool = False,
     ) -> tuple[
         Answered | NeedsMore,
         list[RetrievedChunk],
@@ -1330,6 +1335,7 @@ class SearchCore:
             # kept still answers, so never downgrade to no_match.
             newly_kept = {c.document_id for c in judged or []}
         kept = [c for c in merged if c.document_id in kept_before | newly_kept]
+        kept, match_set = self._reading(kept, match_set, set_question, documents_by_id)
         outcome = self._synthesise(
             query,
             kept,
@@ -1380,9 +1386,17 @@ class SearchCore:
         )
         broad: tuple[tuple[str, ...], ...] = ()
         if filter_sets or any(f != _EMPTY_FILTERS for _, f in keyword_specs):
-            # An unfiltered keyword search (a recall copy of a scoped one, or
-            # the plan's broad pass) does not say what the question is about.
-            broad = tuple(t for t, f in keyword_specs if f == _EMPTY_FILTERS)
+            # An unfiltered keyword search does not say what the question is
+            # about. The plan's own may still join the set (see _reading); a
+            # recall copy of a scoped search never does.
+            scoped = {
+                spec.keywords
+                for spec in specs
+                if spec.mode == "keyword" and spec.filters != _EMPTY_FILTERS
+            }
+            broad = tuple(
+                t for t, f in keyword_specs if f == _EMPTY_FILTERS and t not in scoped
+            )
             keyword_specs = [(t, f) for t, f in keyword_specs if f != _EMPTY_FILTERS]
         try:
             ids = (
@@ -1408,18 +1422,24 @@ class SearchCore:
         )
         return _MatchSet(ids, basis, broad) if ids else None
 
-    def _coverage(
-        self, match_set: _MatchSet | None, chunks: list[RetrievedChunk]
-    ) -> Coverage:
-        """How many documents matched, and how many of them *chunks* come from.
+    def _reading(
+        self,
+        chunks: list[RetrievedChunk],
+        match_set: _MatchSet | None,
+        set_question: bool,
+        documents_by_id: dict[int, IndexedDocument],
+    ) -> tuple[list[RetrievedChunk], _MatchSet | None]:
+        """What the answer step reads, and the matching set it is measured against.
 
-        *chunks* are what the answer step reads. A broad keyword search that
-        brought in a document outside the matched set joins it whole, so no
-        document read could be summed without being counted.
+        A broad keyword search of the plan's own that brought in a document
+        outside the set joins it whole. For a question about a whole set,
+        anything else from outside it (what the recall copies and unfiltered
+        semantic searches found) is left out, so nothing read goes uncounted;
+        left with nothing, the reading is the set's newest documents.
         """
-        read_ids = {chunk.document_id for chunk in chunks}
         if match_set is None:
-            return Coverage(matched=None, read=len(read_ids), basis=None)
+            return chunks, None
+        read_ids = {chunk.document_id for chunk in chunks}
         ids, basis = match_set.ids, match_set.basis
         for terms in match_set.broad:
             outside = read_ids - ids
@@ -1429,10 +1449,56 @@ class SearchCore:
                 found = self._store_reader.keyword_document_ids(terms, _EMPTY_FILTERS)
             except StoreError as exc:
                 log.warning("search.match_count_failed", error=type(exc).__name__)
-                return Coverage(matched=None, read=len(read_ids), basis=None)
+                return chunks, None
             if found & outside:
                 ids, basis = ids | found, "filters_and_keywords"
-        return Coverage(matched=len(ids), read=len(read_ids & ids), basis=basis)
+        match_set = replace(match_set, ids=ids, basis=basis)
+        if not set_question:
+            return chunks, match_set
+        inside = [chunk for chunk in chunks if chunk.document_id in ids]
+        if inside:
+            return inside, match_set
+        return self._newest_of(match_set, documents_by_id), match_set
+
+    def _newest_of(
+        self, match_set: _MatchSet, documents_by_id: dict[int, IndexedDocument]
+    ) -> list[RetrievedChunk]:
+        """The first chunks of the set's newest documents, for an empty reading."""
+        try:
+            hits = self._store_reader.newest_document_chunks(
+                match_set.ids,
+                self._settings.SEARCH_TOP_K,
+                self._settings.SEARCH_MAX_CHUNKS_PER_DOC,
+            )
+        except StoreError as exc:
+            log.warning("search.match_count_failed", error=type(exc).__name__)
+            return []
+        chunks = [
+            RetrievedChunk(
+                chunk_id=hit.chunk_id,
+                document_id=hit.document_id,
+                text=hit.text,
+                page_hint=hit.page_hint,
+                rrf_score=0.0,
+            )
+            for hit in hits
+        ]
+        self._merge_documents(documents_by_id, chunks)
+        return chunks
+
+    @staticmethod
+    def _coverage(
+        match_set: _MatchSet | None, chunks: list[RetrievedChunk]
+    ) -> Coverage:
+        """How many documents matched, and how many of them *chunks* come from."""
+        read_ids = {chunk.document_id for chunk in chunks}
+        if match_set is None:
+            return Coverage(matched=None, read=len(read_ids), basis=None)
+        return Coverage(
+            matched=len(match_set.ids),
+            read=len(read_ids & match_set.ids),
+            basis=match_set.basis,
+        )
 
     def _merge_documents(
         self,
