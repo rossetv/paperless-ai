@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import pytest
 
 from store.models import ChunkInput, DocumentMeta, DocumentStamp
@@ -32,7 +34,7 @@ def _chunk(index: int, axis: int) -> ChunkInput:
 
 
 @pytest.fixture()
-def reader(db_path: str) -> StoreReader:
+def reader(db_path: str) -> Iterator[StoreReader]:
     """Doc 1 (sender 10) has chunks on axes 0 and 1; doc 2 (sender 11) on axis 1;
     doc 3 (sender 10, undated) on axis 2."""
     writer = open_writer(db_path)
@@ -43,7 +45,7 @@ def reader(db_path: str) -> StoreReader:
     writer.upsert_document(_doc(3, None, 10), [_chunk(0, 2)])
     writer.close()
     opened = open_reader(db_path)
-    yield opened  # type: ignore[misc]
+    yield opened
     opened.close()
 
 
