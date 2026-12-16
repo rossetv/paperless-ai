@@ -400,7 +400,7 @@ test('the three limits on an answer are set in words, each saying what happens w
   const target = stage('populated');
   await signIn(page, target, user(target, 'admin'));
   await page.goto(`${target.url}/settings/search`);
-  const group = page.getByRole('region', { name: 'How answers are made' });
+  const group = page.getByRole('group', { name: 'How answers are made' });
   await group.getByText(/^More · \d+$/).click();
   for (const label of ['Most searches and reads per answer', 'Most text an answer may read', 'Longest an answer may take']) {
     await expect(group.getByText(label, { exact: true })).toBeVisible();

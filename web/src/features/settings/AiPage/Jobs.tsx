@@ -151,7 +151,13 @@ function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, re
           label="Model"
           controlId={`setting-${def.model}`}
           requiresReindex={reindexing({ values, saved, reindexKeys }, def.model)}
-          hint={index ? 'Changing the provider or model clears the search index and reads every document again.' : undefined}
+          hint={
+            index
+              ? 'Changing the provider or model clears the search index and reads every document again.'
+              : job === 'answer'
+                ? 'The model must be able to call tools.'
+                : undefined
+          }
         >
           <ModelPicker
             id={`setting-${def.model}`}

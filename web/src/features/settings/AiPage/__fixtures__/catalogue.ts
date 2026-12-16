@@ -25,7 +25,7 @@ export const CATALOGUE: ProviderCatalogue = {
       defaults: {
         ocr: { models: ['claude-sonnet-5-5'], effort: 'low' },
         classify: { models: ['claude-sonnet-5-5'], effort: 'low' },
-        answer: { model: 'claude-opus-5-5', effort: 'medium' },
+        answer: { model: 'claude-sonnet-5-5', effort: 'medium' },
       },
       models: [
         model('claude-3-old', 'Claude 3 Old', null, null, false),

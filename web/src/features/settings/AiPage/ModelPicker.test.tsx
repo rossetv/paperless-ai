@@ -17,7 +17,7 @@ const LISTED_WITHOUT_DEFAULTS: ProviderCatalogue = {
 describe('modelOptions', () => {
   it('always offers the models a switch to the provider picks, even when its list leaves them out', () => {
     const ids = modelOptions(LISTED_WITHOUT_DEFAULTS, 'anthropic', 'claude-sonnet-5-5').map((o) => o.id);
-    expect(ids).toEqual(expect.arrayContaining(['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-3-old']));
+    expect(ids).toEqual(expect.arrayContaining(['claude-sonnet-5-5', 'claude-3-old']));
   });
 });
 

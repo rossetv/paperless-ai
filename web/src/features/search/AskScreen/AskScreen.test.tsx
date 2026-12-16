@@ -564,6 +564,24 @@ describe('AskScreen', () => {
     expect(mockStream).toHaveBeenCalledTimes(1);
   });
 
+  it('sends the conversation on a follow-up but starts a fresh one after New question', async () => {
+    answers(answer({ conversation_id: 'c-1' }), answer({ conversation_id: 'c-1' }), answer({ conversation_id: 'c-2' }));
+    renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    await ask('And the car?', 'Ask a follow-up');
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(2));
+    expect(sentBodies()[1]).toMatchObject({ conversation_id: 'c-1' });
+    await waitFor(() => expect(screen.getAllByText(/Answered from 1 document/)).toHaveLength(2));
+
+    const user = userEvent.setup();
+    await user.click(screen.getAllByRole('button', { name: 'New question' }).at(-1) as HTMLElement);
+    await ask('When does the warranty end?');
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(3));
+    expect(sentBodies()[2]).not.toHaveProperty('conversation_id');
+    expect(sentBodies()[2]).not.toHaveProperty('history');
+  });
+
   it('keeps the next question to the documents of an answer when asked', async () => {
     answers(answer());
     renderAsk();
