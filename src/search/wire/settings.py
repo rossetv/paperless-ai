@@ -158,7 +158,7 @@ class StepModelResponse(BaseModel):
 
 
 class ReaderStepResponse(BaseModel):
-    """The set-question reader: a model only, as it has no thinking setting."""
+    """The set-question reader and the lookup noter: a model only, with no thinking setting."""
 
     model: str
 
@@ -171,6 +171,7 @@ class ProviderStepDefaults(BaseModel):
     planner: StepModelResponse
     judge: StepModelResponse
     reader: ReaderStepResponse
+    notes: ReaderStepResponse
     answer: StepModelResponse
 
 

@@ -31,6 +31,7 @@ CONFIG_KEYS: frozenset[str] = frozenset(
         "SEARCH_JUDGE_PROVIDER",
         "SEARCH_ANSWER_PROVIDER",
         "SEARCH_READER_PROVIDER",
+        "SEARCH_NOTES_PROVIDER",
         "OLLAMA_BASE_URL",
         "OPENAI_API_KEY",
         "ANTHROPIC_API_KEY",
@@ -108,6 +109,10 @@ CONFIG_KEYS: frozenset[str] = frozenset(
         "SEARCH_GATE_JUDGE",
         "SEARCH_JUDGE_MODEL",
         "SEARCH_READER_MODEL",
+        "SEARCH_NOTES_MODEL",
+        "SEARCH_LOOKUP_CANDIDATES",
+        "SEARCH_LOOKUP_READ_TOKENS",
+        "SEARCH_LOOKUP_SCAN",
         "SEARCH_JUDGE_REASONING_EFFORT",
         "SEARCH_JUDGE_RATIONALES",
         "SEARCH_IDENTITY_AWARE",
@@ -117,6 +122,21 @@ CONFIG_KEYS: frozenset[str] = frozenset(
         "SEARCH_MAX_CHUNKS_PER_DOC",
         "PRICING_REFRESH_URL",
         "PRICING_REFRESH_INTERVAL_HOURS",
+    }
+)
+
+# Keys the search no longer reads or offers: the Settings screen does not list
+# them, but a stored or environment value still parses and a save may still
+# send one. SEARCH_LOOKUP_SCAN is internal, so it is not listed either.
+HIDDEN_KEYS: frozenset[str] = frozenset(
+    {
+        "SEARCH_JUDGE_PROVIDER",
+        "SEARCH_JUDGE_MODEL",
+        "SEARCH_JUDGE_REASONING_EFFORT",
+        "SEARCH_JUDGE_RATIONALES",
+        "SEARCH_GATE_JUDGE",
+        "SEARCH_GATE_RELEVANCE",
+        "SEARCH_LOOKUP_SCAN",
     }
 )
 

@@ -154,6 +154,16 @@ def test_an_anthropic_step_needs_its_own_key(app_db: sqlite3.Connection) -> None
     assert items["openai_key"][0] is True
 
 
+def test_a_notes_step_alone_on_anthropic_needs_its_key(
+    app_db: sqlite3.Connection,
+) -> None:
+    config_store.set_many(app_db, {**_SECRETS, "SEARCH_NOTES_PROVIDER": "anthropic"})
+
+    _, items = _check(app_db, _built_index(), _paperless())
+
+    assert items["anthropic_key"][0] is False
+
+
 def test_embeddings_from_another_model_are_not_ready(
     app_db: sqlite3.Connection,
 ) -> None:
