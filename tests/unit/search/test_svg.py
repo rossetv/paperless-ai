@@ -225,3 +225,21 @@ def test_a_use_fan_out_carries_no_use_to_expand() -> None:
 
     assert svg is not None
     assert "<use" not in svg and "<symbol" not in svg and "href" not in svg
+
+
+@pytest.mark.parametrize("attribute", ["stroke-dasharray", "stroke-dashoffset"])
+def test_a_dash_pattern_is_dropped_so_many_tiny_dashes_cannot_stall_a_browser(
+    attribute: str,
+) -> None:
+    lines = "".join(
+        f'<line x2="99" y1="{n % 100}" y2="{n % 100}"/>' for n in range(300)
+    )
+    svg = sanitize_svg(
+        f'<svg {_NS} viewBox="0 0 100 100">'
+        f'<g stroke="#fff" {attribute}=".0001">{lines}</g>'
+        f'<circle r="5" fill="none" stroke="#fff" {attribute}="1"/></svg>'
+    )
+
+    assert svg is not None
+    assert "dash" not in svg
+    assert svg.count("<line") == 300
