@@ -134,13 +134,13 @@ for (const [title, scrolled, narrower] of [
       return el.contains(document.elementFromPoint(r.x + 4, r.y + r.height / 2));
     }) : false;
     await copy.click();
-    const failed = page.getByRole('button', { name: /^Couldn't copy/ });
-    await expect(failed).toBeVisible();
     // In words anyone can read, with what to do instead, even where Copy is otherwise an icon alone.
-    await expect(failed.getByText("Couldn't copy", { exact: true })).toBeVisible();
-    await expect(failed.getByText('Select the text', { exact: true })).toBeVisible();
+    const words = page.getByText("Couldn't copy", { exact: true });
+    await expect(words).toBeVisible();
+    await expect(words.locator('..')).toHaveCSS('opacity', '1');
+    await expect(page.getByText('Select the text', { exact: true })).toBeVisible();
     // In the colour of a fault, once its colour has eased in.
-    await expect(failed.getByText("Couldn't copy", { exact: true })).toHaveCSS('color', 'rgb(255, 129, 112)');
+    await expect(words).toHaveCSS('color', 'rgb(255, 129, 112)');
     await expect(page.getByRole('status').filter({ hasText: 'select the text instead' })).toBeAttached();
     await capture(page, testInfo, 'copy refused');
     // No notice floats over the page: the title is still what a tap on it reaches.
@@ -153,15 +153,75 @@ for (const [title, scrolled, narrower] of [
       expect(before).toBe(true);
       expect(after).toBe(true);
     }
-    const box = await failed.boundingBox();
+    // Wholly on screen, never clipped by the bar around it.
+    const callout = page.locator('[aria-hidden="true"]').filter({ has: words });
+    const box = await callout.boundingBox();
     const view = page.viewportSize();
     expect(box && view).toBeTruthy();
     if (!box || !view) return;
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(view.width);
-    await expect(page.getByRole('button', { name: 'Copy' })).toBeVisible({ timeout: 8000 });
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(view.height);
+    // Drawn on top and not clipped: made hittable for a moment, a point on it finds it.
+    expect(await callout.evaluate((el) => {
+      const host = el as HTMLElement;
+      host.style.pointerEvents = 'auto';
+      const r = host.getBoundingClientRect();
+      const found = [0.1, 0.5, 0.9].every((at) => host.contains(document.elementFromPoint(r.x + r.width * at, r.y + r.height / 2)));
+      host.style.pointerEvents = '';
+      return found;
+    })).toBe(true);
+    await expect(words).toBeHidden({ timeout: 8000 });
   });
 }
+
+test('a refused Copy leaves every control in the document bar where it stood, and at rest its word is level with its icon', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('refused')) } });
+    document.execCommand = () => false;
+  });
+  await openFromLibrary(page, 'Eye test results');
+  await page.getByRole('radio', { name: 'Text' }).click();
+  const copy = page.getByRole('button', { name: 'Copy' });
+  await expect(copy).toBeVisible();
+  const boxes = () => page.locator('button, [role="radio"]').evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)];
+    }),
+  );
+  const before = await boxes();
+  const level = await copy.evaluate((el) => {
+    const middle = (node: Element) => {
+      const r = node.getBoundingClientRect();
+      return r.top + r.height / 2;
+    };
+    const word = Array.from(el.querySelectorAll('span')).find((n) => n.textContent === 'Copy');
+    const icon = el.querySelector('svg');
+    return word && icon ? Math.abs(middle(word) - middle(icon)) : -1;
+  });
+  expect(level).toBeGreaterThanOrEqual(0);
+  expect(level).toBeLessThanOrEqual(1);
+  await copy.click();
+  await expect(page.getByText("Couldn't copy", { exact: true }).locator('..')).toHaveCSS('opacity', '1');
+  await capture(page, testInfo, 'copy refused bar');
+  expect(await boxes()).toEqual(before);
+});
+
+test('with Paperless down the text view shows the saved text, and the only console noise is the browser noting each refused fetch', async ({ page, problems }) => {
+  // The browser itself logs every 502 it is handed; the app handles each and logs nothing of its own.
+  problems.allow(/the server responded with a status of 502/);
+  const down = stage('paperless-down');
+  await signIn(page, down, user(down, 'admin'));
+  const found = await page.request.get(`${down.url}/api/documents?query=${encodeURIComponent('Eye test')}`);
+  const id = ((await found.json()) as { documents: { id: number }[] }).documents[0]?.id;
+  expect(id).toBeDefined();
+  await page.goto(`${down.url}/library/document/${id}`);
+  await page.getByRole('radio', { name: 'Text' }).click();
+  await expect(page.getByText('Paperless can’t be reached, so this is the text saved in the search index.')).toBeVisible();
+  await expect(page.getByText(/Clearview Opticians\. Eye test on/)).toBeVisible();
+});
 
 const clause = (n: number): string =>
   `Clause ${n}. The tenant shall keep the premises in good repair and return them at the end of the term ` +
@@ -285,6 +345,7 @@ for (const narrower of [0, 360, 320]) {
     await capture(page, testInfo, 'cited bar');
     await fits();
     await expectNoSidewaysScroll(page);
+    const steps = await box(page.getByRole('button', { name: 'Previous passage' }));
 
     if (testInfo.project.name.startsWith('chromium')) {
       await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -293,17 +354,23 @@ for (const narrower of [0, 360, 320]) {
       await fits();
     }
 
-    // A refused copy says so on the button, the widest it gets, and the bar still fits.
+    // A refused copy says so beside the button, and the bar still fits.
     await page.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
       document.execCommand = () => false;
     });
     await page.getByRole('button', { name: /^Cop(y|ied)$/ }).click();
-    const failed = page.getByRole('button', { name: /^Couldn't copy/ });
-    await expect(failed.getByText("Couldn't copy", { exact: true })).toBeVisible();
-    await expect(failed.getByText('Select the text', { exact: true })).toBeVisible();
+    await expect(page.getByText("Couldn't copy", { exact: true })).toBeVisible();
+    // The passage steps stay where the finger left them.
+    const phone = (page.viewportSize()?.width ?? 0) < 440;
+    await expect(page.getByRole('status').filter({ hasText: /select the text/i })).toHaveCount(1);
     await capture(page, testInfo, 'cited bar, copy refused');
     await fits();
     await expectNoSidewaysScroll(page);
+    if (phone) {
+      const now = await box(page.getByRole('button', { name: 'Previous passage' }));
+      expect(Math.abs(now.x - steps.x)).toBeLessThan(1);
+      expect(Math.abs(now.y - steps.y)).toBeLessThan(1);
+    }
   });
 }

@@ -17,6 +17,7 @@ pipeline tag so the relevant daemon picks the document up on its next poll.
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from itertools import islice
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Annotated, Literal
@@ -64,6 +65,9 @@ DocumentId = Annotated[int, Path(ge=-(2**63), le=2**63 - 1)]
 # Adjacent chunks share their seam; a shorter match is more likely chance than overlap.
 _MIN_SEAM_CHARS = 8
 _MAX_SEAM_CHARS = 4096
+
+# Long enough for a document's JSON from a Paperless that answers; past it the indexed text is served.
+_TEXT_TIMEOUT_SECONDS = 10
 
 
 def register_document_routes(
@@ -114,8 +118,18 @@ def register_document_routes(
         Read from Paperless, which holds it whole. When Paperless cannot be
         reached the indexed chunks are joined instead, marked ``source:
         "index"``; 404 for an unknown document.
+
+        Paperless is asked once, with a short timeout: the index holds the
+        text, so a person reading is not kept waiting through retries.
         """
-        paperless = paperless_factory(await run_blocking(current_settings))
+        settings = await run_blocking(current_settings)
+        paperless = paperless_factory(
+            replace(
+                settings,
+                MAX_RETRIES=1,
+                REQUEST_TIMEOUT=min(settings.REQUEST_TIMEOUT, _TEXT_TIMEOUT_SECONDS),
+            )
+        )
         source: Literal["paperless", "index"] = "paperless"
         try:
             doc = await run_blocking(lambda: paperless.get_document(document_id))

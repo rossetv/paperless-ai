@@ -30,15 +30,31 @@ const CHECK_LIMIT_MS = 60_000;
 /** How often the history is read while a check is waiting, so a short cycle is not missed. */
 const CHECK_POLL_MS = 3_000;
 
+/** Failures the person has already seen are said to be still failing; new ones are named as new. */
+function failureText(failed: number, before: readonly number[] | null, after: readonly number[] | null): string {
+  const plain = `${documentCount(failed)} couldn’t be indexed`;
+  if (before === null || after === null) return plain;
+  const seen = new Set(before);
+  const fresh = Math.min(failed, after.filter((id) => !seen.has(id)).length);
+  if (fresh === 0) return `${documentCount(failed)} still couldn’t be indexed`;
+  if (fresh === failed) return `${fresh} new ${fresh === 1 ? 'document' : 'documents'} couldn’t be indexed`;
+  return `${plain}, ${fresh} of them new`;
+}
+
 /** What the sync a check brought about found, in plain words. */
-function checkResult(cycle: ReconcileCycle): string {
+function checkResult(
+  cycle: ReconcileCycle,
+  /** The failed documents before the check and after it, when both are known. */
+  failedBefore: readonly number[] | null,
+  failedAfter: readonly number[] | null,
+): string {
   if (!cycle.ok && cycle.detail.includes('Paperless is not answering')) return 'Paperless is still not answering.';
   if (!cycle.ok && cycle.detail.includes('the AI provider is not answering')) return 'The AI provider is still not answering.';
   const { indexed = 0, metadata_only: metadataOnly = 0, failed = 0 } = cycle.summary;
   const read = indexed + metadataOnly;
   const parts = [
     ...(read > 0 ? [`${documentCount(read)} indexed`] : []),
-    ...(failed > 0 ? [`${documentCount(failed)} couldn’t be indexed`] : []),
+    ...(failed > 0 ? [failureText(failed, failedBefore, failedAfter)] : []),
   ];
   if (parts.length > 0) return `Checked Paperless: ${parts.join(', ')}.`;
   return cycleOk(cycle) ? 'Checked Paperless: nothing new to index.' : 'Checked Paperless, but the check could not finish.';
@@ -75,7 +91,7 @@ export function IndexScreen(): React.ReactElement {
   const [rebuildAsked, setRebuildAsked] = useState<{ after: number | null } | null>(null);
   const rebuildRequested = rebuildAsked !== null;
   // Set while a check waits for the indexer's next cycle; the newest sync then.
-  const [checkAsked, setCheckAsked] = useState<{ id: number; finishedAt: string } | null>(null);
+  const [checkAsked, setCheckAsked] = useState<{ id: number; finishedAt: string; failedIds: number[] | null } | null>(null);
   const checking = checkAsked !== null;
   const status = useIndexLive(rebuildRequested || checking);
   const activity = useIndexActivity();
@@ -120,11 +136,22 @@ export function IndexScreen(): React.ReactElement {
     (latestSync.id > checkAsked.id || latestSync.finished_at !== checkAsked.finishedAt)
       ? latestSync
       : undefined;
+  const checkFailedBefore = checkAsked?.failedIds ?? null;
+  const checkToken = useRef(0);
+  const refetchFailed = failed.refetch;
   useEffect(() => {
     if (checkCycle === undefined) return;
     setCheckAsked(null);
-    setNotice({ variant: 'info', message: checkResult(checkCycle) });
-  }, [checkCycle]);
+    // Which documents failed is read again, to tell a new failure from one already known.
+    // A check started meanwhile owns the notice, so this one's late answer is dropped.
+    const token = checkToken.current;
+    // A failed read still resolves, with the last good list in `data`, which is no answer.
+    void refetchFailed().then((result) => {
+      if (token !== checkToken.current) return;
+      const after = result.isSuccess ? result.data.documents.map((d) => d.document_id) : null;
+      setNotice({ variant: 'info', message: checkResult(checkCycle, checkFailedBefore, after) });
+    });
+  }, [checkCycle, checkFailedBefore, refetchFailed]);
   useEffect(() => {
     if (!checking) return undefined;
     const poll = setInterval(() => void refetchActivity(), CHECK_POLL_MS);
@@ -171,13 +198,22 @@ export function IndexScreen(): React.ReactElement {
     reconcile.mutate(undefined, {
       onSuccess: () => {
         setNotice(null);
+        checkToken.current += 1;
         // Without the history there is no telling an older sync from this one's: only the limit ends it.
         const was = newestSync(activity.data?.cycles);
         setCheckAsked(
           activity.data === undefined
-            ? { id: Number.POSITIVE_INFINITY, finishedAt: '' }
-            : { id: was?.id ?? 0, finishedAt: was?.finished_at ?? '' },
+            ? { id: Number.POSITIVE_INFINITY, finishedAt: '', failedIds: null }
+            : { id: was?.id ?? 0, finishedAt: was?.finished_at ?? '', failedIds: null },
         );
+        // The list is only read on load and on focus, so what is held may be old: the
+        // baseline is read now. A failed read is no baseline, and the message counts plainly.
+        const token = checkToken.current;
+        void refetchFailed().then((result) => {
+          if (token !== checkToken.current || !result.isSuccess) return;
+          const ids = result.data.documents.map((d) => d.document_id);
+          setCheckAsked((asked) => (asked === null ? asked : { ...asked, failedIds: ids }));
+        });
       },
       onError: (error) =>
         setNotice({
@@ -276,6 +312,7 @@ export function IndexScreen(): React.ReactElement {
             message={notice.message}
             variant={notice.variant}
             onDismiss={() => setNotice(null)}
+            className={styles['toast'] ?? ''}
             {...(notice.variant === 'info' ? { dismissAfterMs: 6000 } : {})}
           />
         )}

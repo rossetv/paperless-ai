@@ -380,6 +380,7 @@ export function AskScreen(): React.ReactElement {
         onSubmit={ask}
         placeholder={placeholder}
         scopeLabel={scopeLabel}
+        scopeShortLabel={phone && scope.length > 1 ? `${scope.length} docs` : null}
         onClearScope={() => keepScope([])}
         waiting={answering ? 'You can ask once this answer is in.' : null}
         onStop={answering ? stopAnswering : undefined}

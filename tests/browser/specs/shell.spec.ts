@@ -1,6 +1,6 @@
-import type { Locator, Page, TestInfo } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { capture } from '../support/capture';
-import { ASK, expect, isPhone, signIn, test } from '../support/app';
+import { ASK, askUrl, expect, isPhone, signIn, test } from '../support/app';
 import { stage, user } from '../support/stage';
 
 type Box = { left: number; right: number } | null;
@@ -245,67 +245,6 @@ test('on a phone a toast covers no fixed control, the wordmark or the way back, 
   }
 });
 
-/** Whether the toast is wholly on screen, its usual size, and drawn over everything under it. */
-function readable(toast: Locator): Promise<{ size: string; onView: boolean; usualSize: boolean; onTop: boolean }> {
-  return toast.evaluate((host) => {
-    const shown = host.getBoundingClientRect();
-    const inside = (x: number, y: number) => host.contains(document.elementFromPoint(x, y));
-    const middle = shown.top + shown.height / 2;
-    return {
-      size: `${Math.round(shown.width)}x${Math.round(shown.height)} at ${Math.round(shown.top)}`,
-      onView: shown.top >= 0 && shown.bottom <= window.innerHeight,
-      // A short message takes two lines at most, never a panel.
-      usualSize: shown.height <= 120,
-      // Along its middle, from end to end inside the rounded corners.
-      onTop:
-        [0.25, 0.5, 0.75].every((at) => inside(shown.left + shown.width * at, middle)) &&
-        inside(shown.left + shown.height / 2, middle) &&
-        inside(shown.right - shown.height / 2, middle),
-    };
-  });
-}
-
-/** A browser that refuses both ways of copying, so a Copy says so in a toast. */
-async function refuseCopying(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('refused')) } });
-    document.execCommand = () => false;
-  });
-}
-
-/** Copies on each phone width, then checks the refusal's toast is readable and covers no fixed control. */
-async function checkCopyRefusedToast(
-  page: Page,
-  testInfo: TestInfo,
-  copy: Locator,
-  name: string,
-): Promise<void> {
-  const toast = page.getByRole('alert').filter({ hasText: /Couldn.t copy/ });
-  for (const width of [320, 393]) {
-    await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 852 });
-    await copy.click();
-    await expect(toast).toBeVisible();
-    await expect.poll(() => toast.evaluate((el) => el.getAnimations().filter((a) => a.playState === 'running').length)).toBe(0);
-    const seen = await readable(toast);
-    expect(seen, `${width}px`).toMatchObject({ onView: true, usualSize: true, onTop: true });
-    expect(await covered(toast), `toast ${seen.size}, ${width}px`).toEqual([]);
-    await capture(page, testInfo, `${name} toast ${width}`);
-    await toast.getByRole('button', { name: /^Dismiss/ }).click();
-    await expect(toast).toBeHidden();
-  }
-}
-
-test('on a phone a toast on Ask is fully on view, above the question box', async ({ page }, testInfo) => {
-  test.skip(!isPhone(testInfo), 'the box docks at the foot on a phone');
-  await refuseCopying(page);
-  await page.goto(`${stage('populated').url}/`);
-  await page.getByRole('textbox', { name: /^Ask (a question|a follow-up)$/ }).fill(ASK.insurance);
-  await page.keyboard.press('Enter');
-  const turn = page.getByRole('article');
-  await expect(turn.getByText('Answered from 2 documents')).toBeVisible();
-  await checkCopyRefusedToast(page, testInfo, turn.getByRole('button', { name: 'Copy' }), 'ask');
-});
-
 test("the account menu's glass hides the page behind it even where no blur is drawn", async ({ page }) => {
   await page.goto(`${stage('populated').url}/settings/users`);
   await page.getByRole('button', { name: /account menu/ }).click();
@@ -354,4 +293,30 @@ test('on a phone the show-password eye takes a 44px touch', async ({ page }, tes
   await page.context().clearCookies();
   await page.goto(`${stage('populated').url}/login`);
   await touchable(page, 'show password', page.getByRole('button', { name: /^Show / }));
+});
+
+test("an answer's action row scrolled under the top edge is faded out with the rest, not drawn over the fade", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 393, height: 260 });
+  await page.goto(askUrl(ASK.insurance));
+  const copy = page.getByRole('article').getByRole('button', { name: 'Copy' });
+  await expect(copy).toBeVisible();
+  await expect.poll(() => page.getByRole('article').evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length)).toBe(0);
+  // The row's button is brought up under the fade.
+  const top = (await copy.boundingBox())?.y ?? 0;
+  await page.evaluate((by) => window.scrollBy(0, by), top - 20);
+  await expect.poll(async () => (await copy.boundingBox())?.y ?? 999).toBeLessThan(40);
+  await capture(page, testInfo, 'action row under the fade');
+  const order = await page.evaluate(() => {
+    const fade = Array.from(document.querySelectorAll<HTMLElement>('[aria-hidden="true"]')).find((el) => /fade-top/.test(String(el.className)));
+    const button = Array.from(document.querySelectorAll('article button')).find((el) => el.textContent?.includes('Copy'));
+    if (fade === undefined || button === undefined) return { fade: -1, button: -1 };
+    const r = button.getBoundingClientRect();
+    // The fade takes no taps; made hittable for a moment, the list runs from what is drawn on top down.
+    fade.style.pointerEvents = 'auto';
+    const drawn = document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    fade.style.pointerEvents = '';
+    return { fade: drawn.indexOf(fade), button: drawn.findIndex((el) => el === button || button.contains(el)) };
+  });
+  expect(order.fade).toBeGreaterThanOrEqual(0);
+  expect(order.fade).toBeLessThan(order.button);
 });

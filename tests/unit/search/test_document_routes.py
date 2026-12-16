@@ -1314,8 +1314,10 @@ def test_a_document_id_beyond_the_index_id_range_is_rejected(
 class TestDocumentTextRoute:
     """GET /api/documents/{id}/text: the document's text for the reading view."""
 
-    def _signed_in(self, app_db_path, conn, paperless) -> TestClient:
-        client = _client(app_db_path, paperless)
+    def _signed_in(self, app_db_path, conn, paperless, store_reader=None) -> TestClient:
+        from tests.helpers.factories import make_settings
+
+        client = _client(app_db_path, paperless, store_reader, make_settings())
         client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
         return client
 
@@ -1406,8 +1408,7 @@ class TestDocumentTextRoute:
             "twelve months from March.\n\nRent is due on the first.",
             "A fresh paragraph.",
         ]
-        client = _client(app_db_path, paperless, store_reader=store_reader)
-        client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+        client = self._signed_in(app_db_path, conn, paperless, store_reader)
         response = client.get("/api/documents/7/text")
         assert response.status_code == 200
         body = response.json()
@@ -1418,6 +1419,52 @@ class TestDocumentTextRoute:
         )
         assert body["total_chars"] == len(body["text"])
         store_reader.get_document_chunk_texts.assert_called_once_with(7)
+
+    def test_paperless_down_is_asked_once_and_briefly_before_the_indexed_text(
+        self, app_db_path, conn, monkeypatch
+    ) -> None:
+        """A reader is not kept waiting through retries and backoff for text the index holds."""
+        from common import retry as retry_module
+        from common.paperless import PaperlessClient
+        from tests.helpers.factories import make_settings
+
+        monkeypatch.setattr(retry_module.time, "sleep", lambda _s: None)
+        asked: list[httpx.Request] = []
+
+        def paperless_down(request: httpx.Request) -> httpx.Response:
+            asked.append(request)
+            return httpx.Response(502, request=request)
+
+        def factory(settings) -> PaperlessClient:
+            client = PaperlessClient(settings)
+            client._client = httpx.Client(
+                transport=httpx.MockTransport(paperless_down),
+                timeout=client._client.timeout,
+            )
+            return client
+
+        store_reader = MagicMock()
+        store_reader.get_document_chunk_texts.return_value = ["The lease text."]
+        settings = make_settings(MAX_RETRIES="3", REQUEST_TIMEOUT="180")
+        app = FastAPI()
+        register_paperless_exception_handlers(app)
+        attach_app_state(
+            app.state, AppState(app_db_path=app_db_path, setup_state=SetupState())
+        )
+        app.include_router(
+            build_document_router(
+                lambda: settings, paperless_factory=factory, store_reader=store_reader
+            )
+        )
+        client = TestClient(app, base_url="https://testserver")
+        client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+
+        response = client.get("/api/documents/7/text")
+
+        assert response.json()["source"] == "index"
+        assert len(asked) == 1
+        assert asked[0].extensions["timeout"]["connect"] <= 10
+        assert asked[0].extensions["timeout"]["read"] <= 10
 
     def test_indexed_chunks_are_joined_off_the_event_loop(
         self, app_db_path, conn, monkeypatch
@@ -1442,8 +1489,7 @@ class TestDocumentTextRoute:
         paperless.get_document.side_effect = httpx.ConnectError("refused")
         store_reader = MagicMock()
         store_reader.get_document_chunk_texts.return_value = ["one", "two"]
-        client = _client(app_db_path, paperless, store_reader=store_reader)
-        client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+        client = self._signed_in(app_db_path, conn, paperless, store_reader)
         response = client.get("/api/documents/7/text")
         assert response.json()["text"] == "one\n\ntwo"
         assert on_loop == [False]
@@ -1468,8 +1514,7 @@ class TestDocumentTextRoute:
         paperless.get_document.side_effect = httpx.ConnectError("refused")
         store_reader = MagicMock()
         store_reader.get_document_chunk_texts.return_value = []
-        client = _client(app_db_path, paperless, store_reader=store_reader)
-        client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+        client = self._signed_in(app_db_path, conn, paperless, store_reader)
         response = client.get("/api/documents/7/text")
         assert response.status_code == 502
         assert response.json()["detail"] == "Could not reach Paperless-ngx"
@@ -1481,8 +1526,7 @@ class TestDocumentTextRoute:
         paperless.get_document.side_effect = _make_404_status_error()
         store_reader = MagicMock()
         store_reader.get_document_chunk_texts.return_value = ["stale text"]
-        client = _client(app_db_path, paperless, store_reader=store_reader)
-        client.cookies.set(SESSION_COOKIE_NAME, _login(conn))
+        client = self._signed_in(app_db_path, conn, paperless, store_reader)
         assert client.get("/api/documents/7/text").status_code == 404
 
 

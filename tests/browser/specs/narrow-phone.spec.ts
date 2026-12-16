@@ -63,6 +63,41 @@ for (const state of ['paperless-down', 'rebuilding'] as const) {
       const accountArea = await touchArea(page.locator('header button[aria-label$="account menu"]'));
       expect(accountArea.width).toBeGreaterThanOrEqual(44);
       await expect(pill).toHaveAccessibleName(/Waiting for Paperless|Rebuilding index/);
+      if (width === 320) {
+        // The 44px targets, not the 36px shapes, are what a thumb has to tell apart.
+        const grown = (b: { left: number; right: number }): { left: number; right: number } => {
+          const extra = Math.max(0, 44 - (b.right - b.left)) / 2;
+          return { left: b.left - extra, right: b.right + extra };
+        };
+        expect(grown(account).left - grown(status).right, 'gap between the two targets').toBeGreaterThanOrEqual(8);
+      }
+    });
+  }
+}
+
+// From 700 px the nav shares the top row with the wordmark and the status: none may cover another.
+for (const state of ['paperless-down', 'rebuilding'] as const) {
+  for (const width of [700, 800, 960, 1000, 1440]) {
+    test(`at ${width} px the nav stays clear of the index status ${state === 'rebuilding' ? 'while rebuilding' : 'with Paperless down'}`, async ({ page, playwright }) => {
+      await page.setViewportSize({ width, height: 800 });
+      const where = stage(state);
+      await signIn(page, where, user(where, 'admin'));
+      if (state === 'paperless-down') {
+        const api = await apiAs(playwright, where, user(where, 'admin'));
+        expect((await api.post('/api/reconcile')).ok()).toBe(true);
+        await api.dispose();
+      }
+      await page.goto(`${where.url}/index`);
+      const pill = page.locator('header [role="status"] a');
+      await expect(pill).toBeVisible({ timeout: 20_000 });
+      const [nav, status, account] = await Promise.all([
+        box(page.locator('nav[aria-label="Main"]')),
+        box(pill),
+        box(page.locator('header button[aria-label$="account menu"]')),
+      ]);
+      expect(nav.right, 'nav clear of the status').toBeLessThanOrEqual(status.left);
+      expect(status.right, 'status clear of the account button').toBeLessThanOrEqual(account.left);
+      await expect(pill).toHaveAccessibleName(/Waiting for Paperless|Rebuilding index/);
     });
   }
 }
@@ -82,3 +117,58 @@ test('a Library row that was tapped carries no underline when the person comes b
   const titles = await row(page).locator('*').evaluateAll((els) => els.map((el) => getComputedStyle(el).textDecorationLine));
   expect(titles.every((value) => value === 'none')).toBe(true);
 });
+
+// The longest words each kind of problem puts in the pill, at every width the nav shares the row.
+const LONGEST = {
+  'Index offline': { health: 'down', daemons: [] },
+  'Some workers stopped': { health: 'degraded', daemons: [] },
+  'Rebuilding index 100%': { health: 'ok', daemons: [], rebuilding: '2026-12-15T09:00:00Z', sync_progress: { done: 5, total: 5 } },
+} as const;
+
+for (const [words, body] of Object.entries(LONGEST)) {
+  for (const width of [700, 800, 960, 1000]) {
+    test(`at ${width} px the nav stays clear of "${words}"`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      const where = stage('populated');
+      await signIn(page, where, user(where, 'admin'));
+      await page.route('**/api/index/status', async (route) => {
+        const real = await route.fetch();
+        await route.fulfill({ response: real, json: { ...(await real.json()), ...body } });
+      });
+      await page.goto(`${where.url}/index`);
+      const pill = page.locator('header [role="status"] a');
+      await expect(pill).toHaveAccessibleName(words);
+      const [nav, status, account] = await Promise.all([
+        box(page.locator('nav[aria-label="Main"]')),
+        box(pill),
+        box(page.locator('header button[aria-label$="account menu"]')),
+      ]);
+      expect(nav.right, 'nav clear of the status').toBeLessThanOrEqual(status.left);
+      expect(status.right, 'status clear of the account button').toBeLessThanOrEqual(account.left);
+    });
+  }
+}
+
+// A wider fallback font must not push the pill into the nav: the label gives way with an ellipsis.
+for (const width of [800, 900, 959, 960]) {
+  test(`at ${width} px a wide font in the pill leaves the nav clear`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const where = stage('populated');
+    await signIn(page, where, user(where, 'admin'));
+    await page.route('**/api/index/status', async (route) => {
+      const real = await route.fetch();
+      await route.fulfill({ response: real, json: { ...(await real.json()), ...LONGEST['Rebuilding index 100%'] } });
+    });
+    await page.goto(`${where.url}/index`);
+    const pill = page.locator('header [role="status"] a');
+    await expect(pill).toHaveAccessibleName('Rebuilding index 100%');
+    await page.addStyleTag({ content: 'header [role="status"] a { font-family: Verdana, "Courier New", monospace !important; }' });
+    const [nav, status, account] = await Promise.all([
+      box(page.locator('nav[aria-label="Main"]')),
+      box(pill),
+      box(page.locator('header button[aria-label$="account menu"]')),
+    ]);
+    expect(nav.right, 'nav clear of the status').toBeLessThanOrEqual(status.left);
+    expect(status.right, 'status clear of the account button').toBeLessThanOrEqual(account.left);
+  });
+}
