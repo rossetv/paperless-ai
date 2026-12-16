@@ -6,6 +6,7 @@ import pytest
 
 from store.models import ChunkInput, DocumentMeta, TaxonomyEntry
 from store.reader import StoreReader
+from store.reader._filters import MAX_FTS_TERMS
 from tests.helpers.factories import make_search_filters
 from tests.helpers.store import open_reader, open_writer
 from tests.unit.store.conftest import unit_vec
@@ -134,27 +135,44 @@ def test_newest_document_chunks_orders_by_date_not_id(reader: StoreReader) -> No
     assert [h.document_id for h in hits] == [12]
 
 
-def test_keyword_ids_find_terms_in_different_chunks(db_path: str) -> None:
+def _chunks(*texts: str) -> list[ChunkInput]:
+    return [
+        ChunkInput(chunk_index=i, text=t, page_hint=1, embedding=unit_vec(4, i % 4))
+        for i, t in enumerate(texts)
+    ]
+
+
+def test_keyword_ids_find_terms_in_different_chunks_and_need_every_one(
+    db_path: str,
+) -> None:
     writer = open_writer(db_path)
     writer.upsert_document(
-        _doc(1, "2024-01-01T00:00:00", 10),
-        [
-            ChunkInput(
-                chunk_index=0, text="alpha", page_hint=1, embedding=unit_vec(4, 0)
-            ),
-            ChunkInput(
-                chunk_index=1, text="bravo", page_hint=1, embedding=unit_vec(4, 1)
-            ),
-        ],
+        _doc(1, "2024-01-01T00:00:00", 10), _chunks("alpha", "bravo")
+    )
+    writer.upsert_document(
+        _doc(2, "2024-01-02T00:00:00", 10), _chunks("alpha", "other")
     )
     writer.close()
     opened = open_reader(db_path)
     try:
-        assert opened.keyword_document_ids(
-            ["alpha", "bravo"], make_search_filters()
-        ) == {1}
+        found = opened.keyword_document_ids(["alpha", "bravo"], make_search_filters())
     finally:
         opened.close()
+    assert found == {1}
+
+
+def test_keyword_ids_read_no_more_terms_than_keyword_search(db_path: str) -> None:
+    words = [f"word{n}" for n in range(MAX_FTS_TERMS)]
+    writer = open_writer(db_path)
+    writer.upsert_document(_doc(1, "2024-01-01T00:00:00", 10), _chunks(" ".join(words)))
+    writer.close()
+    opened = open_reader(db_path)
+    try:
+        # Past the cap a term is ignored, as keyword search ignores it.
+        found = opened.keyword_document_ids([*words, "absent"], make_search_filters())
+    finally:
+        opened.close()
+    assert found == {1}
 
 
 def test_chunk_counts_count_every_chunk_of_each_document(reader: StoreReader) -> None:

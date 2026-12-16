@@ -128,6 +128,13 @@ class StoreReader:
             self._conn, self._query_lock, terms, filters
         )
 
+    def document_chunks(self, document_ids: Collection[int]) -> list[ChunkHit]:
+        """Return every chunk of *document_ids*, in order.
+
+        See :func:`store.reader._counts.document_chunks`.
+        """
+        return _counts.document_chunks(self._conn, self._query_lock, document_ids)
+
     def chunk_counts(self, document_ids: Collection[int]) -> dict[int, int]:
         """Return how many chunks each of *document_ids* has.
 

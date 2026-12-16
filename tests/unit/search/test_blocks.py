@@ -506,24 +506,27 @@ def test_a_real_row_named_total_keeps_its_row_and_loses_the_table_total() -> Non
     assert table["total"] is None
 
 
-def test_part_coverage_drops_whatever_cites_more_than_one_document() -> None:
+def test_part_coverage_drops_sums_over_several_documents_and_keeps_shared_facts() -> (
+    None
+):
     figure = _figure(aggregate=False, label="Water, 2024", cite=[11, 12])
     rows = [
         {"cells": ["Premium", 100.0], "cite": [11], "aggregate": False},
-        {"cells": ["Total paid", 220.0], "cite": [11, 12], "aggregate": False},
+        {"cells": ["Paid in 2024", 220.0], "cite": [11, 12], "aggregate": True},
+        {"cells": ["Policy", 5.0], "cite": [11, 12], "aggregate": False},
     ]
     facts = _facts(
         items=[
-            _fact("Policy number", aggregate=False),
-            {**_fact("Total paid", aggregate=False), "cite": [11, 12]},
+            {**_fact("Renews on", aggregate=False), "cite": [11, 12]},
+            {**_fact("Paid in all", aggregate=True), "cite": [11, 12]},
         ]
     )
     timeline = {
         "type": "timeline",
         "title": "",
         "events": [
-            _event("Bill paid", aggregate=False),
-            {**_event("Paid £600 in all for 2024", aggregate=False), "cite": [11, 12]},
+            {**_event("Renewal letter sent", aggregate=False), "cite": [11, 12]},
+            {**_event("Paid £600 in all for 2024", aggregate=True), "cite": [11, 12]},
         ],
     }
     chart = _chart(
@@ -540,9 +543,9 @@ def test_part_coverage_drops_whatever_cites_more_than_one_document() -> None:
 
     assert [b["type"] for b in blocks] == ["table", "facts", "timeline", "chart"]
     table, kept_facts, kept_timeline, kept_chart = blocks
-    assert [r["cells"][0] for r in table["rows"]] == ["Premium"]  # type: ignore[index]
-    assert [i["label"] for i in kept_facts["items"]] == ["Policy number"]  # type: ignore[index]
-    assert [e["title"] for e in kept_timeline["events"]] == ["Bill paid"]  # type: ignore[index]
+    assert [r["cells"][0] for r in table["rows"]] == ["Premium", "Policy"]  # type: ignore[index]
+    assert [i["label"] for i in kept_facts["items"]] == ["Renews on"]  # type: ignore[index]
+    assert [e["title"] for e in kept_timeline["events"]] == ["Renewal letter sent"]  # type: ignore[index]
     assert [p["label"] for p in kept_chart["points"]] == ["Jan", "Feb", "Mar"]  # type: ignore[index]
 
 
@@ -550,7 +553,9 @@ def test_part_coverage_drops_whatever_cites_more_than_one_document() -> None:
     "block",
     [
         _figure(cite=[11, 12]),
-        _facts(items=[{"label": "Paid", "value": "£9", "cite": [11, 12]}]),
+        _facts(
+            items=[{"label": "Paid", "value": "£9", "cite": [11], "aggregate": True}]
+        ),
         _table(
             rows=[
                 {"cells": ["A", 1.0], "cite": [11]},
@@ -559,7 +564,7 @@ def test_part_coverage_drops_whatever_cites_more_than_one_document() -> None:
         ),
         _chart(),
     ],
-    ids=["figure", "fact", "table-total", "chart-average"],
+    ids=["figure", "flagged-fact", "table-total", "chart-average"],
 )
 def test_a_value_over_several_documents_states_an_aggregate(block: object) -> None:
     assert states_aggregate([block])
@@ -568,8 +573,17 @@ def test_a_value_over_several_documents_states_an_aggregate(block: object) -> No
 def test_values_one_document_states_are_no_aggregate() -> None:
     single = [
         _figure(cite=[11]),
+        # One bill's own total.
+        _figure(aggregate=True, cite=[11]),
         _table(rows=[{"cells": ["A", 1.0], "cite": [11]}]),
         _chart(average=False),
         _facts(),
+        # A fact or event with two sources is still one value, not a sum.
+        _facts(items=[{"label": "Renews on", "value": "1 May", "cite": [11, 12]}]),
+        {
+            "type": "timeline",
+            "title": "",
+            "events": [_event("Renewal letter sent") | {"cite": [11, 12]}],
+        },
     ]
     assert not states_aggregate(single)

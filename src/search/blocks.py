@@ -325,13 +325,16 @@ def _spans_documents(raw: object) -> bool:
 
 
 def _is_aggregate_part(raw: object, label_key: str) -> bool:
-    """Whether a fact or event is a sum, average or count: flagged, named one, or
-    drawn from several documents."""
+    """Whether a fact or event is a sum, average or count: flagged, or named one.
+
+    One citing several documents is not, by that alone: a renewal date can
+    rest on the policy and its letter.
+    """
     if not isinstance(raw, dict):
         return False
     text = raw.get(label_key)
     named = isinstance(text, str) and bool(_AGGREGATE_NAME.fullmatch(text))
-    return _flag(raw) is True or named or _spans_documents(raw)
+    return _flag(raw) is True or named
 
 
 def _named_total(raw: Mapping[str, object]) -> bool:
@@ -346,11 +349,8 @@ def _named_total(raw: Mapping[str, object]) -> bool:
 
 
 def _is_total_row(raw: object) -> bool:
-    """Whether a row is a sum, average or count: flagged, named as one, or drawn
-    from several documents."""
-    return isinstance(raw, dict) and (
-        _flag(raw) is True or _named_total(raw) or _spans_documents(raw)
-    )
+    """Whether a row is a sum, average or count: flagged, or named as one."""
+    return isinstance(raw, dict) and (_flag(raw) is True or _named_total(raw))
 
 
 def _without_counted_rows(raw: Mapping[str, object]) -> Mapping[str, object]:
@@ -412,35 +412,70 @@ def _without_aggregates(raw: Mapping[str, object]) -> Mapping[str, object] | Non
     return raw
 
 
-def states_aggregate(raw: object) -> bool:
-    """Whether the model's raw blocks state a value over more than one document.
+def _aggregate_parts(block: Mapping[str, object]) -> list[object]:
+    """The parts of a raw block that add up several documents.
 
-    A figure, row, fact or event citing several documents, a table total over
-    rows citing several, or a chart average: each means the answer adds up a
-    set, whatever the question looked like.
+    A figure citing several documents, a part flagged as an aggregate, every
+    row under a table total and every point under a chart average. A figure
+    from one document (its own total) and a fact or event with several
+    sources are single values, not sums of a set.
+    """
+    kind = block.get("type")
+    if kind == "figure":
+        return [block] if _spans_documents(block) else []
+    parts_key = {
+        "table": "rows",
+        "facts": "items",
+        "timeline": "events",
+        "chart": "points",
+    }.get(str(kind))
+    parts = block.get(parts_key) if parts_key else None
+    if not isinstance(parts, list):
+        return []
+    adds_all = (kind == "table" and _has_total(block)) or (
+        kind == "chart" and block.get("average") is True
+    )
+    if adds_all:
+        return list(parts)
+    return [p for p in parts if isinstance(p, dict) and _flag(p) is True]
+
+
+def states_aggregate(raw: object) -> bool:
+    """Whether the model's raw blocks add up more than one document.
+
+    True for a figure over several documents, any part flagged as an
+    aggregate, a table total over rows from several documents, and
+    a chart average: each means the answer sums a set, whatever the question
+    looked like.
     """
     if not isinstance(raw, list):
         return False
     for block in raw:
         if not isinstance(block, dict):
             continue
-        kind = block.get("type")
-        if kind == "figure" and _spans_documents(block):
+        parts = _aggregate_parts(block)
+        if block.get("type") in ("figure", "facts", "timeline") and parts:
             return True
-        if kind == "chart" and block.get("average") is True:
+        if block.get("type") == "chart" and block.get("average") is True:
             return True
-        parts_key = {"table": "rows", "facts": "items", "timeline": "events"}.get(
-            str(kind)
-        )
-        parts = block.get(parts_key) if parts_key else None
-        if not isinstance(parts, list):
-            continue
-        if any(_spans_documents(part) for part in parts):
-            return True
-        if kind == "table" and _has_total(block):
-            if len(set().union(*(_cited(part) for part in parts))) > 1:
+        if block.get("type") == "table" and parts:
+            flagged = any(isinstance(p, dict) and _flag(p) is True for p in parts)
+            spanned = set().union(*(_cited(p) for p in parts))
+            if flagged or (_has_total(block) and len(spanned) > 1):
                 return True
     return False
+
+
+def aggregate_citations(raw: object) -> set[int]:
+    """Every document the model's raw sums, averages and counts cite."""
+    if not isinstance(raw, list):
+        return set()
+    cited: set[int] = set()
+    for block in raw:
+        if isinstance(block, dict):
+            for part in _aggregate_parts(block):
+                cited |= _cited(part)
+    return cited
 
 
 def read_blocks(
