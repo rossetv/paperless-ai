@@ -1097,8 +1097,8 @@ describe('SettingsScreen', () => {
       const answer = await openJob('Answering agent');
       const select = within(answer).getByRole('combobox', { name: 'Answering agent model' });
       expect(optionTexts(select)).toEqual([
-        'Opus 5.5 · $4 / $20 · recommended',
-        'Sonnet 5.5 · $2 / $10',
+        'Opus 5.5 · $4 / $20',
+        'Sonnet 5.5 · $2 / $10 · recommended',
         'Haiku 5.5 · $1 / $5',
         'Claude 3 Old',
         'Other model…',
@@ -1110,7 +1110,7 @@ describe('SettingsScreen', () => {
     });
 
     it('lets the owner type any model id under Other model', async () => {
-      await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' });
+      await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-sonnet-5-5' });
       const answer = await openJob('Answering agent');
       expect(within(answer).queryByRole('textbox', { name: 'Answering agent model, model ID' })).toBeNull();
       await userEvent.selectOptions(within(answer).getByRole('combobox', { name: 'Answering agent model' }), 'Other model…');
@@ -1184,7 +1184,7 @@ describe('SettingsScreen', () => {
     });
 
     it('names what each provider runs when the jobs are split', async () => {
-      await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' });
+      await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-sonnet-5-5' });
       expect(within(screen.getByRole('region', { name: 'OpenAI' })).getByText(/^Used for:/)).toHaveTextContent(
         'Used for: reading scans, sorting, search index',
       );
@@ -1228,7 +1228,7 @@ describe('SettingsScreen', () => {
         CLASSIFY_PROVIDER: 'anthropic',
         CLASSIFY_MODELS: ['claude-sonnet-5-5'],
         SEARCH_ANSWER_PROVIDER: 'anthropic',
-        SEARCH_ANSWER_MODEL: 'claude-opus-5-5',
+        SEARCH_ANSWER_MODEL: 'claude-sonnet-5-5',
         ANTHROPIC_API_KEY: '********',
       });
       const all = screen.getByRole('radiogroup', { name: 'Provider for every job' });
@@ -1239,7 +1239,7 @@ describe('SettingsScreen', () => {
     });
 
     it('says the jobs are mixed and selects no provider when they differ', async () => {
-      await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' });
+      await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-sonnet-5-5' });
       const all = await screen.findByRole('radiogroup', { name: /^Provider for every job, mixed/ });
       expect(within(all).getAllByRole('radio').filter((r) => r.getAttribute('aria-checked') === 'true')).toHaveLength(0);
       expect(screen.getByText('Mixed: each job is set below.')).toBeInTheDocument();
@@ -1252,7 +1252,7 @@ describe('SettingsScreen', () => {
       await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Provider for every job' })).getByRole('radio', { name: 'Anthropic' }));
       await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
       await waitFor(() =>
-        expect(savedChanges()).toMatchObject({ SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' }),
+        expect(savedChanges()).toMatchObject({ SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-sonnet-5-5' }),
       );
       expect(savedChanges()).not.toHaveProperty('SEARCH_NOTES_PROVIDER');
       expect(savedChanges()).not.toHaveProperty('SEARCH_JUDGE_PROVIDER');

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Jobs } from './Jobs';
 import { CATALOGUE } from './__fixtures__/catalogue';
@@ -15,7 +15,7 @@ const VALUES: SettingsDraft = {
   EMBEDDING_MODEL: 'text-embedding-3-small',
 };
 
-function renderJobs() {
+function renderJobs(open: 'ocr' | 'answer' = 'ocr') {
   const onChange = vi.fn();
   const props: PageProps = {
     values: VALUES,
@@ -30,7 +30,7 @@ function renderJobs() {
     catalogueFailed: false,
     connections: { status: () => ({ tone: 'untested', label: 'Not tested yet' }), test: vi.fn() },
   };
-  render(<Jobs {...props} openJobs={new Set(['ocr'])} onToggle={vi.fn()} onChoseOllama={vi.fn()} />);
+  render(<Jobs {...props} openJobs={new Set([open])} onToggle={vi.fn()} onChoseOllama={vi.fn()} />);
   return onChange;
 }
 
@@ -45,5 +45,13 @@ describe('Jobs', () => {
     const onChange = renderJobs();
     await userEvent.click(screen.getByRole('button', { name: 'Move Claude 3 Old up' }));
     expect(onChange).toHaveBeenLastCalledWith('OCR_MODELS', ['claude-sonnet-5-5', 'claude-3-old', 'claude-opus-5-5']);
+  });
+
+  it('tells the answering agent’s model it must be able to call tools, and no other job’s', () => {
+    renderJobs('answer');
+    expect(screen.getByText('The model must be able to call tools.')).toBeInTheDocument();
+    cleanup();
+    renderJobs('ocr');
+    expect(screen.queryByText(/call tools/)).not.toBeInTheDocument();
   });
 });
