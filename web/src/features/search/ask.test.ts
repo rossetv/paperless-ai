@@ -169,6 +169,24 @@ describe('progressSteps', () => {
     ]);
   });
 
+  it('says a set question waits for another to finish, then moves on to checking under the same key', () => {
+    const matched = [record('plan'), record('match', { matched: 812, reading: 300 })];
+    const waiting = progressSteps(matched, 'read', 2421, { phase: 'wait', done: 0, total: 0 });
+    expect(waiting.map((s) => [s.key, s.label, s.done])).toEqual([
+      ['search', 'Found 812 matching documents', true],
+      ['read', 'Waiting for another question to finish', false],
+    ]);
+    const checking = progressSteps(matched, 'read', 2421, { phase: 'read', done: 10, total: 300 });
+    expect(checking[1]?.key).toBe('read');
+    expect(checking[1]?.label).toBe('Checking 10 of 300 documents');
+  });
+
+  it('shows no step for a progress name it does not know', () => {
+    const matched = [record('plan'), record('match', { matched: 812, reading: 300 })];
+    const steps = progressSteps(matched, null, 2421, { phase: 'later' as 'wait', done: 1, total: 2 });
+    expect(steps.map((s) => s.key)).toEqual(['search']);
+  });
+
   it('shows the last few of a set being checked as they are, not rounded down', () => {
     const steps = progressSteps([record('match', { matched: 296 })], 'read', 2421, { phase: 'read', done: 296, total: 296 });
     expect(steps[1]?.label).toBe('Checking 296 of 296 documents');

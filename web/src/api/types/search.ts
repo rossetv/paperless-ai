@@ -195,7 +195,10 @@ export interface PhaseProgressEvent {
 }
 
 /** A long phase's progress, as the live steps keep it. */
-export type PhaseProgress = Pick<PhaseProgressEvent, 'phase' | 'done' | 'total'>;
+export type PhaseProgress = Pick<PhaseProgressEvent, 'done' | 'total'> & {
+  /** `wait` while a set question waits for a free reading slot. */
+  phase: SearchPhase | 'wait';
+};
 
 /** The terminal success frame carrying the full search response (`type: "result"`). */
 export interface ResultEvent {
