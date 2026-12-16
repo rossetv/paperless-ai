@@ -10,7 +10,10 @@ import json
 import math
 import re
 import threading
+import time
+from contextlib import nullcontext
 from dataclasses import replace
+from types import SimpleNamespace
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -819,3 +822,65 @@ def test_a_refinement_bound_to_dates_stops_listing_what_is_outside_the_set(
     first, last = llm.synthesiser_prompts
     assert _shown(first) - INSURER, "a lookup lists what is outside its set"
     assert _shown(last) <= INSURER
+
+
+def test_the_scan_makes_no_more_calls_than_noting_may(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+
+    calls: list[int] = []
+
+    class Scanner:
+        def recorded_call_outcomes(self):  # type: ignore[no-untyped-def]
+            return nullcontext([])
+
+        def scan(self, _query, pack, usage_sink):  # type: ignore[no-untyped-def]
+            calls.append(len(pack))
+            return {}
+
+    def candidate(i: int) -> lookup_path.Candidate:
+        chunk = RetrievedChunk(
+            chunk_id=i, document_id=i, text="x", page_hint=None, rrf_score=0.0
+        )
+        return lookup_path.Candidate(i, (chunk,), (chunk,))
+
+    monkeypatch.setattr(lookup_path, "MAX_NOTE_CALLS", 2)
+    monkeypatch.setattr(fact_reader, "PACK_DOCUMENTS", 1)
+    run = SimpleNamespace(
+        workers=1,
+        deadline=time.monotonic() + 60,
+        record_calls=lambda _n: None,
+        usage_sink=[],
+        outcomes=[],
+        model="m",
+        provider="p",
+        clock=time.monotonic,
+    )
+
+    lookup_path.scan(
+        "q",
+        [candidate(i) for i in range(1, 6)],
+        documents={},
+        scanner=Scanner(),  # type: ignore[arg-type]
+        run=run,  # type: ignore[arg-type]
+    )
+
+    assert len(calls) == 2
+
+
+def test_candidates_past_the_listing_are_counted_in_the_partial_reason() -> None:
+    from search.core import _partial_reason
+    from search.models import Answered, Coverage
+
+    outcome = Answered(answer="a", citations=(), answer_status="partial")
+    coverage = Coverage(matched=230, read=10, basis="filters")
+
+    reason = _partial_reason(outcome, coverage, unread=[], unseen=30)
+
+    assert (
+        reason
+        == "10 of 230 matching documents read in full; 30 more matching documents were not looked at"
+    )
+    assert _partial_reason(outcome, coverage, unread=[]) == (
+        "10 of 230 matching documents read in full"
+    )

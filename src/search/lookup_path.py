@@ -367,7 +367,9 @@ def scan(
     run: PackRun,
 ) -> dict[int, CandidateScore]:
     """Score *candidates* against *query* with the candidate scanner; one it
-    did not score by the deadline is absent."""
+    did not score by the deadline is absent. Long documents are cut to
+    :data:`MAX_NOTE_PARTS` parts and the calls to :data:`MAX_NOTE_CALLS`, as
+    noting is."""
     scores: dict[int, CandidateScore] = {}
 
     def work(pack: list[FactDocument]) -> _PackResult[CandidateScore]:
@@ -380,11 +382,15 @@ def scan(
         scores.update(found)
 
     _run_packs(
-        pack_documents(
-            [
-                _fact_document(candidate, documents.get(candidate.document_id))
-                for candidate in candidates
-            ]
+        _within_calls(
+            pack_documents(
+                [
+                    _fact_document(candidate, documents.get(candidate.document_id))
+                    for candidate in candidates
+                ],
+                MAX_NOTE_PARTS,
+            ),
+            MAX_NOTE_CALLS,
         ),
         work,
         run,
