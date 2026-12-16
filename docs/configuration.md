@@ -130,7 +130,7 @@ Changing the embedding provider or model, or the chunk size or overlap, needs a 
 | `SEARCH_SESSION_TTL` | `604800` | Seconds a "keep me signed in" session lasts. Other sessions last 8 hours. |
 | `SEARCH_MAX_CONCURRENT` | `4` | Searches answered at once. |
 | `SEARCH_KEY_DAILY_TOKEN_QUOTA` | `1000000` | LLM tokens one API key may spend per UTC day on answered searches (`/api/search` and the MCP `deep_search` tool). An answer is estimated to cost 15,000 to 35,000 tokens at the default search settings, so the default allows a few dozen a day; `0` for no limit. Signed-in users are never limited. |
-| `SEARCH_CACHE_TTL_SECONDS` | `14400` | How long answers are cached; `0` turns the cache off. It clears whenever the index changes. |
+| `SEARCH_CACHE_TTL_SECONDS` | `14400` | How long answers stay in memory; `0` turns answer caching off. Answers are also saved, so a repeat question is answered after a restart, until the index or an answer setting changes (or 30 days pass). |
 | `SEARCH_TOP_K` | `10` | Documents the answer is written from. |
 | `SEARCH_MAX_REFINEMENTS` | `1` | Extra retrieve-and-answer rounds when the first answer falls short. Each round costs several LLM calls. |
 | `SEARCH_IDENTITY_AWARE` | `true` | Tell the models who is asking, so "my passport" means yours. |

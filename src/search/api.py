@@ -398,7 +398,7 @@ def create_app(
     )
 
     if resolved_core is not None:
-        _seed_core_cache(app_db_path, resolved_core)
+        _seed_core_cache(app_db_path, resolved_core, settings)
 
     def current_settings() -> Settings:
         live_core = _resolve_search_core(app_db_path)
@@ -494,7 +494,12 @@ def _resolve_search_core(app_db_path: str) -> SearchCore:
     from appdb.connection import connect  # noqa: PLC0415
     from appdb.schema import ensure_schema  # noqa: PLC0415
     from common.config import current_settings_with_version  # noqa: PLC0415
-    from search.cache import reset_search_result_cache  # noqa: PLC0415
+    from search.cache import (  # noqa: PLC0415
+        configure_answer_store,
+        reset_search_result_cache,
+        settings_fingerprint,
+        tidy_answer_store,
+    )
 
     conn = connect(app_db_path)
     try:
@@ -519,11 +524,20 @@ def _resolve_search_core(app_db_path: str) -> SearchCore:
         # core in the cache.
         cache_version, settings = current_settings_with_version(app_db_path)
         # A config change can alter the answer to an identical query (model,
-        # top-k, prompts, ...), and the result cache is keyed only on the index
-        # version, so drop it rather than serve pre-change answers until the TTL.
-        # Dropped before the build: a core stamps the cache generation it is
-        # built under and uses the cache only while that generation holds.
+        # top-k, prompts, ...). The in-memory cache does not know the settings,
+        # so it is dropped; stored answers are keyed on the settings fingerprint,
+        # so the old ones stop matching and the next save prunes them. Dropped
+        # before the build:
+        # a core stamps the cache generation it is built under and uses the
+        # cache only while that generation holds.
         reset_search_result_cache()
+        fingerprint = settings_fingerprint(settings)
+        configure_answer_store(app_db_path, fingerprint)
+        tidy_answer_store(
+            app_db_path,
+            ttl_seconds=settings.SEARCH_CACHE_TTL_SECONDS,
+            fingerprint=fingerprint,
+        )
         setup_libraries(settings)
         llm_limiter.init(settings.LLM_MAX_CONCURRENT)
         core, _store_reader = _resolve_components(settings, None, None)
@@ -536,10 +550,23 @@ def _reset_core_cache_for_test() -> None:
     _CORE_CACHE.clear()
 
 
-def _seed_core_cache(app_db_path: str, core: SearchCore) -> None:
-    """Prime the core cache with the startup-built *core*."""
+def _seed_core_cache(app_db_path: str, core: SearchCore, settings: Settings) -> None:
+    """Prime the core cache with the startup-built *core*, built from *settings*."""
     from appdb import config as config_store  # noqa: PLC0415
     from appdb.connection import connect  # noqa: PLC0415
+    from search.cache import (  # noqa: PLC0415
+        configure_answer_store,
+        settings_fingerprint,
+        tidy_answer_store,
+    )
+
+    fingerprint = settings_fingerprint(settings)
+    configure_answer_store(app_db_path, fingerprint)
+    tidy_answer_store(
+        app_db_path,
+        ttl_seconds=settings.SEARCH_CACHE_TTL_SECONDS,
+        fingerprint=fingerprint,
+    )
 
     conn = connect(app_db_path)
     try:
