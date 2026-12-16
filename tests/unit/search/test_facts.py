@@ -115,6 +115,14 @@ def test_a_number_must_equal_one_in_its_quote_sign_and_point_included(value, quo
         ("-1284.00", "Refund -£1,284.00"),
         ("-1284.00", "Balance £1,284.00 CR"),
         ("-12.50", "Amount 12.50 credit"),
+        ("-45.00", "Refund £-45.00"),
+        ("-45.00", "Refund 45.00-"),
+        ("45.00", "Electricity – £45.00"),
+        ("45.00", "Total due - £45.00"),
+        ("45.00", "£45.00 - thank you"),
+        ("45.00", "£45.00 via credit card"),
+        ("45.00", "£45.00 Credit card payment"),
+        ("123456.00", "Total ₹1,23,456.00"),
         ("1284", "Total 1,284"),
     ],
 )
@@ -472,3 +480,11 @@ def test_the_average_of_a_plain_number_is_rounded():
     facts = aggregate([1, 2, 3], read, intent="total", fields=(kwh,), measure="kwh")
 
     assert fill_placeholders("{{average}}", facts) == "3.33 per document"
+
+
+@pytest.mark.parametrize(
+    "quote",
+    ["Electricity – £45.00", "Total due - £45.00", "£45.00 via credit card"],
+)
+def test_a_separator_dash_or_credit_card_does_not_make_a_charge_a_credit(quote):
+    assert read_value(AMOUNT, "-45.00", currency="GBP", quote=quote, text=quote) is None
