@@ -322,3 +322,16 @@ def test_keyword_listing_with_a_document_scope_lists_only_scoped_documents(
 
     assert sorted(d["document_id"] for d in out["documents"]) == [1, 3]
     assert out["total"] == 2
+
+
+def test_a_search_during_an_index_rebuild_says_the_index_is_not_ready(
+    core, app_db, monkeypatch
+) -> None:
+    from store import SchemaNotReadyError
+
+    fake = _fake(monkeypatch, "Never.")
+    core._store_reader.get_stats.side_effect = SchemaNotReadyError("no schema")
+
+    with pytest.raises(SchemaNotReadyError):
+        _ask(core, app_db, "Anything?")
+    assert fake.calls == []
