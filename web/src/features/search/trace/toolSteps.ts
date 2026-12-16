@@ -71,9 +71,10 @@ export function toolStepSummary(phase: string, detail: Record<string, unknown>):
     case 'list_filters':
       return 'Listed filters';
     case 'answer':
-      return 'Writing the answer';
+      return 'Wrote the answer';
     default:
-      return `Used ${phase}`;
+      // A tool's id is not words a person reads.
+      return 'Looked something up';
   }
 }
 
@@ -91,6 +92,6 @@ export function toolStepRunning(phase: string): string {
     case 'answer':
       return 'Writing the answer';
     default:
-      return `Using ${phase}`;
+      return 'Looking something up';
   }
 }

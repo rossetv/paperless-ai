@@ -66,7 +66,7 @@ describe('formatCostLabel', () => {
         { prompt: 1200, completion: 40, reasoning: 0, total: 1240 },
         { usd: 0.004, local: false },
       ),
-    ).toBe('1.2k tok · $0.004');
+    ).toBe('1.2k tokens · $0.004');
   });
 
   it('shows $0 for a local provider', () => {
@@ -75,7 +75,7 @@ describe('formatCostLabel', () => {
         { prompt: 10, completion: 20, reasoning: 0, total: 30 },
         { usd: 0, local: true },
       ),
-    ).toBe('30 tok · $0');
+    ).toBe('30 tokens · $0');
   });
 
   it('shows — for an unpriced (null usd) cost', () => {
@@ -84,7 +84,7 @@ describe('formatCostLabel', () => {
         { prompt: 10, completion: 20, reasoning: 0, total: 30 },
         { usd: null, local: false },
       ),
-    ).toBe('30 tok · —');
+    ).toBe('30 tokens · —');
   });
 
   it('shows — when the phase has tokens but a null cost', () => {
@@ -93,7 +93,7 @@ describe('formatCostLabel', () => {
         { prompt: 10, completion: 20, reasoning: 0, total: 30 },
         null,
       ),
-    ).toBe('30 tok · —');
+    ).toBe('30 tokens · —');
   });
 });
 
@@ -457,7 +457,7 @@ describe('phaseToStages', () => {
   it('maps completed records to done stages with cost chips', () => {
     const stages = phaseToStages([planRecord], null);
     expect(stages).toHaveLength(1);
-    expect(stages[0]?.costLabel).toBe('110 tok · $0.001');
+    expect(stages[0]?.costLabel).toBe('110 tokens · $0.001');
     expect(stages[0]?.detailNode).toBeTruthy();
   });
 
@@ -980,14 +980,14 @@ describe('cache and model in the trace', () => {
 
   it('shows tokens served from the cache before the cost', () => {
     expect(formatCostLabel({ ...tokens, cached: 3100 }, { usd: 0.012, local: false })).toBe(
-      '4.6k tok · 3.1k from cache · $0.012',
+      '4.6k tokens · 3.1k from cache · $0.012',
     );
   });
 
   it('omits the cache part when nothing was cached', () => {
     const cost = { usd: 0.012, local: false };
-    expect(formatCostLabel({ ...tokens, cached: 0 }, cost)).toBe('4.6k tok · $0.012');
-    expect(formatCostLabel(tokens, cost)).toBe('4.6k tok · $0.012');
+    expect(formatCostLabel({ ...tokens, cached: 0 }, cost)).toBe('4.6k tokens · $0.012');
+    expect(formatCostLabel(tokens, cost)).toBe('4.6k tokens · $0.012');
   });
 
   it('shows what caching saved only when it is above zero', () => {
@@ -998,10 +998,10 @@ describe('cache and model in the trace', () => {
       llm_calls: 3,
     };
     expect(formatSummaryCostLabel({ ...base, cache_saved_usd: 0.006 })).toBe(
-      '21.6k tok · $0.072 · caching saved $0.0060',
+      '21.6k tokens · $0.072 · caching saved $0.0060',
     );
-    expect(formatSummaryCostLabel({ ...base, cache_saved_usd: 0 })).toBe('21.6k tok · $0.072');
-    expect(formatSummaryCostLabel(base)).toBe('21.6k tok · $0.072');
+    expect(formatSummaryCostLabel({ ...base, cache_saved_usd: 0 })).toBe('21.6k tokens · $0.072');
+    expect(formatSummaryCostLabel(base)).toBe('21.6k tokens · $0.072');
   });
 
   it('formats savings with four decimals under a dollar', () => {
@@ -1049,7 +1049,7 @@ describe('phaseToStages for agent steps', () => {
     ] as unknown as Parameters<typeof phaseToStages>[0];
     expect(phaseToStages(records, 'answer').map((s) => s.label)).toEqual([
       "Searched 'invoice' · 4 results",
-      'Used mystery',
+      'Looked something up',
       'Writing the answer',
     ]);
   });
