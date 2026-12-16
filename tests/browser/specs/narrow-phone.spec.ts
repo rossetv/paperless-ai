@@ -148,3 +148,27 @@ for (const [words, body] of Object.entries(LONGEST)) {
     });
   }
 }
+
+// A wider fallback font must not push the pill into the nav: the label gives way with an ellipsis.
+for (const width of [800, 900, 959, 960]) {
+  test(`at ${width} px a wide font in the pill leaves the nav clear`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const where = stage('populated');
+    await signIn(page, where, user(where, 'admin'));
+    await page.route('**/api/index/status', async (route) => {
+      const real = await route.fetch();
+      await route.fulfill({ response: real, json: { ...(await real.json()), ...LONGEST['Rebuilding index 100%'] } });
+    });
+    await page.goto(`${where.url}/index`);
+    const pill = page.locator('header [role="status"] a');
+    await expect(pill).toHaveAccessibleName('Rebuilding index 100%');
+    await page.addStyleTag({ content: 'header [role="status"] a { font-family: Verdana, "Courier New", monospace !important; }' });
+    const [nav, status, account] = await Promise.all([
+      box(page.locator('nav[aria-label="Main"]')),
+      box(pill),
+      box(page.locator('header button[aria-label$="account menu"]')),
+    ]);
+    expect(nav.right, 'nav clear of the status').toBeLessThanOrEqual(status.left);
+    expect(status.right, 'status clear of the account button').toBeLessThanOrEqual(account.left);
+  });
+}
