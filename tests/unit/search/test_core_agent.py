@@ -278,8 +278,30 @@ def test_a_cached_answer_in_a_new_conversation_is_kept_for_its_follow_ups(
     assert fresh.conversation_id != first.conversation_id
     assert len(fake.calls) == 2
     sent = fake.calls[1]["items"]
-    assert sent[-2]["tool_calls"][0]["arguments"]["answer"] == "Once."
-    assert "Where is the lease?" in sent[-3]["text"]
+    assert "Where is the lease?" in sent[-2]["text"]
+    assert sent[-1]["text"].startswith("Once.")
+
+
+def test_a_cached_answer_is_kept_as_plain_text_that_names_its_sources(
+    core, app_db, monkeypatch
+) -> None:
+    core._store_reader.get_documents.return_value = [
+        make_indexed_document(
+            document_id=7,
+            title="Seven",
+            correspondent="North Lettings",
+            created="2024-01-15T00:00:00+00:00",
+        )
+    ]
+    _fake(monkeypatch, "In the drawer.")
+    _ask(core, app_db, "Where is the lease?")
+    fresh = _ask(core, app_db, "Where is the lease?")
+
+    kept = _stored(app_db, fresh.conversation_id).items
+    assert [i["role"] for i in kept] == ["user", "assistant"]
+    assert kept[1]["tool_calls"] == []
+    for shown in ("[doc 7]", "Seven", "North Lettings", "2024-01-15"):
+        assert shown in kept[1]["text"]
 
 
 def test_a_follow_up_to_a_cached_answer_can_cite_its_sources(
