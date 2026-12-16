@@ -729,6 +729,18 @@ def test_the_turn_that_crosses_the_token_allowance_leaves_one_answer_turn(
     assert result.budget_reached is True
 
 
+def test_a_cut_off_turn_past_the_token_allowance_is_not_asked_again(
+    tools, monkeypatch
+) -> None:
+    # Each fake model call spends 120 tokens.
+    model = FakeModel(_turn("Cut off mid", stop="length"), _turn("Unwanted."))
+    result = _run(model, monkeypatch, token_allowance=100)
+
+    assert len(model.requests) == 1
+    assert result.answer == "Cut off mid"
+    assert result.budget_reached is True
+
+
 def test_no_token_allowance_sets_no_token_ceiling(tools, monkeypatch) -> None:
     model = FakeModel(
         _turn("", [_call("keyword_search", "k", query="letter")]),

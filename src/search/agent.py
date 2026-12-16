@@ -284,7 +284,7 @@ def run_agent(
                     True,
                 )
             try:
-                turn = _turn(settings, convo, tools, deadline, records)
+                turn = _turn(settings, convo, tools, deadline, run)
             except Exception:
                 # Past a limit the person is owed an answer from what was
                 # found; before one, the failure is the answer's own.
@@ -492,11 +492,12 @@ def _turn(
     convo: list[dict[str, Any]],
     tools: list[ToolDef],
     deadline: float,
-    records: list[LlmCallUsage],
+    run: _Run,
 ) -> AssistantTurn:
     """One model turn; a turn cut off by its output limit is asked once more with room.
 
-    A full context window is not: more room to write would not help.
+    A full context window is not: more room to write would not help. Nor is a
+    turn that spent the token allowance, which leaves no room for another.
     """
 
     def send(max_tokens: int) -> AssistantTurn:
@@ -510,11 +511,13 @@ def _turn(
             max_tokens=max_tokens,
             step="search_agent",
             deadline=deadline,
-            usage_sink=records,
+            usage_sink=run.records,
         )
 
     turn = send(_MAX_TOKENS)
-    return send(_LONG_MAX_TOKENS) if turn.stop == "length" else turn
+    if turn.stop == "length" and not run.out_of_tokens():
+        return send(_LONG_MAX_TOKENS)
+    return turn
 
 
 def _call_tool(
