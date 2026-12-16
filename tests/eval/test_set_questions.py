@@ -35,8 +35,9 @@ from __future__ import annotations
 import json
 import re
 import threading
-from collections.abc import Iterator
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -113,14 +114,25 @@ class FakeFactReader:
 
     *fail_every* makes every n-th call reply with something that is not JSON.
     *unsigned_credits* quotes a credit note's figure without its minus sign.
+    *keeps* narrows which covered documents it judges to match, as a reader
+    told to demand more than the question asks would. *written* is how it
+    writes each value, ``{value}`` and ``{currency}`` filled in.
     """
 
     def __init__(
-        self, q: SetQuestion, *, fail_every: int = 0, unsigned_credits: bool = False
+        self,
+        q: SetQuestion,
+        *,
+        fail_every: int = 0,
+        unsigned_credits: bool = False,
+        keeps: Callable[[int], bool] | None = None,
+        written: str = "{value}",
     ) -> None:
         self._q = q
         self._fail_every = fail_every
         self._unsigned_credits = unsigned_credits
+        self._keeps = keeps
+        self._written = written
         self._lock = threading.Lock()
         self.calls = 0
         self.read: list[int] = []
@@ -142,7 +154,8 @@ class FakeFactReader:
             documents.append(
                 {
                     "document_id": doc_id,
-                    "matches": self._q.select(ARCHIVE.by_id(doc_id)),
+                    "matches": self._q.select(ARCHIVE.by_id(doc_id))
+                    and (self._keeps is None or self._keeps(doc_id)),
                     "values": self._values(text, names),
                 }
             )
@@ -158,8 +171,9 @@ class FakeFactReader:
         quote = found.group(0)
         if self._unsigned_credits and value.startswith("-"):
             quote = text[found.start(1) + 1 : found.end()]  # "38.48 GBP"
+        shown = self._written.format(value=value, currency=currency)
         return [
-            {"field": n, "value": value, "currency": currency, "quote": quote}
+            {"field": n, "value": shown, "currency": currency, "quote": quote}
             for n in names
         ]
 
@@ -527,11 +541,10 @@ def planner_like_plan(q: SetQuestion) -> str:
     filters at all, and a bare keyword. Each one, taken as it stands, pulls
     in documents of other kinds or other years."""
     plan = json.loads(scripted_plan(q))
-    period = {"date_from": q.date_from, "date_to": q.date_to}
     topic = q.semantic.split()[-3:-1]
     plan["specs"] = [
         plan["specs"][0],
-        _make_spec(semantic=q.semantic, **period),
+        _make_spec(semantic=q.semantic, date_from=q.date_from, date_to=q.date_to),
         _make_spec(semantic=" ".join(topic)),
         _make_spec(mode="keyword", semantic=None, keywords=[topic[-1].lower()]),
         *plan["specs"][2:],
@@ -567,7 +580,62 @@ def test_a_planner_like_plan_keeps_the_set_to_what_can_match(
 
 
 # --------------------------------------------------------------------------
+# Readers that judge or write differently from the scripted one
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="a reader's verdict alone decides membership, so rejected members "
+    "go unseen and the total reads as complete",
+)
+def test_a_reader_that_rejects_the_bills_asked_about_never_gives_a_complete_total(
+    store: StoreReader,
+) -> None:
+    q = BY_NAME["gas-total-2025"]
+    kept = _truth(q).distinct_ids[0]
+
+    run = _ask_set(q, store, reader=FakeFactReader(q, keeps=lambda i: i == kept))
+
+    assert run.result.answer_status == "partial"
+    assert "judged not to match" in run.result.answer
+    assert not _figures(run.result)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="the quote check reads a value only when written as a plain number",
+)
+@pytest.mark.parametrize(
+    "written", ["£{value}", "{value} {currency}", "{currency} {value}"]
+)
+def test_amounts_the_reader_writes_with_their_currency_still_add_up(
+    written: str, store: StoreReader
+) -> None:
+    q = BY_NAME["water-total-2021"]
+
+    run = _ask_set(q, store, reader=FakeFactReader(q, written=written))
+
+    assert run.facts is not None and not run.facts.missing
+    assert _totals(run.facts) == _truth(q).totals
+    assert run.result.answer_status == "direct"
+
+
+# --------------------------------------------------------------------------
 # The live eval's own guard
+
+
+def test_the_live_eval_calls_a_complete_total_that_is_short_wrong(
+    runs: dict[str, Run],
+) -> None:
+    run = runs["water-total-2021"]
+    assert run.facts is not None and run.result.answer_status == "direct"
+    truth = _truth(BY_NAME["water-total-2021"])
+    short = replace(
+        truth, totals={c: t + Decimal("1.00") for c, t in truth.totals.items()}
+    )
+
+    assert not live_set_eval._wrong(run.result, run.facts, truth, 1.0)
+    assert live_set_eval._wrong(run.result, run.facts, short, 1.0)
 
 
 def test_the_live_eval_prints_only_the_type_of_an_error_never_a_value(
