@@ -810,26 +810,24 @@ def _measure_name(facts: SetFacts) -> str:
 def _qualifier(facts: SetFacts, kind: Literal["count", "value", "date"]) -> str:
     """Why a figure is not the whole answer, or ``""`` when it is.
 
-    A count is exact once every candidate is read, missing amounts or not; a
+    Documents not yet checked are said once for the whole answer
+    (``fill_placeholders``), never after each figure. A count is exact once every candidate is read, missing amounts or not; a
     date likewise. A sum or average is not while any amount is missing. A
     certain latest or earliest document leaves the rest of the set unread, so
     what is said of the set is qualified even then.
     """
     parts = []
-    if facts.checked < facts.matched:
-        # A count of every document checked would only say its own number again.
-        everyone = kind == "count" and len(facts.rows) == facts.checked
-        parts.append(
-            "so far"
-            if everyone
-            else f"from the {_documents(facts.checked)} checked so far"
-        )
     if kind == "value" and facts.missing:
         parts.append(
             f"leaving out {_documents(len(facts.missing))} whose "
             f"{_measure_name(facts)} could not be confirmed"
         )
-    if not parts and not facts.complete and (kind == "value" or not facts.missing):
+    if (
+        not parts
+        and not facts.complete
+        and facts.checked >= facts.matched
+        and (kind == "value" or not facts.missing)
+    ):
         parts.append("from what could be read so far")
     return f" ({', '.join(parts)})" if parts else ""
 
@@ -935,11 +933,38 @@ def placeholder_values(facts: SetFacts) -> dict[str, str]:
     return values
 
 
+_QUALIFIED = frozenset(
+    {"count", "total", "average", "highest", "lowest", "change", "earliest", "latest"}
+)
+# The same document cited twice in a row, with at most a note between.
+_REPEATED_CITE = re.compile(r"\[(\d+)\]((?:\s*\([^()]*\))?)\s*\[\1\]")
+
+
 def fill_placeholders(text: str, facts: SetFacts) -> str:
     """*text* with each ``{{name}}`` replaced by its value; an unknown one,
-    or one with no value, is removed."""
+    or one with no value, is removed.
+
+    When documents are still unchecked and the text states a figure, one
+    sentence says how many were checked, unless the text already gives the
+    numbers. A document cited by a value is not cited again right after it.
+    """
     values = placeholder_values(facts)
-    return _PLACEHOLDER.sub(lambda m: values.get(m.group(1).lower(), ""), text)
+    used = {m.group(1).lower() for m in _PLACEHOLDER.finditer(text)}
+    filled = _PLACEHOLDER.sub(lambda m: values.get(m.group(1).lower(), ""), text)
+    filled = _REPEATED_CITE.sub(r"[\1]\2", filled)
+    certain = facts.intent in ("latest", "earliest") and facts.complete
+    stated = {name for name in used & _QUALIFIED if name in values}
+    if certain:
+        stated.discard(facts.intent)
+    if facts.checked < facts.matched and stated and not used & {"checked", "matched"}:
+        filled = filled.rstrip()
+        filled += "" if filled.endswith((".", "!", "?")) else "."
+        filled += (
+            f" Only {facts.checked:,} of {facts.matched:,} "
+            "documents that could match have been checked so far, "
+            "so these figures are partial."
+        )
+    return filled
 
 
 def fallback_answer(facts: SetFacts) -> str:
