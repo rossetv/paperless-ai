@@ -142,8 +142,19 @@ export function AskScreen(): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docKey]);
 
+  // A scope set on screen is written to the link; the answer on screen stays, and only the next question uses it.
+  const scopeSetHere = React.useRef<string | null>(null);
+  function keepScope(ids: number[]): void {
+    const next = scopeIds(ids);
+    scopeSetHere.current = `${next.join(',')}|${query}|${JSON.stringify(filters)}`;
+    setScope(next);
+    setQuery(query, { documentIds: next, replace: true });
+  }
+
   const filtersKey = JSON.stringify(filters);
   React.useEffect(() => {
+    if (scopeSetHere.current === `${docKey}|${query}|${filtersKey}`) return;
+    scopeSetHere.current = null;
     if (query !== '') run(query, filters, { documentIds, reuseKept });
     // filters and documentIds are rebuilt from their keys; reuseKept is read as the URL changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -252,7 +263,7 @@ export function AskScreen(): React.ReactElement {
   }
 
   function askAbout(ids: number[]): void {
-    setScope(scopeIds(ids));
+    keepScope(ids);
     fieldRef.current?.focus({ preventScroll: true });
   }
 
@@ -370,7 +381,7 @@ export function AskScreen(): React.ReactElement {
         onSubmit={ask}
         placeholder={placeholder}
         scopeLabel={scopeLabel}
-        onClearScope={() => setScope([])}
+        onClearScope={() => keepScope([])}
         waiting={answering ? 'You can ask once this answer is in.' : null}
         onStop={answering ? stopAnswering : undefined}
         anchor={idle ? slot : null}
