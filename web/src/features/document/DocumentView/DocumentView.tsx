@@ -2,14 +2,13 @@ import React from 'react';
 import { useDocumentText } from '../../../api/hooks';
 import { errorDetail } from '../../../api/client';
 import { cn } from '../../../lib/cn';
-import { COPY_FAILED, copyText } from '../../../lib/copyText';
 import { prefersReducedMotion } from '../../../lib/motion';
 import { Paper } from '../../../components/primitives/Paper/Paper';
 import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { IconButton } from '../../../components/primitives/IconButton/IconButton';
 import { Icon } from '../../../components/primitives/Icon/Icon';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
-import { Button } from '../../../components/primitives/Button/Button';
+import { CopyButton } from '../../../components/patterns/CopyButton/CopyButton';
 import glass from '../../../styles/glass.module.css';
 import motion from '../../../styles/motion.module.css';
 import { DocumentPaper } from '../DocumentPaper/DocumentPaper';
@@ -99,53 +98,6 @@ export function readableText(text: string): string {
     .trim();
 }
 
-type CopyState = 'idle' | 'copied' | 'failed';
-
-const COPY_LABEL: Record<CopyState, string> = { idle: 'Copy', copied: 'Copied', failed: "Couldn't copy" };
-
-/** How long the button tells the outcome before it offers Copy again: a failure is read, so it stays longer. */
-const COPY_SHOWN_MS: Record<CopyState, number> = { idle: 0, copied: 2000, failed: 4000 };
-
-function CopyTextButton({ text }: { text: string }): React.ReactElement {
-  const [state, setState] = React.useState<CopyState>('idle');
-  React.useEffect(() => {
-    if (state === 'idle') return undefined;
-    const timer = window.setTimeout(() => setState('idle'), COPY_SHOWN_MS[state]);
-    return () => window.clearTimeout(timer);
-  }, [state]);
-  return (
-    <>
-      <Button
-        variant="ghost"
-        className={cn(styles['copy'], state === 'failed' && styles['copy-failed'])}
-        icon={state === 'copied' ? 'check' : state === 'failed' ? 'warning' : 'copy'}
-        onClick={() => {
-          void copyText(text).then((done) => setState(done ? 'copied' : 'failed'));
-        }}
-      >
-        <span className={styles['copy-label']}>
-          {state === 'failed' ? (
-            <span className={styles['copy-failed-text']}>
-              <span>{COPY_LABEL.failed}</span>
-              <span className={styles['copy-hint']}>Select the text</span>
-            </span>
-          ) : (
-            <span>{COPY_LABEL[state]}</span>
-          )}
-          {/* The longer word sets the width, so the steps beside it do not move between Copy and Copied. */}
-          <span aria-hidden="true" className={styles['copy-sizer']}>
-            Copied
-          </span>
-        </span>
-      </Button>
-      {/* Always there, so a screen reader hears what changes in it; a failure says what to do instead. */}
-      <span role="status" className="visually-hidden">
-        {state === 'copied' ? 'Copied' : state === 'failed' ? COPY_FAILED : ''}
-      </span>
-    </>
-  );
-}
-
 /**
  * The document on its sheet, as the page (the PDF) or as its text, with a
  * switch between them that remembers the last choice. Opened from a
@@ -227,7 +179,7 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
             </IconButton>
           </div>
         )}
-        {copyText !== '' && <CopyTextButton text={copyText} />}
+        {copyText !== '' && <CopyButton variant="ghost" className={styles['copy']} text={copyText} />}
         <Segmented
           label="Show the document as"
           options={VIEW_OPTIONS}
