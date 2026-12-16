@@ -110,7 +110,6 @@ test('under reduced motion the home and the bar change at once', async ({ page }
   const moving = await bar(page).evaluate((el) => el.getAnimations().length);
   expect(moving, 'the bar does not ease into focus').toBe(0);
   expect((await box(bar(page))).width).toBeGreaterThan(rest.width);
-
 });
 
 test('asking hands the bar over to its docked place, and going back brings it home', async ({ page }, testInfo) => {
@@ -172,4 +171,87 @@ test('asking hands the bar over to its docked place, and going back brings it ho
     })
     .toBeLessThanOrEqual(1);
   await capture(page, testInfo, 'home again');
+});
+
+test('the home leaves as it was on screen, with rows still coming in caught where they were', async ({ page }, testInfo) => {
+  test.skip(reduced(testInfo), 'reduced motion has no entrance and nothing fading');
+  await page.reload();
+  // Hold the entrance once the first row is coming in and the lowest have not started, and note how each row looks.
+  const shown = await page.evaluate(async () => {
+    const first = (): Element | null => document.querySelector('section li');
+    for (;;) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const row = first();
+      const entrance = row?.getAnimations()[0];
+      if (entrance !== undefined && Number(entrance.currentTime) >= 150) break;
+    }
+    for (const animation of document.getAnimations()) animation.pause();
+    return Array.from(document.querySelectorAll('section li'), (li) => Number(getComputedStyle(li).opacity));
+  });
+  expect(Math.min(...shown), 'the lowest rows are still coming in').toBeLessThan(0.5);
+
+  await page.evaluate(() => {
+    const left: number[][] = [];
+    (window as unknown as { left: number[][] }).left = left;
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (!(node instanceof HTMLElement && node.inert)) continue;
+          left.push(Array.from(node.querySelectorAll('section li'), (li) => Number(getComputedStyle(li).opacity)));
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await rows(page).first().click();
+  await expect(page.getByRole('article')).toHaveCount(1);
+  const left = await page.evaluate(() => (window as unknown as { left: number[][] }).left);
+  expect(left).toHaveLength(1);
+  expect(left[0]?.map((o) => Math.round(o * 100) / 100), 'each row leaves as it looked').toEqual(shown.map((o) => Math.round(o * 100) / 100));
+});
+
+test('a long thread read far down fades where it is read, without sliding', async ({ page }, testInfo) => {
+  test.skip(reduced(testInfo), 'reduced motion has nothing fading');
+  await expect(rows(page).first()).toBeVisible();
+  await rows(page).first().click();
+  const answer = page.getByRole('article');
+  await expect(answer).toHaveCount(1);
+  await settled(page);
+  // A long answer, read 3000 px down.
+  await answer.evaluate((article) => {
+    const more = document.createElement('div');
+    more.style.height = '4000px';
+    article.append(more);
+  });
+  await page.evaluate(() => window.scrollTo(0, 3000));
+
+  // The part of the fading copy in the middle of the window, at the start of the fade and at its end.
+  await page.evaluate(() => {
+    const drift: number[] = [];
+    (window as unknown as { drift: number[] }).drift = drift;
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (!(node instanceof HTMLElement && node.inert)) continue;
+          const [fade] = node.getAnimations();
+          if (fade === undefined) continue;
+          const middle = window.innerHeight / 2;
+          const marker = document.createElement('i');
+          marker.style.cssText = `position: absolute; left: 0; top: ${middle - node.getBoundingClientRect().top}px; width: 1px; height: 1px;`;
+          node.append(marker);
+          fade.pause();
+          fade.currentTime = 0;
+          const start = marker.getBoundingClientRect().top;
+          const end = Number(fade.effect?.getComputedTiming().endTime ?? 0);
+          fade.currentTime = end - 1;
+          drift.push(marker.getBoundingClientRect().top - start);
+          fade.play();
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Ask your documents' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { drift: number[] }).drift.length)).toBe(1);
+  const [drift] = await page.evaluate(() => (window as unknown as { drift: number[] }).drift);
+  expect(Math.abs(drift ?? Infinity), 'what was being read stays where it was read').toBeLessThanOrEqual(2);
 });
