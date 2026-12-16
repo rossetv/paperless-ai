@@ -286,7 +286,15 @@ def _reading(result: SearchResult) -> str:
     read: dict[str, object] = next(
         (p.detail for p in result.stats.trace.phases if p.phase == "read"), {}
     )
-    keys = ("from_cache", "failed", "unconfirmed", "truncated", "stopped")
+    keys = (
+        "from_cache",
+        "failed",
+        "unconfirmed",
+        "read_again",
+        "excluded",
+        "undecided",
+        "stopped",
+    )
     shown = " ".join(f"{key}={read.get(key)}" for key in keys)
     reason = result.continuation.reason if result.continuation else None
     return f"{shown} continuation={reason}"
@@ -315,7 +323,7 @@ def _details(result: SearchResult, watch: _Watch, truth: sa.Truth) -> str:
     return (
         f"    {result.plan.intent} {specs} {sources} rows={len(rows)}"
         f" missing={len(facts.missing)}"
-        f" truncated={sum(1 for row in facts.rows if row.facts.truncated)}"
+        f" excluded={facts.excluded}"
         f" failed_check={_failed_check(facts)}"
         f" rejected={facts.checked - len(rows) - facts.duplicates}"
         f" currencies={by_currency}"

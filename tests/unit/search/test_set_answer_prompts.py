@@ -85,7 +85,17 @@ def test_no_more_than_the_row_cap_is_shown_and_the_rest_is_said():
     control, data = _split(_message(docs))
 
     assert len(re.findall(r"^\[\d+\]", data, re.M)) == MAX_ROWS
-    assert "5 more are left out here" in control
+    assert "other 5 are left out here" in control
+
+
+def test_a_row_a_figure_cites_is_shown_however_small_it_is():
+    docs = [_bill(i, f"{i}.00") for i in range(1, MAX_ROWS + 6)]
+
+    control, data = _split(_message(docs))
+    shown = re.findall(r"^\[(\d+)\]", data, re.M)
+
+    assert "{{lowest}} = £1.00 [1]" in control
+    assert "1" in shown and len(shown) == MAX_ROWS
 
 
 def test_a_quote_or_title_with_line_breaks_cannot_start_a_forged_row():

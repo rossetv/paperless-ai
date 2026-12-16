@@ -65,6 +65,7 @@ _ANSWER_MODULES = (
     "search.facts",
     "search.fact_reader",
     "search.fact_prompts",
+    "search.membership",
     "search.set_answer_prompts",
 )
 

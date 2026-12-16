@@ -431,6 +431,8 @@ def make_search_settings(**overrides: Any) -> Any:
         "SEARCH_JUDGE_MODEL": "gpt-5.4-mini",
         "SEARCH_JUDGE_REASONING_EFFORT": "low",
         "SEARCH_JUDGE_RATIONALES": True,
+        "SEARCH_READER_PROVIDER": "openai",
+        "SEARCH_READER_MODEL": "gpt-5.4-reader",
         "SEARCH_IDENTITY_AWARE": True,
         "SEARCH_PLANNER_MAX_SPECS": 8,
         "SEARCH_PLANNER_TAXONOMY_LIMIT": 100,

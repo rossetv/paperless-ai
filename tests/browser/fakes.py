@@ -561,6 +561,8 @@ def _kind(system: str, schema: str | None) -> str:
         return "search_document_facts"
     if "set-answer writer" in system:
         return "search_set_answer"
+    if "set membership judge" in system:
+        return "search_set_members"
     return ""
 
 
@@ -643,7 +645,6 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
         if is_set:
             plan.update(
                 intent="total",
-                # The asked question is part of the criteria, so each phrasing is read afresh.
                 criteria=f"A receipt showing an amount paid in EUR. Asked: {question}",
                 fields=[
                     {
@@ -688,6 +689,8 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
         return _read_facts(user)
     if kind == "search_set_answer":
         return _set_answer(ids)
+    if kind == "search_set_members":
+        return _members(user)
     if kind == "search_answer_outcome":
         return _answer(
             key, ids, titles, dates, f"{asked_month:%B %Y}" if asked_month else None
@@ -702,23 +705,27 @@ _AMOUNT = re.compile(r"(\d+\.\d\d) EUR")
 
 
 def _read_facts(user: str) -> dict:
-    """The fact reader's reply: each entry matches when its header's type is Receipt."""
+    """The fact reader's reply: an entry whose header's type is Receipt is a
+    receipt, with its EUR total quoted; anything else is a letter."""
     documents = []
     for entry in re.split(r"^<<<ENTRY [^>]*>>>$", user, flags=re.M)[1:]:
         header = _ENTRY_HEADER.search(entry)
         if header is None:
             continue
-        matches = header[2].strip() == "Receipt"
-        amount = _AMOUNT.search(entry[header.end() :]) if matches else None
+        receipt = header[2].strip() == "Receipt"
+        amount = _AMOUNT.search(entry[header.end() :]) if receipt else None
         documents.append(
             {
                 "document_id": int(header[1]),
-                "matches": matches,
-                "reason": "" if matches else "Not a receipt.",
-                "values": (
+                "kind": "receipt" if receipt else "letter",
+                "issuer": "",
+                "issued": "",
+                "period_from": "",
+                "period_to": "",
+                "amounts": (
                     [
                         {
-                            "field": "amount",
+                            "label": "total",
                             "value": amount[1],
                             "currency": "EUR",
                             "quote": amount[0],
@@ -730,6 +737,16 @@ def _read_facts(user: str) -> dict:
             }
         )
     return {"documents": documents}
+
+
+def _members(user: str) -> dict:
+    """The membership judge's reply: a receipt counts, by its total."""
+    rows = re.findall(r"^\[(\d+)\].*\|\| read as: ([a-z ]+?) \|", user, re.M)
+    return {
+        "subject": "receipts",
+        "excluded": [int(i) for i, kind in rows if kind != "receipt"],
+        "amounts": [{"kind": "receipt", "labels": ["total"]}],
+    }
 
 
 def _set_answer(ids: list[int]) -> dict:
