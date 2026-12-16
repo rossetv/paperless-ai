@@ -1,0 +1,427 @@
+"""The answering agent: one model that searches and reads the archive with tools.
+
+:func:`run_agent` sends the conversation to the answer model with the archive
+tools and a ``final_answer`` tool, runs each turn's tool calls, and loops until
+the model answers. Nothing here decides what kind of question it is; the code
+only applies the user's filters (through the tools), sanitises the blocks, and
+holds a spend ceiling that still ends in an answer.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import date
+from typing import TYPE_CHECKING, Any, Literal
+
+from common.tool_chat import AssistantTurn, ToolCall, ToolDef, run_turn
+from search.agent_prompt import AGENT_SYSTEM_PROMPT, first_message
+from search.agent_tools import AGENT_TOOLS, ToolContext
+from search.blocks import validate_agent_blocks
+from search.trace import _Telemetry
+
+if TYPE_CHECKING:
+    from common.config import Settings
+    from common.llm import LlmCallUsage
+    from search.core import SearchCore
+    from search.models import CostSummary
+    from store import SearchFilters
+
+FINAL_ANSWER = "final_answer"
+LIMIT_TEXT = (
+    "Limit reached: answer now from what you have and say what you could not check."
+)
+UNFINISHED_NOTE = (
+    "The answer could not be finished within the search limits set in "
+    "Settings. Try a narrower question, or raise the limits."
+)
+_ANSWERED_TEXT = "Answer received."
+_NOT_RUN_TEXT = "Not run: the answer was already given."
+
+# Turns the model gets, once told a limit was reached, before its last text
+# is taken as the answer.
+_GRACE_TURNS = 2
+_MAX_TOKENS = 16_000
+_LONG_MAX_TOKENS = 32_000
+_TOOL_WORKERS = 4
+# Room past the time ceiling for the turns that write the answer: without it
+# those turns would have no time left and the person would get no answer.
+_ANSWER_SECONDS = 120
+_SUMMARY_QUERY_CHARS = 80
+_DOC_CITE = re.compile(r"\[doc\s+(\d+)\]", re.IGNORECASE)
+
+FINAL_ANSWER_TOOL = ToolDef(
+    name=FINAL_ANSWER,
+    description=(
+        "Give the final answer and end. 'answer' is markdown that cites "
+        "documents as [doc <id>]; 'blocks' are optional display blocks; "
+        "'sources' are the ids of the documents the answer relies on."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "answer": {"type": "string", "description": "The answer, in markdown."},
+            "blocks": {"type": "array", "items": {"type": "object"}},
+            "sources": {"type": "array", "items": {"type": "integer"}},
+        },
+        "required": ["answer"],
+    },
+)
+
+
+@dataclass(frozen=True, slots=True)
+class AgentStep:
+    """One step the person can watch: a tool call, or the answer being written.
+
+    Emitted once when it starts (``finished`` is None) and once when it ends.
+    Times are :func:`time.monotonic` seconds.
+    """
+
+    kind: Literal["tool", "answer"]
+    tool: str
+    summary: str
+    detail: dict[str, Any]
+    chars: int
+    started: float
+    finished: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AgentResult:
+    """The agent's answer, and the conversation to continue from."""
+
+    answer: str
+    blocks: list[dict[str, Any]]
+    source_ids: list[int]
+    items: list[dict[str, Any]]
+    steps: list[AgentStep]
+    usage: CostSummary
+    budget_reached: bool
+
+
+@dataclass
+class _Run:
+    """What one run of the loop has spent and seen so far."""
+
+    max_steps: int
+    max_chars: int
+    soft_deadline: float
+    seen_ids: set[int]
+    calls: int = 0
+    chars: int = 0
+    steps: list[AgentStep] = field(default_factory=list)
+
+    def over(self) -> bool:
+        return (
+            self.calls >= self.max_steps
+            or self.chars >= self.max_chars
+            or time.monotonic() >= self.soft_deadline
+        )
+
+
+def run_agent(
+    core: SearchCore,
+    *,
+    question: str,
+    items: list[dict[str, Any]],
+    ui_filters: SearchFilters | None,
+    settings: Settings,
+    emit: Callable[[AgentStep], None],
+) -> AgentResult:
+    """Answer *question*, continuing the conversation in *items*.
+
+    *items* are the earlier turns, passed through unchanged. Every tool call
+    is bounded by *ui_filters*. *emit* receives each :class:`AgentStep` as it
+    starts and ends, from worker threads one at a time.
+
+    Raises:
+        ToolsUnsupported: the answer model cannot call tools.
+    """
+    started = time.monotonic()
+    run = _Run(
+        max_steps=int(getattr(settings, "SEARCH_AGENT_MAX_STEPS", 30)),
+        max_chars=int(getattr(settings, "SEARCH_AGENT_MAX_TOOL_CHARS", 600_000)),
+        soft_deadline=started + int(getattr(settings, "SEARCH_AGENT_MAX_SECONDS", 240)),
+        seen_ids=set().union(
+            *(_result_ids(i["content"]) for i in items if i.get("role") == "tool")
+        ),
+    )
+    deadline = run.soft_deadline + _ANSWER_SECONDS
+    text = question if items else first_message(question, _today())
+    convo: list[dict[str, Any]] = [*items, {"role": "user", "text": text}]
+    tools = [
+        *(ToolDef(s.name, s.description, s.input_schema) for s in AGENT_TOOLS),
+        FINAL_ANSWER_TOOL,
+    ]
+    ctx = ToolContext(ui_filters=ui_filters)
+    records: list[LlmCallUsage] = []
+    lock = threading.Lock()
+
+    def send(step: AgentStep) -> None:
+        with lock:
+            emit(step)
+
+    limited = False
+    grace = 0
+    last_text = ""
+    with ThreadPoolExecutor(max_workers=_TOOL_WORKERS) as pool:
+        while True:
+            turn_started = time.monotonic()
+            turn = _turn(settings, convo, tools, deadline, records)
+            if turn.text.strip():
+                last_text = turn.text.strip()
+            convo.append(
+                {
+                    "role": "assistant",
+                    "text": turn.text,
+                    "tool_calls": [
+                        {"id": c.id, "name": c.name, "arguments": c.arguments}
+                        for c in turn.tool_calls
+                    ],
+                    "raw": turn.raw,
+                }
+            )
+            if limited:
+                grace += 1
+            if not turn.tool_calls:
+                answer = turn.text.strip() or last_text or UNFINISHED_NOTE
+                return _finish(
+                    run, convo, records, send, turn_started, answer, [], None, limited
+                )
+            final = next((c for c in turn.tool_calls if c.name == FINAL_ANSWER), None)
+            if final is not None:
+                for call in turn.tool_calls:
+                    convo.append(
+                        _tool_item(
+                            call, _ANSWERED_TEXT if call is final else _NOT_RUN_TEXT
+                        )
+                    )
+                raw_answer = final.arguments.get("answer")
+                answer = (
+                    raw_answer.strip()
+                    if isinstance(raw_answer, str) and raw_answer.strip()
+                    else last_text or UNFINISHED_NOTE
+                )
+                return _finish(
+                    run,
+                    convo,
+                    records,
+                    send,
+                    turn_started,
+                    answer,
+                    validate_agent_blocks(final.arguments.get("blocks")),
+                    final.arguments.get("sources"),
+                    limited,
+                )
+            if limited and grace >= _GRACE_TURNS:
+                for call in turn.tool_calls:
+                    convo.append(_tool_item(call, LIMIT_TEXT))
+                return _finish(
+                    run,
+                    convo,
+                    records,
+                    send,
+                    turn_started,
+                    last_text or UNFINISHED_NOTE,
+                    [],
+                    None,
+                    True,
+                )
+            allowed: list[bool] = []
+            for _ in turn.tool_calls:
+                ok = not run.over()
+                if ok:
+                    run.calls += 1
+                allowed.append(ok)
+            futures = [
+                pool.submit(_call_tool, core, ctx, call, ok, send)
+                for call, ok in zip(turn.tool_calls, allowed, strict=True)
+            ]
+            for call, future in zip(turn.tool_calls, futures, strict=True):
+                result, step = future.result()
+                run.steps.append(step)
+                run.chars += step.chars
+                run.seen_ids |= _result_ids(result)
+                convo.append(_tool_item(call, result))
+            if not all(allowed):
+                limited = True
+
+
+def _today() -> str:
+    return date.today().isoformat()
+
+
+def _turn(
+    settings: Settings,
+    convo: list[dict[str, Any]],
+    tools: list[ToolDef],
+    deadline: float,
+    records: list[LlmCallUsage],
+) -> AssistantTurn:
+    """One model turn; a turn cut off by its token limit is asked once more with room."""
+
+    def send(max_tokens: int) -> AssistantTurn:
+        return run_turn(
+            provider=settings.SEARCH_ANSWER_PROVIDER,
+            model=settings.SEARCH_ANSWER_MODEL,
+            effort=settings.SEARCH_ANSWER_REASONING_EFFORT,
+            system=AGENT_SYSTEM_PROMPT,
+            items=convo,
+            tools=tools,
+            max_tokens=max_tokens,
+            step="search_agent",
+            deadline=deadline,
+            usage_sink=records,
+        )
+
+    turn = send(_MAX_TOKENS)
+    return send(_LONG_MAX_TOKENS) if turn.stop == "length" else turn
+
+
+def _call_tool(
+    core: SearchCore,
+    ctx: ToolContext,
+    call: ToolCall,
+    allowed: bool,
+    send: Callable[[AgentStep], None],
+) -> tuple[str, AgentStep]:
+    """Run one tool call (or refuse it at a limit), emitting its start and end."""
+    args = call.arguments
+    detail: dict[str, Any] = {
+        key: args[key] for key in ("query", "filters", "document_ids") if key in args
+    }
+    summary = _summary(call.name, args)
+    if not allowed:
+        summary += " (not run: limit reached)"
+    begun = AgentStep("tool", call.name, summary, detail, 0, time.monotonic())
+    send(begun)
+    spec = next((s for s in AGENT_TOOLS if s.name == call.name), None)
+    if not allowed:
+        result = LIMIT_TEXT
+    elif spec is None:
+        result = json.dumps({"error": f"There is no tool named {call.name}."})
+    else:
+        result = spec.run(core, args, ctx)
+    chars = len(result) if allowed else 0
+    done = AgentStep(
+        "tool",
+        call.name,
+        summary,
+        {**detail, "results": _result_count(result), "chars": chars},
+        chars,
+        begun.started,
+        time.monotonic(),
+    )
+    send(done)
+    return result, done
+
+
+def _summary(tool: str, args: dict[str, Any]) -> str:
+    query = str(args.get("query") or "").strip()
+    if len(query) > _SUMMARY_QUERY_CHARS:
+        query = query[: _SUMMARY_QUERY_CHARS - 1] + "…"
+    if tool == "semantic_search":
+        return f'Searched "{query}"'
+    if tool == "keyword_search":
+        return f'Searched for "{query}"' if query else "Listed documents by filter"
+    if tool == "fetch_documents":
+        ids = args.get("document_ids")
+        count = len(ids) if isinstance(ids, list) else 0
+        return f"Read {count} document{'' if count == 1 else 's'}"
+    if tool == "list_filters":
+        return "Listed filters"
+    return f"Called {tool}"
+
+
+def _tool_item(call: ToolCall, content: str) -> dict[str, Any]:
+    return {"role": "tool", "call_id": call.id, "name": call.name, "content": content}
+
+
+def _payload(text: str) -> dict[str, Any]:
+    try:
+        value = json.loads(text)
+    except (ValueError, RecursionError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _result_count(text: str) -> int:
+    payload = _payload(text)
+    return sum(
+        len(value)
+        for key in ("sources", "documents", "correspondents", "document_types", "tags")
+        if isinstance(value := payload.get(key), list)
+    )
+
+
+def _result_ids(text: object) -> set[int]:
+    """The ids of the documents a tool result returned without an error."""
+    ids: set[int] = set()
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            doc_id = node.get("document_id")
+            if isinstance(doc_id, int) and not isinstance(doc_id, bool):
+                if "error" not in node:
+                    ids.add(doc_id)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    if isinstance(text, str):
+        walk(_payload(text))
+    return ids
+
+
+def _source_ids(raw: object, answer: str, seen: set[int]) -> list[int]:
+    """The answer's sources that a tool returned; from its citations when none are given."""
+    if isinstance(raw, list) and raw:
+        wanted = [i for i in raw if isinstance(i, int) and not isinstance(i, bool)]
+    else:
+        wanted = [int(m) for m in _DOC_CITE.findall(answer)]
+    return [i for i in dict.fromkeys(wanted) if i in seen]
+
+
+def _finish(
+    run: _Run,
+    convo: list[dict[str, Any]],
+    records: list[LlmCallUsage],
+    send: Callable[[AgentStep], None],
+    started: float,
+    answer: str,
+    blocks: list[dict[str, Any]],
+    sources: object,
+    budget_reached: bool,
+) -> AgentResult:
+    begun = AgentStep("answer", FINAL_ANSWER, "Wrote the answer", {}, 0, started)
+    send(begun)
+    done = AgentStep(
+        "answer",
+        FINAL_ANSWER,
+        "Wrote the answer",
+        {"chars": len(answer)},
+        len(answer),
+        started,
+        time.monotonic(),
+    )
+    send(done)
+    run.steps.append(done)
+    telemetry = _Telemetry(None)
+    if records:
+        telemetry.done("answer", "Answer", {}, usage_sink=records, started=started)
+    return AgentResult(
+        answer=answer,
+        blocks=blocks,
+        source_ids=_source_ids(sources, answer, run.seen_ids),
+        items=convo,
+        steps=run.steps,
+        usage=telemetry.cost_summary(),
+        budget_reached=budget_reached,
+    )
