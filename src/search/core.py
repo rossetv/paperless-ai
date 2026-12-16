@@ -126,6 +126,14 @@ _KEYWORD_ONLY_WARNING = (
 # Fixed answer for the planner's adequacy gate. The model's reason is never shown
 # (only its length is logged), so the message is stable whichever model phrased
 # the rejection.
+_NO_FILTERS = SearchFilters(
+    date_from=None,
+    date_to=None,
+    correspondent_id=None,
+    document_type_id=None,
+    tag_ids=(),
+)
+
 # A question about a whole set: a total, an average, a count or a list. Read
 # only when the store could not count the matching documents.
 _SET_QUESTION = re.compile(
@@ -1335,19 +1343,24 @@ class SearchCore:
         """Find, in the whole store, every document the searches were meant for.
 
         The set is the union of the documents matching each search whose
-        filters name a kind of document ("gas and electricity" counts both);
-        failing any such, of each search's date range ("everything from
-        2025"); failing that, of the documents holding each keyword search's
-        terms. ``None`` when nothing could be read, or nothing matched.
+        filters name a kind of document ("gas and electricity" counts both)
+        and of each date range a semantic search was bound to ("everything
+        from 2025"); failing any such, of the documents holding each keyword
+        search's terms within its filters. ``None`` when nothing could be read,
+        or nothing matched.
         """
         filter_sets = list(
-            dict.fromkeys(spec.filters for spec in specs if defines_set(spec.filters))
-        ) or list(
             dict.fromkeys(
                 spec.filters
                 for spec in specs
-                if spec.filters.date_from is not None
-                or spec.filters.date_to is not None
+                if defines_set(spec.filters)
+                or (
+                    not spec.keywords
+                    and (
+                        spec.filters.date_from is not None
+                        or spec.filters.date_to is not None
+                    )
+                )
             )
         )
         keyword_specs = list(
@@ -1357,6 +1370,14 @@ class SearchCore:
                 if spec.mode == "keyword" and spec.keywords
             )
         )
+        # An unfiltered copy of a filtered keyword search is there for recall,
+        # not to say what the question is about.
+        scoped_terms = {terms for terms, f in keyword_specs if f != _NO_FILTERS}
+        keyword_specs = [
+            (terms, f)
+            for terms, f in keyword_specs
+            if f != _NO_FILTERS or terms not in scoped_terms
+        ]
         try:
             if filter_sets:
                 ids = self._store_reader.matching_document_ids(filter_sets)

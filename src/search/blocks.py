@@ -323,11 +323,16 @@ def _is_aggregate_part(raw: object, label_key: str) -> bool:
 
 
 def _is_total_row(raw: object) -> bool:
-    """Whether a raw row is written as a total: its first text cell names one."""
-    cells = raw.get("cells") if isinstance(raw, dict) else None
+    """Whether a row is a sum, average or count: its flag, else its first text cell."""
+    if not isinstance(raw, dict):
+        return False
+    flag = _flag(raw)
+    if flag is not None:
+        return flag
+    cells = raw.get("cells")
     if not isinstance(cells, list):
         return False
-    first = next((cell for cell in cells if isinstance(cell, str)), None)
+    first = next((c for c in cells if isinstance(c, str) and c.strip()), None)
     return first is not None and bool(_AGGREGATE_NAME.fullmatch(first))
 
 

@@ -160,6 +160,7 @@ _BLOCK_SCHEMA: dict[str, object] = {
                         "type": "array",
                         "items": {"type": ["string", "number", "null"]},
                     },
+                    aggregate={"type": "boolean"},
                     cite=_CITE,
                 ),
             },
@@ -751,7 +752,8 @@ sentence could, at most one of each kind:
   document; the app adds it up.
   {"type": "table", "title": "", "currency": "EUR",
    "columns": [{"label": "Item", "kind": "text" | "date" | "money" | "number"}],
-   "rows": [{"cells": ["Premium", 1247.09], "cite": [<id>]}],
+   "rows": [{"cells": ["Premium", 1247.09], "aggregate": false,
+             "cite": [<id>]}],
    "total": {"label": ""} }
 - chart: one amount over time or across items (3 to 24 points, short labels
   such as "Jan"; values are plain finite numbers; a bar is never negative).
@@ -770,8 +772,9 @@ sentence could, at most one of each kind:
   {"type": "facts", "title": "", "items": [{"label": "Policy number",
    "value": "NWM-4471", "aggregate": false, "cite": [<id>]}]}
 
-An event's or fact's "aggregate" is true, as a figure's is, when its value is
-a sum, average or count over several documents.
+A table row's, event's or fact's "aggregate" is true, as a figure's is, when
+its value is a sum, average or count over several documents (a "Total paid" or
+"Average monthly" row); false for an item one document states.
 
 Every value must come from the chunks, and every "cite" lists the document ids
 it came from, as the answer's [n] markers do.  Leave optional text as "".
