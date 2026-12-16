@@ -22,6 +22,8 @@ export interface NumberFieldProps {
   suffix?: string | undefined;
   /** The unit the range is in, when another control beside the box names it: "minutes". */
   rangeUnit?: string | undefined;
+  /** Only whole numbers: a fraction is refused as a number out of range is. */
+  whole?: boolean;
 }
 
 /**
@@ -44,6 +46,7 @@ export function NumberField({
   step = 1,
   suffix,
   rangeUnit,
+  whole = false,
 }: NumberFieldProps): React.ReactElement {
   const [draft, setDraft] = React.useState(String(value));
   const [shown, setShown] = React.useState(value);
@@ -68,7 +71,7 @@ export function NumberField({
   const span = `${min.toLocaleString('en')} to ${max.toLocaleString('en')}${rangeUnit !== undefined ? ` ${rangeUnit}` : ''}`;
   const note = storedOutside
     ? `${value.toLocaleString('en')} is kept. New values must be ${span}.`
-    : `Enter a number from ${span}.`;
+    : `Enter a ${whole ? 'whole ' : ''}number from ${span}.`;
 
   const handleType = (raw: string): void => {
     if (raw === '') {
@@ -82,7 +85,8 @@ export function NumberField({
       return;
     }
     // The stored number typed back is no change, so it is taken as it is when left untouched.
-    if (clamp(parsed) !== parsed && parsed !== before.current) {
+    const refused = clamp(parsed) !== parsed || (whole && !Number.isInteger(parsed));
+    if (refused && parsed !== before.current) {
       setDraft(String(before.current));
       onChange(before.current);
       onReject(raw);
