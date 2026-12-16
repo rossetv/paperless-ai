@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from search.svg import MAX_ELEMENTS, MAX_SVG_CHARS, sanitize_svg
+from search.svg import MAX_COORDINATES, MAX_ELEMENTS, MAX_SVG_CHARS, sanitize_svg
 
 _NS = 'xmlns="http://www.w3.org/2000/svg"'
 _XLINK = 'xmlns:xlink="http://www.w3.org/1999/xlink"'
@@ -137,6 +137,83 @@ def test_a_local_gradient_and_reference_are_kept() -> None:
 )
 def test_input_that_is_not_a_plain_drawing_gives_none(text: object) -> None:
     assert sanitize_svg(text) is None
+
+
+def test_nested_markers_and_patterns_carry_no_repeated_drawing() -> None:
+    points = " ".join(f"{n % 2},{n % 3}" for n in range(40))
+    markers = "".join(
+        f"<marker id='m{n}'><polyline points='{points}' marker-mid='url(#m{n + 1})'/>"
+        "</marker>"
+        for n in range(4)
+    )
+    patterns = (
+        "<pattern id='p0' width='1' height='1'><rect width='1' height='1' "
+        "fill='url(#p1)'/></pattern><pattern id='p1' width='1' height='1'>"
+        "<rect width='1' height='1' fill='url(#p0)'/></pattern>"
+    )
+    svg = sanitize_svg(
+        _svg(
+            f"<defs>{markers}{patterns}</defs>"
+            f"<polyline points='{points}' marker-mid='url(#m0)' marker-end='url(#m0)'"
+            " marker-start='url(#m0)'/><rect width='9' height='9' fill='url(#p0)'/>"
+        )
+    )
+
+    assert svg is not None
+    assert "marker" not in svg and "<pattern" not in svg
+    assert "<polyline" in svg
+
+
+@pytest.mark.parametrize("shape", ["polyline points='{}'", "path d='M{}'"])
+def test_a_drawing_with_more_coordinates_than_the_cap_gives_none(shape: str) -> None:
+    pairs = " ".join(f"{n % 7},{n % 5}" for n in range(1_000))
+    full = f"<{shape.format(pairs)}/>" * (MAX_COORDINATES // 2_000)
+    one_more = f"<{shape.format('1,1')}/>"
+
+    assert sanitize_svg(_svg(full)) is not None
+    assert sanitize_svg(_svg(full + one_more)) is None
+
+
+@pytest.mark.parametrize(
+    "attrs",
+    [
+        "width='10' height='30000000'",
+        "width='30000000px' height='10'",
+        "width='1e9' height='10'",
+        "width='inf' height='10'",
+        "width='10cm' height='10cm'",
+    ],
+)
+def test_a_root_size_beyond_the_cap_gives_none(attrs: str) -> None:
+    assert sanitize_svg(f"<svg {_NS} {attrs}>{_BAR}</svg>") is None
+
+
+@pytest.mark.parametrize(
+    "root",
+    [
+        "viewBox='0 0 10 30000000'",
+        "viewBox='0,0,30000000,10'",
+        "viewBox='0 0 0 10'",
+        "viewBox='0 0 ten 10'",
+        "width='10' height='3000'",
+    ],
+)
+def test_a_root_of_extreme_or_broken_shape_gives_none(root: str) -> None:
+    assert sanitize_svg(f"<svg {_NS} {root}>{_BAR}</svg>") is None
+
+
+@pytest.mark.parametrize(
+    "root",
+    [
+        "viewBox='0 0 400 20'",
+        "viewBox='-5 -5 60 600'",
+        "width='100%' height='240px' viewBox='0 0 640 240'",
+        "width='640' height='32'",
+        "",
+    ],
+)
+def test_an_ordinary_chart_shape_is_kept(root: str) -> None:
+    assert sanitize_svg(f"<svg {_NS} {root}>{_BAR}</svg>") is not None
 
 
 def test_a_use_fan_out_carries_no_use_to_expand() -> None:
