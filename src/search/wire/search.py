@@ -170,6 +170,8 @@ class SourceDocumentResponse(BaseModel):
 
     ``score`` is the rank-based RRF score, not shown in the web UI because it
     reads as a misleadingly tiny number; the UI shows ``relevance_tier``.
+    An agent answer leaves ``score`` at 0.0 and ``relevance_tier`` at a fixed
+    ``"good"``: neither judges the source.
     """
 
     document_id: int
@@ -206,7 +208,10 @@ class SpecResponse(BaseModel):
 
 
 class QueryPlanResponse(BaseModel):
-    """The multi-spec query plan, shown to the user."""
+    """The multi-spec query plan, shown to the user.
+
+    Empty (no specs) for an agent answer, which plans nothing.
+    """
 
     specs: list[SpecResponse]
 
@@ -366,7 +371,8 @@ class SearchResponse(BaseModel):
     candidate_count: int | None = None
     """Number of distinct candidate documents considered before the no-match bail.
 
-    ``None`` for ``"answered"`` and ``"clarify"`` results. Matches the
+    ``None`` for ``"answered"`` and ``"clarify"`` results, and for every agent
+    answer. Matches the
     "Retrieving N documents" count in the retrieve trace phase: ``0`` for
     ``"empty_retrieval"``, otherwise the distinct-document count over the
     retrieved chunks.
@@ -377,7 +383,7 @@ class SearchResponse(BaseModel):
     without them."""
     coverage: CoverageResponse | None = None
     """How many documents matched and how many the answer read; ``None`` when
-    no answer was written."""
+    no answer was written, and for every agent answer."""
     continuation: ContinuationResponse | None = None
     """How to read what a set question left unread; ``None`` when nothing
     was left, and for every other question."""
