@@ -184,7 +184,11 @@ _BLOCK_SCHEMA: dict[str, object] = {
             events={
                 "type": "array",
                 "items": _object(
-                    date=_STRING, title=_STRING, detail=_STRING, cite=_CITE
+                    date=_STRING,
+                    title=_STRING,
+                    detail=_STRING,
+                    aggregate={"type": "boolean"},
+                    cite=_CITE,
                 ),
             },
         ),
@@ -193,7 +197,12 @@ _BLOCK_SCHEMA: dict[str, object] = {
             title=_STRING,
             items={
                 "type": "array",
-                "items": _object(label=_STRING, value=_STRING, cite=_CITE),
+                "items": _object(
+                    label=_STRING,
+                    value=_STRING,
+                    aggregate={"type": "boolean"},
+                    cite=_CITE,
+                ),
             },
         ),
     ]
@@ -754,11 +763,15 @@ sentence could, at most one of each kind:
    "points": [{"label": "Jan", "value": 168.4, "cite": [<id>]}]}
 - timeline: dated events where the order matters (1 to 20, dates YYYY-MM-DD).
   {"type": "timeline", "title": "", "events": [{"date": "2026-08-16",
-   "title": "<what happened>", "detail": "", "cite": [<id>]}]}
+   "title": "<what happened>", "detail": "", "aggregate": false,
+   "cite": [<id>]}]}
 - facts: a few label/value details of one thing (1 to 12), such as a policy
   number and its period.
   {"type": "facts", "title": "", "items": [{"label": "Policy number",
-   "value": "NWM-4471", "cite": [<id>]}]}
+   "value": "NWM-4471", "aggregate": false, "cite": [<id>]}]}
+
+An event's or fact's "aggregate" is true, as a figure's is, when its value is
+a sum, average or count over several documents.
 
 Every value must come from the chunks, and every "cite" lists the document ids
 it came from, as the answer's [n] markers do.  Leave optional text as "".

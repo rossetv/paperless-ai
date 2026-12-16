@@ -335,7 +335,7 @@ def test_part_coverage_drops_a_figure_flagged_as_an_aggregate() -> None:
 
 def test_part_coverage_keeps_a_figure_one_document_states() -> None:
     blocks = read_blocks(
-        [_figure(aggregate=False, label="Paid on 5 March")],
+        [_figure(aggregate=False, label="Total due on the March bill")],
         SOURCES,
         aggregates=False,
     )
@@ -343,43 +343,79 @@ def test_part_coverage_keeps_a_figure_one_document_states() -> None:
     assert "aggregate" not in blocks[0]
 
 
-def test_part_coverage_drops_a_figure_its_label_calls_a_total() -> None:
-    flagged_wrong = _figure(aggregate=False, label="Total paid in 2025")
-    assert read_blocks([flagged_wrong], SOURCES, aggregates=False) == ()
-    assert len(read_blocks([flagged_wrong], SOURCES)) == 1
+def test_an_unflagged_figure_reads_as_an_aggregate_by_its_label() -> None:
+    unflagged = _figure(label="Average monthly bill")
+    assert read_blocks([unflagged], SOURCES, aggregates=False) == ()
+    assert len(read_blocks([unflagged], SOURCES)) == 1
 
 
-def test_part_coverage_drops_facts_and_events_that_are_totals() -> None:
+def _fact(label: str, **flag: bool) -> dict[str, object]:
+    return {"label": label, "value": "12", "cite": [11], **flag}
+
+
+def _event(title: str, **flag: bool) -> dict[str, object]:
+    return {"date": "2025-01-05", "title": title, "detail": "", "cite": [11], **flag}
+
+
+def test_part_coverage_drops_the_facts_and_events_flagged_as_aggregates() -> None:
     facts = _facts(
         items=[
-            {"label": "Policy number", "value": "NWM-4471", "cite": [11]},
-            {"label": "Total premiums", "value": "£900", "cite": [12]},
+            _fact("Overall rating", aggregate=False),
+            _fact("Mean temperature", aggregate=False),
+            _fact("Premiums paid", aggregate=True),
         ]
     )
     timeline = {
         "type": "timeline",
         "title": "",
         "events": [
-            {"date": "2025-01-05", "title": "Bill paid", "detail": "", "cite": [11]},
-            {
-                "date": "2025-12-31",
-                "title": "Average for the year",
-                "detail": "",
-                "cite": [12],
-            },
+            _event("Bill paid", aggregate=False),
+            _event("Year", aggregate=True),
         ],
     }
     kept_facts, kept_timeline = read_blocks(
         [facts, timeline], SOURCES, aggregates=False
     )
-    assert [i["label"] for i in kept_facts["items"]] == ["Policy number"]  # type: ignore[index]
+    assert [i["label"] for i in kept_facts["items"]] == [  # type: ignore[index]
+        "Overall rating",
+        "Mean temperature",
+    ]
     assert [e["title"] for e in kept_timeline["events"]] == ["Bill paid"]  # type: ignore[index]
+
+
+def test_an_unflagged_fact_or_event_is_dropped_only_when_named_a_total() -> None:
+    facts = _facts(items=[_fact("Total"), _fact("Total due on the March bill")])
+    timeline = {
+        "type": "timeline",
+        "title": "",
+        "events": [_event("Average:"), _event("Mean temperature recorded")],
+    }
+    kept_facts, kept_timeline = read_blocks(
+        [facts, timeline], SOURCES, aggregates=False
+    )
+    assert [i["label"] for i in kept_facts["items"]] == [  # type: ignore[index]
+        "Total due on the March bill"
+    ]
+    assert [e["title"] for e in kept_timeline["events"]] == [  # type: ignore[index]
+        "Mean temperature recorded"
+    ]
+
+
+@pytest.mark.parametrize(
+    "name", ["Total Gas & Power", "Total Energy Ltd", "Sum insured"]
+)
+def test_part_coverage_keeps_a_row_whose_name_only_starts_like_a_total(
+    name: str,
+) -> None:
+    rows = [{"cells": [name, 120.0], "cite": [11]}]
+    (table,) = read_blocks([_table(rows=rows)], SOURCES, aggregates=False)
+    assert [row["cells"][0] for row in table["rows"]] == [name]  # type: ignore[index]
 
 
 def test_part_coverage_drops_a_row_written_as_a_total() -> None:
     rows = [
         {"cells": ["Premium", 1247.09], "cite": [11]},
-        {"cells": ["Total", 1300.0], "cite": [12]},
+        {"cells": ["Grand total:", 1300.0], "cite": [12]},
     ]
     (table,) = read_blocks([_table(rows=rows)], SOURCES, aggregates=False)
     assert [row["cells"][0] for row in table["rows"]] == ["Premium"]  # type: ignore[index]
