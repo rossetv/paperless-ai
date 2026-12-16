@@ -184,6 +184,7 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
     keepView(next);
   }
 
+  const stepping = view === 'text' && marks.length > 1;
   const copyText = view === 'text' && doc !== undefined ? readableText(doc.text) : '';
 
   return (
@@ -203,8 +204,13 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
         >
           <CopyTextButton text={copyText} onFailed={() => setCopyFailed((n) => n + 1)} />
         </span>
-        {view === 'text' && marks.length > 1 && (
-          <div className={styles['stepper']}>
+        {/* With several passages cited its place is held from the start, so the switch does not move when the text arrives. */}
+        {passages.length > 1 && (
+          <div
+            className={cn(styles['stepper'], !stepping && styles['copy-held'])}
+            inert={!stepping}
+            aria-hidden={stepping ? undefined : true}
+          >
             <IconButton label="Previous passage" onClick={() => step(-1)} disabled={current === 0}>
               <Icon name="chevron-up" size="small" />
             </IconButton>
@@ -247,7 +253,7 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
           </p>
         </Paper>
       ) : (
-        <Paper>
+        <Paper className={styles['fitted']}>
           {doc.source === 'index' && (
             <p className={styles['source']}>Paperless can’t be reached, so this is the text saved in the search index.</p>
           )}

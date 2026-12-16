@@ -1,6 +1,7 @@
 .view {
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
 }
 
 /*
@@ -122,6 +123,12 @@
 
   .notice.notice {
     top: calc(var(--safe-top) + var(--space-56) + var(--size-control) + var(--space-8) + var(--space-24));
+  }
+
+  /* The page's sheet on a phone is inset by the same padding as the text: the inner A4 plus that padding. */
+  .view .fitted {
+    aspect-ratio: auto;
+    min-height: calc((100cqw - var(--space-28) * 2) * var(--paper-ratio) + var(--space-28) * 2);
   }
 
   .text mark {
