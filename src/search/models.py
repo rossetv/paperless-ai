@@ -15,9 +15,10 @@ from store.models import SearchFilters
 SearchMode = Literal["exploratory", "final"]
 
 #: Why a no-match result was produced, so the UI can show a tailored message:
-#: ``"empty_retrieval"`` (no chunks), ``"weak_relevance"`` (best vector
-#: similarity below the gate threshold), ``"judge_rejected"`` (the relevance
-#: judge dropped every candidate).
+#: ``"empty_retrieval"`` (no chunks) or ``"index_building"`` (nothing indexed
+#: yet). ``"weak_relevance"`` and ``"judge_rejected"`` are no longer produced; a
+#: weak match goes to the answer step. They stay so saved results and older
+#: clients still read.
 NoMatchReason = Literal[
     "empty_retrieval", "weak_relevance", "judge_rejected", "index_building"
 ]
@@ -348,9 +349,9 @@ class SearchResult:
     """Why the result is a no-match — ``None`` for ``"answered"`` and ``"clarify"`` results.
 
     Set on every ``"no_match"`` result to let the UI render a tailored message:
-    ``"empty_retrieval"`` when the retriever found no chunks at all,
-    ``"weak_relevance"`` when the Layer-2 gate rejected weak chunks, and
-    ``"judge_rejected"`` when the Layer-3 judge dropped every candidate.
+    ``"empty_retrieval"`` when the retriever found no chunks at all, and
+    ``"index_building"`` when nothing is indexed yet. ``"weak_relevance"`` and
+    ``"judge_rejected"`` are no longer produced (see :data:`NoMatchReason`).
     """
     candidate_count: int | None = None
     """Number of distinct candidate documents considered before the no-match bail.
@@ -358,9 +359,7 @@ class SearchResult:
     ``None`` for ``"answered"`` and ``"clarify"`` results.  Matches the
     "Retrieving N documents" count in the retrieve trace phase so the UI message
     agrees with what the trace shows:
-    - ``0`` for ``"empty_retrieval"`` (no documents were retrieved);
-    - the distinct-document count over the retrieved chunks for
-      ``"weak_relevance"`` and ``"judge_rejected"``.
+    ``0`` for ``"empty_retrieval"`` (no documents were retrieved).
     """
     warning: str | None = None
     """Why the result is less than it should be, safe to show; ``None`` normally.
@@ -430,59 +429,6 @@ class ClarifyNeeded:
 
 
 PlanOutcome = RetrievalPlan | ClarifyNeeded
-
-
-@dataclass(frozen=True, slots=True)
-class JudgeCandidate:
-    """One document offered to the relevance judge: its metadata and a snippet.
-
-    The metadata lets the judge match the asked period or entity rather than
-    the snippet text alone. A ``None`` field is left out of the prompt.
-    """
-
-    document_id: int
-    snippet: str
-    title: str | None = None
-    created: str | None = None
-    correspondent: str | None = None
-    document_type: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class DocVerdict:
-    """The judge's per-document verdict: keep/drop, a reason, and a score.
-
-    ``reason`` is empty when SEARCH_JUDGE_RATIONALES is off, or a short
-    (length-capped) justification when on. It is model-generated text, rendered
-    as escaped text on the client.
-
-    ``score`` is the judge's confidence in [0, 1] and only ranks sources;
-    ``keep`` alone decides. A degraded verdict keeps every document so a broken
-    judge can never block an answer.
-    """
-
-    document_id: int
-    keep: bool
-    reason: str
-    score: float = 0.0
-
-
-@dataclass(frozen=True, slots=True)
-class JudgeVerdict:
-    """The relevance judge's verdict — one :class:`DocVerdict` per candidate.
-
-    An all-drop verdict with ``degraded=False`` means nothing is relevant and the
-    core bails. On any judge failure every candidate is kept with
-    ``degraded=True``.
-    """
-
-    verdicts: tuple[DocVerdict, ...]
-    degraded: bool = False
-
-    @property
-    def relevant_document_ids(self) -> frozenset[int]:
-        """Derive the set of kept document ids from the per-document verdicts."""
-        return frozenset(v.document_id for v in self.verdicts if v.keep)
 
 
 @dataclass(frozen=True, slots=True)

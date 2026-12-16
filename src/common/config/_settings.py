@@ -72,6 +72,7 @@ class ProviderDefaults:
     classify_models: list[str]
     planner_model: str
     answer_model: str
+    # No step uses it; still sent in the settings catalogue for older clients.
     judge_model: str
     reader_model: str
     notes_model: str
@@ -84,6 +85,7 @@ class EffortDefaults:
     ocr: str
     classify: str
     planner: str
+    # No step uses it; still sent in the settings catalogue for older clients.
     judge: str
     answer: str
 
@@ -134,7 +136,7 @@ def default_efforts_for(
 
     OCR is perception, not reasoning, and the highest-volume call (one per
     page), so it spends no reasoning tokens; schema-constrained classification
-    needs little deliberation; the judge only gates relevance. Every provider
+    needs little deliberation. Every provider
     shares these today; on Claude, ``none`` means low effort with thinking off.
     """
     del provider
@@ -172,9 +174,9 @@ class Settings:
     # Required whenever any step uses Anthropic; "" otherwise.
     ANTHROPIC_API_KEY: str
 
-    # Per-step providers; each defaults to LLM_PROVIDER (the judge to the
-    # planner, the set reader and the document noter to the answer step). common.llm routes each step
-    # to its provider's client.
+    # Per-step providers; each defaults to LLM_PROVIDER (the set reader and the
+    # document noter to the answer step). common.llm routes each step to its
+    # provider's client. SEARCH_JUDGE_PROVIDER is accepted and ignored.
     OCR_PROVIDER: Literal["openai", "ollama", "anthropic"]
     CLASSIFY_PROVIDER: Literal["openai", "ollama", "anthropic"]
     SEARCH_PLANNER_PROVIDER: Literal["openai", "ollama", "anthropic"]
@@ -345,30 +347,14 @@ class Settings:
     SEARCH_SKIP_PLANNER_FOR_TRIVIAL: bool
 
     SEARCH_GATE_JUDGE: bool
-    """Enable the document-relevance judge (Layer 3, a cheap pre-synthesis call).
-
-    When ``True`` (the default), a cheap ``SEARCH_JUDGE_MODEL`` call screens the
-    retrieved documents before the expensive answer model: it bails to
-    ``no_match`` when nothing is relevant, otherwise filters the chunk set to the
-    relevant documents. Recall-biased and fail-open — any judge failure proceeds
-    to synthesis over all chunks. Set ``False`` to restore the pre-judge path.
-    """
+    """Accepted and ignored: search no longer runs a relevance judge. Kept so an
+    existing ``.env`` or saved setting still loads."""
     SEARCH_JUDGE_RATIONALES: bool
-    """Instruct the relevance judge to write a one-line reason per document.
-
-    When ``True`` (the default), each document verdict carries a short
-    justification (``≤ 200`` characters) from the judge — visible in the live
-    trace UI. The rationale adds a few extra tokens per query but provides
-    transparency about why a document was kept or dropped. Set ``False`` to
-    suppress rationales (the ``reason`` field will be an empty string) and save
-    those tokens.
-    """
+    """Accepted and ignored: search no longer runs a relevance judge. Kept so an
+    existing ``.env`` or saved setting still loads."""
     SEARCH_JUDGE_MODEL: str
-    """The model for the relevance judge. On ``openai`` defaults to
-    ``gpt-6-luna`` (independent of the planner's ``gpt-6.1-terra``); on
-    ``ollama`` it still follows the planner default (``gemma3:12b``). Set
-    independently to run the judge on a cheaper or sharper model than the
-    planner."""
+    """Accepted and ignored: search no longer runs a relevance judge. Kept so an
+    existing ``.env`` or saved setting still loads."""
     SEARCH_READER_MODEL: str
     """The model that reads every candidate document of a set question ("how
     much did I spend on gas in 2025") and copies out what each one is and the
@@ -389,9 +375,8 @@ class Settings:
     """Order a lookup's candidates by a question-aware scan instead of by
     retrieval order. Internal: it has no Settings row."""
     SEARCH_JUDGE_REASONING_EFFORT: str
-    """Reasoning effort for the judge (``none``/``low``/``medium``/``high``/``xhigh``).
-    Defaults to ``none`` — a coarse on-topic classification that does not need
-    deep reasoning; raise it if the judge bails or filters too aggressively."""
+    """Accepted and ignored: search no longer runs a relevance judge. Kept so an
+    existing ``.env`` or saved setting still loads."""
     # Fail-fast gates.
     SEARCH_GATE_ADEQUACY: bool
     """Enable the query-adequacy gate (Layer 1, folded into the planner call).
