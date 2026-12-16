@@ -10,6 +10,7 @@ documents it returned or wrote its answer from.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import importlib.metadata
 import json
 from collections.abc import Callable
@@ -26,6 +27,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from appdb.connection import connect
 from common.paperless import PaperlessClient
 from common.tool_chat import ToolsUnsupported
+from search.agent import UNFINISHED_NOTE
 from search.agent_tools import (
     FETCH_DOCUMENTS,
     KEYWORD_SEARCH,
@@ -44,7 +46,7 @@ from search.agent_tools import (
 )
 from search.api_keys import SCOPE_MCP, resolve_api_key
 from search.auth import SESSION_COOKIE_NAME, extract_bearer
-from search.core import TokenTally
+from search.core import _LIMIT_REASON, TokenTally
 from search.deps import refresh_last_seen, touch_api_key
 from search.errors import ProviderOutOfCreditError
 from search.identity import mcp_asker, resolve_asker
@@ -202,9 +204,20 @@ class _GetNotAllowedMiddleware:
 
 
 # MCP clients give up waiting at about two minutes, so deep_search searches
-# for less time than the agent's own ceiling and leaves room for the answer.
-_DEEP_SEARCH_SECONDS = 90
-_DEEP_SEARCH_ANSWER_SECONDS = 25
+# for less time than the agent's own ceiling and leaves room for the answer:
+# a model turn that starts just before the search time ends may take most of it.
+_DEEP_SEARCH_SECONDS = 70
+_DEEP_SEARCH_ANSWER_SECONDS = 45
+
+# An MCP caller cannot change the owner's Settings, so a search cut short at
+# its limits is not explained to it as the web app explains it.
+_MCP_LIMIT_REASON = (
+    "the search was cut short at its limits before everything could be checked"
+)
+_MCP_UNFINISHED_NOTE = (
+    "The search was cut short at its limits before an answer could be "
+    "written. Try a narrower question."
+)
 
 _QUOTA_REACHED_MESSAGE = (
     "Daily LLM token quota for this API key has been reached; "
@@ -235,6 +248,19 @@ def _total_tokens(serialised_result: str) -> int:
     except (ValueError, TypeError, KeyError):
         return 0
     return total if isinstance(total, int) and total >= 0 else 0
+
+
+def _for_mcp_caller(result: SearchResult) -> SearchResult:
+    """*result* with its limits explained in words that fit an MCP caller."""
+    return dataclasses.replace(
+        result,
+        answer=_MCP_UNFINISHED_NOTE
+        if result.answer == UNFINISHED_NOTE
+        else result.answer,
+        status_reason=_MCP_LIMIT_REASON
+        if result.status_reason == _LIMIT_REASON
+        else result.status_reason,
+    )
 
 
 def _run_search_tool(
@@ -529,14 +555,16 @@ def _register_search_tools(
             query=question,
             filters=filters,
             core_call=lambda core, text, ui_filters, asker, hit, spent, _allowance: (
-                core.answer(
-                    query=text,
-                    ui_filters=ui_filters,
-                    asker=asker,
-                    on_cache_hit=hit,
-                    on_usage=spent,
-                    max_seconds=_DEEP_SEARCH_SECONDS,
-                    answer_seconds=_DEEP_SEARCH_ANSWER_SECONDS,
+                _for_mcp_caller(
+                    core.answer(
+                        query=text,
+                        ui_filters=ui_filters,
+                        asker=asker,
+                        on_cache_hit=hit,
+                        on_usage=spent,
+                        max_seconds=_DEEP_SEARCH_SECONDS,
+                        answer_seconds=_DEEP_SEARCH_ANSWER_SECONDS,
+                    )
                 )
             ),
             error_event="mcp.deep_search_error",
