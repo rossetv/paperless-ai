@@ -51,10 +51,13 @@ interface EditorProps extends PageProps {
 }
 
 /** The provider, models and thinking of one job, edited in place. */
-function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, onHold, reindexKeys, unsetKeys, saved, catalogue, catalogueFailed, onChoseOllama }: EditorProps): React.ReactElement {
+function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, reindexKeys, unsetKeys, saved, catalogue, catalogueFailed, onChoseOllama }: EditorProps): React.ReactElement {
   const def = jobDef(job);
   const provider = providersByJob(toStrings(values))[job];
   const models = modelIds(values[def.model]);
+  // The list as edited, an emptied id and all, which the order shows until it is filled or removed.
+  const listValue = values[def.model];
+  const editedModels = Array.isArray(listValue) ? listValue : models;
   const index = job === 'index';
   const step = index ? undefined : (job as Step);
   const defaults = step === undefined ? undefined : catalogue?.providers[provider].defaults[step];
@@ -139,12 +142,11 @@ function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, on
           <ModelOrder
             label={def.label}
             idBase={`setting-${def.model}`}
-            models={models}
+            models={editedModels}
             options={options}
             placeholder={PLACEHOLDER[provider]}
             catalogue={catalogue}
-            onChange={(next) => onChange(def.model, next.filter((id) => id.trim() !== ''))}
-            onHold={onHold === undefined ? undefined : (id, held) => onHold(id, def.model, held)}
+            onChange={(next) => onChange(def.model, next)}
           />
         </SettingRow>
       ) : (

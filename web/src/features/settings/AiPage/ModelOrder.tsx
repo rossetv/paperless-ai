@@ -5,7 +5,7 @@ import { cn } from '../../../lib/cn';
 import { canAnimate, prefersReducedMotion, readDurationToken } from '../../../lib/motion';
 import { modelLabel } from '../aiSummary';
 import { ModelPicker } from './ModelPicker';
-import type { ModelPickerProps, PickerOption } from './ModelPicker';
+import type { PickerOption } from './ModelPicker';
 import styles from './ModelOrder.module.css';
 
 export interface ModelOrderProps {
@@ -18,8 +18,6 @@ export interface ModelOrderProps {
   placeholder: string;
   catalogue: ProviderCatalogue | undefined;
   onChange: (next: string[]) => void;
-  /** A picker started or stopped holding a typed id not yet in the list, by the picker's id. */
-  onHold?: ((pickerId: string, held: boolean) => void) | undefined;
 }
 
 function moved<T>(list: readonly T[], from: number, to: number): T[] {
@@ -40,63 +38,6 @@ interface Drag {
   step: number;
 }
 
-/**
- * A model picker whose typed id is held until it is done, on Enter or when the focus leaves it,
- * so a half-typed id is never saved and a cleared one never drops the row. A pick from the list
- * is taken at once. While it holds an id it says so, so the screen counts it as unsaved.
- */
-function HeldPicker({
-  className,
-  value,
-  onCommit,
-  onHold,
-  ...picker
-}: Omit<ModelPickerProps, 'onChange' | 'onType'> & {
-  className: string | undefined;
-  onCommit: (id: string) => void;
-  onHold: ((held: boolean) => void) | undefined;
-}): React.ReactElement {
-  const [typed, setTyped] = React.useState<string | null>(null);
-  const holding = typed !== null;
-  const hold = React.useRef(onHold);
-  hold.current = onHold;
-  React.useEffect(() => {
-    if (!holding) return undefined;
-    hold.current?.(true);
-    return () => hold.current?.(false);
-  }, [holding]);
-  const commit = (): void => {
-    if (typed === null) return;
-    setTyped(null);
-    const id = typed.trim();
-    if (id !== '' && id !== value) onCommit(id);
-  };
-  return (
-    <span
-      className={className}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) commit();
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' && typed !== null) {
-          event.preventDefault();
-          commit();
-        }
-      }}
-    >
-      <ModelPicker
-        {...picker}
-        value={typed ?? value}
-        onChange={(next) => {
-          setTyped(null);
-          onCommit(next);
-        }}
-        onType={setTyped}
-      />
-    </span>
-  );
-}
-
 function GripIcon(): React.ReactElement {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" className={styles['grip']}>
@@ -110,7 +51,7 @@ function GripIcon(): React.ReactElement {
  * A row moves by its handle (mouse or touch) or by its up and down buttons; each move is said
  * aloud, and the rows slide to their new places.
  */
-export function ModelOrder({ label, idBase, models: saved, options, placeholder, catalogue, onChange, onHold }: ModelOrderProps): React.ReactElement {
+export function ModelOrder({ label, idBase, models: saved, options, placeholder, catalogue, onChange }: ModelOrderProps): React.ReactElement {
   // With no model at all, the main model's picker still shows, empty.
   const models = saved.length === 0 ? [''] : saved;
   // Each row keeps its key while its model is edited or moved, so a typed id keeps its focus.
@@ -147,6 +88,17 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
     change(moved(models, from, to), moved(keys, from, to));
     setSaid(`${name(id)} is now ${place(to, models.length)}.`);
   };
+
+  // A backup begun by typing in the new backup's box: its own box takes the focus, caret at the end.
+  const typeInto = React.useRef<string | null>(null);
+  React.useLayoutEffect(() => {
+    const key = typeInto.current;
+    typeInto.current = null;
+    const box = key === null ? null : rows.current.get(key)?.querySelector('input');
+    if (box == null) return;
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+  });
 
   // Where the focus goes once a removed row is gone: the Remove that took its place, or adding one.
   const focusAfter = React.useRef<{ key: string } | null>(null);
@@ -260,16 +212,21 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
                 <GripIcon />
               </span>
               <span className={cn(styles['place'], first ? styles['place-main'] : styles['place-backup'])}>{first ? 'Main' : `Backup ${i}`}</span>
-              <HeldPicker
-                className={styles['picker']}
-                id={first ? idBase : `${idBase}-${i}`}
-                label={first ? `${label} model` : `${label} backup ${i}`}
-                value={model}
-                options={options}
-                placeholder={placeholder}
-                onCommit={(next) => change(models.map((m, at) => (at === i ? next : m)), keys)}
-                onHold={onHold === undefined ? undefined : (held) => onHold(first ? idBase : `${idBase}-${i}`, held)}
-              />
+              <span className={styles['picker']}>
+                <ModelPicker
+                  id={first ? idBase : `${idBase}-${i}`}
+                  label={first ? `${label} model` : `${label} backup ${i}`}
+                  value={model}
+                  options={options}
+                  placeholder={placeholder}
+                  onChange={(next) => change(models.map((m, at) => (at === i ? next : m)), keys)}
+                />
+                {model.trim() === '' && saved.length > 0 && (
+                  <span className={styles['missing']}>
+                    {first && models.length === 1 ? 'Enter a model id.' : `Enter a model id, or remove this ${first ? 'model' : 'backup'}.`}
+                  </span>
+                )}
+              </span>
               <span className={styles['actions']}>
                 <button
                   type="button"
@@ -316,19 +273,29 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
         })}
       </ol>
       {adding ? (
-        <HeldPicker
-          className={styles['new']}
-          id={`${idBase}-new`}
-          label={`${label} new backup`}
-          value=""
-          options={options}
-          placeholder={placeholder}
-          onCommit={(next) => {
-            setAdding(false);
-            change([...saved, next], [...(saved.length === 0 ? [] : keys), newKey()]);
-          }}
-          onHold={onHold === undefined ? undefined : (held) => onHold(`${idBase}-new`, held)}
-        />
+        <div className={styles['new']}>
+          <ModelPicker
+            id={`${idBase}-new`}
+            label={`${label} new backup`}
+            value=""
+            options={options}
+            placeholder={placeholder}
+            onChange={(next) => {
+              setAdding(false);
+              change([...saved, next], [...(saved.length === 0 ? [] : keys), newKey()]);
+            }}
+            onType={(next) => {
+              // The first letter makes it a backup of its own, its box taking the typing on.
+              const key = newKey();
+              setAdding(false);
+              typeInto.current = key;
+              change([...saved, next], [...(saved.length === 0 ? [] : keys), key]);
+            }}
+          />
+          <button type="button" className={styles['cancel']} onClick={() => setAdding(false)}>
+            Cancel
+          </button>
+        </div>
       ) : (
         <button ref={addRef} type="button" className={styles['add']} onClick={() => setAdding(true)}>
           <Icon name="plus" size="small" />

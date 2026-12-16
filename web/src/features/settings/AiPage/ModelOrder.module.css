@@ -109,7 +109,15 @@
 .picker {
   display: flex;
   grid-area: picker;
+  flex-direction: column;
+  gap: var(--space-4);
   min-width: 0;
+}
+
+.missing {
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-body);
+  color: var(--colour-bad);
 }
 
 .actions {
@@ -151,6 +159,8 @@
 /* The new backup's picker lines up with the others'. */
 .new {
   display: flex;
+  align-items: flex-start;
+  gap: var(--space-6);
   padding-left: calc(var(--hit) + var(--space-32) + var(--space-4) + var(--space-6) * 2);
 }
 
@@ -218,6 +228,27 @@
     .new {
       padding-left: 0;
     }
+  }
+}
+
+.cancel {
+  flex: none;
+  min-height: var(--hit);
+  padding: 0 var(--space-12);
+  border-radius: var(--radius-field);
+  font-size: var(--font-size-callout);
+  color: var(--colour-text-secondary);
+}
+
+.cancel:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+@media (hover: hover) {
+  .cancel:hover {
+    background-color: var(--colour-fill-hover);
+    color: var(--colour-text-primary);
   }
 }
 
