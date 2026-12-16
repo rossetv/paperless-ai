@@ -21,3 +21,10 @@
   font-size: var(--font-size-callout);
   color: var(--colour-text-secondary);
 }
+
+/* Wide, the page's action sits where the toast would, so the toast waits below it. */
+@media (width >= 1240px) {
+  .toast.toast {
+    top: calc(var(--safe-top) + var(--space-16) + var(--size-touch) + var(--space-12) + var(--space-64) + var(--space-12));
+  }
+}

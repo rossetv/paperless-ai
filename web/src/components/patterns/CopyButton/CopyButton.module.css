@@ -1,0 +1,91 @@
+.anchor {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+/* A failed copy colours the button as a fault; what to do instead is told in a callout beside it. */
+.copy.failed {
+  color: var(--colour-bad);
+}
+
+.label {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.label > * {
+  grid-area: 1 / 1;
+}
+
+/* The longer word sets the width, so what sits beside it does not move between Copy and Copied. */
+.sizer {
+  visibility: hidden;
+}
+
+/*
+ * The failure's words float under the button (over it when there is no room below), so the button
+ * and everything beside it keep their place. The component nudges it sideways to stay on screen.
+ */
+.callout {
+  --nudge: 0px;
+
+  position: absolute;
+  top: calc(100% + var(--space-8));
+  left: 0;
+  z-index: var(--z-bar);
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-8) var(--space-14);
+  border-radius: var(--radius-menu);
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-snug);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-bad);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(var(--nudge));
+  transition:
+    opacity var(--duration-quick) var(--easing-out),
+    visibility var(--duration-quick);
+}
+
+.callout[data-above] {
+  top: auto;
+  bottom: calc(100% + var(--space-8));
+}
+
+.shown {
+  opacity: 1;
+  visibility: visible;
+}
+
+.hint {
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-regular);
+  color: var(--colour-text-secondary);
+}
+
+/* The narrowest containers: Copy keeps only its icon, and the words are still there for a screen reader. */
+@container (width < 360px) {
+  .copy {
+    width: var(--size-control);
+    padding: 0;
+  }
+
+  /* Narrower than a fingertip, so its tap area grows sideways as well. */
+  .copy::after {
+    inset: min(0%, calc((100% - var(--size-touch)) / 2));
+  }
+
+  .copy .label {
+    position: absolute;
+    width: var(--space-1);
+    height: var(--space-1);
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

@@ -183,10 +183,12 @@ export function LibraryScreen(): React.ReactElement {
     [facets, query.document_type_id],
   );
   const chosenKind = query.document_type_id == null ? undefined : kinds.find((k) => k.id === query.document_type_id);
-  const searchCount = kindActive ? (chosenKind?.count ?? totalIndexed) : totalIndexed;
+  // While the index is rebuilding and still empty, a count of 0 would be read as the library being empty.
+  const rebuildingEmpty = rebuilding && !filtered && total === 0 && totalIndexed === 0;
+  const searchCount = rebuildingEmpty ? undefined : kindActive ? (chosenKind?.count ?? totalIndexed) : totalIndexed;
   const kindLabel = kindActive ? (chosenKind?.name ?? 'Kind') : 'All kinds';
   const kindItems: MenuItem[] = [
-    { id: '', label: 'All kinds', ...(totalIndexed === undefined ? {} : { count: totalIndexed }) },
+    { id: '', label: 'All kinds', ...(totalIndexed === undefined || rebuildingEmpty ? {} : { count: totalIndexed }) },
     ...kinds.map((k) => ({ id: String(k.id), label: k.name, ...(k.count === undefined ? {} : { count: k.count }) })),
   ];
 
@@ -319,7 +321,9 @@ export function LibraryScreen(): React.ReactElement {
   const description =
     documents.data === undefined
       ? undefined
-      : filtered
+      : rebuildingEmpty
+        ? 'Rebuilding the index'
+        : filtered
         ? `${total.toLocaleString('en-GB')} matching ${total === 1 ? 'document' : 'documents'}`
         : countDocuments(total);
 
@@ -343,7 +347,7 @@ export function LibraryScreen(): React.ReactElement {
           <Chip
             selected={!kindActive}
             onClick={() => chooseKind('')}
-            {...(totalIndexed === undefined ? {} : { count: totalIndexed })}
+            {...(totalIndexed === undefined || rebuildingEmpty ? {} : { count: totalIndexed })}
           >
             All
           </Chip>
