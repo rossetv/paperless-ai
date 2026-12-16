@@ -243,6 +243,25 @@ describe('LibraryScreen', () => {
       expect(screen.queryByText('The library is empty.')).not.toBeInTheDocument();
     });
 
+    it('puts no 0 count in the heading or the search box while an empty index is being rebuilt', () => {
+      mockUseDocuments.mockReturnValue(documentsResult(page([])));
+      mockUseStats.mockReturnValue({ data: { document_count: 0 } });
+      mockUseIndexStatus.mockReturnValue({ data: { health: 'ok', daemons: [], rebuilding: '2026-12-15T09:00:00Z' } });
+      renderScreen();
+      expect(screen.queryByText('0 documents')).not.toBeInTheDocument();
+      expect(screen.getByText('Rebuilding the index')).toBeInTheDocument();
+      expect(screen.queryByPlaceholderText(/Search 0/)).not.toBeInTheDocument();
+    });
+
+    it('shows the counts as usual once documents come back during a rebuild', () => {
+      mockUseDocuments.mockReturnValue(documentsResult(page([makeDoc(1, 'One')], 5)));
+      mockUseStats.mockReturnValue({ data: { document_count: 5 } });
+      mockUseIndexStatus.mockReturnValue({ data: { health: 'ok', daemons: [], rebuilding: '2026-12-15T09:00:00Z' } });
+      renderScreen();
+      expect(screen.getByText('5 documents')).toBeInTheDocument();
+      expect(screen.getByPlaceholderText('Search 5 documents')).toBeInTheDocument();
+    });
+
     it('says nothing matches when filtered, and Clear filters takes them all off', async () => {
       mockUseDocuments.mockReturnValue(documentsResult(page([])));
       renderScreen('/library?q=gas&type=4&tag=5&sort=title');

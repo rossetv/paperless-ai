@@ -16,6 +16,8 @@ export interface AskBarProps {
   placeholder: string;
   /** What the question is kept to, shown as a chip in the field; null for the whole archive. */
   scopeLabel: string | null;
+  /** A shorter chip text for a phone; the full label stays for screen readers. */
+  scopeShortLabel?: string | null;
   onClearScope: () => void;
   /**
    * Where the field rests while there is no thread: it sits over this element.
@@ -49,6 +51,7 @@ export function AskBar({
   onSubmit,
   placeholder,
   scopeLabel,
+  scopeShortLabel = null,
   onClearScope,
   anchor,
   docked,
@@ -108,7 +111,14 @@ export function AskBar({
       {scopeLabel !== null && (
         <span className={styles['chip']}>
           <span className={styles['chip-label']} title={scopeLabel}>
-            {scopeLabel}
+            {scopeShortLabel === null ? (
+              scopeLabel
+            ) : (
+              <>
+                <span aria-hidden="true">{scopeShortLabel}</span>
+                <span className="visually-hidden">{scopeLabel}</span>
+              </>
+            )}
           </span>
           <IconButton label="Ask about every document again" size="small" onClick={onClearScope} className={styles['chip-clear']}>
             <Icon name="close" size="small" />

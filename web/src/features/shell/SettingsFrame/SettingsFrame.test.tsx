@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { SettingsFrame } from './SettingsFrame';
+import { overflowEdges, SettingsFrame } from './SettingsFrame';
 
 vi.mock('../../../hooks/useAuth', () => ({ useAuth: vi.fn() }));
 import { useAuth } from '../../../hooks/useAuth';
@@ -58,5 +58,14 @@ describe('SettingsFrame', () => {
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Settings' })).toBeNull();
     expect(screen.getByText('Page')).toBeInTheDocument();
+  });
+});
+
+describe('overflowEdges', () => {
+  it('names the edges with more beyond them', () => {
+    expect(overflowEdges(0, 300, 300)).toEqual({ start: false, end: false });
+    expect(overflowEdges(0, 300, 500)).toEqual({ start: false, end: true });
+    expect(overflowEdges(100, 300, 500)).toEqual({ start: true, end: true });
+    expect(overflowEdges(200, 300, 500)).toEqual({ start: true, end: false });
   });
 });
