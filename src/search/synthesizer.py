@@ -47,6 +47,7 @@ from search.prompts import (
 if TYPE_CHECKING:
     from common.config import Settings
     from common.llm import LlmCallUsage
+    from search.models import Coverage
 
 log = structlog.get_logger(__name__)
 
@@ -129,6 +130,7 @@ class Synthesizer(OpenAIChatMixin):
         documents_by_id: dict[int, tuple[str | None, str | None]] | None = None,
         doc_labels: dict[int, tuple[str | None, str | None]] | None = None,
         history: tuple[tuple[str, str], ...] = (),
+        coverage: Coverage | None = None,
     ) -> AnswerOutcome:
         """Synthesise an answer for *query* from *chunks*. Never raises.
 
@@ -142,6 +144,8 @@ class Synthesizer(OpenAIChatMixin):
             doc_labels: Optional ``{document_id: (correspondent, document_type)}``
                 added to each chunk's label.
             history: Earlier ``(question, answer)`` turns of a follow-up.
+            coverage: How many documents match and how many *chunks* come
+                from, told to the model.
         """
         labelled_chunks = [(chunk.document_id, chunk.text) for chunk in chunks]
         is_final = mode == "final"
@@ -156,6 +160,7 @@ class Synthesizer(OpenAIChatMixin):
             today=date.today().isoformat(),
             doc_labels=doc_labels,
             history=history,
+            coverage=coverage,
         )
         messages = [
             {"role": "system", "content": system_prompt},
@@ -253,10 +258,14 @@ class Synthesizer(OpenAIChatMixin):
             citations = tuple(
                 n for n in (_parse_citation(c) for c in cit_list) if n is not None
             )
+            # Left out by a model without a schema; checked once the sources
+            # are known.
+            raw_blocks = data.get("blocks")
             return Answered(
                 answer=answer,
                 citations=citations,
                 answer_status=_parse_answer_status(data.get("answer_status")),
+                blocks=tuple(raw_blocks) if isinstance(raw_blocks, list) else (),
             )
 
         if outcome_type == "needs_more":

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass, field
+from typing import Any
 from datetime import UTC, datetime, timedelta
 
 # The fake embedding endpoint refuses any text holding this, so the document
@@ -137,10 +138,18 @@ _MODIFIED_BASE = datetime(2026, 1, 1, tzinfo=UTC)
 
 @dataclass(frozen=True)
 class KnownAnswer:
-    """The answer the fake AI gives to one known question, citing *titles*."""
+    """The answer the fake AI gives to one known question, citing *titles*.
+
+    *blocks* are the typed parts the answer step returns beside the prose; a
+    ``cite`` list in them holds indexes into *titles*, not document ids.
+    """
 
     text: str
     titles: tuple[str, ...]
+    blocks: tuple[dict[str, Any], ...] = ()
+    status: str = "direct"
+    tags: tuple[str, ...] = ()
+    """Tag names the planner limits the search to, so the matching set is counted."""
 
 
 # Keys are questions lower-cased, without a trailing "?". "{0}", "{1}" in the
@@ -150,20 +159,168 @@ KNOWN_ANSWERS: dict[str, KnownAnswer] = {
         "The March 2026 electricity bill from Acme Energy came to **120.00 EUR**, "
         "paid by direct debit by 28 March [{0}].",
         ("Electricity bill March 2026",),
+        (
+            {
+                "type": "figure",
+                "label": "Electricity, March 2026",
+                "value": "€120.00",
+                "cite": [0],
+                "aggregate": False,
+            },
+            {
+                "type": "facts",
+                "title": "The bill",
+                "items": [
+                    {"label": "Account number", "value": "AE-5521-0098", "cite": [0]},
+                    {"label": "Meter reading", "value": "48,213 kWh", "cite": [0]},
+                    {
+                        "label": "Paid by",
+                        "value": "Direct debit by 28 Mar",
+                        "cite": [0],
+                    },
+                ],
+            },
+        ),
     ),
     "when does the boiler warranty end": KnownAnswer(
         "The boiler's parts and labour warranty from Hartley Plumbing runs until "
         "**12 October 2026** [{0}].",
         ("Boiler service and warranty",),
+        (
+            {
+                "type": "figure",
+                "label": "Warranty ends",
+                "value": "12 Oct 2026",
+                "cite": [0],
+                "aggregate": False,
+            },
+            {
+                "type": "timeline",
+                "title": "The boiler",
+                "events": [
+                    {
+                        "date": "2025-10-12",
+                        "title": "Annual service",
+                        "detail": "Thermaline 30i serviced; 140.00 EUR.",
+                        "cite": [0],
+                    },
+                    {
+                        "date": "2026-10-12",
+                        "title": "Warranty ends",
+                        "detail": "Parts and labour cover runs out.",
+                        "cite": [0],
+                    },
+                ],
+            },
+        ),
     ),
     "what is the excess on the home insurance": KnownAnswer(
         "The home insurance excess is **250 EUR**; the annual premium is 312.50 EUR "
         "[{0}]. The car policy's excess is **400 EUR** [{1}].",
         ("Home insurance policy renewal", "Car insurance certificate"),
+        (
+            {
+                "type": "table",
+                "title": "Your policies",
+                "currency": "EUR",
+                "columns": [
+                    {"label": "Policy", "kind": "text"},
+                    {"label": "Excess", "kind": "money"},
+                    {"label": "Premium", "kind": "money"},
+                ],
+                "rows": [
+                    {"cells": ["Home", 250, 312.5], "cite": [0]},
+                    {"cells": ["Car", 400, 540], "cite": [1]},
+                ],
+            },
+            # Markup a document could carry, which the answer must show as typed.
+            {
+                "type": "facts",
+                "title": "Policy numbers",
+                "items": [
+                    {"label": "Home", "value": "**HX-77310** &amp; co", "cite": [0]},
+                    {"label": "Car", "value": "MX-20817", "cite": [1]},
+                ],
+            },
+        ),
     ),
     "what is the excess on the car insurance": KnownAnswer(
         "The car insurance excess is **400 EUR**; the annual premium is 540.00 EUR [{0}].",
         ("Car insurance certificate",),
+    ),
+    "how has the broadband bill changed month by month": KnownAnswer(
+        "You paid **39.99 EUR** a month [{0}][{1}] until August 2026, when the price "
+        "rose to **42.49 EUR** [{1}].",
+        ("Broadband contract confirmation", "Broadband price rise notice"),
+        (
+            {
+                "type": "chart",
+                "kind": "bar",
+                "title": "Broadband each month, 2026",
+                "currency": "EUR",
+                "highlight": "Aug",
+                "points": [
+                    {"label": "May", "value": 39.99, "cite": [0]},
+                    {"label": "Jun", "value": 39.99, "cite": [0]},
+                    {"label": "Jul", "value": 39.99, "cite": [0, 1]},
+                    {"label": "Aug", "value": 42.49, "cite": [1]},
+                    {"label": "Sep", "value": 42.49, "cite": [1]},
+                    {"label": "Oct", "value": 42.49, "cite": [1]},
+                ],
+            },
+            # Both letters state the old price, so its row cites the two.
+            {
+                "type": "table",
+                "title": "Monthly price",
+                "currency": "EUR",
+                "columns": [
+                    {"label": "Period", "kind": "text"},
+                    {"label": "Price", "kind": "money"},
+                ],
+                "rows": [
+                    {"cells": ["Until July 2026", 39.99], "cite": [0, 1]},
+                    {"cells": ["From August 2026", 42.49], "cite": [1]},
+                ],
+            },
+        ),
+    ),
+    # Read from part of the bills that match, so its total never reaches the screen.
+    "what did the electricity and water bills come to": KnownAnswer(
+        "From the bills I read: electricity was **120.00 EUR** in March [{0}] and "
+        "**98.40 EUR** in April [{1}], and water **61.20 EUR** for the half year [{2}]. "
+        "Other bills may match that I did not read.",
+        (
+            "Electricity bill March 2026",
+            "Electricity bill April 2026",
+            "Water rates statement",
+        ),
+        (
+            {
+                "type": "table",
+                "title": "Bills read",
+                "currency": "EUR",
+                "columns": [
+                    {"label": "Bill", "kind": "text"},
+                    {"label": "Date", "kind": "date"},
+                    {"label": "Amount", "kind": "money"},
+                ],
+                "rows": [
+                    {"cells": ["Electricity", "2026-03-01", 120], "cite": [0]},
+                    {"cells": ["Electricity", "2026-04-01", 98.4], "cite": [1]},
+                    {"cells": ["Water", "2026-05-20", 61.2], "cite": [2]},
+                ],
+                "total": {"label": "Total"},
+            },
+            {
+                "type": "figure",
+                "label": "Total of the bills read",
+                "value": "€279.60",
+                "cite": [0, 1, 2],
+                "aggregate": True,
+            },
+        ),
+        "partial",
+        ("Utilities",),
     ),
 }
 # Follow-ups the planner rewrites to a question that stands alone.

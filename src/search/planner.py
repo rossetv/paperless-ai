@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
     from common.config import Settings
     from common.llm import LlmCallUsage
-    from search.models import RetrievalSpec
+    from search.models import DateOrder, RetrievalSpec
 
 log = structlog.get_logger(__name__)
 
@@ -338,7 +338,20 @@ def _build_retrieval_plan(
         specs=capped,
         clarify=None,
         standalone_query=_str_or_none(data.get("standalone_query")),
+        order=_date_order(data.get("order")),
+        set_question=(
+            flag if isinstance(flag := data.get("set_question"), bool) else None
+        ),
     )
+
+
+def _date_order(value: object) -> DateOrder | None:
+    """Return the plan's ``order`` when it is one the retriever knows, else None."""
+    if value == "newest":
+        return "newest"
+    if value == "oldest":
+        return "oldest"
+    return None
 
 
 def _str_list(value: object) -> list[str]:

@@ -89,6 +89,38 @@ class TestSynthesiserSchema:
         props = set(SYNTHESISER_JSON_SCHEMA["schema"]["properties"])
         assert {"outcome", "answer", "citations", "adjustment"} <= props
 
+    def test_schema_offers_every_block_kind(self) -> None:
+        blocks = SYNTHESISER_JSON_SCHEMA["schema"]["properties"]["blocks"]  # type: ignore[index]
+        kinds = {
+            option["properties"]["type"]["enum"][0]
+            for option in blocks["items"]["anyOf"]
+        }
+        assert kinds == {"figure", "table", "chart", "timeline", "facts"}
+
+    def test_schema_stays_within_claude_structured_output_limits(self) -> None:
+        """Claude refuses more than 16 union-typed parameters and any
+        optional one beyond 24; OpenAI strict mode needs every object closed."""
+        unions = 0
+
+        def walk(node: object) -> None:
+            nonlocal unions
+            if isinstance(node, list):
+                for item in node:
+                    walk(item)
+                return
+            if not isinstance(node, dict):
+                return
+            if "anyOf" in node or isinstance(node.get("type"), list):
+                unions += 1
+            if node.get("type") == "object":
+                assert node["additionalProperties"] is False
+                assert set(node["required"]) == set(node["properties"])
+            for value in node.values():
+                walk(value)
+
+        walk(SYNTHESISER_JSON_SCHEMA["schema"])
+        assert unions <= 16
+
 
 class TestResponseFormatGating:
     """response_format is built for OpenAI and None otherwise (mirrors classifier)."""

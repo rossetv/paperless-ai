@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 
 from common.config import Settings
 from store.models import (
@@ -21,7 +21,7 @@ from store.models import (
     SearchFilters,
     TaxonomyEntry,
 )
-from store.reader import _browse, _lookups, _ranked
+from store.reader import _browse, _counts, _lookups, _ranked
 from store.reader._filters import fold_text
 from store.schema import connect
 
@@ -107,6 +107,62 @@ class StoreReader:
             snippet = " ".join(text.split())[:280]
             hits.append(KeywordHit(document=summary, snippet=snippet, rank=rank))
         return KeywordPage(hits=tuple(hits), total=total, offset=offset, limit=limit)
+
+    def matching_document_ids(
+        self, filter_sets: Sequence[SearchFilters]
+    ) -> frozenset[int]:
+        """Return the ids of every document matching any of *filter_sets*, no top-k.
+
+        See :func:`store.reader._counts.matching_document_ids`.
+        """
+        return _counts.matching_document_ids(self._conn, self._query_lock, filter_sets)
+
+    def keyword_document_ids(
+        self, terms: Sequence[str], filters: SearchFilters
+    ) -> frozenset[int]:
+        """Return the ids of every document matching *filters* holding every term.
+
+        See :func:`store.reader._counts.keyword_document_ids`.
+        """
+        return _counts.keyword_document_ids(
+            self._conn, self._query_lock, terms, filters
+        )
+
+    def document_chunks(self, document_ids: Collection[int]) -> list[ChunkHit]:
+        """Return every chunk of *document_ids*, in order.
+
+        See :func:`store.reader._counts.document_chunks`.
+        """
+        return _counts.document_chunks(self._conn, self._query_lock, document_ids)
+
+    def chunk_counts(self, document_ids: Collection[int]) -> dict[int, int]:
+        """Return how many chunks each of *document_ids* has.
+
+        See :func:`store.reader._counts.chunk_counts`.
+        """
+        return _counts.chunk_counts(self._conn, self._query_lock, document_ids)
+
+    def newest_document_chunks(
+        self, document_ids: Collection[int], documents: int, per_doc: int
+    ) -> list[ChunkHit]:
+        """Return the first chunks of the newest documents among *document_ids*.
+
+        See :func:`store.reader._counts.newest_document_chunks`.
+        """
+        return _counts.newest_document_chunks(
+            self._conn, self._query_lock, document_ids, documents, per_doc
+        )
+
+    def documents_by_date(
+        self, filters: SearchFilters, limit: int, *, newest: bool
+    ) -> list[tuple[int, str]]:
+        """Return ``(id, created)`` of the newest (or oldest) matching documents.
+
+        See :func:`store.reader._counts.documents_by_date`.
+        """
+        return _counts.documents_by_date(
+            self._conn, self._query_lock, filters, limit, newest=newest
+        )
 
     def get_documents(self, ids: Iterable[int]) -> list[IndexedDocument]:
         """Return IndexedDocument objects for the given document ids.

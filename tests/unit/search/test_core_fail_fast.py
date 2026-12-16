@@ -47,6 +47,8 @@ def _store_reader_with_hits(
     store_reader.get_stats.return_value = make_index_stats(
         document_count=1, chunk_count=3
     )
+    store_reader.matching_document_ids.return_value = frozenset({1})
+    store_reader.keyword_document_ids.return_value = frozenset({1})
     return store_reader
 
 
