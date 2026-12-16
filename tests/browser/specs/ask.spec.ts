@@ -112,7 +112,7 @@ test('a refused Copy just above the Ask box is told above it, not hidden under i
   const copy = turn.getByRole('button', { name: 'Copy' });
   await expect(copy).toBeVisible();
   await expect.poll(() => turn.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length)).toBe(0);
-  // The window as tall as puts the button a hand's breadth above the box's top edge.
+  // The window is made as tall as puts the button 20px above the box's top edge: near enough that a callout below it lands under the box.
   const bar = page.getByRole('textbox', { name: /^Ask a follow-up$/ });
   const top = (): Promise<number> => bar.evaluate((el) => {
     let node: Element | null = el;
@@ -122,7 +122,7 @@ test('a refused Copy just above the Ask box is told above it, not hidden under i
   const fromFoot = (page.viewportSize()?.height ?? 0) - (await top());
   const found = await copy.boundingBox();
   const copyBottom = (found?.y ?? 0) + (found?.height ?? 0);
-  const height = Math.round(copyBottom + 8 + fromFoot);
+  const height = Math.round(copyBottom + 20 + fromFoot);
   await page.setViewportSize({ width: page.viewportSize()?.width ?? 393, height });
   await expect.poll(top).toBeGreaterThan(copyBottom);
   await copy.click();
