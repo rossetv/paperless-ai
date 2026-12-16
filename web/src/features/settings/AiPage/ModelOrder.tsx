@@ -297,7 +297,7 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
         <div
           className={styles['new']}
           onKeyDown={(event) => {
-            if (event.key === 'Escape') cancelAdding();
+            if (event.key === 'Escape' && !event.nativeEvent.isComposing) cancelAdding();
           }}
         >
           <ModelPicker

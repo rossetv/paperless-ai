@@ -49,6 +49,21 @@
   white-space: nowrap;
 }
 
+/* On a tile, what the provider is and whether it is ready each take a line, so the tile stays narrow. */
+.kind {
+  display: block;
+}
+
+/* Between the two lines the dot is only heard. */
+.separator {
+  position: absolute;
+  width: var(--space-1);
+  height: var(--space-1);
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* ---------- pills: a job's own provider, beside its other settings ---------- */
 
 .pills {
