@@ -237,7 +237,7 @@ describe('SettingsScreen', () => {
       expect(within(documents).getAllByRole('link').map((link) => link.textContent)).toEqual([
         'Reading scansgpt-5.4-mini',
         'Sorting and taggingUp to 5 tags',
-        'Search and answers10 documents per answer',
+        'Search and answers10 results per search',
       ]);
       expect(within(screen.getByRole('region', { name: 'Connections' })).getByRole('link', { name: /^AI/ })).toHaveTextContent('OpenAI for everything');
       expect(within(screen.getByRole('region', { name: 'System' })).getByRole('link', { name: /^System/ })).toHaveTextContent('Logs: Info');
