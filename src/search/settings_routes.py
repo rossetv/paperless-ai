@@ -73,7 +73,6 @@ from search.wire.settings import (
     ProviderModelResponse,
     ProvidersResponse,
     ProviderStepDefaults,
-    ReaderStepResponse,
     StepModelResponse,
     StepModelsResponse,
 )
@@ -661,10 +660,7 @@ def _provider_defaults(
         classify=StepModelsResponse(
             models=models.classify_models, effort=efforts.classify
         ),
-        planner=StepModelResponse(model=models.planner_model, effort=efforts.planner),
         judge=StepModelResponse(model=models.judge_model, effort=efforts.judge),
-        reader=ReaderStepResponse(model=models.reader_model),
-        notes=ReaderStepResponse(model=models.notes_model),
         answer=StepModelResponse(model=models.answer_model, effort=efforts.answer),
     )
 
@@ -837,9 +833,6 @@ def _providers(app_db: sqlite3.Connection) -> ProvidersResponse:
     recommended = {
         *defaults.ocr_models,
         *defaults.classify_models,
-        defaults.planner_model,
-        defaults.reader_model,
-        defaults.notes_model,
         defaults.answer_model,
     }
     # A model a saved job already runs on keeps its name, listed or not.

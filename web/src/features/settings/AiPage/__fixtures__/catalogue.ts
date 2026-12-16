@@ -12,9 +12,6 @@ export const CATALOGUE: ProviderCatalogue = {
       defaults: {
         ocr: { models: ['gpt-6-luna', 'gpt-6.1-terra'], effort: 'low' },
         classify: { models: ['gpt-6-luna', 'gpt-6.1-terra'], effort: 'low' },
-        planner: { model: 'gpt-6.1-terra', effort: 'medium' },
-        notes: { model: 'gpt-6-luna' },
-        reader: { model: 'gpt-6.1-terra' },
         answer: { model: 'gpt-6.1-terra', effort: 'medium' },
       },
       models: [model('gpt-6-luna', 'gpt-6-luna', 0.25, 2), model('gpt-6.1-terra', 'gpt-6.1-terra', 1.25, 10)],
@@ -28,9 +25,6 @@ export const CATALOGUE: ProviderCatalogue = {
       defaults: {
         ocr: { models: ['claude-sonnet-5-5'], effort: 'low' },
         classify: { models: ['claude-sonnet-5-5'], effort: 'low' },
-        planner: { model: 'claude-sonnet-5-5', effort: 'medium' },
-        notes: { model: 'claude-haiku-5-5' },
-        reader: { model: 'claude-sonnet-5-5' },
         answer: { model: 'claude-opus-5-5', effort: 'medium' },
       },
       models: [
@@ -44,9 +38,6 @@ export const CATALOGUE: ProviderCatalogue = {
       defaults: {
         ocr: { models: ['gemma3:12b'], effort: 'low' },
         classify: { models: ['gemma3:12b'], effort: 'low' },
-        planner: { model: 'gemma3:27b', effort: 'medium' },
-        notes: { model: 'gemma3:27b' },
-        reader: { model: 'gemma3:27b' },
         answer: { model: 'gemma3:27b', effort: 'medium' },
       },
       models: [],
