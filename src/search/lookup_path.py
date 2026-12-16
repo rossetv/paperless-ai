@@ -66,6 +66,13 @@ MAX_NOTE_PARTS = 3
 MAX_NOTE_CALLS = 40
 #: The most the fetch round reads, in tokens.
 FETCH_TOKENS = 30_000
+#: The most tokens the answer step is given in all: what it reads, what the
+#: fetch round adds and its notes.
+MAX_ANSWER_TOKENS = 150_000
+#: What the notes of a full listing may take, in tokens.
+_NOTES_TOKENS = 20_000
+#: The most the answer step reads whole, in tokens, before any fetch round.
+MAX_READ_TOKENS = MAX_ANSWER_TOKENS - FETCH_TOKENS - _NOTES_TOKENS
 
 _CHARS_PER_TOKEN = 4
 _PROMPT_TOKENS = 1_300

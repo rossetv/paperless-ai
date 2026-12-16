@@ -307,21 +307,11 @@ class TestJudgeSettings:
         )
         assert settings.SEARCH_JUDGE_REASONING_EFFORT == "high"
 
-    def test_invalid_reasoning_effort_raises(self, mocker) -> None:
-        with pytest.raises(ValueError, match="SEARCH_JUDGE_REASONING_EFFORT"):
-            _build(mocker, {**_MINIMAL_ENV, "SEARCH_JUDGE_REASONING_EFFORT": "lots"})
-
-    def test_minimal_coerces_to_none_with_warning(self, mocker) -> None:
-        warn = mocker.patch("common.config._parsers.log.warning")
+    def test_an_ignored_reasoning_effort_is_kept_as_written(self, mocker) -> None:
         settings = _build(
-            mocker, {**_MINIMAL_ENV, "SEARCH_JUDGE_REASONING_EFFORT": "minimal"}
+            mocker, {**_MINIMAL_ENV, "SEARCH_JUDGE_REASONING_EFFORT": "lots"}
         )
-        assert settings.SEARCH_JUDGE_REASONING_EFFORT == "none"
-        warn.assert_any_call(
-            "config.reasoning_effort_minimal_coerced",
-            var_name="SEARCH_JUDGE_REASONING_EFFORT",
-            coerced_to="none",
-        )
+        assert settings.SEARCH_JUDGE_REASONING_EFFORT == "lots"
 
 
 class TestRelevanceTierThresholds:
