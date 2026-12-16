@@ -1,7 +1,9 @@
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import { capture } from '../support/capture';
 import { apiAs, expect, expectNoSidewaysScroll, isPhone, signIn, test } from '../support/app';
 import { stage, user } from '../support/stage';
+
+const PHONE_MAX_WIDTH = 600;
 
 /** Lets the page settle: two frames, so anything a change sets off has run. */
 const settled = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -34,6 +36,17 @@ async function onScreen(list: Locator): Promise<number> {
   return Math.round(box.y);
 }
 
+/**
+ * Whether this project is the one that saves to the shared stage: the first Chromium project of
+ * its kind (phone or wide) among the widths being run, so two widths never reorder one list at once.
+ */
+function savesToStage(testInfo: TestInfo): boolean {
+  if (!testInfo.project.name.startsWith('chromium')) return false;
+  const width = testInfo.project.use.viewport?.width ?? 0;
+  const widths = (process.env['VIEWPORTS'] ?? '393,1440').split(',').map(Number);
+  return widths.find((w) => (w <= PHONE_MAX_WIDTH) === (width <= PHONE_MAX_WIDTH)) === width;
+}
+
 const picked = (list: Locator) => list.getByRole('combobox').evaluateAll((boxes) => (boxes as HTMLSelectElement[]).map((box) => box.value));
 
 // These two save "Sorting and tagging" on the same stage, so they take turns.
@@ -42,9 +55,11 @@ test.describe('saving a job\'s models', () => {
 
   test('a backup dragged above the main model becomes the main model, and stays so after saving and reloading', async ({ page }, testInfo) => {
     // Every project shares the stage's saved settings: the phone and the wide screen each move a
-    // different job, and only Chromium saves, so no two runs reorder the same list at once.
+    // different job, and only one Chromium project of each kind saves, so no two runs reorder the same list at once.
     const job = isPhone(testInfo) ? 'Reading scans' : 'Sorting and tagging';
-    const saves = testInfo.project.name.startsWith('chromium');
+    const saves = savesToStage(testInfo);
+    // A second Chromium width would only repeat the first, and read the stage while that one saves it.
+    test.skip(testInfo.project.name.startsWith('chromium') && !saves, 'another Chromium width does this one');
     const target = stage('populated');
     await signIn(page, target, user(target, 'admin'));
     await page.goto(`${target.url}/settings/ai`);
@@ -53,6 +68,7 @@ test.describe('saving a job\'s models', () => {
     const list = page.getByRole('list', { name: `${job} models, in the order they are tried` });
     const rows = list.getByRole('listitem');
     await expect(rows).toHaveCount(2);
+    await expect(list.getByRole('combobox')).toHaveCount(2);
     const [main, backup] = await picked(list);
 
     // The summary that was clicked to open the job is out of sight: dropping must not bring it back.
@@ -83,7 +99,7 @@ test.describe('saving a job\'s models', () => {
   });
 
   test('Save pressed while a model id is still being typed saves it with the other change', async ({ page, playwright }, testInfo) => {
-    test.skip(isPhone(testInfo) || !testInfo.project.name.startsWith('chromium'), 'saves the shared stage, so one wide project does it');
+    test.skip(isPhone(testInfo) || !savesToStage(testInfo), 'saves the shared stage, so one wide project does it');
     const target = stage('populated');
     await signIn(page, target, user(target, 'admin'));
     await page.goto(`${target.url}/settings/ai`);
@@ -218,4 +234,63 @@ test('each provider tile keeps its text inside it, on a wide screen and a narrow
     );
     expect(spills, `at ${width} px`).toEqual([]);
   }
+});
+
+test('each provider tile leaves its text room on the right as well as the left', async ({ page }, testInfo) => {
+  test.skip(isPhone(testInfo), 'the width is set here');
+  await page.setViewportSize({ width: 700, height: 900 });
+  const target = stage('populated');
+  await signIn(page, target, user(target, 'admin'));
+  await page.goto(`${target.url}/settings/ai`);
+  const tiles = page.getByRole('radiogroup', { name: 'Provider for every job' }).getByRole('radio');
+  await expect(tiles).toHaveCount(3);
+  const room = await tiles.evaluateAll((radios) =>
+    radios.map((radio) => {
+      const box = radio.getBoundingClientRect();
+      // The text itself, not the boxes around it, and not what is only there for a screen reader.
+      const texts = Array.from(radio.querySelectorAll('span'))
+        .flatMap((span) => Array.from(span.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim() !== ''))
+        .map((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect();
+        })
+        .filter((r) => r.width > 2);
+      return {
+        left: Math.min(...texts.map((r) => r.left)) - box.left,
+        right: box.right - Math.max(...texts.map((r) => r.right)),
+        name: radio.textContent,
+      };
+    }),
+  );
+  await capture(page, testInfo, 'tiles 700');
+  await page.setViewportSize({ width: 820, height: 900 });
+  await capture(page, testInfo, 'tiles 820');
+  for (const { left, right, name } of room) expect(right, `${name}: ${right}px right, ${left}px left`).toBeGreaterThanOrEqual(left - 2);
+});
+
+test('an empty backup keeps its Backup label beside its handle after its job is collapsed and reopened', async ({ page }, testInfo) => {
+  test.skip(isPhone(testInfo), 'the label is hidden only on one line, on a wide screen');
+  const target = stage('populated');
+  await signIn(page, target, user(target, 'admin'));
+  await page.goto(`${target.url}/settings/ai`);
+  const head = page.getByRole('button', { name: /^Reading scans/ });
+  await head.click();
+  await page.getByRole('button', { name: 'Add a backup' }).click();
+  await page.getByRole('combobox', { name: 'Reading scans new backup' }).selectOption('__other__');
+  await page.getByRole('textbox', { name: 'Reading scans new backup, model ID' }).pressSequentially('x');
+  await page.getByRole('textbox', { name: 'Reading scans backup 2, model ID' }).fill('');
+  await head.click();
+  await head.click();
+  const list = page.getByRole('list', { name: 'Reading scans models, in the order they are tried' });
+  const empty = list.getByRole('listitem').filter({ has: page.getByRole('textbox') }).last();
+  await expect(empty.getByText(/^Backup \d$/)).toBeVisible();
+  const label = await empty.getByText(/^Backup \d$/).boundingBox();
+  const handle = await empty.locator('[data-drag-handle]').boundingBox();
+  const field = await empty.getByRole('textbox').boundingBox();
+  if (label === null || handle === null || field === null) throw new Error('the row is not on screen');
+  await capture(page, testInfo, 'empty backup');
+  expect(label.width, 'the label is drawn, not only there for a screen reader').toBeGreaterThan(20);
+  expect(label.x).toBeGreaterThanOrEqual(handle.x + handle.width);
+  expect(label.x + label.width).toBeLessThanOrEqual(field.x);
 });
