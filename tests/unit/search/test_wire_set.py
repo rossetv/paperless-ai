@@ -27,13 +27,21 @@ def test_a_request_without_a_read_limit_still_validates() -> None:
 def test_a_set_answer_carries_its_continuation_and_basis_on_the_wire() -> None:
     result = dataclasses.replace(
         make_search_result(),
-        coverage=Coverage(matched=812, read=300, basis="mixed"),
+        coverage=Coverage(
+            matched=812, read=300, basis="mixed", relevant=290, unconfirmed=1
+        ),
         continuation=Continuation(read_limit=812, remaining=512, reason="limit"),
     )
 
     body = to_search_response(result).model_dump()
 
-    assert body["coverage"] == {"matched": 812, "read": 300, "basis": "mixed"}
+    assert body["coverage"] == {
+        "matched": 812,
+        "read": 300,
+        "basis": "mixed",
+        "relevant": 290,
+        "unconfirmed": 1,
+    }
     assert body["continuation"] == {
         "read_limit": 812,
         "remaining": 512,

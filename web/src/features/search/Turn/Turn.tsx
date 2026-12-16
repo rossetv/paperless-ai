@@ -78,11 +78,18 @@ const STATUS_ICON: Record<TurnOutcome, IconName> = {
 function statusLine(outcome: TurnOutcome, result: AskResponse, sourceCount: number): string {
   // A remembered answer takes no time, and "in 0.0 s" would read as a fault.
   const took = result.stats.latency_ms >= 100 ? ` in ${(result.stats.latency_ms / 1000).toFixed(1)} s` : '';
+  // Read off the wire unchecked: a set answer counts the documents its figures come from.
+  const { matched, read, relevant, unconfirmed } = (result.coverage ?? {}) as Record<string, unknown>;
+  const count = isCount(relevant) ? relevant : sourceCount;
   switch (outcome) {
     case 'direct':
-      return sourceCount > 0 ? `Answered from ${plural(sourceCount, 'document')}${took}` : `Answered${took}`;
-    case 'partial':
-      return `Partly answered from ${plural(sourceCount, 'document')}${took}`;
+      return count > 0 ? `Answered from ${plural(count, 'document')}${took}` : `Answered${took}`;
+    case 'partial': {
+      if (read === 0) return 'Not answered yet';
+      const readAll = isCount(matched) && isCount(read) && read >= matched;
+      const why = readAll && isCount(unconfirmed) && unconfirmed > 0 ? `; ${plural(unconfirmed, 'amount')} could not be confirmed` : '';
+      return count > 0 ? `Partly answered from ${plural(count, 'document')}${took}${why}` : `Partly answered${took}${why}`;
+    }
     case 'not_found':
       return result.no_match_reason === 'index_building' ? 'Not searchable yet' : 'Not found in your documents';
     case 'clarify':
@@ -96,6 +103,7 @@ const STOPPED_BY: Record<ContinuationReason, string> = {
   time: ' before it took too long',
   errors: '; the rest could not be read just now',
   quota: " before today's allowance ran out",
+  busy: ': other questions that read many documents are running. Try again in a moment.',
 };
 
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -108,19 +116,21 @@ function coverageLine(result: AskResponse): string | null {
   if (!isCount(read) || !isCount(matched) || read >= matched) return null;
   const reason = (result.continuation as { reason?: unknown } | null | undefined)?.reason;
   const stoppedBy = typeof reason === 'string' && Object.hasOwn(STOPPED_BY, reason) ? STOPPED_BY[reason as ContinuationReason] : '';
-  return `Read ${read.toLocaleString('en-GB')} of ${plural(matched, 'matching document')}${stoppedBy}`;
+  return `Read ${read === 0 ? 'none' : read.toLocaleString('en-GB')} of ${plural(matched, 'matching document')}${stoppedBy}`;
 }
 
 /** The offer to read more of a partial answer's matching documents, or null when there is none. */
-function readMore(result: AskResponse): { readLimit: number; label: string } | null {
+function readMore(result: AskResponse): { readLimit: number; label: string; again: boolean } | null {
   if (result.answer_status !== 'partial') return null;
-  const { read_limit: readLimit, remaining } = (result.continuation ?? {}) as { read_limit?: unknown; remaining?: unknown };
+  const { read_limit: readLimit, remaining, reason } = (result.continuation ?? {}) as { read_limit?: unknown; remaining?: unknown; reason?: unknown };
   if (!isCount(readLimit) || !isCount(remaining) || readLimit < 1 || remaining < 1) return null;
+  // Turned away while others read: the same question is asked again, not more of it.
+  if (reason === 'busy') return { readLimit, label: 'Ask again', again: true };
   const read = (result.coverage as { read?: unknown } | null | undefined)?.read;
   // What the next read covers: up to the new limit, or every one left when the count read is unknown.
   const next = isCount(read) && readLimit > read ? Math.min(readLimit - read, remaining) : remaining;
   const n = next.toLocaleString('en-GB');
-  return { readLimit, label: next < remaining ? `Read the next ${n}` : `Read the other ${n}` };
+  return { readLimit, label: next < remaining ? `Read the next ${n}` : `Read the other ${n}`, again: false };
 }
 
 /** By when a new answer's actions are fully in, however long the answer takes to reveal. */
@@ -294,7 +304,7 @@ export function Turn({
           <div className={styles['coverage']}>
             {coverage !== null && <p>{coverage}</p>}
             {more !== null && (
-              <Button variant="secondary" size="small" icon="search" onClick={() => onReadRest?.(more.readLimit)}>
+              <Button variant="secondary" size="small" icon={more.again ? 'arrows-rotate' : 'search'} onClick={() => onReadRest?.(more.readLimit)}>
                 {more.label}
               </Button>
             )}

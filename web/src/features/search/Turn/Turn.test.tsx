@@ -201,6 +201,49 @@ describe('Turn', () => {
     expect(screen.getByRole('button', { name: 'Read the next 2,000' })).toBeInTheDocument();
   });
 
+  it('counts a set answer by the documents its figures come from, not by the sources it lists', () => {
+    renderTurn({
+      state: done({
+        answer_status: 'partial',
+        coverage: { matched: 812, read: 300, basis: 'mixed', relevant: 290, unconfirmed: 0 },
+        continuation: { read_limit: 812, remaining: 512, reason: 'limit' },
+      }),
+    });
+    expect(screen.getByText('Partly answered from 290 documents')).toBeInTheDocument();
+  });
+
+  it('says a set answer that read every match is partial only for the amounts it could not confirm', () => {
+    renderTurn({
+      onReadRest: vi.fn(),
+      state: done({
+        answer_status: 'partial',
+        coverage: { matched: 496, read: 496, basis: 'mixed', relevant: 484, unconfirmed: 1 },
+      }),
+    });
+    expect(screen.getByText('Partly answered from 484 documents; 1 amount could not be confirmed')).toBeInTheDocument();
+    expect(screen.queryByText(/matching document/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Read the/ })).toBeNull();
+  });
+
+  it('says a set question turned away while others read was not read, and offers to ask again', async () => {
+    const onReadRest = vi.fn();
+    renderTurn({
+      onReadRest,
+      state: done({
+        answer_status: 'partial',
+        coverage: { matched: 812, read: 0, basis: 'mixed', relevant: 0, unconfirmed: 0 },
+        continuation: { read_limit: 300, remaining: 812, reason: 'busy' },
+      }),
+    });
+    expect(screen.getByText('Not answered yet')).toBeInTheDocument();
+    expect(
+      screen.getByText('Read none of 812 matching documents: other questions that read many documents are running. Try again in a moment.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Read the/ })).toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Ask again' }));
+    expect(onReadRest).toHaveBeenCalledWith(300);
+  });
+
   it('offers no more reading on a complete answer', () => {
     renderTurn({
       onReadRest: vi.fn(),

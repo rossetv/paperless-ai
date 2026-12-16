@@ -932,7 +932,11 @@ class SearchCore:
         _raise_if_out_of_credit(outcomes)
 
         coverage = Coverage(
-            matched=len(order), read=set_facts.checked, basis=candidates.basis
+            matched=len(order),
+            read=set_facts.checked,
+            basis=candidates.basis,
+            relevant=len(set_facts.rows),
+            unconfirmed=len(set_facts.missing),
         )
         rest = continuation(
             matched=len(order),

@@ -247,6 +247,8 @@ def test_a_total_reads_every_candidate_and_adds_them_up_in_code(
     assert result.answer_status == "direct"
     assert result.coverage is not None
     assert result.coverage.read == result.coverage.matched
+    assert result.coverage.relevant == len(AMOUNTS)
+    assert result.coverage.unconfirmed == 0
     assert result.continuation is None
     phases = _phases(result)
     assert phases["plan"].detail["intent"] == "total"
@@ -259,6 +261,28 @@ def test_a_total_reads_every_candidate_and_adds_them_up_in_code(
     )
     figure = next(b for b in result.blocks if b["type"] == "figure")
     assert figure["value"] == format_amount(TOTAL, "GBP")
+
+
+def test_a_set_answer_counts_what_it_was_drawn_from_apart_from_what_it_read(
+    reader: StoreReader,
+) -> None:
+    class _OneUnconfirmedOneUnrelated(_Client):
+        def _read(self, user: str) -> str:
+            reply = json.loads(super()._read(user))
+            for document in reply["documents"]:
+                if document["document_id"] == 3:
+                    document["values"] = []
+                if document["document_id"] == 4:
+                    document.update(matches=False, values=[])
+            return json.dumps(reply)
+
+    result = _ask(reader, _OneUnconfirmedOneUnrelated(_plan()))
+
+    assert result.answer_status == "partial"
+    assert result.coverage is not None
+    assert result.coverage.read == result.coverage.matched == len(AMOUNTS)
+    assert result.coverage.relevant == len(AMOUNTS) - 1
+    assert result.coverage.unconfirmed == 1
 
 
 def test_a_read_limit_leaves_an_honest_partial_and_asking_on_reads_only_the_rest(
