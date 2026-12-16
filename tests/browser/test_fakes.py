@@ -16,7 +16,10 @@ import openai
 import pytest
 
 from search.blocks import read_blocks
+from search.fact_prompts import FactDocument, build_fact_user_parts
 from search.models import JudgeCandidate
+from search.note_prompts import NOTE_SYSTEM_PROMPT
+from search.scan import SCAN_SYSTEM_PROMPT
 from search.prompts import (
     JUDGE_SYSTEM_PROMPT,
     PLANNER_SYSTEM_PROMPT,
@@ -435,8 +438,6 @@ def test_anthropic_messages_answer_with_the_same_json(ai: FakeAI) -> None:
 
 _READER_SYSTEM = "You are a document fact reader. Copy the values you are asked for."
 _WRITER_SYSTEM = "You are a set-answer writer. Write the answer from the figures."
-_NOTE_SYSTEM = "You are a document note writer for a personal document archive."
-_SCAN_SYSTEM = "You are a candidate scanner for a personal document archive."
 
 
 def _reader_turn(entries: list[tuple[int, str, str, str]]) -> str:
@@ -587,7 +588,7 @@ def test_the_note_writer_notes_each_document_and_quotes_a_receipts_total(
         ]
     )
 
-    reply = fakes.chat_reply(_NOTE_SYSTEM, user, None)
+    reply = fakes.chat_reply(NOTE_SYSTEM_PROMPT, user, None)
 
     by_id = {n["document_id"]: n for n in reply["notes"]}
     assert by_id[11]["kind"] == "receipt"
@@ -605,17 +606,29 @@ def test_the_note_writer_notes_each_document_and_quotes_a_receipts_total(
     assert set(by_id[12]) == set(by_id[11])
 
 
-def test_the_scanner_scores_by_the_questions_words_and_quotes_a_line(
+def test_the_scanner_answers_the_turn_the_real_scanner_sends(
     quick_reads: None,
 ) -> None:
-    user = _reader_turn(
+    stable, documents = build_fact_user_parts(
         [
-            (5, "Renewal", "Policy", "Intro.\nThe boiler warranty ends in 2026."),
-            (6, "Other", "Letter", "Nothing relevant."),
+            FactDocument(
+                5,
+                "Intro.\nThe boiler warranty ends in 2026.",
+                "Renewal",
+                "2026-02-03",
+                "Shop",
+                "Policy",
+                part=2,
+                parts=3,
+            ),
+            FactDocument(
+                6, "Nothing relevant.", "Other", "2026-02-03", "Shop", "Letter"
+            ),
         ]
-    ).replace("add up all my receipts", "when does the boiler warranty end")
+    )
+    user = f"Question: when does the boiler warranty end\n\n{stable}{documents}"
 
-    reply = fakes.chat_reply(_SCAN_SYSTEM, user, "search_candidate_scan")
+    reply = fakes.chat_reply(SCAN_SYSTEM_PROMPT, user, None)
 
     by_id = {c["document_id"]: c for c in reply["candidates"]}
     assert by_id[5]["quote"] == "The boiler warranty ends in 2026."
@@ -625,7 +638,7 @@ def test_the_scanner_scores_by_the_questions_words_and_quotes_a_line(
 
 def test_the_scanner_is_found_by_its_prompt_when_no_schema_is_named() -> None:
     reply = fakes.chat_reply(
-        _SCAN_SYSTEM, _reader_turn([(5, "A", "Letter", "x")]), None
+        SCAN_SYSTEM_PROMPT, _reader_turn([(5, "A", "Letter", "x")]), None
     )
 
     assert [c["document_id"] for c in reply["candidates"]] == [5]
@@ -634,7 +647,7 @@ def test_the_scanner_is_found_by_its_prompt_when_no_schema_is_named() -> None:
 def test_the_note_writer_is_served_over_http(ai: FakeAI, quick_reads: None) -> None:
     user = _reader_turn([(21, "Vet visit", "Receipt", "Paid 8.25 EUR.")])
 
-    reply = _chat(_openai(ai), _NOTE_SYSTEM, user)
+    reply = _chat(_openai(ai), NOTE_SYSTEM_PROMPT, user)
 
     assert reply["notes"][0]["amounts"][0]["value"] == "8.25"
 

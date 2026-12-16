@@ -711,6 +711,7 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
 _ENTRY_HEADER = re.compile(
     r"^\[(\d+)\] .*? \(\d{4}-\d\d-\d\d\) \| from: .*? \| type: (.*)$", re.M
 )
+_PART_LINE = re.compile(r"\A\n\(part \d+ of \d+\)")
 _AMOUNT = re.compile(r"(\d+\.\d\d) EUR")
 
 
@@ -748,10 +749,11 @@ def _read_facts(user: str) -> dict:
 
 def _entries(user: str) -> Iterator[tuple[re.Match[str], str]]:
     """Each fenced document of a reader's turn: its label match and its text."""
-    for entry in re.split(r"^<<<ENTRY [^>]*>>>$", user, flags=re.M)[1:]:
+    body = re.split(r"^<<<END DATA [^>]*>>>$", user, flags=re.M)[0]
+    for entry in re.split(r"^<<<ENTRY [^>]*>>>$", body, flags=re.M)[1:]:
         header = _ENTRY_HEADER.search(entry)
         if header is not None:
-            yield header, entry[header.end() :].strip()
+            yield header, _PART_LINE.sub("", entry[header.end() :]).strip()
 
 
 def _notes(user: str) -> dict:
