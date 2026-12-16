@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from common.config import Settings
     from common.llm import LlmCallUsage
     from search.core import SearchCore
-    from search.models import CostSummary
+    from search.models import CostSummary, SourceDocument
     from store import SearchFilters
 
 log = structlog.get_logger(__name__)
@@ -56,6 +56,7 @@ LAST_TURN_TEXT = (
 )
 SHORTENED_TEXT = "Earlier result shortened; call the tool again if you need it."
 CUT_TEXT = "\n[Cut here: the most this answer may read was reached.]"
+_SOURCE_PART_CHARS = 200
 _ANSWERED_TEXT = "Answer received."
 _NOT_RUN_TEXT = "Not run: the answer was already given."
 
@@ -227,6 +228,7 @@ def run_agent(
         {"role": "user", "text": user_message(question, _today())},
     ]
     records: list[LlmCallUsage] = usage_sink if usage_sink is not None else []
+    earlier = _earlier_results(items)
     run = _Run(
         max_steps=int(getattr(settings, "SEARCH_AGENT_MAX_STEPS", 30)),
         max_chars=max(
@@ -244,14 +246,11 @@ def run_agent(
             if max_seconds is not None
             else int(getattr(settings, "SEARCH_AGENT_MAX_SECONDS", 240))
         ),
-        earlier_ids=set().union(
-            *(_result_ids(i["content"]) for i in items if i.get("role") == "tool")
-        ),
+        earlier_ids=set().union(*(_result_ids(text) for text in earlier)),
         within_filters=lambda ids: _within_filters(core, ids, ui_filters),
     )
-    for item in items:
-        if item.get("role") == "tool":
-            _note_passages(run.passages, item["content"])
+    for text in earlier:
+        _note_passages(run.passages, text)
     deadline = run.soft_deadline + (
         answer_seconds if answer_seconds is not None else _ANSWER_SECONDS
     )
@@ -607,27 +606,41 @@ def _summary(tool: str, args: dict[str, Any]) -> str:
     return f"Called {tool}"
 
 
-def answered_items(
-    call_id: str, answer: str, sources: Sequence[tuple[int, str]]
-) -> list[dict[str, Any]]:
-    """The items that record *answer* given without a run, such as from the cache.
+def answered_item(answer: str, sources: Sequence[SourceDocument]) -> dict[str, Any]:
+    """The item that records *answer* given without a run, such as from the cache.
 
-    The answer goes in as a final answer whose result lists its *sources*
-    (``(document_id, passage)``), so a follow-up may cite them as it could
-    after a run that found them.
+    It is plain assistant text, which every provider takes back without the
+    thinking a tool call would need, ending with a list of its *sources* as a
+    run's results would have named them. Their passages are kept beside it,
+    never sent, so a follow-up may cite them as it could after that run.
     """
-    call = ToolCall(call_id, FINAL_ANSWER, {"answer": answer})
-    found = [{"document_id": i, "snippet": text} for i, text in sources]
+    lines = [
+        " · ".join(
+            [f"- [doc {s.document_id}]"]
+            + [
+                " ".join(part.split())[:_SOURCE_PART_CHARS]
+                for part in (s.title, s.correspondent, (s.created or "")[:10])
+                if part and part.strip()
+            ]
+        )
+        for s in sources
+    ]
+    found = [{"document_id": s.document_id, "snippet": s.snippet} for s in sources]
+    return {
+        "role": "assistant",
+        "text": "\n".join([answer, "", "Sources:", *lines]) if lines else answer,
+        "tool_calls": [],
+        "raw": None,
+        "sources": dumps_untrusted({"sources": found}, ("sources",)),
+    }
+
+
+def _earlier_results(items: list[dict[str, Any]]) -> list[str]:
+    """Each earlier tool result, and the sources kept with an answer given without a run."""
     return [
-        {
-            "role": "assistant",
-            "text": "",
-            "tool_calls": [
-                {"id": call.id, "name": call.name, "arguments": call.arguments}
-            ],
-            "raw": None,
-        },
-        _tool_item(call, dumps_untrusted({"sources": found}, ("sources",))),
+        i["content"] if i.get("role") == "tool" else i["sources"]
+        for i in items
+        if i.get("role") == "tool" or isinstance(i.get("sources"), str)
     ]
 
 

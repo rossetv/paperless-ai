@@ -302,11 +302,7 @@ class SearchCore:
                             "role": "user",
                             "text": user_message(query, date.today().isoformat()),
                         },
-                        *agent.answered_items(
-                            f"cached_{len(thread.items)}",
-                            cached.answer,
-                            [(s.document_id, s.snippet) for s in cached.sources],
-                        ),
+                        agent.answered_item(cached.answer, cached.sources),
                     ]
                     turns: list[dict[str, Any]] = [
                         *thread.turns,
