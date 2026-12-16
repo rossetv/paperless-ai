@@ -25,14 +25,6 @@
   border-radius: var(--radius-pill);
 }
 
-/*
- * Below the bar, which floats where a notice would otherwise land. Doubled to
- * outrank the toast's own rule whatever order the sheets load in.
- */
-.notice.notice {
-  top: calc(var(--safe-top) + var(--space-96) + var(--size-control) + var(--space-8) + var(--space-24));
-}
-
 .copy-label {
   display: inline-grid;
   justify-items: center;
@@ -168,10 +160,6 @@
 
   .count {
     min-width: var(--space-44);
-  }
-
-  .notice.notice {
-    top: calc(var(--safe-top) + var(--space-56) + var(--size-control) + var(--space-8) + var(--space-24));
   }
 
   /* The page's sheet on a phone is inset by the same padding as the text: the inner A4 plus that padding. */
