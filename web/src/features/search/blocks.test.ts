@@ -110,7 +110,27 @@ describe('readBlocks', () => {
   });
 });
 
+describe('readBlocks unsafe input', () => {
+  it('drops a figure whose text holds a direction override or a zero-width character', () => {
+    for (const value of ['pay\u202eevil', 'a\u200bb', 'a\u2066b', 'a\u0085b', 'a\ufeffb']) {
+      expect(readBlocks([{ type: 'figure', value, label: 'Total', cite: [40] }], sources)).toEqual([]);
+    }
+  });
+
+  it('drops a chart whose values are tiny but not zero', () => {
+    for (const tiny of [5e-324, 1e-323, 1e-10]) {
+      const points = [tiny, tiny, tiny].map((value, i) => ({ label: `P${i}`, value }));
+      expect(readBlocks([{ type: 'chart', kind: 'bar', points }], sources)).toEqual([]);
+    }
+  });
+});
+
 describe('axisTicks', () => {
+  it('returns promptly for a tiny maximum', () => {
+    expect(axisTicks(5e-324).length).toBeLessThanOrEqual(20);
+    expect(axisTicks(1e-323).length).toBeLessThanOrEqual(20);
+  });
+
   it('steps from zero past the largest value in round numbers', () => {
     expect(axisTicks(182.75)).toEqual([0, 100, 200]);
     expect(axisTicks(0)).toEqual([0]);

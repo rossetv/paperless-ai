@@ -144,6 +144,12 @@ def test_each_kind_comes_through_in_its_plain_shape() -> None:
         "javascript:alert(1)",
         "[click](x)",
         "line\nbreak",
+        "pay\u202eevil",
+        "a\u200bb",
+        "a\u2066b",
+        "a\u0085b",
+        "a\ufeffb",
+        "a\u2028b",
     ],
 )
 def test_a_field_with_markup_or_a_link_drops_the_block(unsafe: str) -> None:
@@ -175,7 +181,19 @@ def test_ids_outside_the_sources_are_removed_and_an_uncited_block_dropped() -> N
 
 
 @pytest.mark.parametrize(
-    "value", [float("nan"), float("inf"), float("-inf"), 10**400, 1e16, True, "12"]
+    "value",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        10**400,
+        1e13,
+        5e-324,
+        1e-323,
+        1e-10,
+        True,
+        "12",
+    ],
 )
 def test_a_number_that_is_not_a_plain_finite_amount_drops_the_block(
     value: object,

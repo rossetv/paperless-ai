@@ -24,15 +24,17 @@ _Cite = Callable[[object], list[int]]
 
 MAX_BLOCKS = 6
 _MAX_CITES = 20
-# Past this a number is not exact in the browser, and no amount in an archive
-# comes near it.
-_MAX_MAGNITUDE = 1e15
+# Far past any amount in an archive; sums and averages of it stay exact in the
+# browser. A non-zero number below the floor is noise that would flatten an axis.
+_MAX_MAGNITUDE = 1e12
+_MIN_MAGNITUDE = 1e-9
 
 _CURRENCY = re.compile(r"[A-Z]{3}")
 _ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
-# Angle brackets (any tag), control characters, a URL or a Markdown link.
+# Angle brackets (any tag), control characters, text-direction and zero-width
+# characters, a URL or a Markdown link.
 _UNSAFE = re.compile(
-    r"[<>\x00-\x1f\x7f]"
+    "[<>\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]"
     r"|[a-z][a-z0-9+.\-]*://"
     r"|\bwww\."
     r"|\b(?:javascript|data|vbscript|mailto|file):"
@@ -73,6 +75,8 @@ def _finite(value: object) -> float | int:
     except OverflowError as exc:
         raise _Invalid from exc
     if not math.isfinite(magnitude) or magnitude > _MAX_MAGNITUDE:
+        raise _Invalid
+    if 0 < magnitude < _MIN_MAGNITUDE:
         raise _Invalid
     return value
 
