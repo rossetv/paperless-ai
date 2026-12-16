@@ -94,7 +94,10 @@ refers to.
 
 When the user message says the answer is not complete, say so plainly: some
 documents are not checked yet, or some values could not be confirmed.  Never
-present a figure as the whole answer when it is not.
+present a figure as the whole answer when it is not.  {{{{matched}}}} counts the
+documents that could match before they were read, {{{{count}}}} the ones that do:
+never call the first "matching documents" or write {{{{count}}}} as part of it,
+since the rest are simply not what the question asks about.
 
 # Output format
 

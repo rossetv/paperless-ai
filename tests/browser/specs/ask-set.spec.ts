@@ -64,6 +64,7 @@ test('a set question shows its reading, answers in part, stops and resumes, then
 
   const partly = turn.getByText(/^Read 300 of [\d,]+ matching documents$/);
   const more = turn.getByRole('button', { name: /^Read the (other|next) [\d,]+$/ });
+  const answeredFrom = turn.getByText(/^(Partly answered|Answered) from [\d,]+ documents?/);
   let matched = 0;
   await test.step('it answers in part and offers the rest, with its number', async () => {
     await expect(partly).toBeVisible({ timeout: 60_000 });
@@ -96,7 +97,7 @@ test('a set question shows its reading, answers in part, stops and resumes, then
     expect(Number(/Checking ([\d,]+) of/.exec(step ?? '')?.[1]?.replace(/,/g, ''))).toBeGreaterThanOrEqual(300);
     await capture(page, testInfo, 'reading the rest');
 
-    await expect(turn).toContainText(`${matched.toLocaleString('en-GB')} checked`, { timeout: 60_000 });
+    await expect(answeredFrom).toBeVisible({ timeout: 60_000 });
     const heights = await page.evaluate(() => (window as unknown as { __heights: number[] }).__heights);
     expect(heights.length).toBeGreaterThan(3);
     expect(Math.min(...heights)).toBeGreaterThanOrEqual(before - 1);
@@ -106,6 +107,11 @@ test('a set question shows its reading, answers in part, stops and resumes, then
     await expect(partly).toBeHidden();
     await expect(turn.getByText(/^Read [\d,]+ of [\d,]+ matching documents/)).toBeHidden();
     await expect(more).toBeHidden();
+    // The status counts the same documents the answer's figures come from.
+    const counted = /from ([\d,]+) documents?/.exec((await answeredFrom.textContent()) ?? '')?.[1];
+    expect(counted).toBeTruthy();
+    await expect(turn.locator('p', { hasText: 'Your receipts come to' })).toContainText(`from ${counted} document`);
+    await expect(answeredFrom).not.toContainText(/checked|read/i);
     await expectNoSidewaysScroll(page);
     await capture(page, testInfo, 'answered');
   });

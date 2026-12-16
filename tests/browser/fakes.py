@@ -736,10 +736,7 @@ def _set_answer(ids: list[int]) -> dict:
     cited = ids[:3]
     marks = "".join(f" [{i}]" for i in cited)
     return {
-        "answer": (
-            "Your receipts come to {{total}}, from {{count}} of the {{matched}} "
-            f"matching documents ({{{{checked}}}} checked).{marks}"
-        ),
+        "answer": (f"Your receipts come to {{{{total}}}}, from {{{{count}}}}.{marks}"),
         "citations": cited,
         "answer_status": "direct",
     }

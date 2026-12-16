@@ -39,7 +39,7 @@ export interface AskResponse extends SearchResponse {
 }
 
 /** Why reading stopped short of every matching document. */
-export type ContinuationReason = 'limit' | 'time' | 'errors' | 'quota';
+export type ContinuationReason = 'limit' | 'time' | 'errors' | 'quota' | 'busy';
 
 export interface Continuation {
   /** The `read_limit` to send to read on. */
@@ -54,6 +54,10 @@ export interface AnswerCoverage {
   matched: number | null;
   read: number;
   basis: 'filters' | 'keywords' | 'filters_and_keywords' | 'similarity' | 'mixed' | null;
+  /** For a set question, how many of the documents read are what it asks about; absent otherwise and from older servers. */
+  relevant?: number | null;
+  /** Of those, how many show no value that could be confirmed. */
+  unconfirmed?: number | null;
 }
 
 export interface HistoryTurn {

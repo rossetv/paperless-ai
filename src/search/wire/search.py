@@ -298,12 +298,17 @@ class CoverageResponse(BaseModel):
     is ``None`` with a ``None`` basis when nothing could be counted. ``read`` is
     how many of those documents the answer read (every document read when
     ``matched`` is ``None``); ``read < matched`` means the answer covers only
-    part of the set.
+    part of the set. For a set question, ``relevant`` is how many of the
+    documents read are what it asks about, the ones its figures come from,
+    and ``unconfirmed`` how many of those show no value that could be
+    confirmed; both ``None`` for any other question.
     """
 
     matched: int | None
     read: int
     basis: CoverageBasis | None
+    relevant: int | None = None
+    unconfirmed: int | None = None
 
 
 class ContinuationResponse(BaseModel):
@@ -495,6 +500,8 @@ def to_search_response(result: SearchResult) -> SearchResponse:
                 matched=result.coverage.matched,
                 read=result.coverage.read,
                 basis=result.coverage.basis,
+                relevant=result.coverage.relevant,
+                unconfirmed=result.coverage.unconfirmed,
             )
             if result.coverage is not None
             else None
