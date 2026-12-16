@@ -60,7 +60,23 @@
     /* In a short window the list scrolls inside its own box, so it never outgrows the room under the top bar and the page's end never pushes it up under it. */
     max-height: calc(100dvh - var(--safe-top) - var(--space-96) - var(--space-28) - var(--safe-bottom));
     overflow-y: auto;
-    overscroll-behavior: contain;
+  }
+
+  /* The edge with more list beyond it fades out, so a clipped last row reads as scrolling on. */
+  .sidebar[data-fade-start='true'],
+  .sidebar[data-fade-end='true'] {
+    --fade-start: 0%;
+    --fade-end: 0%;
+
+    mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
+  }
+
+  .sidebar[data-fade-start='true'] {
+    --fade-start: var(--size-edge-fade);
+  }
+
+  .sidebar[data-fade-end='true'] {
+    --fade-end: var(--size-edge-fade);
   }
 
   .bar {

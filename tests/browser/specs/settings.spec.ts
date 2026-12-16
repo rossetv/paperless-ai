@@ -62,6 +62,24 @@ test('in a short window the sidebar stays below the top bar, even with the page 
   await capture(page, testInfo, 'short-window');
 });
 
+test('in a short window the list fades where it runs on, and wheeling at its end scrolls the page', async ({ page }, testInfo) => {
+  test.skip(isPhone(testInfo), 'a phone shows the list of places instead of a sidebar');
+  await page.setViewportSize({ width: 820, height: 500 });
+  await openSettings(page, 'populated', '/settings/search');
+  const list = sidebar(page);
+  await expect(list).toHaveAttribute('data-fade-end', 'true');
+  await expect(list).not.toHaveAttribute('data-fade-start', 'true');
+  const box = await list.boundingBox();
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  // Wheel until the list is at its end, then on: the page takes over.
+  await list.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(list).toHaveAttribute('data-fade-start', 'true');
+  await expect(list).not.toHaveAttribute('data-fade-end', 'true');
+  await page.mouse.wheel(0, 400);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await capture(page, testInfo, 'short-window-fade');
+});
+
 test('on a phone, Settings is a list that opens each page and changes a model there', async ({ page }, testInfo) => {
   test.skip(!isPhone(testInfo), 'a wide screen shows the sidebar instead');
   await openSettings(page, 'populated');
