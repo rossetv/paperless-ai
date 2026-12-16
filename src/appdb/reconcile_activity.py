@@ -101,12 +101,12 @@ def _parse_summary(raw: str) -> dict[str, int]:
     return result
 
 
-def refresh_finished(conn: sqlite3.Connection, cycle_id: int, finished_at: str) -> None:
-    """Move a recorded cycle's finish time on, for a repeat of what it recorded."""
+def refresh_attempt(conn: sqlite3.Connection, cycle_id: int, at: str) -> None:
+    """Make a recorded cycle read as a fresh attempt at *at*, for a repeat of what it recorded."""
     with conn:
         conn.execute(
-            "UPDATE reconcile_activity SET finished_at = ? WHERE id = ?",
-            (finished_at, cycle_id),
+            "UPDATE reconcile_activity SET started_at = ?, finished_at = ? WHERE id = ?",
+            (at, at, cycle_id),
         )
 
 

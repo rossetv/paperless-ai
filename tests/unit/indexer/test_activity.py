@@ -322,7 +322,7 @@ def test_an_outage_is_recorded_once_not_on_every_retry(
     assert rows[0].detail == "retrying after error: Paperless is not answering"
 
 
-def test_a_manual_check_in_the_same_outage_moves_the_row_on_and_adds_none(
+def test_a_manual_check_in_the_same_outage_dates_the_row_afresh_and_adds_none(
     conn, monkeypatch
 ) -> None:
     times = iter(["2026-01-01T00:00:00+00:00", "2026-01-01T00:05:00+00:00"])
@@ -335,7 +335,7 @@ def test_a_manual_check_in_the_same_outage_moves_the_row_on_and_adds_none(
     rows = reconcile_activity.read_recent(conn, limit=10)
     assert len(rows) == 1
     assert rows[0].finished_at == "2026-01-01T00:05:00+00:00"
-    assert rows[0].started_at == "2026-01-01T00:00:00+00:00"
+    assert rows[0].started_at == "2026-01-01T00:05:00+00:00"
 
 
 def test_the_in_flight_detail_says_retrying_once_an_outage_is_held(
