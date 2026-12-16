@@ -11,14 +11,16 @@ _SRC = Path(__file__).resolve().parents[3] / "web" / "src"
 _SETTINGS = _SRC / "features" / "settings"
 _SECTIONS = (_SETTINGS / "fieldModel" / "sections.ts").read_text()
 
-# A number control written as an object, whatever the order of its properties.
-_NUMBER_KIND = re.compile(r"kind:\s*'number'\s*[,}]")
+# A number or duration control written as an object, whatever the order of its properties. A
+# duration's min and max are in seconds, as the setting is saved.
+_NUMBER_KIND = re.compile(r"kind:\s*'(?:number|duration)'\s*[,}]")
 _KEY = re.compile(r"key:\s*'(\w+)'")
 _PROP = re.compile(r"(\w+):\s*([^,}\s]+)")
 _NUMBER_TAG = re.compile(r"<NumberField\b(.*?)/>", re.DOTALL)
 _ATTR = re.compile(r"""(\w+)=(?:"([^"]*)"|\{([^}]*)\})""")
-# These pass bounds through from elsewhere: the field model's controls, and a tag's id range.
-_PASS_THROUGH = {"FieldControl.tsx", "TagField.tsx"}
+# These pass bounds through from elsewhere: the field model's controls, a tag's id range, and a
+# duration's range in seconds, turned into the unit shown.
+_PASS_THROUGH = {"FieldControl.tsx", "TagField.tsx", "DurationField.tsx"}
 _TAG_FIELD_KEY = re.compile(r"\btag\(\s*'(\w+)'")
 
 
@@ -92,6 +94,10 @@ def _web_ranges() -> dict[str, tuple[int, int]]:
     for path in _sources():
         _object_controls(path, ranges)
         _jsx_controls(path, ranges)
+    # A duration box shows its caller's range in seconds, turned into the unit picked.
+    duration_source = (_SETTINGS / "controls" / "DurationField.tsx").read_text()
+    assert "unitRange(unit, min, max)" in duration_source
+    assert "min={range.min}" in duration_source and "max={range.max}" in duration_source
     # A tag field is a whole-number control whose bounds live in TagField.tsx.
     tag_source = (_SETTINGS / "controls" / "TagField.tsx").read_text()
     assert "min={0} max={MAX_ID}" in tag_source
