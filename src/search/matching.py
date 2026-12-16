@@ -16,6 +16,9 @@ top-k. They are the union of three sources:
 An unfiltered keyword search never adds to the set: "gas" matches every letter
 that mentions gas.
 
+A tag named like a year ("2025") is read as that year's dates, not as a kind
+of document: every document carries one, so it would list the whole year.
+
 Dates never remove a document the question could be about. A search with
 dates of its own looks :data:`PERIOD_MARGIN_DAYS` either side of them: a bill
 for December is often issued in January, and which documents count is decided
@@ -28,6 +31,7 @@ it are read first.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
@@ -50,6 +54,7 @@ PERIOD_MARGIN_DAYS = 92
 #: How near the planner's dates must come to the period the question names,
 #: at each end, to hold the searches without dates to them.
 _AGREE_DAYS = 31
+_YEAR = re.compile(r"\d{4}")
 
 Period = tuple[str | None, str | None]
 
@@ -81,6 +86,32 @@ def _similarity(store_similarity: float) -> float:
     The relevance gate's floor is set on the retriever's scale.
     """
     return 1.0 / (2.0 - store_similarity)
+
+
+def _year_tags(store_reader: StoreReader) -> dict[int, int]:
+    """The year each tag named like one names, by tag id."""
+    return {
+        entry.id: int(entry.name.strip())
+        for entry in store_reader.get_taxonomy("tag")
+        if _YEAR.fullmatch(entry.name.strip())
+    }
+
+
+def _years_as_dates(filters: SearchFilters, years: Mapping[int, int]) -> SearchFilters:
+    """*filters* with their year tags read as those years' dates; dates the
+    search already has are kept."""
+    named = [years[tag] for tag in filters.tag_ids if tag in years]
+    if not named:
+        return filters
+    tags = tuple(tag for tag in filters.tag_ids if tag not in years)
+    if _dated(filters):
+        return replace(filters, tag_ids=tags)
+    return replace(
+        filters,
+        tag_ids=tags,
+        date_from=f"{min(named):04d}-01-01",
+        date_to=f"{max(named):04d}-12-31",
+    )
 
 
 def _filter_sets(specs: Sequence[RetrievalSpec]) -> list[SearchFilters]:
@@ -248,6 +279,12 @@ def find_candidates(
     Raises:
         StoreError: The store could not be read.
     """
+    if any(spec.filters.tag_ids for spec in specs):
+        years = _year_tags(store_reader)
+        specs = [
+            replace(spec, filters=_years_as_dates(spec.filters, years))
+            for spec in specs
+        ]
     bound = period_bound(specs, period)
     found_f, found_k, similarity = _gather(
         store_reader, specs, embeddings, floor=floor, margin=margin, bound=bound
