@@ -1040,3 +1040,17 @@ describe('cache and model in the trace', () => {
     expect(stage?.model).toBeUndefined();
   });
 });
+
+describe('phaseToStages for agent steps', () => {
+  it('words each tool step and the one still running, and tolerates unknown tools', () => {
+    const records = [
+      { phase: 'semantic_search', label: '', detail: { query: 'invoice', results: 4 }, tokens: null, cost: null, ms: 1 },
+      { phase: 'mystery', label: '', detail: {}, tokens: null, cost: null, ms: 1 },
+    ] as unknown as Parameters<typeof phaseToStages>[0];
+    expect(phaseToStages(records, 'answer').map((s) => s.label)).toEqual([
+      "Searched 'invoice' · 4 results",
+      'Used mystery',
+      'Writing the answer',
+    ]);
+  });
+});

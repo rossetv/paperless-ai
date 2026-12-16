@@ -17,6 +17,7 @@ import {
   plainAnswer,
   plural,
   progressSteps,
+  traceRecords,
   readAnswer,
   shownSources,
   turnOutcome,
@@ -385,7 +386,7 @@ export function Turn({
     );
   }
 
-  const phases = state.status === 'done' ? state.result.trace.phases : state.status === 'streaming' ? [] : state.phaseRecords;
+  const phases = state.status === 'done' ? traceRecords(state.result) : state.status === 'streaming' ? [] : state.phaseRecords;
 
   return (
     <article

@@ -16,6 +16,8 @@ export interface FilterRequest {
 export interface SearchRequest {
   query: string;
   filters?: FilterRequest | null;
+  /** The previous answer's conversation, for a follow-up; absent for a new question. */
+  conversation_id?: string;
 }
 
 /** A single taxonomy entry as returned to the browser. */
@@ -116,12 +118,8 @@ export interface Cost {
   saved_usd?: number | null;
 }
 
-/**
- * The pipeline phases in execution order; `cache` appears only on a cache hit.
- * A lookup notes its candidates (`note`) and may put them in order (`order`)
- * before the answer is written.
- */
-export type SearchPhase =
+/** The phases of the old pipeline, which an older server may still stream. */
+export type LegacyPhase =
   | 'plan'
   | 'resolve'
   | 'retrieve'
@@ -135,6 +133,13 @@ export type SearchPhase =
   | 'cache'
   | 'match'
   | 'read';
+
+/**
+ * A step of a search: a legacy phase, or an agent tool (`semantic_search`,
+ * `keyword_search`, `fetch_documents`, `list_filters`) or `answer`. Any other
+ * name is a tool this client does not know and is shown generically.
+ */
+export type SearchPhase = LegacyPhase | (string & Record<never, never>);
 
 /**
  * One completed pipeline phase. `tokens`/`cost` are `null` for the non-LLM phases
@@ -256,6 +261,10 @@ export interface SearchResponse {
   no_match_reason?: NoMatchReason | null;
   /** How many candidates the judge rejected; only meaningful for `"judge_rejected"`. */
   candidate_count?: number | null;
+  /** Send it back with a follow-up; absent from servers without an agent. */
+  conversation_id?: string | null;
+  /** The agent's steps in order; each carries the same `detail` as its stream frames. Absent from older servers. */
+  steps?: Partial<PhaseRecord>[] | null;
 }
 
 /** Response body for GET /api/facets. */
