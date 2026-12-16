@@ -25,6 +25,20 @@
   border-radius: var(--radius-pill);
 }
 
+/*
+ * Where the details sit beside the page (as in DocumentFrame), the toast's usual top right corner is
+ * their title: it takes the empty margin left of the page instead, no wider than that margin.
+ * Doubled to outrank the toast's own rule whatever order the sheets load in.
+ */
+@media (width >= 1240px) {
+  .notice.notice {
+    --toast-width: calc((100vw - var(--width-column)) / 2 - var(--space-28) * 2);
+
+    right: auto;
+    left: var(--space-28);
+  }
+}
+
 .copy-label {
   display: inline-grid;
   justify-items: center;

@@ -221,6 +221,7 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
         <Toast
           key={copyFailed}
           variant="error"
+          className={cn(styles['notice'])}
           message={COPY_FAILED}
           onDismiss={() => setCopyFailed(0)}
           dismissAfterMs={6000}
