@@ -106,7 +106,7 @@ export function AskScreen(): React.ReactElement {
   const navigate = useNavigate();
   const location = useLocation();
   const navigationType = useNavigationType();
-  const { query: rawQuery, filters, documentIds, setQuery, searchString } = useSearchUrlState();
+  const { query: rawQuery, filters, documentIds, aboutIds, setQuery, searchString } = useSearchUrlState();
   const query = rawQuery.trim();
 
   // Only Back/Forward, or a link back from a document, shows the kept answer.
@@ -135,26 +135,25 @@ export function AskScreen(): React.ReactElement {
 
   // The scope the next question goes with; it starts as the URL's.
   const docKey = documentIds.join(',');
-  const [scope, setScope] = React.useState<number[]>(documentIds);
+  const urlScope = aboutIds ?? documentIds;
+  const scopeKey = urlScope.join(',');
+  const [scope, setScope] = React.useState<number[]>(urlScope);
   React.useEffect(() => {
-    setScope(documentIds);
-    // documentIds is rebuilt from docKey.
+    setScope(urlScope);
+    // urlScope is rebuilt from scopeKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [docKey]);
+  }, [scopeKey]);
 
-  // A scope set on screen is written to the link; the answer on screen stays, and only the next question uses it.
-  const scopeSetHere = React.useRef<string | null>(null);
+  // A scope set on screen goes in the link beside the question's own, so the answer kept for that
+  // question is still found on return; only the next question uses it.
   function keepScope(ids: number[]): void {
     const next = scopeIds(ids);
-    scopeSetHere.current = `${next.join(',')}|${query}|${JSON.stringify(filters)}`;
     setScope(next);
-    setQuery(query, { documentIds: next, replace: true });
+    setQuery(query, { documentIds, aboutIds: next, replace: true });
   }
 
   const filtersKey = JSON.stringify(filters);
   React.useEffect(() => {
-    if (scopeSetHere.current === `${docKey}|${query}|${filtersKey}`) return;
-    scopeSetHere.current = null;
     if (query !== '') run(query, filters, { documentIds, reuseKept });
     // filters and documentIds are rebuilt from their keys; reuseKept is read as the URL changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -245,7 +244,7 @@ export function AskScreen(): React.ReactElement {
   function askAgain(turn: ThreadTurn): void {
     if (answering) return;
     run(turn.question, turn.filters, { documentIds: turn.documentIds, earlier: finishedTurns(), again: true });
-    setQuery(turn.question, { filters: turn.filters, documentIds: turn.documentIds, replace: true });
+    setQuery(turn.question, { filters: turn.filters, documentIds: turn.documentIds, aboutIds: scopeIds(scope), replace: true });
   }
 
   function stopAnswering(): void {
