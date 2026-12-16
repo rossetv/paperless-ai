@@ -108,12 +108,13 @@ def test_a_failed_or_unreadable_reply_gives_the_answer_code_builds(content):
     assert result.answer_status == "direct"
 
 
-def test_a_citation_of_a_document_not_in_the_set_is_dropped():
+def test_a_citation_of_a_document_not_in_the_set_is_never_kept():
     writer = _writer(_reply("You spent {{total}} [1][77].", [1, 77]))
 
     result = writer.write_set_answer(QUESTION, _facts())
 
-    assert result.citations == (1,)
+    assert result.written is False
+    assert 77 not in result.citations and "[77]" not in result.answer
 
 
 def test_an_answer_step_out_of_credit_fails_instead_of_falling_back():
@@ -134,3 +135,20 @@ def test_an_answer_step_out_of_credit_fails_instead_of_falling_back():
 
     with pytest.raises(ProviderOutOfCreditError):
         writer.write_set_answer(QUESTION, _facts())
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "You spent {{£1,284.50}} [1].",
+        "You spent {{total1284}} [1].",
+        "You spent {{total}} [1284].",
+        "You spent {{total}} {{",
+    ],
+)
+def test_a_figure_dressed_as_a_placeholder_or_a_citation_falls_back(prose: str):
+    result = _writer(_reply(prose, [1])).write_set_answer(QUESTION, _facts())
+
+    assert result.written is False
+    assert "1,284" not in result.answer and "1284" not in result.answer
+    assert "{{" not in result.answer and "}}" not in result.answer
