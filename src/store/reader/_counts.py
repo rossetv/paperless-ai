@@ -10,10 +10,10 @@ import sqlite3
 import threading
 from collections.abc import Sequence
 
-from store.migrations import StoreError, stemmed_fts_exists
+from store.migrations import STEMMED_FTS_TABLE, StoreError, stemmed_fts_exists
 from store.models import SearchFilters
 from store.reader._filters import build_filters, build_match_expr
-from store.reader._ranked import _matched_chunks_sql, _stemmed_match
+from store.reader._ranked import _stemmed_match, _with_match
 
 
 def matching_document_ids(
@@ -60,15 +60,35 @@ def keyword_document_ids(
         return frozenset()
     where_clause, params = build_filters(filters)
     stemmed = _stemmed_match(terms, match_any=False)
+    # Keyword search's match without its ranking: only the ids are needed.
+    sql = (
+        "SELECT c.document_id FROM chunks_fts AS fts "
+        "JOIN chunks c ON c.id = fts.rowid JOIN documents d ON d.id = c.document_id "
+        f"{_with_match(where_clause, 'fts.text MATCH ?')}"  # nosec B608 - build_filters() output + literal MATCH; values bound via ?
+    )
+    sql_params: list[str | int] = [*params, build_match_expr(terms)]
     try:
         with query_lock:
-            if stemmed is not None and not stemmed_fts_exists(conn):
-                stemmed = None
-            matched, match_params = _matched_chunks_sql(
-                where_clause, params, build_match_expr(terms), stemmed
-            )
-            sql = f"SELECT DISTINCT doc_id FROM ({matched})"  # nosec B608 - matched is fixed SQL with ? placeholders
-            rows = conn.execute(sql, match_params).fetchall()
+            if stemmed is not None and stemmed_fts_exists(conn):
+                stem_expr, required_expr = stemmed
+                condition = "fts.text MATCH ?"
+                sql_params += [*params, stem_expr]
+                if required_expr is not None:
+                    condition += (
+                        " AND c.id IN (SELECT rowid FROM chunks_fts "
+                        "WHERE chunks_fts MATCH ?)"
+                    )
+                    sql_params.append(required_expr)
+                sql += (
+                    " UNION SELECT c.document_id "
+                    f"FROM {STEMMED_FTS_TABLE} AS fts "
+                    "JOIN chunks c ON c.id = fts.rowid "
+                    "JOIN documents d ON d.id = c.document_id "
+                    f"{_with_match(where_clause, condition)}"  # nosec B608 - build_filters() output + fixed SQL; values bound via ?
+                )
+            else:
+                sql = f"SELECT DISTINCT document_id FROM ({sql})"  # nosec B608 - fixed SQL with ? placeholders
+            rows = conn.execute(sql, sql_params).fetchall()
     except sqlite3.Error as exc:
         raise StoreError("keyword_document_ids query failed") from exc
     return frozenset(int(row[0]) for row in rows)

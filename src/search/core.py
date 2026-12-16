@@ -1336,11 +1336,19 @@ class SearchCore:
 
         The set is the union of the documents matching each search whose
         filters name a kind of document ("gas and electricity" counts both);
-        failing any such, the union of the documents holding each keyword
-        search's terms. ``None`` when nothing could be read, or nothing matched.
+        failing any such, of each search's date range ("everything from
+        2025"); failing that, of the documents holding each keyword search's
+        terms. ``None`` when nothing could be read, or nothing matched.
         """
         filter_sets = list(
             dict.fromkeys(spec.filters for spec in specs if defines_set(spec.filters))
+        ) or list(
+            dict.fromkeys(
+                spec.filters
+                for spec in specs
+                if spec.filters.date_from is not None
+                or spec.filters.date_to is not None
+            )
         )
         keyword_specs = list(
             dict.fromkeys(

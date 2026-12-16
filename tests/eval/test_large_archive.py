@@ -359,3 +359,21 @@ def test_one_slot_goes_to_the_best_match_not_the_newest(
     )
 
     assert _read_ids(prompt) == {march}
+
+
+def test_a_fully_read_date_range_is_complete(archive: tuple[Any, Any]) -> None:
+    that_day = [bill_id(utility, 2024, 3) for utility in UTILITIES]
+    result, _prompt = _ask(
+        archive,
+        "How much did everything from 5 March 2024 cost?",
+        [_make_spec(semantic="bill", date_from="2024-03-05", date_to="2024-03-05")],
+        _total_reply(that_day),
+        set_question=True,
+        SEARCH_TOP_K=10,
+    )
+
+    assert result.coverage is not None
+    assert (result.coverage.matched, result.coverage.read) == (3, 3)
+    table = next(block for block in result.blocks if block["type"] == "table")
+    assert table["total"] == {"label": "Total"}
+    assert result.answer_status == "direct"

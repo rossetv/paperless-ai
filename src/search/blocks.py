@@ -14,7 +14,8 @@ markers do. An id outside the sources is removed from its list.
 A sum, average or count is only as whole as the documents it was made from:
 when the answer read only part of the matching set, a table keeps its rows but
 loses its total (and any row written as one), a chart loses its average line,
-and a figure, fact or event that is a sum, average or count is dropped.
+and a figure, fact or event the model flagged as a sum, average or count is
+dropped. Without the flag, the label stands in.
 """
 
 from __future__ import annotations
@@ -47,8 +48,7 @@ _UNSAFE = re.compile(
     re.IGNORECASE,
 )
 _COLUMN_KINDS = ("text", "date", "money", "number")
-# A backstop behind the figure's ``aggregate`` flag, and the only sign on facts,
-# events and table rows; English words only.
+# Read only when a figure comes without its ``aggregate`` flag; English only.
 _AGGREGATE_LABEL = re.compile(
     r"\b(?:total|sum|average|mean|count|number of|altogether|combined|overall)\b",
     re.IGNORECASE,
@@ -290,45 +290,73 @@ def _cites_any(block: Block) -> bool:
     return False
 
 
-_TOTAL_ROW = re.compile(r"\s*(?:grand\s+|sub)?(?:total|sum)\b", re.IGNORECASE)
+# A label that is nothing but the name of a sum, average or count: the backstop
+# for a row, fact or event written without the model's ``aggregate`` flag.
+_AGGREGATE_NAME = re.compile(
+    r"\s*(?:grand\s+|sub)?(?:total|sum|average|mean|count)\s*:?\s*", re.IGNORECASE
+)
 
 
-def _says_aggregate(text: object) -> bool:
-    return isinstance(text, str) and bool(_AGGREGATE_LABEL.search(text))
+def _flag(raw: Mapping[str, object]) -> bool | None:
+    flag = raw.get("aggregate")
+    return flag if isinstance(flag, bool) else None
 
 
 def _is_aggregate_figure(raw: Mapping[str, object]) -> bool:
-    """Whether a figure is a sum, average or count, by its flag or its label."""
-    return raw.get("aggregate") is True or _says_aggregate(raw.get("label"))
+    """Whether a figure is a sum, average or count: its flag, else its label."""
+    flag = _flag(raw)
+    if flag is not None:
+        return flag
+    label = raw.get("label")
+    return isinstance(label, str) and bool(_AGGREGATE_LABEL.search(label))
 
 
-def _is_total_row(row: Block) -> bool:
-    cells = row.get("cells")
-    return isinstance(cells, list) and any(
-        isinstance(cell, str) and _TOTAL_ROW.match(cell) for cell in cells
-    )
+def _is_aggregate_part(raw: object, label_key: str) -> bool:
+    """Whether a fact or event is a sum, average or count: its flag, else its label."""
+    if not isinstance(raw, dict):
+        return False
+    flag = _flag(raw)
+    if flag is not None:
+        return flag
+    text = raw.get(label_key)
+    return isinstance(text, str) and bool(_AGGREGATE_NAME.fullmatch(text))
 
 
-def _kept(block: Block, key: str, drop: Callable[[Block], bool]) -> Block | None:
-    """The block without the parts under *key* that *drop* picks; None if none left."""
-    parts = block.get(key)
-    kept = [p for p in parts if not drop(p)] if isinstance(parts, list) else []
-    return {**block, key: kept} if kept else None
+def _is_total_row(raw: object) -> bool:
+    """Whether a raw row is written as a total: its first text cell names one."""
+    cells = raw.get("cells") if isinstance(raw, dict) else None
+    if not isinstance(cells, list):
+        return False
+    first = next((cell for cell in cells if isinstance(cell, str)), None)
+    return first is not None and bool(_AGGREGATE_NAME.fullmatch(first))
 
 
-def _without_aggregates(block: Block) -> Block | None:
-    """The block with every sum, average and count taken off; None if nothing is left."""
-    kind = block["type"]
+def _without_parts(
+    raw: Mapping[str, object], key: str, drop: Callable[[object], bool]
+) -> Mapping[str, object]:
+    parts = raw.get(key)
+    if not isinstance(parts, list):
+        return raw
+    return {**raw, key: [part for part in parts if not drop(part)]}
+
+
+def _without_aggregates(raw: Mapping[str, object]) -> Mapping[str, object] | None:
+    """The raw block with every sum, average and count taken off, before it is read.
+
+    ``None`` drops the block; a part list left empty fails its reader.
+    """
+    kind = raw.get("type")
+    if kind == "figure":
+        return None if _is_aggregate_figure(raw) else raw
     if kind == "chart":
-        return {**block, "average": False}
+        return {**raw, "average": False}
     if kind == "table":
-        table = _kept(block, "rows", _is_total_row)
-        return {**table, "total": None} if table is not None else None
+        return {**_without_parts(raw, "rows", _is_total_row), "total": None}
     if kind == "facts":
-        return _kept(block, "items", lambda item: _says_aggregate(item.get("label")))
+        return _without_parts(raw, "items", lambda p: _is_aggregate_part(p, "label"))
     if kind == "timeline":
-        return _kept(block, "events", lambda event: _says_aggregate(event.get("title")))
-    return block
+        return _without_parts(raw, "events", lambda p: _is_aggregate_part(p, "title"))
+    return raw
 
 
 def read_blocks(
@@ -362,19 +390,15 @@ def read_blocks(
         reader = _READERS.get(kind) if isinstance(kind, str) else None
         if reader is None:
             continue
-        if not aggregates and kind == "figure" and _is_aggregate_figure(item):
+        source = item if aggregates else _without_aggregates(item)
+        if source is None:
             continue
         try:
-            block = reader(item, cite)
+            block = reader(source, cite)
         except _Invalid:
             continue
         if not _cites_any(block):
             continue
-        if not aggregates:
-            trimmed = _without_aggregates(block)
-            if trimmed is None or not _cites_any(trimmed):
-                continue
-            block = trimmed
         if block["type"] == "figure" and any(b["type"] == "figure" for b in blocks):
             continue
         blocks.append(block)
