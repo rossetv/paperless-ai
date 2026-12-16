@@ -162,6 +162,129 @@ describe('Turn', () => {
     expect(screen.getByText('Read 10 of 36 matching documents')).toBeInTheDocument();
   });
 
+  it('says why reading stopped short, and offers to read the documents left', async () => {
+    const onReadRest = vi.fn();
+    renderTurn({
+      onReadRest,
+      state: done({
+        answer_status: 'partial',
+        coverage: { matched: 812, read: 210, basis: 'mixed' },
+        continuation: { read_limit: 300, remaining: 602, reason: 'time' },
+      }),
+    });
+    expect(screen.getByText('Read 210 of 812 matching documents before it took too long')).toBeInTheDocument();
+    // The limit stays as it was: only the 90 not reached before the time ran out are read next.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Read the next 90' }));
+    expect(onReadRest).toHaveBeenCalledWith(300);
+  });
+
+  it('offers to read every other matching document, or the next 2,000 when more are left', () => {
+    renderTurn({
+      onReadRest: vi.fn(),
+      state: done({
+        answer_status: 'partial',
+        coverage: { matched: 812, read: 300, basis: 'filters' },
+        continuation: { read_limit: 812, remaining: 512, reason: 'limit' },
+      }),
+    });
+    expect(screen.getByText('Read 300 of 812 matching documents')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Read the other 512' })).toBeInTheDocument();
+    cleanup();
+    renderTurn({
+      onReadRest: vi.fn(),
+      state: done({
+        answer_status: 'partial',
+        coverage: { matched: 9000, read: 300, basis: 'filters' },
+        continuation: { read_limit: 2300, remaining: 8700, reason: 'limit' },
+      }),
+    });
+    expect(screen.getByRole('button', { name: 'Read the next 2,000' })).toBeInTheDocument();
+  });
+
+  it('counts a set answer by the documents its figures come from, not by the sources it lists', () => {
+    renderTurn({
+      state: done({
+        answer_status: 'partial',
+        coverage: { matched: 812, read: 300, basis: 'mixed', relevant: 290, unconfirmed: 0 },
+        continuation: { read_limit: 812, remaining: 512, reason: 'limit' },
+      }),
+    });
+    expect(screen.getByText('Partly answered from 290 documents')).toBeInTheDocument();
+  });
+
+  it('says a set answer that read every match is partial only for the amounts it could not confirm', () => {
+    renderTurn({
+      onReadRest: vi.fn(),
+      state: done({
+        answer_status: 'partial',
+        coverage: { matched: 496, read: 496, basis: 'mixed', relevant: 484, unconfirmed: 1 },
+      }),
+    });
+    expect(screen.getByText('Partly answered from 484 documents; 1 amount could not be confirmed')).toBeInTheDocument();
+    expect(screen.queryByText(/matching document/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Read the/ })).toBeNull();
+  });
+
+  it('says a set question turned away while others read was not read, and offers to ask again', async () => {
+    const onReadRest = vi.fn();
+    renderTurn({
+      onReadRest,
+      state: done({
+        answer_status: 'partial',
+        coverage: { matched: 812, read: 0, basis: 'mixed', relevant: 0, unconfirmed: 0 },
+        continuation: { read_limit: 300, remaining: 812, reason: 'busy' },
+      }),
+    });
+    expect(screen.getByText('Not answered yet')).toBeInTheDocument();
+    expect(
+      screen.getByText('Read none of 812 matching documents: other questions that read many documents are running. Try again in a moment.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Read the/ })).toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Ask again' }));
+    expect(onReadRest).toHaveBeenCalledWith(300);
+  });
+
+  it('says how many documents read were judged not to be what was asked about', () => {
+    renderTurn({
+      state: done({
+        answer_status: 'direct',
+        coverage: { matched: 496, read: 496, basis: 'mixed', relevant: 484, unconfirmed: 0, excluded: 12, excluded_as: 'receipts' },
+      }),
+    });
+    expect(screen.getByText('Answered from 484 documents · 12 judged not to be receipts')).toBeInTheDocument();
+    cleanup();
+    renderTurn({
+      state: done({
+        answer_status: 'partial',
+        coverage: { matched: 812, read: 300, basis: 'mixed', relevant: 299, unconfirmed: 0, excluded: 1, excluded_as: null },
+        continuation: { read_limit: 812, remaining: 512, reason: 'limit' },
+      }),
+    });
+    expect(screen.getByText('Partly answered from 299 documents · 1 judged not to count')).toBeInTheDocument();
+  });
+
+  it('says plainly when a set has more documents than one question reads', () => {
+    renderTurn({
+      onReadRest: vi.fn(),
+      state: done({
+        answer_status: 'partial',
+        coverage: { matched: 2600, read: 2000, basis: 'mixed', relevant: 2000, unconfirmed: 0 },
+        continuation: null,
+      }),
+    });
+    expect(
+      screen.getByText('Read 2,000 of 2,600 matching documents, the most one question reads. Ask about a shorter period to cover the rest.'),
+    ).toBeInTheDocument();
+  });
+
+  it('offers no more reading on a complete answer', () => {
+    renderTurn({
+      onReadRest: vi.fn(),
+      state: done({ answer_status: 'direct', continuation: { read_limit: 812, remaining: 512, reason: 'limit' } }),
+    });
+    expect(screen.queryByRole('button', { name: /^Read the/ })).toBeNull();
+  });
+
   it('says nothing of coverage when the answer read every match, or the matches could not be counted', () => {
     renderTurn({ state: done({ answer_status: 'direct', coverage: { matched: 2, read: 2, basis: 'filters' } }) });
     expect(screen.queryByText(/matching document/)).toBeNull();

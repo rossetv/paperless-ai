@@ -211,10 +211,10 @@ def _resolve_step_provider(
     default: Literal["openai", "ollama", "anthropic"],
 ) -> Literal["openai", "ollama", "anthropic"]:
     """Resolve a per-step provider key (``OCR_PROVIDER``, ``CLASSIFY_PROVIDER``,
-    ``SEARCH_PLANNER_PROVIDER`` / ``_JUDGE_`` / ``_ANSWER_``).
+    ``SEARCH_PLANNER_PROVIDER`` / ``_JUDGE_`` / ``_ANSWER_`` / ``_READER_``).
 
     Blank resolves to *default*, which callers seed from ``LLM_PROVIDER`` (the
-    judge from the planner), so a deployment that set only ``LLM_PROVIDER``
+    judge from the planner, the reader from the answer step), so a deployment that set only ``LLM_PROVIDER``
     behaves the same.
     """
     raw = source.get(key)

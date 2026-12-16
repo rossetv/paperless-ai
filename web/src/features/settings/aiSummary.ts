@@ -68,9 +68,9 @@ export function jobSummary(values: SettingsDraft, job: Job, catalogue: ProviderC
   const backups = models.length - 1;
   if (backups > 0) details.push(backups === 1 ? '1 backup' : `${backups} backups`);
   if (job === 'index') {
-    const dimensions = values[def.third];
+    const dimensions = values['EMBEDDING_DIMENSIONS'];
     if (typeof dimensions === 'number' && dimensions > 0) details.push(`${dimensions.toLocaleString()} dimensions`);
-  } else if (provider !== 'ollama') {
+  } else if (provider !== 'ollama' && def.third !== undefined) {
     const words = THINKING_WORDS[shownEffort(provider, models, String(values[def.third] ?? ''))];
     if (words !== undefined) details.push(words);
   }
@@ -84,7 +84,7 @@ export function firstModel(values: SettingsDraft, job: Job, catalogue: ProviderC
   return first === undefined ? 'No model' : modelLabel(catalogue, first);
 }
 
-const QUESTION_JOBS: ReadonlySet<Job> = new Set(['planner', 'judge', 'answer']);
+const QUESTION_JOBS: ReadonlySet<Job> = new Set(['planner', 'judge', 'reader', 'answer']);
 
 /**
  * What a provider is used for, in job names and job order. The three question jobs are "answers"

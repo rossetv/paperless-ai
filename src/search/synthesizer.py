@@ -10,9 +10,11 @@ JSON response is parsed into an ``Answered`` or ``NeedsMore``.
 - ``mode="exploratory"`` may return NeedsMore when context is thin;
   ``mode="final"`` always yields Answered, even if only to say nothing was found.
 - Every failure (each model erroring, or an unparseable response) degrades to a
-  safe outcome, so ``synthesise()`` never raises. When the provider rejects
-  the request or is down the outcome is a final answer saying so, whatever
-  the mode: refining cannot help.
+  safe outcome, so ``synthesise()`` never raises, but for an account out of
+  credit. When the provider rejects the request or is down the outcome is a
+  final answer saying so, whatever the mode: refining cannot help.
+- ``write_set_answer`` writes a set question's prose around figures worked out
+  in code (:mod:`search.facts`); it falls back to an answer built from them.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING, get_args
 
@@ -35,6 +38,13 @@ from common.llm import (
     extract_json_object,
 )
 from search.errors import ProviderOutOfCreditError
+from search.facts import answer_status as facts_answer_status
+from search.facts import (
+    PLACEHOLDERS,
+    fallback_answer,
+    fill_placeholders,
+    placeholder_values,
+)
 from search.models import (
     Answered,
     AnswerOutcome,
@@ -48,10 +58,16 @@ from search.prompts import (
     _synthesiser_response_format,
     build_synthesiser_user_message,
 )
+from search.set_answer_prompts import (
+    SET_ANSWER_SYSTEM_PROMPT,
+    build_set_answer_user_message,
+    set_answer_response_format,
+)
 
 if TYPE_CHECKING:
     from common.config import Settings
     from common.llm import LlmCallUsage
+    from search.facts import SetFacts
     from search.models import Coverage
 
 log = structlog.get_logger(__name__)
@@ -83,6 +99,42 @@ _PROVIDER_DOWN_ANSWER = (
 _FALLBACK_EXPLORATORY_ADJUSTMENT = (
     "LLM response was unparseable; broadening the query may help."
 )
+
+_INLINE_CITATION = re.compile(r"\[(\d+)\]")
+_PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_]+)\s*\}\}")
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+@dataclass(frozen=True, slots=True)
+class SetAnswer:
+    """A set question's written answer, its figures filled in by code.
+
+    ``written`` is false when the model's reply was not used and the answer
+    was built from the values alone; such an answer is not to be cached.
+    """
+
+    answer: str
+    citations: tuple[int, ...]
+    answer_status: AnswerStatus
+    written: bool
+
+
+def _writes_own_number(prose: str, question: str, row_ids: set[int]) -> bool:
+    """Whether *prose* holds a number the question did not give (a year it
+    names, say), outside its real placeholders and its citations of *row_ids*.
+
+    Every figure must come from a placeholder, so a number the model wrote
+    itself, right or wrong, dressed as a placeholder or a citation or not, can
+    never reach the answer as a total.
+    """
+    allowed = set(_NUMBER.findall(question))
+    bare = _PLACEHOLDER.sub(
+        lambda m: " " if m.group(1).lower() in PLACEHOLDERS else m.group(0), prose
+    )
+    bare = _INLINE_CITATION.sub(
+        lambda m: " " if int(m.group(1)) in row_ids else m.group(0), bare
+    )
+    return any(number not in allowed for number in _NUMBER.findall(bare))
 
 
 def _parse_answer_status(raw: object) -> AnswerStatus:
@@ -182,47 +234,12 @@ class Synthesizer(OpenAIChatMixin):
             {"role": "user", "content": user_message},
         ]
 
-        with self.recorded_call_outcomes() as outcomes:
-            raw_content = self._complete_with_model_fallback(
-                primary_model=self.settings.SEARCH_ANSWER_MODEL,
-                messages=messages,
-                # Fall back to CLASSIFY_MODELS only when the answer and classifier
-                # share a provider — otherwise those models belong to a different
-                # endpoint and would 404 on this stage's client (per-step providers).
-                fallback_models=(
-                    self.settings.CLASSIFY_MODELS
-                    if self.settings.SEARCH_ANSWER_PROVIDER
-                    == self.settings.CLASSIFY_PROVIDER
-                    else ()
-                ),
-                log_event_prefix="synthesiser",
-                # reasoning_effort is for OpenAI and Claude; omit it for Ollama.
-                reasoning_effort=(
-                    self.settings.SEARCH_ANSWER_REASONING_EFFORT
-                    if self.settings.SEARCH_ANSWER_PROVIDER in ("openai", "anthropic")
-                    else None
-                ),
-                response_format=_synthesiser_response_format(self.settings),
-                # Explicit standard tier on OpenAI — never flex here (a human is
-                # waiting), and an explicit tier dodges the live-verified 401 on
-                # tierless requests. Omitted for non-OpenAI providers.
-                service_tier=(
-                    "default"
-                    if self.settings.SEARCH_ANSWER_PROVIDER == "openai"
-                    else None
-                ),
-                # Claude thinking over a large context and local models can
-                # legitimately need the full REQUEST_TIMEOUT.
-                timeout=(
-                    min(self.settings.REQUEST_TIMEOUT, _ANSWER_TIMEOUT_SECONDS)
-                    if self.settings.SEARCH_ANSWER_PROVIDER == "openai"
-                    else self.settings.REQUEST_TIMEOUT
-                    if self.settings.SEARCH_ANSWER_PROVIDER == "anthropic"
-                    else None
-                ),
-                usage_sink=usage_sink,
-                cache_key="search-answer",
-            )
+        raw_content, outcomes = self._call_answer_model(
+            messages,
+            response_format=_synthesiser_response_format(self.settings),
+            usage_sink=usage_sink,
+            cache_key="search-answer",
+        )
         if raw_content is None:
             if CALL_OUT_OF_CREDIT in outcomes:
                 # A degraded answer would read as "not found"; the account is
@@ -251,6 +268,150 @@ class Synthesizer(OpenAIChatMixin):
             return self._degrade(mode, reason="every model returned no message")
 
         return self._parse_response(query, raw_content, mode=mode)
+
+    def _call_answer_model(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        response_format: dict[str, object] | None,
+        usage_sink: list[LlmCallUsage] | None,
+        cache_key: str,
+    ) -> tuple[str | None, list[str]]:
+        """One answer-step call; returns the raw reply (``None`` when every
+        model failed) and the outcome of each attempt."""
+        with self.recorded_call_outcomes() as outcomes:
+            raw_content = self._complete_with_model_fallback(
+                primary_model=self.settings.SEARCH_ANSWER_MODEL,
+                messages=messages,
+                # Fall back to CLASSIFY_MODELS only when the answer and classifier
+                # share a provider — otherwise those models belong to a different
+                # endpoint and would 404 on this stage's client (per-step providers).
+                fallback_models=(
+                    self.settings.CLASSIFY_MODELS
+                    if self.settings.SEARCH_ANSWER_PROVIDER
+                    == self.settings.CLASSIFY_PROVIDER
+                    else ()
+                ),
+                log_event_prefix="synthesiser",
+                # reasoning_effort is for OpenAI and Claude; omit it for Ollama.
+                reasoning_effort=(
+                    self.settings.SEARCH_ANSWER_REASONING_EFFORT
+                    if self.settings.SEARCH_ANSWER_PROVIDER in ("openai", "anthropic")
+                    else None
+                ),
+                response_format=response_format,
+                # Explicit standard tier on OpenAI — never flex here (a human is
+                # waiting), and an explicit tier dodges the live-verified 401 on
+                # tierless requests. Omitted for non-OpenAI providers.
+                service_tier=(
+                    "default"
+                    if self.settings.SEARCH_ANSWER_PROVIDER == "openai"
+                    else None
+                ),
+                # Claude thinking over a large context and local models can
+                # legitimately need the full REQUEST_TIMEOUT.
+                timeout=(
+                    min(self.settings.REQUEST_TIMEOUT, _ANSWER_TIMEOUT_SECONDS)
+                    if self.settings.SEARCH_ANSWER_PROVIDER == "openai"
+                    else self.settings.REQUEST_TIMEOUT
+                    if self.settings.SEARCH_ANSWER_PROVIDER == "anthropic"
+                    else None
+                ),
+                usage_sink=usage_sink,
+                cache_key=cache_key,
+            )
+        return raw_content, list(outcomes)
+
+    def write_set_answer(
+        self,
+        query: str,
+        facts: SetFacts,
+        *,
+        asker: str | None = None,
+        history: tuple[tuple[str, str], ...] = (),
+        usage_sink: list[LlmCallUsage] | None = None,
+    ) -> SetAnswer:
+        """Write the prose for a set question whose figures *facts* holds.
+
+        The model writes placeholders and code fills them. A failed call, an
+        unreadable reply, and a reply that writes a number of its own all give
+        the answer code builds from the same values (``written=False``). How
+        many documents were judged not to count is always said, added by code
+        when the model left it out. The
+        status is always the one *facts* gives, never the model's.
+
+        Raises:
+            ProviderOutOfCreditError: the answer step's account is out of credit.
+        """
+        messages = [
+            {"role": "system", "content": SET_ANSWER_SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": build_set_answer_user_message(
+                    query,
+                    facts,
+                    today=date.today().isoformat(),
+                    asker=asker,
+                    history=history,
+                ),
+            },
+        ]
+        raw_content, outcomes = self._call_answer_model(
+            messages,
+            response_format=set_answer_response_format(self.settings),
+            usage_sink=usage_sink,
+            cache_key="search-set-answer",
+        )
+        rows = {row.id for row in facts.rows}
+        prose = self._set_prose(query, raw_content, outcomes, rows)
+        answer = fill_placeholders(prose, facts) if prose else ""
+        if prose and ("{{" in answer or "}}" in answer):
+            log.warning(
+                "synthesiser.set_answer_fallback", reason="malformed placeholder"
+            )
+            answer = ""
+        written = bool(answer)
+        answer = answer or fallback_answer(facts)
+        # Documents left out are never left unsaid, whatever the model wrote.
+        excluded = placeholder_values(facts).get("excluded")
+        if excluded and excluded not in answer:
+            answer = f"{answer} {excluded}."
+        cited = (int(found) for found in _INLINE_CITATION.findall(answer))
+        return SetAnswer(
+            answer=answer,
+            citations=tuple(i for i in dict.fromkeys(cited) if i in rows),
+            answer_status=facts_answer_status(facts),
+            written=written,
+        )
+
+    def _set_prose(
+        self, query: str, raw: str | None, outcomes: list[str], row_ids: set[int]
+    ) -> str | None:
+        """The model's prose with its placeholders, or ``None`` to fall back."""
+        if raw is None:
+            if CALL_OUT_OF_CREDIT in outcomes:
+                # As for a lookup: the account is the problem, and the facts
+                # read so far are kept for the next ask.
+                raise ProviderOutOfCreditError
+            log.warning(
+                "synthesiser.set_answer_fallback",
+                reason="all models failed or returned empty content",
+            )
+            return None
+        try:
+            data = extract_json_object(raw.strip())
+        except json.JSONDecodeError:
+            data = None
+        prose = data.get("answer") if isinstance(data, dict) else None
+        if not isinstance(prose, str) or not prose.strip():
+            log.warning("synthesiser.set_answer_fallback", reason="unparseable reply")
+            return None
+        if _writes_own_number(prose, query, row_ids):
+            log.warning(
+                "synthesiser.set_answer_fallback", reason="wrote a number itself"
+            )
+            return None
+        return prose.strip()
 
     def _parse_response(
         self, query: str, raw: str, *, mode: SearchMode

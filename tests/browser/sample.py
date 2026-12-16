@@ -334,6 +334,21 @@ CLARIFY_QUESTIONS: dict[str, str] = {
     "stuff": "That is too broad to search for. Say what kind of document you mean.",
 }
 
+# Questions that add up every Receipt document (the bulk holds 480, past the 300 a
+# first read covers). The planner treats each as a "total" over those documents.
+SET_QUESTIONS = frozenset(
+    {
+        "how much did i spend on receipts in total",
+        "what is the total of all my receipts",
+        "add up all my receipts",
+        "how much do my receipts come to",
+        "what do all my receipts add up to",
+        "total amount spent across every receipt",
+        "sum of all receipts",
+        "how much have i paid according to my receipts",
+    }
+)
+
 
 def normalise_question(text: str) -> str:
     """Lower-case *text* and drop surrounding space and a trailing question mark."""

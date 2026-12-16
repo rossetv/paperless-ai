@@ -4,7 +4,7 @@ import { Button } from '../../../components/primitives/Button/Button';
 import { Icon, type IconName } from '../../../components/primitives/Icon/Icon';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
 import { CopyButton } from '../../../components/patterns/CopyButton/CopyButton';
-import type { PhaseRecord, SearchPhase } from '../../../api/types';
+import type { PhaseProgress, PhaseRecord, SearchPhase } from '../../../api/types';
 import { cn } from '../../../lib/cn';
 import { readDurationToken } from '../../../lib/motion';
 import { AnswerBlocks, AnswerFigure, lastBlockDelay } from '../AnswerBlocks/AnswerBlocks';
@@ -22,12 +22,12 @@ import {
   turnOutcome,
   type TurnOutcome,
 } from '../ask';
-import type { AskResponse, AskSource } from '../../../api/ask';
+import type { AskResponse, AskSource, ContinuationReason } from '../../../api/ask';
 import type { StreamFailure } from '../useStreamingSearch';
 import styles from './Turn.module.css';
 
 export type TurnState =
-  | { status: 'streaming'; phaseRecords: PhaseRecord[]; activePhase: SearchPhase | null }
+  | { status: 'streaming'; phaseRecords: PhaseRecord[]; activePhase: SearchPhase | null; progress?: PhaseProgress | null }
   | { status: 'done'; result: AskResponse }
   | { status: 'error'; error: StreamFailure; phaseRecords: PhaseRecord[] }
   | { status: 'stopped'; phaseRecords: PhaseRecord[] };
@@ -57,6 +57,10 @@ export interface TurnProps {
   onOpenSource: (source: AskSource, n: number) => void;
   onOpenDocument: (documentId: number) => void;
   onRetry: () => void;
+  /** Reads more of the matching documents, sending this read limit; absent where it is not offered. */
+  onReadRest?: (readLimit: number) => void;
+  /** Keeps the turn at least this tall while it reads more in place, so nothing below it moves up. */
+  holdHeight?: number | null;
   onNewQuestion: () => void;
   /** Keeps the next question to these documents. */
   onAskAbout: (documentIds: number[]) => void;
@@ -74,11 +78,23 @@ const STATUS_ICON: Record<TurnOutcome, IconName> = {
 function statusLine(outcome: TurnOutcome, result: AskResponse, sourceCount: number): string {
   // A remembered answer takes no time, and "in 0.0 s" would read as a fault.
   const took = result.stats.latency_ms >= 100 ? ` in ${(result.stats.latency_ms / 1000).toFixed(1)} s` : '';
+  // Read off the wire unchecked: a set answer counts the documents its figures come from.
+  const { matched, read, relevant, unconfirmed, excluded, excluded_as: excludedAs } = (result.coverage ?? {}) as Record<string, unknown>;
+  const count = isCount(relevant) ? relevant : sourceCount;
+  // Documents read and left out are always said, so the count above never looks like the whole find.
+  const left =
+    isCount(excluded) && excluded > 0
+      ? ` · ${excluded.toLocaleString('en-GB')} judged not to ${typeof excludedAs === 'string' && excludedAs.trim() ? `be ${excludedAs.trim()}` : 'count'}`
+      : '';
   switch (outcome) {
     case 'direct':
-      return sourceCount > 0 ? `Answered from ${plural(sourceCount, 'document')}${took}` : `Answered${took}`;
-    case 'partial':
-      return `Partly answered from ${plural(sourceCount, 'document')}${took}`;
+      return count > 0 ? `Answered from ${plural(count, 'document')}${took}${left}` : `Answered${took}${left}`;
+    case 'partial': {
+      if (read === 0) return 'Not answered yet';
+      const readAll = isCount(matched) && isCount(read) && read >= matched;
+      const why = readAll && isCount(unconfirmed) && unconfirmed > 0 ? `; ${plural(unconfirmed, 'amount')} could not be confirmed` : '';
+      return count > 0 ? `Partly answered from ${plural(count, 'document')}${took}${why}${left}` : `Partly answered${took}${why}${left}`;
+    }
     case 'not_found':
       return result.no_match_reason === 'index_building' ? 'Not searchable yet' : 'Not found in your documents';
     case 'clarify':
@@ -86,14 +102,48 @@ function statusLine(outcome: TurnOutcome, result: AskResponse, sourceCount: numb
   }
 }
 
+/** Why reading stopped short, as said after how much was read. */
+const STOPPED_BY: Record<ContinuationReason, string> = {
+  limit: '',
+  time: ' before it took too long',
+  errors: '; the rest could not be read just now',
+  quota: " before today's allowance ran out",
+  busy: ': other questions that read many documents are running. Try again in a moment.',
+};
+
+/** The most documents one set question reads, over every "Read the rest". */
+const MOST_READ = 2000;
+
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+
 /** How much of the matching set a partial answer read, or null when it read all of it or the set was not counted. */
 function coverageLine(result: AskResponse): string | null {
   if (result.answer_status !== 'partial') return null;
   // Read off the wire unchecked: anything but two finite counts draws no line.
   const { read, matched } = (result.coverage ?? {}) as { read?: unknown; matched?: unknown };
-  if (typeof read !== 'number' || !Number.isFinite(read)) return null;
-  if (typeof matched !== 'number' || !Number.isFinite(matched) || read >= matched) return null;
-  return `Read ${read.toLocaleString('en-GB')} of ${plural(matched, 'matching document')}`;
+  if (!isCount(read) || !isCount(matched) || read >= matched) return null;
+  const reason = (result.continuation as { reason?: unknown } | null | undefined)?.reason;
+  const stoppedBy = typeof reason === 'string' && Object.hasOwn(STOPPED_BY, reason) ? STOPPED_BY[reason as ContinuationReason] : '';
+  const ofMatched = `Read ${read === 0 ? 'none' : read.toLocaleString('en-GB')} of ${plural(matched, 'matching document')}`;
+  // No way on from here: the question has read as many as one question may.
+  if (result.continuation == null && read >= MOST_READ) {
+    return `${ofMatched}, the most one question reads. Ask about a shorter period to cover the rest.`;
+  }
+  return `${ofMatched}${stoppedBy}`;
+}
+
+/** The offer to read more of a partial answer's matching documents, or null when there is none. */
+function readMore(result: AskResponse): { readLimit: number; label: string; again: boolean } | null {
+  if (result.answer_status !== 'partial') return null;
+  const { read_limit: readLimit, remaining, reason } = (result.continuation ?? {}) as { read_limit?: unknown; remaining?: unknown; reason?: unknown };
+  if (!isCount(readLimit) || !isCount(remaining) || readLimit < 1 || remaining < 1) return null;
+  // Turned away while others read: the same question is asked again, not more of it.
+  if (reason === 'busy') return { readLimit, label: 'Ask again', again: true };
+  const read = (result.coverage as { read?: unknown } | null | undefined)?.read;
+  // What the next read covers: up to the new limit, or every one left when the count read is unknown.
+  const next = isCount(read) && readLimit > read ? Math.min(readLimit - read, remaining) : remaining;
+  const n = next.toLocaleString('en-GB');
+  return { readLimit, label: next < remaining ? `Read the next ${n}` : `Read the other ${n}`, again: false };
 }
 
 /** By when a new answer's actions are fully in, however long the answer takes to reveal. */
@@ -153,6 +203,8 @@ export function Turn({
   onOpenSource,
   onOpenDocument,
   onRetry,
+  onReadRest,
+  holdHeight = null,
   onNewQuestion,
   onAskAbout,
   onAskEverything,
@@ -188,7 +240,7 @@ export function Turn({
     if (state.status === 'streaming') {
       return (
         <ul className={styles['steps']} aria-live="polite">
-          {progressSteps(state.phaseRecords, state.activePhase, documentCount).map((step) => (
+          {progressSteps(state.phaseRecords, state.activePhase, documentCount, state.progress ?? null).map((step) => (
             <li key={step.key} className={cn(styles['step'], step.done && styles['done'])}>
               <span className={styles['icon']} aria-hidden="true">
                 {step.done ? <Icon name="check" size="small" /> : <span className={styles['spin']} />}
@@ -254,13 +306,23 @@ export function Turn({
     const done = state.result;
     const kind = outcome ?? 'direct';
     const coverage = coverageLine(done);
+    const more = onReadRest !== undefined ? readMore(done) : null;
     return (
       <>
         <p className={cn(styles['status'], styles[kind])}>
           <Icon name={STATUS_ICON[kind]} size="small" />
           {statusLine(kind, done, sources.length)}
         </p>
-        {coverage !== null && <p className={styles['coverage']}>{coverage}</p>}
+        {(coverage !== null || more !== null) && (
+          <div className={styles['coverage']}>
+            {coverage !== null && <p>{coverage}</p>}
+            {more !== null && (
+              <Button variant="secondary" size="small" icon={more.again ? 'arrows-rotate' : 'search'} onClick={() => onReadRest?.(more.readLimit)}>
+                {more.label}
+              </Button>
+            )}
+          </div>
+        )}
         {done.outcome_kind === 'no_match' ? (
           <p className={styles['note']}>{noMatchLine(done, narrowed, indexWork, asksAgain)}</p>
         ) : (
@@ -318,7 +380,11 @@ export function Turn({
   const phases = state.status === 'done' ? state.result.trace.phases : state.status === 'streaming' ? [] : state.phaseRecords;
 
   return (
-    <article className={styles['turn']} aria-labelledby={headingId} style={settleStyle}>
+    <article
+      className={styles['turn']}
+      aria-labelledby={headingId}
+      style={holdHeight !== null ? { ...settleStyle, minHeight: `${holdHeight}px` } : settleStyle}
+    >
       <div className={styles['main']}>
         {context !== null && <p className={styles['scope']}>{context}</p>}
         <h2 id={headingId} className={styles['question']}>

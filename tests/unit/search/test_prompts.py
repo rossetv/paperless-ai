@@ -642,6 +642,26 @@ class TestPlannerPromptDetails:
         assert "standalone_query" in schema["required"]  # type: ignore[index]
         assert "standalone_query" in schema["properties"]  # type: ignore[index]
 
+    def test_set_reading_keys_are_required_and_carry_no_union(self) -> None:
+        """Claude caps union-typed parameters, so the set keys use "" for none."""
+        schema = PLANNER_JSON_SCHEMA["schema"]
+        keys = ("intent", "criteria", "fields", "measure", "group_by")
+
+        def unions(node: object) -> int:
+            if isinstance(node, list):
+                return sum(unions(item) for item in node)
+            if not isinstance(node, dict):
+                return 0
+            own = "anyOf" in node or isinstance(node.get("type"), list)
+            return int(own) + sum(unions(value) for value in node.values())
+
+        assert set(keys) <= set(schema["required"])  # type: ignore[index]
+        for key in keys:
+            assert unions(schema["properties"][key]) == 0  # type: ignore[index]
+        field = schema["properties"]["fields"]["items"]  # type: ignore[index]
+        assert field["additionalProperties"] is False
+        assert set(field["required"]) == set(field["properties"])
+
     def test_system_prompt_asks_for_short_keyword_specs(self) -> None:
         assert "1-3 key terms" in PLANNER_SYSTEM_PROMPT
 

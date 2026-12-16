@@ -93,3 +93,34 @@ def test_a_quarter_outside_1900_to_2199_is_not_a_date() -> None:
 
 def test_a_month_name_with_a_year_outside_1900_to_2199_is_not_a_date() -> None:
     assert extract_date_range("May 0000", T) == (None, None)
+
+
+class TestNamedPeriod:
+    """The one period a question names, to bound a whole set by; none when unsure."""
+
+    TODAY = date(2026, 6, 15)
+
+    def test_a_single_year_or_month_is_the_period(self) -> None:
+        from search.dates import named_period
+
+        assert named_period("How much did I pay for gas in 2025?", self.TODAY) == (
+            "2025-01-01",
+            "2025-12-31",
+        )
+        assert named_period("my bills from March 2024", self.TODAY) == (
+            "2024-03-01",
+            "2024-03-31",
+        )
+
+    def test_an_open_or_spanning_period_bounds_nothing(self) -> None:
+        from search.dates import named_period
+
+        for question in (
+            "How much have I spent on receipts since 2020?",
+            "gas bills between 2021 and 2023",
+            "every payslip from 2022 to 2024",
+            "receipts before 2024",
+            "what did I pay after 2021",
+            "my 2023 and 2024 water bills",
+        ):
+            assert named_period(question, self.TODAY) == (None, None), question

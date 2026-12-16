@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import threading
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -32,6 +33,7 @@ from search.spend_quota import (
     check_quota,
     record_usage,
     record_usage_blocking,
+    remaining_tokens,
 )
 from search.wire import (
     BrowseSort,
@@ -55,6 +57,8 @@ from search.wire.search import (
     DATE_RANGE_MESSAGE,
     FILTER_ID_MAX,
     FILTER_ID_MIN,
+    STREAM_READ_DEADLINE_S,
+    SYNC_READ_DEADLINE_S,
     FilterId,
     LibraryDate,
     date_range_is_reversed,
@@ -155,7 +159,7 @@ def _seconds_to_next_utc_midnight(now: datetime) -> int:
     return max(1, int((next_midnight - now).total_seconds()))
 
 
-def _raise_quota_429(exc: QuotaExceededError) -> None:
+def _raise_quota_429(exc: QuotaExceededError) -> NoReturn:
     """Raise an HTTP 429 whose ``Retry-After`` points at the next UTC midnight."""
     retry_after = _seconds_to_next_utc_midnight(datetime.now(timezone.utc))
     raise HTTPException(
@@ -171,6 +175,18 @@ async def _check_quota_or_429(
     """Run :func:`check_quota`, turning a refusal into the HTTP 429."""
     try:
         await check_quota(api_key_id=api_key_id, quota=quota, app_db_path=app_db_path)
+    except QuotaExceededError as exc:
+        _raise_quota_429(exc)
+
+
+async def _remaining_tokens_or_429(
+    *, api_key_id: int | None, quota: int, app_db_path: str
+) -> int | None:
+    """Run :func:`remaining_tokens`, turning a refusal into the HTTP 429."""
+    try:
+        return await remaining_tokens(
+            api_key_id=api_key_id, quota=quota, app_db_path=app_db_path
+        )
     except QuotaExceededError as exc:
         _raise_quota_429(exc)
 
@@ -413,9 +429,11 @@ async def _search(
     """Run ``core.answer`` off the loop under the concurrency bound.
 
     The quota is checked again once the slot is held, since requests that
-    passed the early check together may have spent it while waiting. The
-    search's tokens are then charged to the API key; a cached answer is free,
-    and a failed one is charged for every token its LLM calls spent.
+    passed the early check together may have spent it while waiting; what is
+    left of it is the search's token allowance. The search's tokens are then
+    charged to the API key; a cached answer is free, and a failed one is
+    charged for every token its LLM calls spent. A set question reads for at
+    most :data:`SYNC_READ_DEADLINE_S`, then answers from what it read.
 
     A search during an index rebuild hits a missing schema; that becomes a 503
     like the other index-not-ready endpoints, not a 500.
@@ -426,7 +444,7 @@ async def _search(
     spent = TokenTally()
 
     async with semaphore.acquire():
-        await _check_quota_or_429(
+        allowance = await _remaining_tokens_or_429(
             api_key_id=api_key_id, quota=quota, app_db_path=app_db_path
         )
         try:
@@ -438,6 +456,9 @@ async def _search(
                     history=history,
                     on_cache_hit=lambda: cache_hits.append(None),
                     on_usage=spent,
+                    read_limit=body.read_limit,
+                    token_allowance=allowance,
+                    deadline_s=SYNC_READ_DEADLINE_S,
                 )
             )
         except Exception as exc:
@@ -506,21 +527,23 @@ async def _search_stream(
     charged for every token its LLM calls spent.
 
     The search slot is released when the worker ends, not when the client
-    goes: an abandoned pipeline keeps running and spending tokens. Once the
-    slot is held the quota is checked again; a refusal is a ``quota`` error
-    frame.
+    goes. An abandoned set question stops reading at its next step, through
+    ``should_stop``; any other pipeline runs to its end. Once the slot is held
+    the quota is checked again; a refusal is a ``quota`` error frame, and what
+    is left is the search's token allowance.
     """
     ui_filters = to_search_filters(body.filters)
     history = _history_pairs(body)
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
     sentinel = object()
+    client_gone = threading.Event()
 
     def on_event(event: object) -> None:
         """Forward one live phase event from the worker thread to the queue."""
         loop.call_soon_threadsafe(queue.put_nowait, ("event", event))
 
-    def run() -> None:
+    def run(allowance: int | None) -> None:
         """Run the blocking pipeline on a worker thread, feeding the queue."""
         cache_hits: list[None] = []
         spent = TokenTally()
@@ -534,6 +557,10 @@ async def _search_stream(
                 on_event=on_event,
                 on_cache_hit=lambda: cache_hits.append(None),
                 on_usage=spent,
+                read_limit=body.read_limit,
+                token_allowance=allowance,
+                should_stop=client_gone,
+                deadline_s=STREAM_READ_DEADLINE_S,
             )
             answered = True
             loop.call_soon_threadsafe(queue.put_nowait, ("result", result))
@@ -587,11 +614,14 @@ async def _search_stream(
         slot = semaphore.acquire()
         await slot.__aenter__()
         try:
-            if app_db_path is not None:
-                await check_quota(
+            allowance = (
+                await remaining_tokens(
                     api_key_id=api_key_id, quota=quota, app_db_path=app_db_path
                 )
-            worker = loop.run_in_executor(None, run)
+                if app_db_path is not None
+                else None
+            )
+            worker = loop.run_in_executor(None, run, allowance)
         except BaseException as exc:
             await slot.__aexit__(None, None, None)
             if isinstance(exc, QuotaExceededError):
@@ -603,39 +633,44 @@ async def _search_stream(
                 raise
             return
         worker.add_done_callback(lambda _: _release_slot(slot))
-        seq = 0
-        while True:
-            try:
-                kind, payload = await asyncio.wait_for(
-                    queue.get(), timeout=_STREAM_KEEPALIVE_SECONDS
-                )
-            except asyncio.TimeoutError:
-                yield "\n"
-                continue
-            if kind == "sentinel":
-                break
-            if kind == "event":
+        try:
+            seq = 0
+            while True:
                 try:
-                    line = event_line(payload, seq + 1)  # type: ignore[arg-type]
-                except Exception:
-                    # A trace frame is only progress; dropping it keeps the
-                    # stream going to its result or error frame.
-                    log.exception("api.search_stream_serialise_failed")
+                    kind, payload = await asyncio.wait_for(
+                        queue.get(), timeout=_STREAM_KEEPALIVE_SECONDS
+                    )
+                except asyncio.TimeoutError:
+                    yield "\n"
+                    continue
+                if kind == "sentinel":
+                    break
+                if kind == "event":
+                    try:
+                        line = event_line(payload, seq + 1)  # type: ignore[arg-type]
+                    except Exception:
+                        # A trace frame is only progress; dropping it keeps the
+                        # stream going to its result or error frame.
+                        log.exception("api.search_stream_serialise_failed")
+                        continue
+                    seq += 1
+                    yield line
                     continue
                 seq += 1
-                yield line
-                continue
-            seq += 1
-            if kind == "result":
-                try:
-                    line = result_line(to_search_response(payload), seq)  # type: ignore[arg-type]
-                except Exception:
-                    log.exception("api.search_stream_serialise_failed")
-                    line = error_line("internal", "search failed", seq)
-                yield line
-            elif kind == "error":
-                kind_msg = payload  # (kind, message)
-                yield error_line(kind_msg[0], kind_msg[1], seq)  # type: ignore[index]
+                if kind == "result":
+                    try:
+                        line = result_line(to_search_response(payload), seq)  # type: ignore[arg-type]
+                    except Exception:
+                        log.exception("api.search_stream_serialise_failed")
+                        line = error_line("internal", "search failed", seq)
+                    yield line
+                elif kind == "error":
+                    kind_msg = payload  # (kind, message)
+                    yield error_line(kind_msg[0], kind_msg[1], seq)  # type: ignore[index]
+        finally:
+            # Reached early only when the client went away and the body was
+            # closed; after the sentinel the pipeline has already ended.
+            client_gone.set()
 
     return StreamingResponse(frames(), media_type="application/x-ndjson")
 

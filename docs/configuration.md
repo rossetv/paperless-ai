@@ -34,10 +34,11 @@ Each step can use its own provider: `openai`, `anthropic` or `ollama`. A step's 
 
 | Variable | Default | |
 |:---|:---|:---|
-| `LLM_PROVIDER` | `openai` | `openai`, `anthropic` or `ollama`. In **Settings → AI**, the **Provider** switch sets this and all five job providers at once, with that provider's recommended models and thinking; the search index stays where it is. Nothing changes until saved. |
+| `LLM_PROVIDER` | `openai` | `openai`, `anthropic` or `ollama`. In **Settings → AI**, the **Provider** switch sets this and every job's provider at once, with that provider's recommended models and thinking; the search index stays where it is. Nothing changes until saved. |
 | `OCR_PROVIDER`, `CLASSIFY_PROVIDER` | `LLM_PROVIDER` | Override the provider for one daemon. |
 | `SEARCH_PLANNER_PROVIDER`, `SEARCH_ANSWER_PROVIDER` | `LLM_PROVIDER` | Override the provider for one search stage. |
 | `SEARCH_JUDGE_PROVIDER` | `SEARCH_PLANNER_PROVIDER` | |
+| `SEARCH_READER_PROVIDER` | `SEARCH_ANSWER_PROVIDER` | Reads every document a question about a whole set covers ("how much did I spend on gas in 2025"). |
 | `OPENAI_API_KEY` | | Required while any step, or embeddings, uses OpenAI. Until the provider's key is set, here or in the first-run setup, the daemons wait. |
 | `ANTHROPIC_API_KEY` | | Required while any step uses Anthropic. Create one in the Claude Console, under *API keys*. Seeds the setting on first start only; after that, paste or change it in **Settings → AI**, under *Keys and addresses*. Stored like `OPENAI_API_KEY`. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1/` | Must end in `/v1/`. |
@@ -46,6 +47,7 @@ Each step can use its own provider: `openai`, `anthropic` or `ollama`. A step's 
 | `CLASSIFY_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b,gemma3:12b`. |
 | `SEARCH_PLANNER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:12b`. |
 | `SEARCH_JUDGE_MODEL` | `gpt-6-luna` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:12b`. |
+| `SEARCH_READER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b`. It only describes each document; the answer model decides which ones count. |
 | `SEARCH_ANSWER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-opus-5-5`. Ollama: `gemma3:27b`. |
 | `OCR_REASONING_EFFORT` | `none` | Each effort is one of `none`, `low`, `medium`, `high`, `xhigh`, or `max` (Anthropic only). Models that don't take the parameter ignore it. On Claude, `none` means low effort with thinking off. |
 | `CLASSIFY_REASONING_EFFORT` | `low` | |
@@ -129,7 +131,7 @@ Changing the embedding provider or model, or the chunk size or overlap, needs a 
 | `SEARCH_TLS_KEY_FILE` | unset | Environment only. The unencrypted PEM private key for `SEARCH_TLS_CERT_FILE`. The server will not start if only one of the two is set, or if either file cannot be read. |
 | `SEARCH_SESSION_TTL` | `604800` | Seconds a "keep me signed in" session lasts. Other sessions last 8 hours. |
 | `SEARCH_MAX_CONCURRENT` | `4` | Searches answered at once. |
-| `SEARCH_KEY_DAILY_TOKEN_QUOTA` | `1000000` | LLM tokens one API key may spend per UTC day on answered searches (`/api/search` and the MCP `deep_search` tool). An answer is estimated to cost 15,000 to 35,000 tokens at the default search settings, so the default allows a few dozen a day; `0` for no limit. Signed-in users are never limited. |
+| `SEARCH_KEY_DAILY_TOKEN_QUOTA` | `1000000` | LLM tokens one API key may spend per UTC day on answered searches (`/api/search` and the MCP `deep_search` tool). An answer is estimated to cost 15,000 to 35,000 tokens at the default search settings, so the default allows a few dozen a day. A question about a whole set (a total, a count, every bill of a kind) reads each matching document, up to 300 at a time: about 800 tokens a document, so about 250,000 for 300, a quarter of the default. When reading would pass what the key has left today, it stops and answers from what it read. `0` for no limit. Signed-in users are never limited. |
 | `SEARCH_CACHE_TTL_SECONDS` | `14400` | How long answers stay in memory; `0` turns answer caching off. Answers are also saved, so a repeat question is answered after a restart, until the index or an answer setting changes (or 30 days pass). |
 | `SEARCH_TOP_K` | `10` | Documents the answer is written from. |
 | `SEARCH_MAX_REFINEMENTS` | `1` | Extra retrieve-and-answer rounds when the first answer falls short. Each round costs several LLM calls. |

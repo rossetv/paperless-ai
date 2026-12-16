@@ -209,6 +209,7 @@ def collect_readiness(
         settings.SEARCH_PLANNER_PROVIDER,
         settings.SEARCH_JUDGE_PROVIDER,
         settings.SEARCH_ANSWER_PROVIDER,
+        settings.SEARCH_READER_PROVIDER,
         settings.EMBEDDING_PROVIDER,
     }
     for provider, key, label in _LLM_KEYS:
