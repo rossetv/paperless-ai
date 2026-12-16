@@ -6,7 +6,7 @@ const ON = (provider: string): SettingsDraft => ({
   OCR_PROVIDER: provider,
   CLASSIFY_PROVIDER: provider,
   SEARCH_PLANNER_PROVIDER: provider,
-  SEARCH_JUDGE_PROVIDER: provider,
+  SEARCH_NOTES_PROVIDER: provider,
   SEARCH_ANSWER_PROVIDER: provider,
   EMBEDDING_PROVIDER: 'openai',
   OPENAI_API_KEY: '********',
@@ -57,7 +57,7 @@ describe('jobSummary', () => {
   });
 
   it('says no thinking for Ollama, the size of the search index, and when no model is set', () => {
-    expect(jobSummary({ ...ON('ollama'), SEARCH_JUDGE_MODEL: 'gemma3:12b' }, 'judge', CATALOGUE)).toMatchObject({ provider: 'ollama', model: 'gemma3:12b', details: '' });
+    expect(jobSummary({ ...ON('ollama'), SEARCH_NOTES_MODEL: 'gemma3:12b' }, 'notes', CATALOGUE)).toMatchObject({ provider: 'ollama', model: 'gemma3:12b', details: '' });
     const index = { ...ON('openai'), EMBEDDING_MODEL: 'text-embedding-3-small', EMBEDDING_DIMENSIONS: 1536 };
     expect(jobSummary(index, 'index', CATALOGUE)).toMatchObject({ model: 'text-embedding-3-small', details: '1,536 dimensions' });
     expect(jobSummary({ ...ON('openai'), CLASSIFY_MODELS: [] }, 'classify', CATALOGUE).model).toBe('No model');

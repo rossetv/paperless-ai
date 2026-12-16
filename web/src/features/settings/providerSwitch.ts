@@ -8,7 +8,7 @@ export type { Job };
 /** The jobs that run on a chat model; the search index runs on an embedding model. */
 export type Step = Exclude<Job, 'index'>;
 
-export const STEPS: readonly Step[] = ['ocr', 'classify', 'planner', 'judge', 'reader', 'answer'];
+export const STEPS: readonly Step[] = ['ocr', 'classify', 'planner', 'notes', 'reader', 'answer'];
 
 export interface JobDef {
   job: Job;
@@ -28,7 +28,7 @@ export const JOBS: readonly JobDef[] = [
   { job: 'ocr', label: 'Reading scans', short: 'reading scans', provider: 'OCR_PROVIDER', model: 'OCR_MODELS', third: 'OCR_REASONING_EFFORT', list: true },
   { job: 'classify', label: 'Sorting and tagging', short: 'sorting', provider: 'CLASSIFY_PROVIDER', model: 'CLASSIFY_MODELS', third: 'CLASSIFY_REASONING_EFFORT', list: true },
   { job: 'planner', label: 'Understanding questions', short: 'answers', provider: 'SEARCH_PLANNER_PROVIDER', model: 'SEARCH_PLANNER_MODEL', third: 'SEARCH_PLANNER_REASONING_EFFORT', list: false },
-  { job: 'judge', label: 'Checking documents', short: 'answers', provider: 'SEARCH_JUDGE_PROVIDER', model: 'SEARCH_JUDGE_MODEL', third: 'SEARCH_JUDGE_REASONING_EFFORT', list: false },
+  { job: 'notes', label: 'Noting documents', short: 'answers', provider: 'SEARCH_NOTES_PROVIDER', model: 'SEARCH_NOTES_MODEL', list: false },
   { job: 'reader', label: 'Reading documents', short: 'answers', provider: 'SEARCH_READER_PROVIDER', model: 'SEARCH_READER_MODEL', list: false },
   { job: 'answer', label: 'Writing answers', short: 'answers', provider: 'SEARCH_ANSWER_PROVIDER', model: 'SEARCH_ANSWER_MODEL', third: 'SEARCH_ANSWER_REASONING_EFFORT', list: false },
   { job: 'index', label: 'Search index', short: 'search index', provider: 'EMBEDDING_PROVIDER', model: 'EMBEDDING_MODEL', third: 'EMBEDDING_DIMENSIONS', list: false },
@@ -58,13 +58,13 @@ function onlyChanged(values: Values, wanted: Record<string, string>): Record<str
 
 /**
  * The model a job takes on `provider` when none is chosen, as the server picks it: the provider's
- * default, except that on Ollama the reader runs the answer job's own model while that job is on
- * Ollama too.
+ * default, except that on Ollama the reader and the note writer run the answer job's own model
+ * while that job is on Ollama too.
  */
 export function defaultModel(values: Values, step: Step, provider: LlmProvider, catalogue: ProviderCatalogue): string {
   const defaults = catalogue.providers[provider].defaults[step];
   const answerModel = (values['SEARCH_ANSWER_MODEL'] ?? '').trim();
-  if (step === 'reader' && provider === 'ollama' && providersByJob(values).answer === 'ollama' && answerModel !== '') {
+  if ((step === 'reader' || step === 'notes') && provider === 'ollama' && providersByJob(values).answer === 'ollama' && answerModel !== '') {
     return answerModel;
   }
   return 'models' in defaults ? defaults.models.join(',') : defaults.model;
@@ -95,8 +95,9 @@ export function applyGlobalProvider(
   catalogue: ProviderCatalogue,
 ): Record<string, string> {
   const changes: Record<string, string> = onlyChanged(values, { LLM_PROVIDER: provider });
-  // The reader last, as its default can follow where the answer job has just moved.
-  for (const step of [...STEPS.filter((s) => s !== 'reader'), 'reader' as const]) {
+  // The reader and note writer last, as their default can follow where the answer job has just moved.
+  const followers: readonly Step[] = ['notes', 'reader'];
+  for (const step of [...STEPS.filter((s) => !followers.includes(s)), ...followers]) {
     Object.assign(changes, applyStepProvider({ ...values, ...changes }, step, provider, catalogue));
   }
   return changes;
@@ -147,9 +148,9 @@ export function providersByJob(values: Values): Record<Job, LlmProvider> {
   const byJob = Object.fromEntries(
     STEPS.map((step) => [step, providerOf(values, jobDef(step).provider, global)]),
   ) as Record<Job, LlmProvider>;
-  // On the server the judge follows the planner, the reader follows the answer job, and the
-  // search index ignores LLM_PROVIDER.
-  byJob.judge = providerOf(values, jobDef('judge').provider, byJob.planner);
+  // On the server the note writer and the reader follow the answer job, and the search index
+  // ignores LLM_PROVIDER.
+  byJob.notes = providerOf(values, jobDef('notes').provider, byJob.answer);
   byJob.reader = providerOf(values, jobDef('reader').provider, byJob.answer);
   byJob.index = providerOf(values, 'EMBEDDING_PROVIDER');
   return byJob;

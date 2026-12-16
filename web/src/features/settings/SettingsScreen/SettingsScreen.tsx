@@ -65,10 +65,7 @@ const MODEL_LIST_KEYS = JOBS.filter((def) => def.list).map((def) => def.model);
 
 /** Jobs whose unset provider follows another job's on the server: the keys to pin, and the leader. */
 const FOLLOWERS = [
-  {
-    leader: 'SEARCH_PLANNER_PROVIDER',
-    keys: ['SEARCH_JUDGE_PROVIDER', 'SEARCH_JUDGE_MODEL', 'SEARCH_JUDGE_REASONING_EFFORT'],
-  },
+  { leader: 'SEARCH_ANSWER_PROVIDER', keys: ['SEARCH_NOTES_PROVIDER', 'SEARCH_NOTES_MODEL'] },
   { leader: 'SEARCH_ANSWER_PROVIDER', keys: ['SEARCH_READER_PROVIDER', 'SEARCH_READER_MODEL'] },
 ] as const;
 
@@ -285,8 +282,8 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
     for (const [key, value] of Object.entries(changedValues())) {
       changes[key] = serialiseValue(value);
     }
-    // An unset judge follows the planner's provider on the server, and an unset reader the answer
-    // job's, so a change to the one it follows would move it unseen; pin it to what the screen shows.
+    // An unset note writer or reader follows the answer job's provider on the server, so a change
+    // to that would move them unseen; pin them to what the screen shows.
     for (const { leader, keys } of FOLLOWERS) {
       if (!(leader in changes) || !unsetKeys.has(keys[0])) continue;
       for (const key of keys) {
