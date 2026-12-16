@@ -338,7 +338,10 @@ def run_agent(
                     send,
                     turn_started,
                     answer,
-                    validate_agent_blocks(final.arguments.get("blocks")),
+                    validate_agent_blocks(
+                        final.arguments.get("blocks"),
+                        lambda ids: _readable_ids(run, ids),
+                    ),
                     final.arguments.get("sources"),
                     limited,
                     not_found=final.arguments.get("status") == "not_found",
@@ -667,10 +670,16 @@ def _source_ids(
         wanted = [i for i in raw if isinstance(i, int) and not isinstance(i, bool)]
     else:
         wanted = [int(m) for m in _DOC_CITE.findall(answer)]
-    found = [i for i in dict.fromkeys(wanted) if i in run.seen_ids | run.earlier_ids]
+    readable = _readable_ids(run, list(dict.fromkeys(wanted)))
+    return [i for i in dict.fromkeys(wanted) if i in readable]
+
+
+def _readable_ids(run: _Run, ids: list[int]) -> set[int]:
+    """The *ids* the answer may cite: seen this run, or earlier and within the filters."""
+    found = [i for i in ids if i in run.seen_ids | run.earlier_ids]
     earlier = [i for i in found if i not in run.seen_ids]
     kept = run.within_filters(earlier) if earlier else set()
-    return [i for i in found if i in run.seen_ids or i in kept]
+    return {i for i in found if i in run.seen_ids or i in kept}
 
 
 def _within_filters(
