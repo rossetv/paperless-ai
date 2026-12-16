@@ -253,10 +253,14 @@ class Synthesizer(OpenAIChatMixin):
             citations = tuple(
                 n for n in (_parse_citation(c) for c in cit_list) if n is not None
             )
+            # Left out by a model without a schema; checked once the sources
+            # are known.
+            raw_blocks = data.get("blocks")
             return Answered(
                 answer=answer,
                 citations=citations,
                 answer_status=_parse_answer_status(data.get("answer_status")),
+                blocks=tuple(raw_blocks) if isinstance(raw_blocks, list) else (),
             )
 
         if outcome_type == "needs_more":

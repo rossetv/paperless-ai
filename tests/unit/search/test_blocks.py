@@ -1,0 +1,297 @@
+"""Tests for search.blocks: only whole, plain, cited answer blocks get through.
+
+Blocks are written by a model from untrusted document text, so anything that
+is not exactly one of the known shapes is dropped rather than passed on.
+"""
+
+from __future__ import annotations
+
+import json
+from unittest.mock import MagicMock
+
+import pytest
+
+from search.blocks import MAX_BLOCKS, read_blocks
+from search.models import SearchResult
+from tests.helpers.factories import (
+    make_chunk_hit,
+    make_facet_set,
+    make_indexed_document,
+    make_search_settings,
+)
+from tests.helpers.llm import ScriptedLLMClient, planner_response_json
+from tests.unit.search.conftest import build_search_core
+
+SOURCES = (11, 12)
+
+
+def _figure(**overrides: object) -> dict[str, object]:
+    return {
+        "type": "figure",
+        "value": "€1,284.50",
+        "label": "Car insurance, paid 16 Aug 2026",
+        "cite": [11],
+        "delta": {"text": "€321.08 less than 2025", "tone": "down"},
+        **overrides,
+    }
+
+
+def _table(**overrides: object) -> dict[str, object]:
+    return {
+        "type": "table",
+        "title": "What it was made of",
+        "currency": "EUR",
+        "columns": [
+            {"label": "Item", "kind": "text"},
+            {"label": "Amount", "kind": "money"},
+        ],
+        "rows": [
+            {"cells": ["Premium", 1247.09], "cite": [11]},
+            {"cells": ["Levy", None], "cite": [12]},
+        ],
+        "total": {"label": "Total paid"},
+        **overrides,
+    }
+
+
+def _chart(**overrides: object) -> dict[str, object]:
+    return {
+        "type": "chart",
+        "kind": "bar",
+        "title": "Electricity bills, 2026",
+        "currency": "EUR",
+        "unit": "",
+        "average": True,
+        "highlight": "Feb",
+        "points": [
+            {"label": "Jan", "value": 168.4, "cite": [11]},
+            {"label": "Feb", "value": 182.75, "cite": [12]},
+            {"label": "Mar", "value": 151, "cite": [11]},
+        ],
+        **overrides,
+    }
+
+
+def _timeline() -> dict[str, object]:
+    return {
+        "type": "timeline",
+        "title": "",
+        "events": [
+            {
+                "date": "2026-01-22",
+                "title": "Overpayment found",
+                "detail": "",
+                "cite": [11],
+            }
+        ],
+    }
+
+
+def _facts(**overrides: object) -> dict[str, object]:
+    return {
+        "type": "facts",
+        "title": "Policy",
+        "items": [{"label": "Policy number", "value": "NWM-4471", "cite": [12]}],
+        **overrides,
+    }
+
+
+def test_each_kind_comes_through_in_its_plain_shape() -> None:
+    blocks = read_blocks(
+        [_figure(), _table(), _chart(), _timeline(), _facts()], SOURCES
+    )
+
+    assert [b["type"] for b in blocks] == [
+        "figure",
+        "table",
+        "chart",
+        "timeline",
+        "facts",
+    ]
+    figure, table, chart, timeline, facts = blocks
+    assert figure == _figure()
+    assert table["rows"] == [
+        {"cells": ["Premium", 1247.09], "cite": [11]},
+        {"cells": ["Levy", None], "cite": [12]},
+    ]
+    assert table["total"] == {"label": "Total paid"}
+    assert chart["highlight"] == "Feb"
+    assert chart["average"] is True
+    assert chart["unit"] is None
+    # Empty optional text reads as absent, so the app never draws a blank title.
+    assert timeline["title"] is None
+    assert timeline["events"] == [
+        {
+            "date": "2026-01-22",
+            "title": "Overpayment found",
+            "detail": None,
+            "cite": [11],
+        }
+    ]
+    assert facts["items"] == [
+        {"label": "Policy number", "value": "NWM-4471", "cite": [12]}
+    ]
+    # What leaves is plain JSON.
+    assert json.loads(json.dumps(blocks)) == [dict(b) for b in blocks]
+
+
+@pytest.mark.parametrize(
+    "unsafe",
+    [
+        "<img src=x onerror=alert(1)>",
+        "Pay at https://evil.example/pay",
+        "see www.evil.example",
+        "javascript:alert(1)",
+        "[click](x)",
+        "line\nbreak",
+    ],
+)
+def test_a_field_with_markup_or_a_link_drops_the_block(unsafe: str) -> None:
+    blocks = read_blocks(
+        [
+            _figure(label=unsafe),
+            _facts(items=[{"label": "Note", "value": unsafe, "cite": [12]}]),
+            _table(title=unsafe),
+        ],
+        SOURCES,
+    )
+
+    assert blocks == ()
+
+
+def test_ids_outside_the_sources_are_removed_and_an_uncited_block_dropped() -> None:
+    blocks = read_blocks(
+        [
+            _figure(cite=[99, 11, 11, True]),
+            _facts(
+                items=[{"label": "Policy number", "value": "NWM-4471", "cite": [99]}]
+            ),
+        ],
+        SOURCES,
+    )
+
+    assert len(blocks) == 1
+    assert blocks[0]["cite"] == [11]
+
+
+@pytest.mark.parametrize(
+    "value", [float("nan"), float("inf"), float("-inf"), 10**400, 1e16, True, "12"]
+)
+def test_a_number_that_is_not_a_plain_finite_amount_drops_the_block(
+    value: object,
+) -> None:
+    rows = [{"cells": ["Premium", value], "cite": [11]}]
+    points = [
+        {"label": "Jan", "value": value, "cite": [11]},
+        {"label": "Feb", "value": 1, "cite": [11]},
+        {"label": "Mar", "value": 2, "cite": [11]},
+    ]
+
+    assert read_blocks([_table(rows=rows), _chart(points=points)], SOURCES) == ()
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        _figure(value="9" * 33),
+        _table(rows=[{"cells": ["x", 1], "cite": [11]}] * 51),
+        _table(columns=[{"label": f"c{i}", "kind": "text"} for i in range(7)]),
+        _table(rows=[{"cells": ["only one cell"], "cite": [11]}]),
+        _table(currency=""),
+        _table(
+            rows=[{"cells": ["Premium", 1.0], "cite": [11]}],
+            columns=[
+                {"label": "Item", "kind": "text"},
+                {"label": "When", "kind": "date"},
+            ],
+        ),
+        _chart(points=_chart()["points"][:2]),  # type: ignore[index]
+        _chart(kind="pie"),
+        _chart(points=[{"label": "Jan", "value": -1, "cite": [11]}] * 3),
+        {
+            "type": "timeline",
+            "events": [{"date": "2026-02-30", "title": "No such day", "cite": [11]}],
+        },
+        {"type": "script", "value": "x", "cite": [11]},
+        "a figure",
+    ],
+    ids=[
+        "long value",
+        "too many rows",
+        "too many columns",
+        "short row",
+        "money without currency",
+        "number in a date column",
+        "too few points",
+        "unknown chart kind",
+        "negative bar",
+        "impossible date",
+        "unknown kind",
+        "not an object",
+    ],
+)
+def test_an_ill_formed_block_is_dropped(block: object) -> None:
+    assert read_blocks([block, _facts()], SOURCES) == read_blocks([_facts()], SOURCES)
+
+
+def test_at_most_one_figure_and_a_capped_count() -> None:
+    blocks = read_blocks([_figure(), _figure(value="2")] + [_facts()] * 10, SOURCES)
+
+    assert len(blocks) == MAX_BLOCKS
+    assert [b["type"] for b in blocks].count("figure") == 1
+
+
+def test_blocks_that_are_not_a_list_give_none() -> None:
+    assert read_blocks({"type": "figure"}, SOURCES) == ()
+
+
+def _answer_with(blocks: object) -> SearchResult:
+    """Answer over documents 11 and 12; the answer cites only 11."""
+    store_reader = MagicMock()
+    store_reader.list_facets.return_value = make_facet_set()
+    store_reader.vector_search.return_value = [
+        make_chunk_hit(chunk_id=1, document_id=11),
+        make_chunk_hit(chunk_id=2, document_id=12),
+    ]
+    store_reader.keyword_search.return_value = []
+    store_reader.get_documents.return_value = [
+        make_indexed_document(document_id=11),
+        make_indexed_document(document_id=12),
+    ]
+    embedding_client = MagicMock()
+    embedding_client.embed.return_value = [[0.1]]
+    response = json.dumps(
+        {
+            "outcome": "answered",
+            "answer": "You paid €1,284.50 [11].",
+            "citations": [11],
+            "blocks": blocks,
+        }
+    )
+    core = build_search_core(
+        settings=make_search_settings(),
+        llm_client=ScriptedLLMClient(
+            planner_response=planner_response_json(),
+            synthesiser_responses=[response],
+        ),
+        store_reader=store_reader,
+        embedding_client=embedding_client,
+    )
+    return core.answer("how much was the car insurance?")
+
+
+def test_an_answer_keeps_only_blocks_citing_its_shown_sources() -> None:
+    # Document 12 was given to the model but the answer does not cite it, so it
+    # is not a source and a block resting on it alone is dropped.
+    result = _answer_with(
+        [
+            _figure(cite=[11]),
+            _facts(
+                items=[{"label": "Policy number", "value": "NWM-4471", "cite": [12]}]
+            ),
+        ]
+    )
+
+    assert [s.document_id for s in result.sources] == [11]
+    assert result.blocks == (_figure(cite=[11]),)
+    assert result.answer == "You paid €1,284.50 [11]."

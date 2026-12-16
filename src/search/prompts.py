@@ -91,6 +91,100 @@ PLANNER_JSON_SCHEMA: dict[str, object] = {
     },
 }
 
+
+def _object(**properties: object) -> dict[str, object]:
+    """A strict schema object: every property required, no other keys."""
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": properties,
+        "required": list(properties),
+    }
+
+
+_STRING: dict[str, object] = {"type": "string"}
+_CITE: dict[str, object] = {"type": "array", "items": {"type": "integer"}}
+
+
+def _kind(name: str) -> dict[str, object]:
+    return {"type": "string", "enum": [name]}
+
+
+#: One answer block. Optional text is ``""`` rather than null, and only the
+#: kinds and table cells are unions: Claude caps union-typed parameters per
+#: request, and each one grows the compiled grammar.
+_BLOCK_SCHEMA: dict[str, object] = {
+    "anyOf": [
+        _object(
+            type=_kind("figure"),
+            value=_STRING,
+            label=_STRING,
+            cite=_CITE,
+            delta=_object(
+                text=_STRING,
+                tone={"type": "string", "enum": ["up", "down", "flat"]},
+            ),
+        ),
+        _object(
+            type=_kind("table"),
+            title=_STRING,
+            currency=_STRING,
+            columns={
+                "type": "array",
+                "items": _object(
+                    label=_STRING,
+                    kind={
+                        "type": "string",
+                        "enum": ["text", "date", "money", "number"],
+                    },
+                ),
+            },
+            rows={
+                "type": "array",
+                "items": _object(
+                    cells={
+                        "type": "array",
+                        "items": {"type": ["string", "number", "null"]},
+                    },
+                    cite=_CITE,
+                ),
+            },
+            total=_object(label=_STRING),
+        ),
+        _object(
+            type=_kind("chart"),
+            kind={"type": "string", "enum": ["bar", "line"]},
+            title=_STRING,
+            currency=_STRING,
+            unit=_STRING,
+            average={"type": "boolean"},
+            highlight=_STRING,
+            points={
+                "type": "array",
+                "items": _object(label=_STRING, value={"type": "number"}, cite=_CITE),
+            },
+        ),
+        _object(
+            type=_kind("timeline"),
+            title=_STRING,
+            events={
+                "type": "array",
+                "items": _object(
+                    date=_STRING, title=_STRING, detail=_STRING, cite=_CITE
+                ),
+            },
+        ),
+        _object(
+            type=_kind("facts"),
+            title=_STRING,
+            items={
+                "type": "array",
+                "items": _object(label=_STRING, value=_STRING, cite=_CITE),
+            },
+        ),
+    ]
+}
+
 #: Strict schema for the synthesiser's Answered | NeedsMore outcome. One object
 #: with every field required (not a oneOf): ``outcome`` discriminates and unused
 #: fields are filled empty. Final-mode coercion stays in code, not the schema.
@@ -108,6 +202,7 @@ SYNTHESISER_JSON_SCHEMA: dict[str, object] = {
                 "type": "string",
                 "enum": ["direct", "partial", "not_found"],
             },
+            "blocks": {"type": "array", "items": _BLOCK_SCHEMA},
         },
         "required": [
             "outcome",
@@ -115,6 +210,7 @@ SYNTHESISER_JSON_SCHEMA: dict[str, object] = {
             "citations",
             "adjustment",
             "answer_status",
+            "blocks",
         ],
     },
     "strict": True,
@@ -544,7 +640,8 @@ If you can answer the question from the provided chunks:
   "outcome": "answered",
   "answer": "<prose answer in British English, with [n] inline citations>",
   "citations": [<document id>, ...],
-  "answer_status": "direct" | "partial" | "not_found"
+  "answer_status": "direct" | "partial" | "not_found",
+  "blocks": [<block>, ...]
 }
 
 If the retrieved context is too thin or irrelevant to answer reliably
@@ -581,6 +678,49 @@ about the one asked.
 When several documents are relevant, compare and attribute them with their
 citations rather than averaging or blending — name what each one says [n], so
 the reader can see which document each figure or claim comes from.
+
+# Blocks
+
+"blocks" are optional typed parts shown beside the answer.  Prefer none: use
+[] whenever the prose says it well, for a "not_found" answer, and with
+"needs_more".  The answer must read whole without them, so it still states the
+key figures in words.  Use a block only when it shows the answer better than a
+sentence could, at most one of each kind:
+
+- figure: one headline value the question asks for (an amount, a date, a count).
+  {"type": "figure", "value": "€1,284.50", "label": "<what the value is>",
+   "cite": [<id>],
+   "delta": {"text": "<change on an earlier one>", "tone": "up" | "down" | "flat"} }
+- table: several items compared on the same columns (2 to 50 rows, 1 to 6
+  columns).  Each row has one cell per column; money and number cells are
+  plain numbers (1284.5, never "€1,284.50"), date cells are YYYY-MM-DD, a
+  missing cell is null.  "currency" is a three-letter code such as "EUR",
+  needed when a column is money.  Set "total": {"label": "Total"} only when a
+  sum of the rows means something; the app adds it up.
+  {"type": "table", "title": "", "currency": "EUR",
+   "columns": [{"label": "Item", "kind": "text" | "date" | "money" | "number"}],
+   "rows": [{"cells": ["Premium", 1247.09], "cite": [<id>]}],
+   "total": {"label": ""} }
+- chart: one amount over time or across items (3 to 24 points, short labels
+  such as "Jan"; values are plain finite numbers; a bar is never negative).
+  Give "currency" for money or a "unit" such as "kWh" otherwise.  "highlight"
+  names the label of the point the answer singles out; "average" true draws
+  the mean.
+  {"type": "chart", "kind": "bar" | "line", "title": "", "currency": "",
+   "unit": "", "average": false, "highlight": "",
+   "points": [{"label": "Jan", "value": 168.4, "cite": [<id>]}]}
+- timeline: dated events where the order matters (1 to 20, dates YYYY-MM-DD).
+  {"type": "timeline", "title": "", "events": [{"date": "2026-08-16",
+   "title": "<what happened>", "detail": "", "cite": [<id>]}]}
+- facts: a few label/value details of one thing (1 to 12), such as a policy
+  number and its period.
+  {"type": "facts", "title": "", "items": [{"label": "Policy number",
+   "value": "NWM-4471", "cite": [<id>]}]}
+
+Every value must come from the chunks, and every "cite" lists the document ids
+it came from, as the answer's [n] markers do.  Leave optional text as "".
+Every field is plain text: never put HTML, Markdown, a link, a URL or an
+e-mail address in one.  A block that breaks these rules is not shown.
 
 # Final-mode rule
 

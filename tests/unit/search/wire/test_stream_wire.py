@@ -7,6 +7,7 @@ serialise to nested dicts on an LLM phase and to ``null`` on a non-LLM phase.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 from search.models import Cost, PhaseRecord, TokenUsage
 from search.trace import PhaseStart
@@ -82,6 +83,16 @@ def test_result_line_nests_the_full_response() -> None:
     # The trace and cost ride inside the nested result.
     assert "trace" in obj["result"]
     assert "cost" in obj["result"]
+
+
+def test_result_line_carries_the_answer_blocks() -> None:
+    block = {"type": "facts", "title": None, "items": []}
+    resp = to_search_response(
+        replace(make_search_result(answer="hello"), blocks=(block,))
+    )
+    obj = json.loads(result_line(resp, seq=1))
+    assert obj["result"]["blocks"] == [block]
+    assert obj["result"]["answer"] == "hello"
 
 
 def test_error_line() -> None:

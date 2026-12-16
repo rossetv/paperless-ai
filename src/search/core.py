@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING
 import structlog
 
 from common.llm import CALL_OUT_OF_CREDIT
+from search.blocks import read_blocks
 from search.cache import (
     build_cache_key,
     cache_generation,
@@ -564,6 +565,13 @@ class SearchCore:
             answer=outcome.answer if isinstance(outcome, Answered) else "",
         )
         answer_text, sources = _cited_sources(sources, outcome)
+        blocks = (
+            read_blocks(
+                list(outcome.blocks), [source.document_id for source in sources]
+            )
+            if isinstance(outcome, Answered)
+            else ()
+        )
         return self._build_result(
             answer_text,
             sources,
@@ -576,6 +584,7 @@ class SearchCore:
             answer_status=(
                 outcome.answer_status if isinstance(outcome, Answered) else "direct"
             ),
+            blocks=blocks,
         )
 
     def _cache_key(
@@ -1375,6 +1384,7 @@ class SearchCore:
         refined: bool,
         synthesised_document_ids: tuple[int, ...] = (),
         answer_status: AnswerStatus = "direct",
+        blocks: tuple[dict[str, object], ...] = (),
     ) -> SearchResult:
         """Assemble the final SearchResult with execution statistics.
 
@@ -1395,6 +1405,7 @@ class SearchCore:
             stats=stats,
             answer_status=answer_status,
             synthesised_document_ids=synthesised_document_ids,
+            blocks=blocks,
         )
 
     def _no_match_result(
