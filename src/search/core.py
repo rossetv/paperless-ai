@@ -542,12 +542,17 @@ class SearchCore:
                 reason="judge_rejected",
                 candidate_count=len({c.document_id for c in chunks}),
             )
-        chunks = filtered
+        # What the judge kept, carried across passes apart from the reading.
+        judged = filtered
         # A broadened retrieval dropped the filters the counts would rest on.
         match_set = None if retrieved.broadened else self._match_set(current_specs)
         set_question = _is_set_question(plan, asked)
         chunks, match_set = self._reading(
-            chunks, match_set, set_question, documents_by_id
+            judged,
+            match_set,
+            set_question,
+            documents_by_id,
+            rejected=_rejected(judge_scores, judged),
         )
 
         max_refinements = self._settings.SEARCH_MAX_REFINEMENTS
@@ -575,7 +580,7 @@ class SearchCore:
         refinements = 0
         while isinstance(outcome, NeedsMore) and refinements < max_refinements:
             is_last = refinements + 1 >= max_refinements
-            outcome, chunks, current_specs, match_set = self._refine(
+            outcome, chunks, current_specs, match_set, judged = self._refine(
                 asked,
                 outcome,
                 chunks,
@@ -594,6 +599,7 @@ class SearchCore:
                 order=plan.order,
                 match_set=match_set,
                 set_question=set_question,
+                judged=judged,
             )
             refinements += 1
         refined = refinements > 0
@@ -1220,11 +1226,13 @@ class SearchCore:
         order: DateOrder | None = None,
         match_set: _MatchSet | None = None,
         set_question: bool = False,
+        judged: list[RetrievedChunk] | None = None,
     ) -> tuple[
         Answered | NeedsMore,
         list[RetrievedChunk],
         tuple[RetrievalSpec, ...],
         _MatchSet | None,
+        list[RetrievedChunk],
     ]:
         """Run one refinement pass driven by the synthesiser's gap hint.
 
@@ -1241,9 +1249,13 @@ class SearchCore:
         Returns:
             The synthesiser outcome, the chunks used as its context, the
             specs now in effect (*prior_specs* on a no-op or clarify), so the
-            next pass re-plans against what was actually tried, and the
-            largest matching set counted so far.
+            next pass re-plans against what was actually tried, the
+            matching set counted so far, and every chunk the judge has kept
+            (*judged*, or *previous_chunks* when not given), which can hold
+            documents the reading left out.
         """
+        if judged is None:
+            judged = previous_chunks
         log.info(
             "search.refined",
             query_length=len(query),
@@ -1277,7 +1289,7 @@ class SearchCore:
                 history=history,
                 match_set=match_set,
             )
-            return outcome, previous_chunks, prior_specs, match_set
+            return outcome, previous_chunks, prior_specs, match_set, judged
 
         new_specs = resolve_specs(
             replan_outcome,
@@ -1303,11 +1315,11 @@ class SearchCore:
                 history=history,
                 match_set=match_set,
             )
-            return outcome, previous_chunks, prior_specs, match_set
+            return outcome, previous_chunks, prior_specs, match_set, judged
 
         new_chunks, _signal = self._retriever.retrieve(new_specs, order)
         match_set = _union(match_set, self._match_set(new_specs))
-        merged = merge_chunks(previous_chunks, new_chunks)
+        merged = merge_chunks(judged, new_chunks)
         self._merge_documents(documents_by_id, new_chunks)
         self._emit_refine_marker(
             needs_more.adjustment,
@@ -1316,7 +1328,7 @@ class SearchCore:
             noop=False,
             tele=tele,
         )
-        kept_before = {c.document_id for c in previous_chunks}
+        kept_before = {c.document_id for c in judged}
         unjudged = [c for c in merged if c.document_id not in judge_scores]
         newly_kept: set[int] = set()
         if unjudged:
@@ -1335,10 +1347,16 @@ class SearchCore:
             # kept still answers, so never downgrade to no_match.
             newly_kept = {c.document_id for c in judged or []}
         kept = [c for c in merged if c.document_id in kept_before | newly_kept]
-        kept, match_set = self._reading(kept, match_set, set_question, documents_by_id)
+        reading, match_set = self._reading(
+            kept,
+            match_set,
+            set_question,
+            documents_by_id,
+            rejected=_rejected(judge_scores, kept),
+        )
         outcome = self._synthesise(
             query,
-            kept,
+            reading,
             mode=mode,
             budget=budget,
             asker=asker,
@@ -1348,7 +1366,7 @@ class SearchCore:
             history=history,
             match_set=match_set,
         )
-        return outcome, kept, new_specs, match_set
+        return outcome, reading, new_specs, match_set, kept
 
     def _match_set(self, specs: tuple[RetrievalSpec, ...]) -> _MatchSet | None:
         """Find, in the whole store, every document the searches were meant for.
@@ -1428,14 +1446,18 @@ class SearchCore:
         match_set: _MatchSet | None,
         set_question: bool,
         documents_by_id: dict[int, IndexedDocument],
+        *,
+        rejected: frozenset[int] = frozenset(),
     ) -> tuple[list[RetrievedChunk], _MatchSet | None]:
         """What the answer step reads, and the matching set it is measured against.
 
         A broad keyword search of the plan's own that brought in a document
         outside the set joins it whole. For a question about a whole set,
         anything else from outside it (what the recall copies and unfiltered
-        semantic searches found) is left out, so nothing read goes uncounted;
-        left with nothing, the reading is the set's newest documents.
+        semantic searches found) is left out, so nothing read goes uncounted.
+        Left with nothing, the reading is the set's newest documents the judge
+        did not reject (*rejected*); with none of those either, the reading
+        stays as it was and the set is dropped, so no total is claimed.
         """
         if match_set is None:
             return chunks, None
@@ -1451,28 +1473,35 @@ class SearchCore:
                 log.warning("search.match_count_failed", error=type(exc).__name__)
                 return chunks, None
             if found & outside:
-                ids, basis = ids | found, "filters_and_keywords"
+                ids = ids | found
+                if basis != "keywords":
+                    basis = "filters_and_keywords"
         match_set = replace(match_set, ids=ids, basis=basis)
         if not set_question:
             return chunks, match_set
         inside = [chunk for chunk in chunks if chunk.document_id in ids]
         if inside:
             return inside, match_set
-        return self._newest_of(match_set, documents_by_id), match_set
-
-    def _newest_of(
-        self, match_set: _MatchSet, documents_by_id: dict[int, IndexedDocument]
-    ) -> list[RetrievedChunk]:
-        """The first chunks of the set's newest documents, for an empty reading."""
         try:
-            hits = self._store_reader.newest_document_chunks(
-                match_set.ids,
-                self._settings.SEARCH_TOP_K,
-                self._settings.SEARCH_MAX_CHUNKS_PER_DOC,
-            )
+            newest = self._newest_of(ids - rejected, documents_by_id)
         except StoreError as exc:
             log.warning("search.match_count_failed", error=type(exc).__name__)
-            return []
+            return chunks, None
+        return (newest, match_set) if newest else (chunks, None)
+
+    def _newest_of(
+        self, ids: frozenset[int], documents_by_id: dict[int, IndexedDocument]
+    ) -> list[RetrievedChunk]:
+        """The first chunks of the newest of *ids*, for an empty reading.
+
+        Raises:
+            StoreError: The store could not be read.
+        """
+        hits = self._store_reader.newest_document_chunks(
+            ids,
+            self._settings.SEARCH_TOP_K,
+            self._settings.SEARCH_MAX_CHUNKS_PER_DOC,
+        )
         chunks = [
             RetrievedChunk(
                 chunk_id=hit.chunk_id,
@@ -1710,6 +1739,13 @@ class SearchCore:
             stats=stats,
             outcome_kind="clarify",
         )
+
+
+def _rejected(
+    judge_scores: dict[int, float], kept: list[RetrievedChunk]
+) -> frozenset[int]:
+    """The documents the judge saw and did not keep."""
+    return frozenset(judge_scores) - {chunk.document_id for chunk in kept}
 
 
 def _union(left: _MatchSet | None, right: _MatchSet | None) -> _MatchSet | None:
