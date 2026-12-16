@@ -56,6 +56,20 @@ function onlyChanged(values: Values, wanted: Record<string, string>): Record<str
   return changes;
 }
 
+/**
+ * The model a job takes on `provider` when none is chosen, as the server picks it: the provider's
+ * default, except that on Ollama the reader runs the answer job's own model while that job is on
+ * Ollama too.
+ */
+export function defaultModel(values: Values, step: Step, provider: LlmProvider, catalogue: ProviderCatalogue): string {
+  const defaults = catalogue.providers[provider].defaults[step];
+  const answerModel = (values['SEARCH_ANSWER_MODEL'] ?? '').trim();
+  if (step === 'reader' && provider === 'ollama' && providersByJob(values).answer === 'ollama' && answerModel !== '') {
+    return answerModel;
+  }
+  return 'models' in defaults ? defaults.models.join(',') : defaults.model;
+}
+
 /** The settings changes that put one job on `provider` with that provider's recommended values. */
 export function applyStepProvider(
   values: Values,
@@ -65,7 +79,7 @@ export function applyStepProvider(
 ): Record<string, string> {
   const keys = jobDef(step);
   const defaults = catalogue.providers[provider].defaults[step];
-  const model = 'models' in defaults ? defaults.models.join(',') : defaults.model;
+  const model = defaultModel(values, step, provider, catalogue);
   const effort = keys.third !== undefined && 'effort' in defaults ? { [keys.third]: defaults.effort } : {};
   return onlyChanged(values, { [keys.provider]: provider, [keys.model]: model, ...effort });
 }
@@ -81,8 +95,9 @@ export function applyGlobalProvider(
   catalogue: ProviderCatalogue,
 ): Record<string, string> {
   const changes: Record<string, string> = onlyChanged(values, { LLM_PROVIDER: provider });
-  for (const step of STEPS) {
-    Object.assign(changes, applyStepProvider(values, step, provider, catalogue));
+  // The reader last, as its default can follow where the answer job has just moved.
+  for (const step of [...STEPS.filter((s) => s !== 'reader'), 'reader' as const]) {
+    Object.assign(changes, applyStepProvider({ ...values, ...changes }, step, provider, catalogue));
   }
   return changes;
 }

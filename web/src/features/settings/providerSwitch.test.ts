@@ -36,6 +36,19 @@ const allOn = (p: LlmProvider): Record<string, string> => ({
 });
 
 describe('applyStepProvider', () => {
+  it('puts the reader on the answer job\'s own model when both run on Ollama, as the server does', () => {
+    const values = { SEARCH_ANSWER_PROVIDER: 'ollama', SEARCH_ANSWER_MODEL: 'qwen3:32b' };
+
+    expect(applyStepProvider(values, 'reader', 'ollama', catalogue)).toEqual({
+      SEARCH_READER_PROVIDER: 'ollama',
+      SEARCH_READER_MODEL: 'qwen3:32b',
+    });
+    expect(applyStepProvider({ SEARCH_ANSWER_PROVIDER: 'openai' }, 'reader', 'ollama', catalogue)).toEqual({
+      SEARCH_READER_PROVIDER: 'ollama',
+      SEARCH_READER_MODEL: 'l-read',
+    });
+  });
+
   it('sets provider, CSV models and effort for a list step', () => {
     expect(applyStepProvider({}, 'ocr', 'anthropic', catalogue)).toEqual({
       OCR_PROVIDER: 'anthropic',
@@ -61,6 +74,13 @@ describe('applyStepProvider', () => {
 });
 
 describe('applyGlobalProvider', () => {
+  it('moves the reader to the model the answer job moves to on Ollama', () => {
+    const changes = applyGlobalProvider({ ...allOn('openai'), SEARCH_ANSWER_MODEL: 'o-ans' }, 'ollama', catalogue);
+
+    expect(changes['SEARCH_ANSWER_MODEL']).toBe('l-ans');
+    expect(changes['SEARCH_READER_MODEL']).toBe('l-ans');
+  });
+
   it('changes every chat job and LLM_PROVIDER, and never the search index', () => {
     const values = { LLM_PROVIDER: 'openai', EMBEDDING_PROVIDER: 'openai', EMBEDDING_MODEL: 'x' };
     const changes = applyGlobalProvider(values, 'anthropic', catalogue);
