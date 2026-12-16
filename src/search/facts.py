@@ -74,12 +74,16 @@ _CURRENCY = re.compile(r"[A-Z]{3}")
 # plain (1284.00 / 1284,00). A three-digit tail after one separator is read
 # both ways, as thousands and as a fraction.
 _GROUPED = re.compile(
-    r"(?<![\d.,])(?P<whole>\d{1,3}(?:[ ,.'\u00a0\u202f]\d{3})+)(?:[.,](?P<fraction>\d{1,4}))?"
+    r"(?<![\d.,])(?P<whole>\d{1,3}(?:[ ,.'  ]\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})"
+    r"(?:[.,](?P<fraction>\d{1,4}))?"
 )
 _PLAIN = re.compile(r"(?<![\d.,])(?P<whole>\d+)(?:[.,](?P<fraction>\d{1,4}))?")
-_SIGN_BEFORE = re.compile(r"(?:^|[^\w.,])[-\u2212\u2013]\s*(?:[£€$]|[A-Z]{3})?\s*$")
+# A minus counts only touching the figure or its currency (-45.00, -£45.00,
+# £-45.00, 45.00-); one set off by spaces is a separator. CR or credit counts
+# only when it ends the figure, not in "credit card".
+_SIGN_BEFORE = re.compile(r"(?:^|[^\w.,\-−])[-−](?:[£€$¥₹]|[A-Z]{3} ?)?$")
 _SIGN_AFTER = re.compile(
-    r"^\s*(?:[£€$]|[A-Z]{3})?\s*(?:-(?!\d)|\u2212|cr\b|credit\b)", re.IGNORECASE
+    r"^(?:[-−](?![\w-])|(?: ?[A-Z]{3})? ?(?i:cr|credit)\b(?! *[A-Za-z]))"
 )
 _PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_]+)\s*\}\}")
 _SYMBOLS = {"GBP": "£", "EUR": "€", "USD": "$"}
