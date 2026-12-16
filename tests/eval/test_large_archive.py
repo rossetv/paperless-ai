@@ -57,6 +57,7 @@ def _ask(
     replies: list[dict[str, object]] | None = None,
     replan: list[dict[str, object]] | None = None,
     recorder: list[RecordingLLM] | None = None,
+    history: tuple[tuple[str, str], ...] = (),
     **overrides: Any,
 ) -> tuple[SearchResult, str]:
     """Answer *query* with a scripted plan and reply; return the result and the
@@ -93,7 +94,7 @@ def _ask(
         store_reader=reader,
         embedding_client=FakeEmbeddingClient(),
     )
-    result = core.answer(query)
+    result = core.answer(query, history=history)
     return result, llm.synthesiser_prompts[-1] if llm.synthesiser_prompts else ""
 
 
@@ -912,3 +913,113 @@ def test_a_failed_re_plan_count_does_not_keep_the_first_set_as_whole(
     assert result.coverage is not None and result.coverage.matched is None
     assert result.answer_status == "partial"
     assert all(block.get("total") is None for block in result.blocks)
+
+
+WATER_Q1_2024 = [bill_id(WATER, 2024, m) for m in (1, 2, 3)]
+
+
+def _partial_with_no_total(result: SearchResult) -> None:
+    assert result.answer_status == "partial"
+    assert all(block.get("total") is None for block in result.blocks)
+
+
+def test_an_uncounted_set_question_is_not_made_whole_by_a_narrower_re_plan(
+    archive: tuple[Any, Any],
+) -> None:
+    result, _prompt = _ask(
+        archive,
+        "What have I paid for water altogether?",
+        [_make_spec(semantic="water bill")],
+        _total_reply(WATER_Q1_2024),
+        set_question=True,
+        replies=[{"outcome": "needs_more", "adjustment": "the water bills"}],
+        replan=[_year_spec(WATER, 2024, date_to="2024-03-31")],
+        SEARCH_TOP_K=20,
+        SEARCH_PER_SPEC_K=20,
+    )
+
+    assert result.stats.refined
+    _partial_with_no_total(result)
+
+
+def test_a_broadened_set_question_is_not_made_whole_by_a_narrower_re_plan(
+    archive: tuple[Any, Any],
+) -> None:
+    result, _prompt = _ask(
+        archive,
+        "What have I paid for water altogether?",
+        # Nothing is dated 2031, so retrieval drops the filters.
+        [_year_spec(WATER, 2031)],
+        _total_reply(WATER_Q1_2024),
+        set_question=True,
+        replies=[{"outcome": "needs_more", "adjustment": "the water bills"}],
+        replan=[_year_spec(WATER, 2024, date_to="2024-03-31")],
+        SEARCH_TOP_K=20,
+        SEARCH_PER_SPEC_K=20,
+    )
+
+    assert result.stats.refined
+    _partial_with_no_total(result)
+
+
+def test_the_word_list_overrules_a_planner_that_calls_a_total_a_lookup(
+    archive: tuple[Any, Any],
+) -> None:
+    water_2024 = [bill_id(WATER, 2024, m) for m in range(1, 13)]
+    result, _prompt = _ask(
+        archive,
+        "What did I pay for water in total in 2024?",
+        [_year_spec(WATER, 2024)],
+        _total_reply(water_2024),
+        set_question=False,
+    )
+
+    _partial_with_no_total(result)
+
+
+def test_how_much_did_i_pay_is_a_set_question_without_the_planner_s_flag(
+    archive: tuple[Any, Any],
+) -> None:
+    water_2024 = [bill_id(WATER, 2024, m) for m in range(1, 13)]
+    result, _prompt = _ask(
+        archive,
+        "How much did I pay for water in 2024?",
+        [_year_spec(WATER, 2024)],
+        _total_reply(water_2024),
+    )
+
+    _partial_with_no_total(result)
+
+
+def test_a_total_over_several_documents_makes_it_a_set_question(
+    archive: tuple[Any, Any],
+) -> None:
+    water_2024 = [bill_id(WATER, 2024, m) for m in range(1, 13)]
+    result, _prompt = _ask(
+        archive,
+        "Water bills 2024",
+        [_year_spec(WATER, 2024)],
+        _total_reply(water_2024),
+        set_question=False,
+    )
+
+    _partial_with_no_total(result)
+
+
+def test_a_follow_up_never_builds_on_an_earlier_total(
+    archive: tuple[Any, Any],
+) -> None:
+    first_half = [bill_id(WATER, 2024, m) for m in range(1, 7)]
+    result, _prompt = _ask(
+        archive,
+        "and add the second quarter to that figure",
+        [_year_spec(WATER, 2024, date_to="2024-06-30")],
+        _total_reply(first_half),
+        set_question=True,
+        history=(("What did water cost in Q1 2024?", "You paid 150.00 in total."),),
+        SEARCH_TOP_K=10,
+    )
+
+    assert result.coverage is not None
+    assert (result.coverage.matched, result.coverage.read) == (6, 6)
+    _partial_with_no_total(result)

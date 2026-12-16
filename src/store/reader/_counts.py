@@ -55,10 +55,31 @@ def keyword_document_ids(
 ) -> frozenset[int]:
     """Return the ids of every document matching *filters* that holds every term.
 
-    A term matches as written or in another word form, as keyword search does.
+    A term matches as written or in another word form, as keyword search does,
+    in any chunk of the document: the terms need not share one. A term with
+    no letter or digit is ignored, as keyword search ignores it.
     """
-    if not terms:
+    distinct = list(
+        dict.fromkeys(t.lower() for t in terms if any(c.isalnum() for c in t))
+    )
+    if not distinct:
         return frozenset()
+    found = _term_document_ids(conn, query_lock, distinct[0], filters)
+    for term in distinct[1:]:
+        if not found:
+            break
+        found &= _term_document_ids(conn, query_lock, term, filters)
+    return found
+
+
+def _term_document_ids(
+    conn: sqlite3.Connection,
+    query_lock: threading.Lock,
+    term: str,
+    filters: SearchFilters,
+) -> frozenset[int]:
+    """Return the ids of the documents matching *filters* with *term* in a chunk."""
+    terms = [term]
     where_clause, params = build_filters(filters)
     stemmed = _stemmed_match(terms, match_any=False)
     # Keyword search's match without its ranking: only the ids are needed.
@@ -93,6 +114,29 @@ def keyword_document_ids(
     except sqlite3.Error as exc:
         raise StoreError("keyword_document_ids query failed") from exc
     return frozenset(int(row[0]) for row in rows)
+
+
+def chunk_counts(
+    conn: sqlite3.Connection,
+    query_lock: threading.Lock,
+    document_ids: Collection[int],
+) -> dict[int, int]:
+    """Return how many chunks each of *document_ids* has; absent ids are left out.
+
+    The ids travel as one JSON parameter, so a set of any size binds.
+    """
+    if not document_ids:
+        return {}
+    sql = (
+        "SELECT document_id, COUNT(*) FROM chunks "
+        "WHERE document_id IN (SELECT value FROM json_each(?)) GROUP BY document_id"
+    )
+    try:
+        with query_lock:
+            rows = conn.execute(sql, [json.dumps(sorted(document_ids))]).fetchall()
+    except sqlite3.Error as exc:
+        raise StoreError("chunk_counts query failed") from exc
+    return {int(row[0]): int(row[1]) for row in rows}
 
 
 def documents_by_date(

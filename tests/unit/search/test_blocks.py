@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from search.blocks import MAX_BLOCKS, read_blocks
+from search.blocks import MAX_BLOCKS, read_blocks, states_aggregate
 from search.models import SearchResult
 from tests.helpers.factories import (
     make_chunk_hit,
@@ -504,3 +504,72 @@ def test_a_real_row_named_total_keeps_its_row_and_loses_the_table_total() -> Non
     (table,) = read_blocks([_table(rows=rows)], SOURCES)
     assert [row["cells"][0] for row in table["rows"]] == ["Shell", "Total"]  # type: ignore[index]
     assert table["total"] is None
+
+
+def test_part_coverage_drops_whatever_cites_more_than_one_document() -> None:
+    figure = _figure(aggregate=False, label="Water, 2024", cite=[11, 12])
+    rows = [
+        {"cells": ["Premium", 100.0], "cite": [11], "aggregate": False},
+        {"cells": ["Total paid", 220.0], "cite": [11, 12], "aggregate": False},
+    ]
+    facts = _facts(
+        items=[
+            _fact("Policy number", aggregate=False),
+            {**_fact("Total paid", aggregate=False), "cite": [11, 12]},
+        ]
+    )
+    timeline = {
+        "type": "timeline",
+        "title": "",
+        "events": [
+            _event("Bill paid", aggregate=False),
+            {**_event("Paid £600 in all for 2024", aggregate=False), "cite": [11, 12]},
+        ],
+    }
+    chart = _chart(
+        points=[
+            {"label": "Jan", "value": 1.0, "cite": [11]},
+            {"label": "Feb", "value": 2.0, "cite": [12]},
+            {"label": "Mar", "value": 3.0, "cite": [11]},
+            {"label": "All", "value": 6.0, "cite": [11, 12]},
+        ]
+    )
+    blocks = read_blocks(
+        [figure, _table(rows=rows), facts, timeline, chart], SOURCES, aggregates=False
+    )
+
+    assert [b["type"] for b in blocks] == ["table", "facts", "timeline", "chart"]
+    table, kept_facts, kept_timeline, kept_chart = blocks
+    assert [r["cells"][0] for r in table["rows"]] == ["Premium"]  # type: ignore[index]
+    assert [i["label"] for i in kept_facts["items"]] == ["Policy number"]  # type: ignore[index]
+    assert [e["title"] for e in kept_timeline["events"]] == ["Bill paid"]  # type: ignore[index]
+    assert [p["label"] for p in kept_chart["points"]] == ["Jan", "Feb", "Mar"]  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        _figure(cite=[11, 12]),
+        _facts(items=[{"label": "Paid", "value": "£9", "cite": [11, 12]}]),
+        _table(
+            rows=[
+                {"cells": ["A", 1.0], "cite": [11]},
+                {"cells": ["B", 2.0], "cite": [12]},
+            ]
+        ),
+        _chart(),
+    ],
+    ids=["figure", "fact", "table-total", "chart-average"],
+)
+def test_a_value_over_several_documents_states_an_aggregate(block: object) -> None:
+    assert states_aggregate([block])
+
+
+def test_values_one_document_states_are_no_aggregate() -> None:
+    single = [
+        _figure(cite=[11]),
+        _table(rows=[{"cells": ["A", 1.0], "cite": [11]}]),
+        _chart(average=False),
+        _facts(),
+    ]
+    assert not states_aggregate(single)

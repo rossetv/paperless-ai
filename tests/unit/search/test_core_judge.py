@@ -505,3 +505,26 @@ def test_more_read_than_matched_is_never_a_complete_set() -> None:
 
     assert not _aggregates_allowed(Coverage(matched=3, read=5, basis="filters"), True)
     assert _aggregates_allowed(Coverage(matched=3, read=3, basis="filters"), True)
+
+
+def test_a_document_counts_as_read_only_when_every_chunk_of_it_was() -> None:
+    from search.core import _MatchSet
+    from search.models import RetrievedChunk
+
+    store_reader = _store_reader()
+    # Document 1 has two chunks, document 2 one.
+    store_reader.chunk_counts.return_value = {1: 2, 2: 1}
+    core = _core(ScriptedLLMClient(planner_response_json(), []))
+    core._store_reader = store_reader
+    chunks = [
+        RetrievedChunk(
+            chunk_id=10, document_id=1, text="", page_hint=None, rrf_score=0.0
+        ),
+        RetrievedChunk(
+            chunk_id=20, document_id=2, text="", page_hint=None, rrf_score=0.0
+        ),
+    ]
+
+    coverage = core._coverage(_MatchSet(frozenset({1, 2}), "filters"), chunks)
+
+    assert (coverage.matched, coverage.read) == (2, 1)

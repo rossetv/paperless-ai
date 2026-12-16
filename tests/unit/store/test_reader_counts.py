@@ -132,3 +132,30 @@ def test_newest_document_chunks_orders_by_date_not_id(reader: StoreReader) -> No
     # Bill 13 is dated 13 January, bill 12 on 12 December.
     hits = reader.newest_document_chunks({12, 13}, documents=1, per_doc=1)
     assert [h.document_id for h in hits] == [12]
+
+
+def test_keyword_ids_find_terms_in_different_chunks(db_path: str) -> None:
+    writer = open_writer(db_path)
+    writer.upsert_document(
+        _doc(1, "2024-01-01T00:00:00", 10),
+        [
+            ChunkInput(
+                chunk_index=0, text="alpha", page_hint=1, embedding=unit_vec(4, 0)
+            ),
+            ChunkInput(
+                chunk_index=1, text="bravo", page_hint=1, embedding=unit_vec(4, 1)
+            ),
+        ],
+    )
+    writer.close()
+    opened = open_reader(db_path)
+    try:
+        assert opened.keyword_document_ids(
+            ["alpha", "bravo"], make_search_filters()
+        ) == {1}
+    finally:
+        opened.close()
+
+
+def test_chunk_counts_count_every_chunk_of_each_document(reader: StoreReader) -> None:
+    assert reader.chunk_counts({1, 26, 999}) == {1: 2, 26: 2}
