@@ -384,9 +384,11 @@ def test_document_routes_use_the_current_paperless_settings(
     assert paperless_class.call_args.args[0].PAPERLESS_TOKEN == expected_token
 
 
-def test_stored_answers_follow_the_answer_settings_across_rebuilds(tmp_path) -> None:
-    """A rebuild for new answer settings stops serving the stored answers made
-    under the old ones, and serves them again once those settings come back."""
+def test_a_rebuild_for_new_answer_settings_stops_serving_stored_answers(
+    tmp_path,
+) -> None:
+    """Answers stored under the old answer settings are not served under new
+    ones, while the stored answers outlive a rebuild with the same settings."""
     from appdb import config as config_store
     from appdb.connection import connect
     from appdb.schema import ensure_schema
@@ -423,8 +425,11 @@ def test_stored_answers_follow_the_answer_settings_across_rebuilds(tmp_path) -> 
         _SETTINGS_CACHE.pop(app_db, None)
         _reset_core_cache_for_test()
         set_answer_model("model-a").put(key, make_search_result(answer="from a"))
+        # Same settings, new core: the in-memory cache is gone, the row is not.
+        result_cache.reset_search_result_cache()
+        _reset_core_cache_for_test()
+        served = set_answer_model("model-a").get(key)
 
         assert set_answer_model("model-b").get(key) is None
-        served = set_answer_model("model-a").get(key)
 
     assert served is not None and served.answer == "from a"
