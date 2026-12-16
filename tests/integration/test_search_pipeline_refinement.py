@@ -1,8 +1,7 @@
 """Integration tests for the search pipeline's bounded refinement loop.
 
 A ``NeedsMore`` answer triggers a re-plan and a refined retrieval round. The
-loop is bounded by the ``(2 + j) * (1 + SEARCH_MAX_REFINEMENTS)`` per-query
-budget, where ``j`` is 1 when ``SEARCH_GATE_JUDGE`` is on.
+loop is bounded by the ``3 + 2 * SEARCH_MAX_REFINEMENTS`` per-query budget.
 """
 
 from __future__ import annotations
@@ -45,10 +44,7 @@ class _VectorSearchSpy:
 
 
 class TestBoundedRefinementEndToEnd:
-    """The refinement loop stays within 2 + 2 * SEARCH_MAX_REFINEMENTS LLM calls.
-
-    That is the per-query ceiling with the judge gate off.
-    """
+    """The refinement loop stays within 2 + 2 * SEARCH_MAX_REFINEMENTS LLM calls."""
 
     def test_one_refinement_makes_three_calls(self, tmp_path: Any) -> None:
         settings = make_pipeline_settings(tmp_path, SEARCH_MAX_REFINEMENTS=1)
@@ -202,9 +198,7 @@ class TestRefineByReplan:
         """A NeedsMore hint drives a re-plan whose date-scoped spec surfaces a
         document the first (differently-scoped) pass could not — and exactly one
         final synthesise runs."""
-        settings = make_pipeline_settings(
-            tmp_path, SEARCH_MAX_REFINEMENTS=1, SEARCH_GATE_JUDGE=False
-        )
+        settings = make_pipeline_settings(tmp_path, SEARCH_MAX_REFINEMENTS=1)
         store_writer = StoreWriter(settings)
         try:
             # Both documents sit on the same embedding axis, so only the date
@@ -290,13 +284,11 @@ class TestRefineByReplan:
         finally:
             store_reader.close()
 
-    def test_noop_guard_skips_second_retrieve_and_judge(self, tmp_path: Any) -> None:
+    def test_noop_guard_skips_a_second_retrieve(self, tmp_path: Any) -> None:
         """When the re-plan resolves to the same specs as pass 1, the no-op guard
         runs exactly one final synthesise on the existing evidence — no second
-        retrieve, no second judge."""
-        settings = make_pipeline_settings(
-            tmp_path, SEARCH_MAX_REFINEMENTS=1, SEARCH_GATE_JUDGE=True
-        )
+        retrieve and no other model call."""
+        settings = make_pipeline_settings(tmp_path, SEARCH_MAX_REFINEMENTS=1)
         store_writer = StoreWriter(settings)
         try:
             seed_pipeline_document(
@@ -317,8 +309,6 @@ class TestRefineByReplan:
                 planner_response=planner_response_json(
                     specs=[_make_spec(semantic="boiler details")]
                 ),
-                judge_response='{"verdicts": [{"document_id": 1, "keep": true, '
-                '"reason": "", "score": 0.9}]}',
                 synthesiser_responses=[
                     needs_more_response_json("look harder"),
                     answered_response_json("The boiler is a Worcester [1].", [1]),
@@ -336,10 +326,10 @@ class TestRefineByReplan:
             # Re-plan happened, but resolved identical → no second retrieval.
             assert llm_client.replan_calls == 1
             assert len(spy.vector_filters) == 1  # only the pass-1 vector search
-            # Exactly one judge call (pass 1) — the no-op skips the re-judge.
-            assert llm_client.judge_calls == 1
             # Two synthesise calls: the exploratory one and the single final one.
             assert llm_client.synthesiser_calls == 2
+            # Plan, re-plan and the two synthesise calls; nothing else.
+            assert llm_client.total_calls == 4
             assert result.stats.refined is True
         finally:
             store_reader.close()

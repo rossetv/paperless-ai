@@ -242,7 +242,7 @@ class TestAnswerTimeout:
     @pytest.mark.parametrize(
         ("provider", "request_timeout", "expected"),
         [
-            ("openai", 180, 60),
+            ("openai", 180, 120),
             ("openai", 30, 30),
             ("anthropic", 180, 180),
             ("ollama", 180, None),

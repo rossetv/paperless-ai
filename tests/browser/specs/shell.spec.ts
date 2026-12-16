@@ -28,7 +28,7 @@ test('a document opened from the Library starts at its top', async ({ page }, te
   for (const width of [820, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`${stage('populated').url}/library`);
-    await expect(page.getByText('2,421 documents')).toBeVisible();
+    await expect(page.getByText('2,424 documents')).toBeVisible();
     await page.locator('main a[href*="/document/"]').first().click();
     await expect(page).toHaveURL(/\/library\/document\/\d+/);
     await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
@@ -55,7 +55,7 @@ test('the wordmark never sits under the nav or a document, at any width', async 
   test.slow();
   const base = stage('populated').url;
   await page.goto(`${base}/library`);
-  await expect(page.getByText('2,421 documents')).toBeVisible();
+  await expect(page.getByText('2,424 documents')).toBeVisible();
   const documentPath = await page.locator('main a[href*="/document/"]').first().getAttribute('href');
 
   for (const path of ['/library', documentPath ?? '']) {

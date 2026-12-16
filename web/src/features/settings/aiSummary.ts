@@ -84,7 +84,7 @@ export function firstModel(values: SettingsDraft, job: Job, catalogue: ProviderC
   return first === undefined ? 'No model' : modelLabel(catalogue, first);
 }
 
-const QUESTION_JOBS: ReadonlySet<Job> = new Set(['planner', 'judge', 'reader', 'answer']);
+const QUESTION_JOBS: ReadonlySet<Job> = new Set(['planner', 'notes', 'reader', 'answer']);
 
 /**
  * What a provider is used for, in job names and job order. The three question jobs are "answers"

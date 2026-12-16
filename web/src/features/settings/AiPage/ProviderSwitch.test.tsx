@@ -17,9 +17,8 @@ const SAVED: SettingsDraft = {
   SEARCH_PLANNER_PROVIDER: 'openai',
   SEARCH_PLANNER_MODEL: 'gpt-6.1-terra',
   SEARCH_PLANNER_REASONING_EFFORT: 'medium',
-  SEARCH_JUDGE_PROVIDER: 'openai',
-  SEARCH_JUDGE_MODEL: 'gpt-6-luna',
-  SEARCH_JUDGE_REASONING_EFFORT: 'low',
+  SEARCH_NOTES_PROVIDER: 'openai',
+  SEARCH_NOTES_MODEL: 'gpt-6-luna',
   SEARCH_ANSWER_PROVIDER: 'openai',
   SEARCH_ANSWER_MODEL: 'gpt-6.1-terra',
   SEARCH_ANSWER_REASONING_EFFORT: 'medium',
@@ -37,8 +36,8 @@ const ON_ANTHROPIC: SettingsDraft = {
   CLASSIFY_MODELS: ['claude-sonnet-5-5'],
   SEARCH_PLANNER_PROVIDER: 'anthropic',
   SEARCH_PLANNER_MODEL: 'claude-sonnet-5-5',
-  SEARCH_JUDGE_PROVIDER: 'anthropic',
-  SEARCH_JUDGE_MODEL: 'claude-sonnet-5-5',
+  SEARCH_NOTES_PROVIDER: 'anthropic',
+  SEARCH_NOTES_MODEL: 'claude-haiku-5-5',
   SEARCH_ANSWER_PROVIDER: 'anthropic',
   SEARCH_ANSWER_MODEL: 'claude-opus-5-5',
 };
@@ -122,8 +121,8 @@ describe('ProviderSwitch', () => {
   });
 
   it('lists a model change that keeps the provider, and says when a price is not known', () => {
-    renderSwitch({ ...ON_ANTHROPIC, SEARCH_JUDGE_MODEL: 'claude-3-old', SEARCH_PLANNER_PROVIDER: 'openai', SEARCH_PLANNER_MODEL: 'gpt-6-luna' });
+    renderSwitch({ ...ON_ANTHROPIC, SEARCH_NOTES_MODEL: 'claude-3-old', SEARCH_PLANNER_PROVIDER: 'openai', SEARCH_PLANNER_MODEL: 'gpt-6-luna' });
     expect(rowCells('Understanding questions')).toEqual(['gpt-6.1-terra', 'gpt-6-luna', '$0.25 / $2']);
-    expect(rowCells('Checking documents')[2]).toBe('Not known');
+    expect(rowCells('Noting documents')[2]).toBe('Not known');
   });
 });

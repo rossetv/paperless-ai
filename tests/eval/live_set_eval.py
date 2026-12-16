@@ -45,7 +45,6 @@ from common.library_setup import setup_libraries
 from search import core as core_module
 from search.core import SearchCore
 from search.facts import SetFacts
-from search.judge import RelevanceJudge
 from search.matching import Candidates, find_candidates
 from search.models import RetrievalPlan, SearchResult
 from search.planner import QueryPlanner
@@ -213,7 +212,6 @@ def _build_core(
         QueryPlanner(settings),
         Retriever(settings, store, embedder),
         Synthesizer(settings),
-        RelevanceJudge(settings),
     )
 
 

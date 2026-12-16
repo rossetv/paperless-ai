@@ -11,10 +11,7 @@ from typing import Any
 from search.models import (
     Answered,
     CostSummary,
-    DocVerdict,
     FilterCandidates,
-    JudgeCandidate,
-    JudgeVerdict,
     NeedsMore,
     PlannedSpec,
     RetrievalPlan,
@@ -330,47 +327,6 @@ def make_relevance_thresholds(
     return RelevanceThresholds(strong=strong, good=good, partial=partial)
 
 
-def make_judge_candidate(
-    *,
-    document_id: int = 1,
-    snippet: str = "candidate snippet",
-    title: str | None = None,
-    created: str | None = None,
-    correspondent: str | None = None,
-    document_type: str | None = None,
-) -> JudgeCandidate:
-    """Build a JudgeCandidate; metadata fields default to ``None`` (snippet only)."""
-    return JudgeCandidate(
-        document_id=document_id,
-        snippet=snippet,
-        title=title,
-        created=created,
-        correspondent=correspondent,
-        document_type=document_type,
-    )
-
-
-def make_judge_verdict(
-    *,
-    relevant_document_ids: set[int] | None = None,
-    degraded: bool = False,
-    score: float = 1.0,
-) -> JudgeVerdict:
-    """Build a JudgeVerdict keeping each id in *relevant_document_ids* (default: 1).
-
-    Tests that care about per-document verdict details should build a
-    :class:`~search.models.JudgeVerdict` directly.
-    """
-    ids = frozenset(relevant_document_ids if relevant_document_ids is not None else {1})
-    return JudgeVerdict(
-        verdicts=tuple(
-            DocVerdict(document_id=i, keep=True, reason="", score=score)
-            for i in sorted(ids)
-        ),
-        degraded=degraded,
-    )
-
-
 def make_search_settings(**overrides: Any) -> Any:
     """Create a Settings-like MagicMock with every search-pipeline field set.
 
@@ -425,14 +381,20 @@ def make_search_settings(**overrides: Any) -> Any:
         "SEARCH_RELEVANCE_TIER_GOOD": 0.66,
         "SEARCH_RELEVANCE_TIER_PARTIAL": 0.60,
         "SEARCH_MIN_QUERY_CHARS": 2,
-        # On in production, off here: the judge is an extra LLM call that would
-        # change call-count assertions. Judge tests opt in.
+        # Accepted and ignored by the pipeline; pinned so a cache key that
+        # lists them reads a value, not a mock.
         "SEARCH_GATE_JUDGE": False,
         "SEARCH_JUDGE_MODEL": "gpt-5.4-mini",
         "SEARCH_JUDGE_REASONING_EFFORT": "low",
         "SEARCH_JUDGE_RATIONALES": True,
         "SEARCH_READER_PROVIDER": "openai",
         "SEARCH_READER_MODEL": "gpt-5.4-reader",
+        "SEARCH_NOTES_PROVIDER": "openai",
+        "SEARCH_NOTES_MODEL": "gpt-5.4-notes",
+        "SEARCH_LOOKUP_CANDIDATES": 50,
+        "SEARCH_LOOKUP_READ_TOKENS": 48_000,
+        "SEARCH_LOOKUP_SCAN": False,
+        "LLM_MAX_CONCURRENT": 4,
         "SEARCH_IDENTITY_AWARE": True,
         "SEARCH_PLANNER_MAX_SPECS": 8,
         "SEARCH_PLANNER_TAXONOMY_LIMIT": 100,

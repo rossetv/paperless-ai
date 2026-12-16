@@ -38,6 +38,7 @@ from tests.helpers.llm import (
     answered_response_json,
     fact_reader_response_json,
     membership_response_json,
+    note_writer_response_json,
     planner_response_json,
     set_answer_response_json,
 )
@@ -374,6 +375,73 @@ def test_a_latest_question_reads_newest_first_and_answers_from_the_first_match(
 
 
 NEWEST_BILL = max(BILLS, key=lambda i: (f"2025-{i % 12 + 1:02d}-0{i % 9 + 1}", i))
+
+
+class _Prompts(_Client):
+    """The scripted model, keeping each answer-step prompt."""
+
+    def __init__(self, plan: str, **kw: Any) -> None:
+        super().__init__(plan, **kw)
+        self.answer_prompts: list[str] = []
+
+    def route(self, *, model: str, messages: list[dict[str, Any]], **kw: Any) -> Any:
+        system = next((m["content"] for m in messages if m["role"] == "system"), "")
+        if "answer-synthesis engine" in system:
+            self.answer_prompts.append(
+                next(m["content"] for m in messages if m["role"] == "user")
+            )
+        return super().route(model=model, messages=messages, **kw)
+
+
+_ENTRY = re.compile(r"<<<ENTRY [^>]+>>>\n\[(\d+)\]")
+
+
+def _notes_of(prompt: str) -> dict[int, str]:
+    _, _, notes = prompt.partition("<<<NOTES ")
+    return {
+        int(found.group(1)): found.group(0)
+        for found in re.finditer(r"^\[(\d+)\].*$", notes, re.MULTILINE)
+    }
+
+
+def test_a_latest_question_reads_its_chosen_bill_first_and_the_rest_of_its_set(
+    reader: StoreReader,
+) -> None:
+    client = _Prompts(_plan("latest"))
+
+    result = _ask(reader, client)
+
+    (prompt,) = client.answer_prompts
+    read = [int(i) for i in _ENTRY.findall(prompt.partition("<<<NOTES ")[0])]
+    assert read[0] == NEWEST_BILL
+    assert set(BILLS) <= set(read)
+    assert result.coverage is not None
+    assert result.coverage.read == result.coverage.matched
+    assert result.answer_status == "direct"
+
+
+def test_a_latest_question_notes_what_it_cannot_read_with_the_amounts_read_already(
+    reader: StoreReader,
+) -> None:
+    def plain_notes(user: str) -> str:
+        return note_writer_response_json(
+            [
+                {"document_id": int(i), "contents": "a gas bill"}
+                for i in _ENTRY.findall(user)
+            ]
+        )
+
+    client = _Prompts(_plan("latest"), note_writer_response=plain_notes)
+
+    # Room for about one bill.
+    _ask(reader, client, settings={"SEARCH_LOOKUP_READ_TOKENS": 25})
+
+    (prompt,) = client.answer_prompts
+    noted = _notes_of(prompt)
+    read_before = [i for i in client.documents_read if i in noted and i in AMOUNTS]
+    assert read_before, "bills the set reading read are noted, not read whole"
+    for bill in read_before:
+        assert str(AMOUNTS[bill]) in noted[bill]
 
 
 def _answered(answer: str, citations: list[int], status: str) -> str:
@@ -873,3 +941,33 @@ def test_when_one_batch_cannot_be_decided_no_part_of_the_set_is_counted(
     assert "could not be decided" in result.answer
     assert result.blocks == () or not any(b["type"] == "table" for b in result.blocks)
     assert result.coverage is not None and result.coverage.relevant == 0
+
+
+@pytest.mark.parametrize("notes_fail", [False, True], ids=["noted", "unnoted"])
+def test_a_certain_latest_written_while_a_note_was_missing_is_not_kept(
+    reader: StoreReader, notes_fail: bool
+) -> None:
+    def notes(user: str) -> str:
+        if notes_fail:
+            raise RuntimeError("note writer down")
+        return note_writer_response_json(
+            [
+                {"document_id": int(i), "contents": "a bill"}
+                for i in _ENTRY.findall(user)
+            ]
+        )
+
+    # Room for about one bill, so the rest are noted.
+    settings = {"SEARCH_CACHE_TTL_SECONDS": 3600, "SEARCH_LOOKUP_READ_TOKENS": 25}
+    reset_search_result_cache()
+    client = _Client(
+        _plan("latest"),
+        synthesiser=[_answered(f"It is [{NEWEST_BILL}].", [NEWEST_BILL], "direct")],
+        note_writer_response=notes,
+    )
+
+    _ask(reader, client, settings=settings, events=[])
+    _ask(reader, client, settings=settings, events=[])
+    reset_search_result_cache()
+
+    assert client.synthesiser_calls == (2 if notes_fail else 1)

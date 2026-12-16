@@ -63,7 +63,7 @@ class _Telemetry:
     provenance matches the dollars computed.
 
     Each call is priced against the provider on its own
-    :class:`~common.llm.LlmCallUsage`, so a mixed-provider query (e.g. the judge
+    :class:`~common.llm.LlmCallUsage`, so a mixed-provider query (e.g. the notes
     on Ollama, the rest on OpenAI) costs each step correctly.
     """
 

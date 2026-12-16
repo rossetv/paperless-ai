@@ -10,7 +10,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from search.cache import reset_search_result_cache
-from search.models import PhaseRecord
+from search.models import PhaseProgress, PhaseRecord
 from search.trace import PhaseStart
 from tests.helpers.factories import (
     make_chunk_hit,
@@ -23,8 +23,8 @@ from tests.helpers.llm import (
     ScriptedLLMClient,
     _make_spec,
     answered_response_json,
-    judge_response_json,
     needs_more_response_json,
+    note_writer_response_json,
     planner_response_json,
 )
 from tests.unit.search.conftest import build_search_core
@@ -291,32 +291,43 @@ class TestGateDetail:
         assert "has_keyword_hit" in rec.detail
         assert rec.tokens is None
 
-    def test_no_gate_phase_when_disabled(self) -> None:
+    def test_the_closeness_check_runs_whatever_the_old_gate_switch_says(
+        self,
+    ) -> None:
+        def gates(switch: bool) -> list[PhaseRecord]:
+            reset_search_result_cache()
+            llm_client = ScriptedLLMClient(
+                planner_response=planner_response_json(),
+                synthesiser_responses=[
+                    answered_response_json("Answer [1].", citations=[1])
+                ],
+            )
+            core = build_search_core(
+                settings=make_search_settings(SEARCH_GATE_RELEVANCE=switch),
+                llm_client=llm_client,
+                store_reader=_store_reader(),
+                embedding_client=_embedding_client(),
+            )
+            events: list = []
+            core.answer("a query", on_event=events.append)
+            return [p for p in _records(events) if p.phase == "gate"]
+
+        on, off = gates(True), gates(False)
+        assert [r.detail["rejected"] for r in on + off] == [False, False]
+        assert on[0].detail["best_similarity"] == off[0].detail["best_similarity"]
+
+    def test_a_weak_closeness_check_is_marked_weak_and_the_search_answers(
+        self,
+    ) -> None:
         reset_search_result_cache()
         llm_client = ScriptedLLMClient(
             planner_response=planner_response_json(),
             synthesiser_responses=[
-                answered_response_json("Answer [1].", citations=[1])
+                answered_response_json("Nothing says.", citations=[])
             ],
         )
-        core = build_search_core(
-            settings=make_search_settings(SEARCH_GATE_RELEVANCE=False),
-            llm_client=llm_client,
-            store_reader=_store_reader(),
-            embedding_client=_embedding_client(),
-        )
-        events: list = []
-        core.answer("a query", on_event=events.append)
-        assert "gate" not in _phases(events)
-
-    def test_gate_rejection_emits_gate_then_no_match(self) -> None:
-        reset_search_result_cache()
-        llm_client = ScriptedLLMClient(
-            planner_response=planner_response_json(),
-            synthesiser_responses=[answered_response_json("unreachable", citations=[])],
-        )
-        # A high floor (0.99) above the synthetic hit's similarity (~0.667) with
-        # no keyword hit makes the gate reject → no_match, no synthesis.
+        # A floor (0.99) above the synthetic hit's similarity (~0.667) with no
+        # keyword hit makes the match weak; the answer step is told and decides.
         core = build_search_core(
             settings=make_search_settings(
                 SEARCH_GATE_RELEVANCE=True, SEARCH_RELEVANCE_MIN_SIMILARITY=0.99
@@ -329,27 +340,30 @@ class TestGateDetail:
         )
         events: list = []
         result = core.answer("a query", on_event=events.append)
-        # The gate phase is present and marks the rejection; synthesis never ran.
         gate_rec = next(p for p in _records(events) if p.phase == "gate")
-        assert gate_rec.detail["rejected"] is True
-        assert _phases(events) == ["plan", "resolve", "retrieve", "gate"]
-        assert result.outcome_kind == "no_match"
-        # The rejection short-circuits before synthesis.
-        assert llm_client.synthesiser_calls == 0
+        assert gate_rec.detail["rejected"] is False
+        assert gate_rec.detail["weak"] is True
+        assert _phases(events) == ["plan", "resolve", "retrieve", "gate", "synthesise"]
+        assert result.outcome_kind == "answered"
+        assert llm_client.synthesiser_calls == 1
 
 
-class TestJudgeDetail:
-    def test_judge_phase_carries_per_document_verdicts(self) -> None:
+class TestNoteAndOrderDetail:
+    def test_the_note_phase_counts_the_candidates_noted_and_reports_progress(
+        self,
+    ) -> None:
         reset_search_result_cache()
         llm_client = ScriptedLLMClient(
             planner_response=planner_response_json(),
-            synthesiser_responses=[
-                answered_response_json("a [1][2].", citations=[1, 2])
-            ],
-            judge_response=judge_response_json([1], dropped_document_ids=[2]),
+            synthesiser_responses=[answered_response_json("a [1].", citations=[1])],
+            note_writer_response=note_writer_response_json(
+                [{"document_id": 1, "contents": "a receipt"}]
+            ),
         )
+        # Nothing fits a budget of one token, so both candidates are noted;
+        # the writer's reply leaves document 2 out.
         core = build_search_core(
-            settings=make_search_settings(SEARCH_GATE_JUDGE=True),
+            settings=make_search_settings(SEARCH_LOOKUP_READ_TOKENS=1),
             llm_client=llm_client,
             store_reader=_store_reader(
                 vector_hits=[
@@ -365,51 +379,68 @@ class TestJudgeDetail:
         )
         events: list = []
         core.answer("warranty?", on_event=events.append)
-        rec = next(p for p in _records(events) if p.phase == "judge")
-        assert rec.detail["degraded"] is False
-        assert rec.detail["bailed"] is False
-        verdicts = {v["doc_id"]: v for v in rec.detail["verdicts"]}
-        assert verdicts[1]["keep"] is True
-        assert verdicts[2]["keep"] is False
-        assert verdicts[2]["reason"] == "not relevant"
-        # The title comes from the get_documents look-up that feeds the candidate
-        # metadata (the seeded IndexedDocument's title).
-        assert verdicts[1]["title"] == "A Document"
-        # Each verdict carries the judge's per-document score (kept 0.9 / dropped 0.1).
-        assert verdicts[1]["score"] == 0.9
-        assert verdicts[2]["score"] == 0.1
-        # Each verdict carries a Paperless deep-link, built like the SourceDocument
-        # link, so the SPA can render a Preview link per judged document.
-        assert verdicts[1]["paperless_url"].endswith("/documents/1/")
-        assert verdicts[2]["paperless_url"].endswith("/documents/2/")
-        # The judge made one LLM call → its phase carries tokens.
-        assert rec.tokens is not None
+        rec = next(p for p in _records(events) if p.phase == "note")
+        assert {k: rec.detail[k] for k in ("done", "total", "from_cache")} == {
+            "done": 1,
+            "total": 2,
+            "from_cache": 0,
+        }
+        progress = [e for e in events if isinstance(e, PhaseProgress)]
+        assert [(p.phase, p.done, p.total) for p in progress] == [
+            ("note", 0, 2),
+            ("note", 2, 2),
+        ]
+        assert _phases(events) == [
+            "plan",
+            "resolve",
+            "retrieve",
+            "gate",
+            "note",
+            "synthesise",
+        ]
 
-    def test_judge_bail_marks_bailed_and_returns_no_match(self) -> None:
+    def test_a_small_lookup_is_neither_noted_nor_ordered(self) -> None:
         reset_search_result_cache()
         llm_client = ScriptedLLMClient(
             planner_response=planner_response_json(),
-            synthesiser_responses=[answered_response_json("unreachable", citations=[])],
-            judge_response=judge_response_json([], dropped_document_ids=[1, 2]),
+            synthesiser_responses=[answered_response_json("a [1].", citations=[1])],
         )
         core = build_search_core(
-            settings=make_search_settings(SEARCH_GATE_JUDGE=True),
+            settings=make_search_settings(),
+            llm_client=llm_client,
+            store_reader=_store_reader(),
+            embedding_client=_embedding_client(),
+        )
+        events: list = []
+        core.answer("warranty?", on_event=events.append)
+        assert "note" not in _phases(events)
+        assert "order" not in _phases(events)
+        assert llm_client.note_writer_calls == 0
+
+    def test_more_candidates_than_a_small_set_are_ordered_in_search_order(
+        self,
+    ) -> None:
+        reset_search_result_cache()
+        hits = [make_chunk_hit(chunk_id=i, document_id=i) for i in range(1, 23)]
+        llm_client = ScriptedLLMClient(
+            planner_response=planner_response_json(),
+            synthesiser_responses=[answered_response_json("a [1].", citations=[1])],
+        )
+        core = build_search_core(
+            settings=make_search_settings(SEARCH_LOOKUP_SCAN=False),
             llm_client=llm_client,
             store_reader=_store_reader(
-                vector_hits=[
-                    make_chunk_hit(chunk_id=1, document_id=1),
-                    make_chunk_hit(chunk_id=2, document_id=2),
-                ],
+                vector_hits=hits,
+                documents=[make_indexed_document(document_id=i) for i in range(1, 23)],
             ),
             embedding_client=_embedding_client(),
         )
         events: list = []
-        result = core.answer("warranty?", on_event=events.append)
-        rec = next(p for p in _records(events) if p.phase == "judge")
-        assert rec.detail["bailed"] is True
-        assert result.outcome_kind == "no_match"
-        # The judge bail short-circuits before synthesis.
-        assert "synthesise" not in _phases(events)
+        core.answer("warranty?", on_event=events.append)
+        rec = next(p for p in _records(events) if p.phase == "order")
+        assert rec.detail == {"scanned": False}
+        assert rec.tokens is None
+        assert llm_client.scan_calls == 0
 
 
 class TestSynthesiseAndRefineDetail:
@@ -481,6 +512,7 @@ class TestSynthesiseAndRefineDetail:
         assert rec.detail == {
             "mode": "exploratory",
             "needs_more": False,
+            "requested": 0,
             "model": "gpt-5.4",
         }
 

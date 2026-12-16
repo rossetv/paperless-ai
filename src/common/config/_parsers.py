@@ -211,11 +211,11 @@ def _resolve_step_provider(
     default: Literal["openai", "ollama", "anthropic"],
 ) -> Literal["openai", "ollama", "anthropic"]:
     """Resolve a per-step provider key (``OCR_PROVIDER``, ``CLASSIFY_PROVIDER``,
-    ``SEARCH_PLANNER_PROVIDER`` / ``_JUDGE_`` / ``_ANSWER_`` / ``_READER_``).
+    ``SEARCH_PLANNER_PROVIDER`` / ``_ANSWER_`` / ``_READER_`` / ``_NOTES_``).
 
     Blank resolves to *default*, which callers seed from ``LLM_PROVIDER`` (the
-    judge from the planner, the reader from the answer step), so a deployment that set only ``LLM_PROVIDER``
-    behaves the same.
+    reader and the notes from the answer step), so a deployment that set only
+    ``LLM_PROVIDER`` behaves the same.
     """
     raw = source.get(key)
     if raw is None or not raw.strip():
@@ -328,10 +328,9 @@ def _resolve_chunk_overlap(source: Mapping[str, str], chunk_size: int) -> int:
 def _resolve_search_max_refinements(source: Mapping[str, str]) -> int:
     """Resolve and validate ``SEARCH_MAX_REFINEMENTS`` — any non-negative count.
 
-    No upper cap. Each pass costs a planner call, an optional judge call and a
-    synthesiser call, so the chat-call ceiling is
-    ``(2 + j) * (1 + SEARCH_MAX_REFINEMENTS)`` with ``j`` = 1 when
-    ``SEARCH_GATE_JUDGE`` is on (6 calls at the defaults).
+    No upper cap. Each refinement pass costs a re-plan and a synthesiser call,
+    so the chat-call ceiling is ``3 + 2 * SEARCH_MAX_REFINEMENTS`` (5 calls at
+    the defaults; see :func:`search.core._max_llm_calls`).
     """
     value = _get_int_env(source, "SEARCH_MAX_REFINEMENTS", 1)
     if value < 0:

@@ -15,7 +15,7 @@ function entry(tag: string) {
       ocr: { models: [`${tag}-ocr-a`, `${tag}-ocr-b`], effort: `${tag}-e1` },
       classify: { models: [`${tag}-cls`], effort: `${tag}-e2` },
       planner: { model: `${tag}-plan`, effort: `${tag}-e3` },
-      judge: { model: `${tag}-judge`, effort: `${tag}-e4` },
+      notes: { model: `${tag}-notes` },
       reader: { model: `${tag}-read` },
       answer: { model: `${tag}-ans`, effort: `${tag}-e5` },
     },
@@ -31,7 +31,7 @@ const allOn = (p: LlmProvider): Record<string, string> => ({
   OCR_PROVIDER: p,
   CLASSIFY_PROVIDER: p,
   SEARCH_PLANNER_PROVIDER: p,
-  SEARCH_JUDGE_PROVIDER: p,
+  SEARCH_NOTES_PROVIDER: p,
   SEARCH_ANSWER_PROVIDER: p,
 });
 
@@ -49,6 +49,19 @@ describe('applyStepProvider', () => {
     });
   });
 
+  it('puts the note writer on the answer job\'s own model when both run on Ollama, and on its default otherwise', () => {
+    const values = { SEARCH_ANSWER_PROVIDER: 'ollama', SEARCH_ANSWER_MODEL: 'qwen3:32b' };
+
+    expect(applyStepProvider(values, 'notes', 'ollama', catalogue)).toEqual({
+      SEARCH_NOTES_PROVIDER: 'ollama',
+      SEARCH_NOTES_MODEL: 'qwen3:32b',
+    });
+    expect(applyStepProvider({ SEARCH_ANSWER_PROVIDER: 'openai' }, 'notes', 'ollama', catalogue)).toEqual({
+      SEARCH_NOTES_PROVIDER: 'ollama',
+      SEARCH_NOTES_MODEL: 'l-notes',
+    });
+  });
+
   it('sets provider, CSV models and effort for a list step', () => {
     expect(applyStepProvider({}, 'ocr', 'anthropic', catalogue)).toEqual({
       OCR_PROVIDER: 'anthropic',
@@ -58,10 +71,9 @@ describe('applyStepProvider', () => {
   });
 
   it('sets a single model for a search step', () => {
-    expect(applyStepProvider({}, 'judge', 'ollama', catalogue)).toEqual({
-      SEARCH_JUDGE_PROVIDER: 'ollama',
-      SEARCH_JUDGE_MODEL: 'l-judge',
-      SEARCH_JUDGE_REASONING_EFFORT: 'l-e4',
+    expect(applyStepProvider({}, 'notes', 'anthropic', catalogue)).toEqual({
+      SEARCH_NOTES_PROVIDER: 'anthropic',
+      SEARCH_NOTES_MODEL: 'a-notes',
     });
   });
 
@@ -79,12 +91,13 @@ describe('applyGlobalProvider', () => {
 
     expect(changes['SEARCH_ANSWER_MODEL']).toBe('l-ans');
     expect(changes['SEARCH_READER_MODEL']).toBe('l-ans');
+    expect(changes['SEARCH_NOTES_MODEL']).toBe('l-ans');
   });
 
   it('changes every chat job and LLM_PROVIDER, and never the search index', () => {
     const values = { LLM_PROVIDER: 'openai', EMBEDDING_PROVIDER: 'openai', EMBEDDING_MODEL: 'x' };
     const changes = applyGlobalProvider(values, 'anthropic', catalogue);
-    expect(Object.keys(changes)).toHaveLength(18);
+    expect(Object.keys(changes)).toHaveLength(17);
     expect(changes['LLM_PROVIDER']).toBe('anthropic');
     expect(Object.keys(changes).some((k) => k.startsWith('EMBEDDING_'))).toBe(false);
     expect(changes['SEARCH_ANSWER_MODEL']).toBe('a-ans');
@@ -119,10 +132,10 @@ describe('describeSetup', () => {
   });
 
   it('detects a mixed setup and lists each step', () => {
-    const d = describeSetup({ ...allOn('openai'), SEARCH_JUDGE_PROVIDER: 'ollama' });
+    const d = describeSetup({ ...allOn('openai'), SEARCH_NOTES_PROVIDER: 'ollama' });
     expect(d.kind).toBe('mixed');
     if (d.kind === 'mixed') {
-      expect(d.byStep.judge).toBe('ollama');
+      expect(d.byStep.notes).toBe('ollama');
       expect(d.byStep.ocr).toBe('openai');
     }
   });
@@ -135,10 +148,10 @@ describe('describeSetup', () => {
     expect(describeSetup({})).toMatchObject({ kind: 'single', provider: 'openai' });
   });
 
-  it('resolves an unset judge to the planner, not LLM_PROVIDER', () => {
-    const d = describeSetup({ LLM_PROVIDER: 'openai', SEARCH_PLANNER_PROVIDER: 'ollama' });
+  it('resolves an unset note writer to the answer job, not LLM_PROVIDER', () => {
+    const d = describeSetup({ LLM_PROVIDER: 'openai', SEARCH_ANSWER_PROVIDER: 'ollama' });
     expect(d.kind).toBe('mixed');
-    if (d.kind === 'mixed') expect(d.byStep.judge).toBe('ollama');
+    if (d.kind === 'mixed') expect(d.byStep.notes).toBe('ollama');
   });
 
   it('resolves unset embeddings to openai whatever LLM_PROVIDER is', () => {
@@ -152,8 +165,8 @@ describe('summariseChanges', () => {
       summariseChanges([
         'OCR_PROVIDER',
         'OCR_MODELS',
-        'SEARCH_JUDGE_MODEL',
-        'SEARCH_JUDGE_REASONING_EFFORT',
+        'SEARCH_NOTES_MODEL',
+        'SEARCH_ANSWER_REASONING_EFFORT',
         'PAPERLESS_URL',
       ]),
     ).toEqual({ providers: 1, models: 2, efforts: 1, other: 1 });
