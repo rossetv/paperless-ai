@@ -32,7 +32,7 @@ import re
 import time
 from dataclasses import dataclass, replace
 from datetime import date
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import structlog
 
@@ -53,6 +53,7 @@ from search.models import (
     Cost,
     CostSummary,
     Coverage,
+    CoverageBasis,
     DateOrder,
     FilterCandidates,
     JudgeCandidate,
@@ -240,7 +241,7 @@ class _MatchSet:
     """Every document in the store the searches were meant for, and how found."""
 
     ids: frozenset[int]
-    basis: Literal["filters", "keywords"]
+    basis: CoverageBasis
 
 
 class SearchCore:
@@ -1371,14 +1372,10 @@ class SearchCore:
                 and not defines_set(spec.filters)
             )
         )
-        # An unfiltered copy of a filtered keyword search is there for recall,
-        # not to say what the question is about.
-        scoped_terms = {terms for terms, f in keyword_specs if f != _EMPTY_FILTERS}
-        keyword_specs = [
-            (terms, f)
-            for terms, f in keyword_specs
-            if f != _EMPTY_FILTERS or terms not in scoped_terms
-        ]
+        if filter_sets or any(f != _EMPTY_FILTERS for _, f in keyword_specs):
+            # An unfiltered keyword search (a recall copy of a scoped one, or
+            # the plan's broad pass) does not say what the question is about.
+            keyword_specs = [(t, f) for t, f in keyword_specs if f != _EMPTY_FILTERS]
         try:
             ids = (
                 self._store_reader.matching_document_ids(filter_sets)
@@ -1394,7 +1391,13 @@ class SearchCore:
         except StoreError as exc:
             log.warning("search.match_count_failed", error=type(exc).__name__)
             return None
-        basis: Literal["filters", "keywords"] = "filters" if filter_sets else "keywords"
+        basis: CoverageBasis = (
+            "filters_and_keywords"
+            if filter_sets and keyword_specs
+            else "filters"
+            if filter_sets
+            else "keywords"
+        )
         return _MatchSet(ids, basis) if ids else None
 
     @staticmethod
@@ -1624,12 +1627,10 @@ class SearchCore:
 
 
 def _union(left: _MatchSet | None, right: _MatchSet | None) -> _MatchSet | None:
-    """Both matching sets as one; found by filters when either was."""
+    """Both matching sets as one, found the ways either was."""
     if left is None or right is None:
         return left or right
-    basis: Literal["filters", "keywords"] = (
-        "filters" if "filters" in (left.basis, right.basis) else "keywords"
-    )
+    basis = left.basis if left.basis == right.basis else "filters_and_keywords"
     return _MatchSet(left.ids | right.ids, basis)
 
 

@@ -494,3 +494,13 @@ def test_a_table_with_a_total_drops_the_rows_that_already_sum_it() -> None:
     assert table["total"] == {"label": "Total paid"}
     (untotalled,) = read_blocks([_table(rows=rows, total=None)], SOURCES)
     assert len(untotalled["rows"]) == 4  # type: ignore[arg-type]
+
+
+def test_a_real_row_named_total_keeps_its_row_and_loses_the_table_total() -> None:
+    rows = [
+        {"cells": ["Shell", 40.0], "cite": [11], "aggregate": False},
+        {"cells": ["Total", 55.0], "cite": [12], "aggregate": False},
+    ]
+    (table,) = read_blocks([_table(rows=rows)], SOURCES)
+    assert [row["cells"][0] for row in table["rows"]] == ["Shell", "Total"]  # type: ignore[index]
+    assert table["total"] is None

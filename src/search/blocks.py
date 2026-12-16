@@ -320,19 +320,45 @@ def _is_aggregate_part(raw: object, label_key: str) -> bool:
     return _flag(raw) is True or named
 
 
-def _is_total_row(raw: object) -> bool:
-    """Whether a row is a sum, average or count: flagged, or its first text cell
-    is nothing but the name of one."""
-    if not isinstance(raw, dict):
-        return False
+def _named_total(raw: Mapping[str, object]) -> bool:
+    """Whether a row's first non-blank text cell is nothing but an aggregate's name."""
     cells = raw.get("cells")
     first = (
         next((c for c in cells if isinstance(c, str) and c.strip()), None)
         if isinstance(cells, list)
         else None
     )
-    named = first is not None and bool(_AGGREGATE_NAME.fullmatch(first))
-    return _flag(raw) is True or named
+    return first is not None and bool(_AGGREGATE_NAME.fullmatch(first))
+
+
+def _is_total_row(raw: object) -> bool:
+    """Whether a row is a sum, average or count: flagged, or named as one."""
+    return isinstance(raw, dict) and (_flag(raw) is True or _named_total(raw))
+
+
+def _without_counted_rows(raw: Mapping[str, object]) -> Mapping[str, object]:
+    """A table with a total, without the rows that already sum its rows.
+
+    A row the model flagged as no aggregate but named like one (a "Total"
+    fuel station) stays, and the table loses its total instead: the app's sum
+    would either count a real sum twice or leave out a real row.
+    """
+    rows = raw.get("rows")
+    if not isinstance(rows, list):
+        return raw
+    kept = [
+        row
+        for row in rows
+        if not (
+            isinstance(row, dict)
+            and (_flag(row) is True or (_flag(row) is None and _named_total(row)))
+        )
+    ]
+    ambiguous = any(
+        isinstance(row, dict) and _flag(row) is False and _named_total(row)
+        for row in kept
+    )
+    return {**raw, "rows": kept, "total": None if ambiguous else raw.get("total")}
 
 
 def _has_total(raw: Mapping[str, object]) -> bool:
@@ -406,7 +432,7 @@ def read_blocks(
         if kind == "table" and _has_total(source):
             # The app adds the rows up itself; a row that already sums them
             # would be counted twice.
-            source = _without_parts(source, "rows", _is_total_row)
+            source = _without_counted_rows(source)
         try:
             block = reader(source, cite)
         except _Invalid:

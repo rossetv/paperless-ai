@@ -25,6 +25,9 @@ NoMatchReason = Literal[
 #: ``"partial"`` (some of it), ``"not_found"`` (the documents do not hold it).
 AnswerStatus = Literal["direct", "partial", "not_found"]
 
+#: How a coverage count was made: by metadata filters, by keywords, or both.
+CoverageBasis = Literal["filters", "keywords", "filters_and_keywords"]
+
 #: The planner's date order for a question about the newest or oldest document.
 DateOrder = Literal["newest", "oldest"]
 
@@ -246,18 +249,20 @@ class SearchStats:
 class Coverage:
     """How much of the matching set an answer was written from.
 
-    ``matched`` is the largest whole-store count of documents matching one of
-    the searches' metadata filters (``basis`` ``"filters"``) or, when no
-    search had such a filter, its keywords (``"keywords"``); ``None`` with a
-    ``None`` basis when nothing could be counted. ``read`` is how many
-    documents the answer step read: when ``matched`` is known, only those
-    within that matching set, so ``read >= matched`` means every match was
-    read.
+    ``matched`` counts, in the whole store, the union of the documents the
+    searches were meant for: those matching each search's sender, type, tag
+    or chosen-documents filter, each semantic search's date range, and each
+    filtered keyword search's terms. ``basis`` says which kinds went in:
+    ``"filters"``, ``"keywords"`` or ``"filters_and_keywords"``. With nothing
+    else to count, an unfiltered keyword search counts alone. ``None``, with
+    a ``None`` basis, when nothing could be counted. ``read`` is how many
+    documents of that set the answer step read, so ``read >= matched`` means
+    every match was read; every document read when ``matched`` is ``None``.
     """
 
     matched: int | None
     read: int
-    basis: Literal["filters", "keywords"] | None
+    basis: CoverageBasis | None
 
 
 @dataclass(frozen=True, slots=True)

@@ -274,8 +274,9 @@ class CoverageResponse(BaseModel):
     """How much of the matching set the answer was written from.
 
     ``matched`` counts every document in the index matching the searches'
-    filters (``basis`` ``"filters"``) or keywords (``"keywords"``), or is
-    ``None`` with a ``None`` basis when nothing could be counted. ``read`` is
+    filters, keywords or both (``basis`` ``"filters"``, ``"keywords"`` or
+    ``"filters_and_keywords"``), or is ``None`` with a ``None`` basis when
+    nothing could be counted. ``read`` is
     how many of those documents the answer read (every document read when
     ``matched`` is ``None``); ``read < matched`` means the answer covers only
     part of the set.
@@ -283,7 +284,7 @@ class CoverageResponse(BaseModel):
 
     matched: int | None
     read: int
-    basis: Literal["filters", "keywords"] | None
+    basis: Literal["filters", "keywords", "filters_and_keywords"] | None
 
 
 class SearchResponse(BaseModel):

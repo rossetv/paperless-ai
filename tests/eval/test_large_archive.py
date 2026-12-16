@@ -130,7 +130,10 @@ def test_a_yearly_total_reports_the_whole_year_and_drops_the_sum(
     result, prompt = _ask(
         archive,
         "What did I pay for electricity in total in 2025?",
-        [_year_spec(ELECTRIC, 2025)],
+        [
+            _year_spec(ELECTRIC, 2025),
+            _make_spec(mode="keyword", keywords=["electricity"], semantic=None),
+        ],
         _total_reply(year_ids),
     )
 
@@ -428,7 +431,7 @@ def test_a_kind_and_a_date_range_count_as_one_set(archive: tuple[Any, Any]) -> N
 def test_a_kind_and_a_keyword_in_a_date_range_count_as_one_set(
     archive: tuple[Any, Any],
 ) -> None:
-    result, _prompt = _ask(
+    result, prompt = _ask(
         archive,
         "What did gas and water cost me in 2024?",
         [
@@ -448,6 +451,8 @@ def test_a_kind_and_a_keyword_in_a_date_range_count_as_one_set(
     assert result.coverage is not None
     # Twelve gas bills, twelve water bills and three newsletters about water.
     assert result.coverage.matched == 27
+    assert result.coverage.basis == "filters_and_keywords"
+    assert "Documents matching the search: 27." in prompt
 
 
 def test_a_semantic_search_with_stray_keywords_counts_by_its_date_range(
@@ -471,3 +476,27 @@ def test_a_semantic_search_with_stray_keywords_counts_by_its_date_range(
 
     assert result.coverage is not None
     assert (result.coverage.matched, result.coverage.read) == (3, 3)
+
+
+def test_a_kind_scoped_keyword_search_is_counted_by_its_kind_alone(
+    archive: tuple[Any, Any],
+) -> None:
+    result, _prompt = _ask(
+        archive,
+        "What did electricity cost me in 2025?",
+        [
+            _make_spec(
+                mode="keyword",
+                semantic=None,
+                keywords=["electricity"],
+                correspondent=ELECTRIC.name,
+                date_from="2025-01-01",
+                date_to="2025-12-31",
+            )
+        ],
+        {"outcome": "answered", "answer": "These [x].", "citations": []},
+        set_question=True,
+    )
+
+    assert result.coverage is not None
+    assert result.coverage.matched == 12
