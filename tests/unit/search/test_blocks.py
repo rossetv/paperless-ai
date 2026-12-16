@@ -599,3 +599,30 @@ def test_an_unflagged_part_named_a_total_still_adds_up() -> None:
     blocks = [_facts(items=[total])]
     assert states_aggregate(blocks)
     assert aggregate_citations(blocks) == {11, 12}
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        _facts(items=[{"label": "Total", "value": "120", "cite": [11]}]),
+        {
+            "type": "timeline",
+            "title": "",
+            "events": [
+                {"date": "2025-01-05", "title": "Count", "detail": "", "cite": [11]}
+            ],
+        },
+        _table(
+            rows=[
+                {"cells": ["Premium", 100.0], "cite": [11]},
+                {"cells": ["Total", 120.0], "cite": [11]},
+            ],
+            total=None,
+        ),
+    ],
+    ids=["fact", "event", "table-row"],
+)
+def test_a_part_named_a_total_from_one_document_is_that_document_s_own(
+    block: object,
+) -> None:
+    assert not states_aggregate([block])
