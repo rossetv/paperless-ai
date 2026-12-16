@@ -73,7 +73,11 @@ export function AiPage(props: PageProps): React.ReactElement {
 
   React.useEffect(() => {
     if (focusKey === null) return;
-    revealField(document.getElementById(`setting-${focusKey.key}`));
+    // In a job's list of models, a box with no id in it is what a link to the setting is about.
+    const empty = Array.from(document.querySelectorAll<HTMLInputElement>(`input[id^="setting-${focusKey.key}-"], input#setting-${focusKey.key}`)).find(
+      (box) => box.value.trim() === '',
+    );
+    revealField(empty ?? document.getElementById(`setting-${focusKey.key}`));
   }, [focusKey]);
 
   const choseOllama = (): void => openProvider('ollama', true);

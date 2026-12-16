@@ -74,7 +74,14 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
   const [said, setSaid] = React.useState('');
   const [adding, setAdding] = React.useState(false);
 
-  const name = (id: string): string => modelLabel(catalogue, id);
+  /** A model by its name, or a row with no id yet by its place. */
+  const name = (id: string, at: number): string =>
+    id.trim() !== '' ? modelLabel(catalogue, id) : at === 0 ? 'empty main model' : `empty backup ${at}`;
+  /** The same, to begin a sentence with. */
+  const spoken = (id: string, at: number): string => {
+    const said = name(id, at);
+    return id.trim() !== '' ? said : said.charAt(0).toUpperCase() + said.slice(1);
+  };
   const place = (at: number, count: number): string => (at === 0 ? 'the main model' : `backup ${at} of ${count - 1}`);
 
   const snapshot = (): void => {
@@ -86,7 +93,7 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
     if (id === undefined || to < 0 || to >= models.length || to === from) return;
     snapshot();
     change(moved(models, from, to), moved(keys, from, to));
-    setSaid(`${name(id)} is now ${place(to, models.length)}.`);
+    setSaid(`${spoken(id, from)} is now ${place(to, models.length)}.`);
   };
 
   // A backup begun by typing in the new backup's box: its own box takes the focus, caret at the end.
@@ -94,11 +101,25 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
   React.useLayoutEffect(() => {
     const key = typeInto.current;
     typeInto.current = null;
-    const box = key === null ? null : rows.current.get(key)?.querySelector('input');
+    // A listed id pasted whole shows as a pick in the list, with no box to type in.
+    const row = key === null ? undefined : rows.current.get(key);
+    const box = row?.querySelector('input') ?? row?.querySelector('select');
     if (box == null) return;
     box.focus();
-    box.setSelectionRange(box.value.length, box.value.length);
+    if (box instanceof HTMLInputElement) box.setSelectionRange(box.value.length, box.value.length);
   });
+
+  // Closing the new backup's picker without adding hands the focus back to adding one.
+  const cancelled = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (!cancelled.current) return;
+    cancelled.current = false;
+    addRef.current?.focus();
+  });
+  const cancelAdding = (): void => {
+    cancelled.current = true;
+    setAdding(false);
+  };
 
   // Where the focus goes once a removed row is gone: the Remove that took its place, or adding one.
   const focusAfter = React.useRef<{ key: string } | null>(null);
@@ -168,7 +189,7 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
     const id = models[drag.from];
     if (commit && drag.to !== drag.from && id !== undefined) {
       change(moved(models, drag.from, drag.to), moved(keys, drag.from, drag.to));
-      setSaid(`${name(id)} is now ${place(drag.to, models.length)}.`);
+      setSaid(`${spoken(id, drag.from)} is now ${place(drag.to, models.length)}.`);
     }
   };
 
@@ -231,7 +252,7 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
                 <button
                   type="button"
                   className={styles['action']}
-                  aria-label={`Move ${name(model)} up`}
+                  aria-label={`Move ${name(model, i)} up`}
                   data-action="up"
                   aria-disabled={first}
                   onClick={() => move(i, i - 1)}
@@ -241,7 +262,7 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
                 <button
                   type="button"
                   className={styles['action']}
-                  aria-label={`Move ${name(model)} down`}
+                  aria-label={`Move ${name(model, i)} down`}
                   aria-disabled={last}
                   onClick={() => move(i, i + 1)}
                 >
@@ -251,13 +272,13 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
                   <button
                     type="button"
                     className={styles['action']}
-                    aria-label={`Remove ${name(model)}`}
+                    aria-label={`Remove ${name(model, i)}`}
                     data-action="remove"
                     onClick={() => {
                       snapshot();
                       const left = keys.filter((_, at) => at !== i);
                       focusAfter.current = { key: left[i] ?? left[i - 1] ?? '' };
-                      setSaid(`${name(model)} removed.`);
+                      setSaid(`${spoken(model, i)} removed.`);
                       change(
                         models.filter((_, at) => at !== i),
                         keys.filter((_, at) => at !== i),
@@ -273,7 +294,12 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
         })}
       </ol>
       {adding ? (
-        <div className={styles['new']}>
+        <div
+          className={styles['new']}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') cancelAdding();
+          }}
+        >
           <ModelPicker
             id={`${idBase}-new`}
             label={`${label} new backup`}
@@ -292,7 +318,7 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
               change([...saved, next], [...(saved.length === 0 ? [] : keys), key]);
             }}
           />
-          <button type="button" className={styles['cancel']} onClick={() => setAdding(false)}>
+          <button type="button" className={styles['cancel']} onClick={cancelAdding}>
             Cancel
           </button>
         </div>

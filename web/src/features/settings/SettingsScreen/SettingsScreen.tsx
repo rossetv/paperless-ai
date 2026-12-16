@@ -17,7 +17,7 @@ import { useUnsavedSettings } from '../useUnsavedSettings';
 import { isConfigured, servicesOf, useConnectionStatus } from '../useConnectionStatus';
 import type { Service } from '../useConnectionStatus';
 import { missingCredential, providersInUse } from '../aiSummary';
-import { PROVIDER_NAMES } from '../providerSwitch';
+import { JOBS, PROVIDER_NAMES } from '../providerSwitch';
 import { AiPage } from '../AiPage/AiPage';
 import { FieldPage } from '../FieldPage/FieldPage';
 import { Overview, SettingsList } from '../Overview/Overview';
@@ -61,7 +61,7 @@ function toDraft(items: SettingItem[]): SettingsDraft {
 }
 
 /** The settings that hold a job's models as a list, tried in turn. */
-const MODEL_LIST_KEYS = ['OCR_MODELS', 'CLASSIFY_MODELS'];
+const MODEL_LIST_KEYS = JOBS.filter((def) => def.list).map((def) => def.model);
 
 const JUDGE_KEYS = [
   'SEARCH_JUDGE_PROVIDER',
