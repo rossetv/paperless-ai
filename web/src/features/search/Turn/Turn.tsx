@@ -88,10 +88,12 @@ function statusLine(outcome: TurnOutcome, result: AskResponse, sourceCount: numb
 
 /** How much of the matching set a partial answer read, or null when it read all of it or the set was not counted. */
 function coverageLine(result: AskResponse): string | null {
-  const coverage = result.coverage;
-  if (result.answer_status !== 'partial' || coverage == null || coverage.matched === null) return null;
-  if (coverage.read >= coverage.matched) return null;
-  return `Read ${coverage.read.toLocaleString('en-GB')} of ${plural(coverage.matched, 'matching document')}`;
+  if (result.answer_status !== 'partial') return null;
+  // Read off the wire unchecked: anything but two finite counts draws no line.
+  const { read, matched } = (result.coverage ?? {}) as { read?: unknown; matched?: unknown };
+  if (typeof read !== 'number' || !Number.isFinite(read)) return null;
+  if (typeof matched !== 'number' || !Number.isFinite(matched) || read >= matched) return null;
+  return `Read ${read.toLocaleString('en-GB')} of ${plural(matched, 'matching document')}`;
 }
 
 /** By when a new answer's actions are fully in, however long the answer takes to reveal. */
