@@ -477,6 +477,9 @@ class SearchCore:
         conversation_id: str | None = None,
         owner: str | None = None,
         app_db_path: str | None = None,
+        should_stop: Callable[[], bool] | None = None,
+        max_seconds: float | None = None,
+        answer_seconds: float | None = None,
     ) -> SearchResult:
         """Answer *query* with the answering agent, continuing a conversation.
 
@@ -502,6 +505,12 @@ class SearchCore:
             on_cache_hit: Called once when the result is served from the cache.
             on_usage: Called with each model call's usage as the call returns,
                 so a caller can charge a search that raises for what it spent.
+            should_stop: Says the asker has gone; the agent then makes no
+                further model call, and its result is not to be shown.
+            max_seconds: Replaces the agent's time ceiling from Settings, for
+                a caller that cannot wait as long.
+            answer_seconds: Replaces the room past that ceiling for the turns
+                that write the answer.
 
         Raises:
             ToolsUnsupported: the answer model cannot call tools.
@@ -583,6 +592,9 @@ class SearchCore:
             settings=self._settings,
             emit=forward,
             usage_sink=_UsageSink(on_usage),
+            should_stop=should_stop,
+            max_seconds=max_seconds,
+            answer_seconds=answer_seconds,
         )
         steps = tuple(
             _answer_record(step, run.usage)
@@ -603,7 +615,13 @@ class SearchCore:
                 trace=SearchTrace(phases=steps),
                 cost=run.usage,
             ),
-            answer_status="partial" if run.budget_reached else "direct",
+            answer_status=(
+                "partial"
+                if run.budget_reached
+                else "not_found"
+                if run.not_found
+                else "direct"
+            ),
             status_reason=_LIMIT_REASON if run.budget_reached else None,
             blocks=tuple(run.blocks),
             steps=steps,
