@@ -382,3 +382,49 @@ def test_document_routes_use_the_current_paperless_settings(
     assert document["paperless_url"].startswith(expected_url)
     assert library["documents"][0]["paperless_url"].startswith(expected_url)
     assert paperless_class.call_args.args[0].PAPERLESS_TOKEN == expected_token
+
+
+def test_stored_answers_follow_the_answer_settings_across_rebuilds(tmp_path) -> None:
+    """A rebuild for new answer settings stops serving the stored answers made
+    under the old ones, and serves them again once those settings come back."""
+    from appdb import config as config_store
+    from appdb.connection import connect
+    from appdb.schema import ensure_schema
+    from common.config import _SETTINGS_CACHE
+    from search import cache as result_cache
+    from search.api import _reset_core_cache_for_test, _resolve_search_core
+    from tests.helpers.factories import make_search_result
+
+    app_db = str(tmp_path / "app.db")
+    conn = connect(app_db)
+    ensure_schema(conn)
+    conn.close()
+    env = {
+        "APP_DB_PATH": app_db,
+        "INDEX_DB_PATH": str(tmp_path / "index.db"),
+        "PAPERLESS_TOKEN": "t",
+        "OPENAI_API_KEY": "k",
+    }
+    key = result_cache.build_cache_key(query="q", filters=None, index_version="1:1")
+
+    def set_answer_model(model: str):
+        c = connect(app_db)
+        config_store.set_value(c, "SEARCH_ANSWER_MODEL", model)
+        c.close()
+        _resolve_search_core(app_db)
+        return result_cache.get_search_result_cache(14400)
+
+    with (
+        patch.dict(os.environ, env, clear=True),
+        patch("search.api._resolve_components", return_value=("core", "reader")),
+        patch("search.api.setup_libraries"),
+        patch("search.api.llm_limiter"),
+    ):
+        _SETTINGS_CACHE.pop(app_db, None)
+        _reset_core_cache_for_test()
+        set_answer_model("model-a").put(key, make_search_result(answer="from a"))
+
+        assert set_answer_model("model-b").get(key) is None
+        served = set_answer_model("model-a").get(key)
+
+    assert served is not None and served.answer == "from a"
