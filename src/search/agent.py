@@ -424,15 +424,29 @@ def _drop_oldest_turns(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     tool call loses its result and a kept turn keeps its thinking. They are
     dropped down to a quarter of the context at once, so the kept history,
     and the cached prompt with it, stays the same for the next few follow-ups.
+    The latest turn is always kept, so a follow-up never loses what it follows:
+    when it alone is past the quarter, its tool results are shortened, oldest
+    first, and its thinking, which must go back as it was, is left whole.
     """
     total = sum(_sent_chars(i) for i in items)
     if total <= _CONTEXT_CHARS // 2:
         return items
-    for index, item in enumerate(items):
+    starts = [n for n, i in enumerate(items) if i.get("role") == "user"]
+    if not starts:
+        return []
+    start = starts[-1]
+    for index, item in enumerate(items[:start]):
         if item.get("role") == "user" and total <= _CONTEXT_CHARS // 4:
-            return items[index:]
+            start = index
+            break
         total -= _sent_chars(item)
-    return []
+    kept: list[dict[str, Any]] = []
+    for item in items[start:]:
+        if total > _CONTEXT_CHARS // 4 and item.get("role") == "tool":
+            total -= _sent_chars(item) - len(SHORTENED_TEXT)
+            item = {**item, "content": SHORTENED_TEXT}
+        kept.append(item)
+    return kept
 
 
 def _sent_chars(item: dict[str, Any]) -> int:
