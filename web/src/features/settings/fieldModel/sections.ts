@@ -415,7 +415,7 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
           {
             key: 'SEARCH_RELEVANCE_MIN_SIMILARITY',
             label: 'Closest match needed',
-            hint: 'With nothing this close and no word matching, the answer says nothing was found. 0 shows everything; default 0.60.',
+            hint: 'When nothing is this close, the answer is told the match is weak and looks at fewer documents; it still decides for itself whether any answers. Default 0.60.',
             control: { kind: 'number', min: 0, max: 1, step: 0.01 },
           },
           {
