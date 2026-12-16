@@ -58,8 +58,6 @@ test.describe('saving a job\'s models', () => {
     // different job, and only one Chromium project of each kind saves, so no two runs reorder the same list at once.
     const job = isPhone(testInfo) ? 'Reading scans' : 'Sorting and tagging';
     const saves = savesToStage(testInfo);
-    // A second Chromium width would only repeat the first, and read the stage while that one saves it.
-    test.skip(testInfo.project.name.startsWith('chromium') && !saves, 'another Chromium width does this one');
     const target = stage('populated');
     await signIn(page, target, user(target, 'admin'));
     await page.goto(`${target.url}/settings/ai`);
@@ -290,6 +288,9 @@ test('an empty backup keeps its Backup label beside its handle after its job is 
   const field = await empty.getByRole('textbox').boundingBox();
   if (label === null || handle === null || field === null) throw new Error('the row is not on screen');
   await capture(page, testInfo, 'empty backup');
+  const left = (row: Locator) => row.locator('select, input').first().evaluate((el) => Math.round(el.getBoundingClientRect().left));
+  const filled = list.getByRole('listitem').filter({ has: page.getByRole('combobox') }).first();
+  expect(await left(empty), 'the empty row\'s picker lines up with the filled rows\'').toBe(await left(filled));
   expect(label.width, 'the label is drawn, not only there for a screen reader').toBeGreaterThan(20);
   expect(label.x).toBeGreaterThanOrEqual(handle.x + handle.width);
   expect(label.x + label.width).toBeLessThanOrEqual(field.x);
