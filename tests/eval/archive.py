@@ -212,12 +212,15 @@ class RecordingLLM(ScriptedLLMClient):
         super().__init__(*args, **kwargs)
         self.planner_prompts: list[str] = []
         self.synthesiser_prompts: list[str] = []
+        self.judge_prompts: list[str] = []
 
     def route(self, *, model: str, messages: list[dict[str, str]], **kw: Any) -> Any:
         system = next((m["content"] for m in messages if m["role"] == "system"), "")
         user = "\n".join(m["content"] for m in messages if m["role"] == "user")
         if "search-query planning engine" in system:
             self.planner_prompts.append(user)
-        elif "document-relevance judge" not in system:
+        elif "document-relevance judge" in system:
+            self.judge_prompts.append(user)
+        else:
             self.synthesiser_prompts.append(user)
         return super().route(model=model, messages=messages, **kw)

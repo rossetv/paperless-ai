@@ -126,3 +126,9 @@ def test_newest_document_chunks_reads_the_newest_of_the_ids(
         (24, "gas meter reading part 0"),
         (12, "gas meter reading part 0"),
     ]
+
+
+def test_newest_document_chunks_orders_by_date_not_id(reader: StoreReader) -> None:
+    # Bill 13 is dated 13 January, bill 12 on 12 December.
+    hits = reader.newest_document_chunks({12, 13}, documents=1, per_doc=1)
+    assert [h.document_id for h in hits] == [12]

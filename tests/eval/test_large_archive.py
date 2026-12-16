@@ -16,6 +16,7 @@ import pytest
 
 from search.models import SearchResult
 from search.wire import to_search_response
+from store import StoreError
 from store.reader import StoreReader
 from store.writer import StoreWriter
 from tests.eval.archive import DIMENSIONS, FakeEmbeddingClient, RecordingLLM
@@ -53,19 +54,33 @@ def _ask(
     order: str | None = None,
     set_question: bool | None = None,
     judge: str | None = None,
+    replies: list[dict[str, object]] | None = None,
+    replan: list[dict[str, object]] | None = None,
+    recorder: list[RecordingLLM] | None = None,
     **overrides: Any,
 ) -> tuple[SearchResult, str]:
-    """Answer *query* with a scripted plan and reply; return the result and prompt.
+    """Answer *query* with a scripted plan and reply; return the result and the
+    last prompt the answer step was sent.
 
     A *set_question* of None leaves the field out of the plan, as a planner
-    without a schema may.
+    without a schema may. *replies* go before *synth*, *replan* is the
+    re-plan's specs, and *recorder* receives the scripted model.
     """
     settings, reader = archive
     plan = json.loads(planner_response_json(specs=specs))
     plan["order"] = order
     if set_question is not None:
         plan["set_question"] = set_question
-    llm = RecordingLLM(json.dumps(plan), [json.dumps(synth)], judge_response=judge)
+    llm = RecordingLLM(
+        json.dumps(plan),
+        [json.dumps(reply) for reply in [*(replies or []), synth]],
+        judge_response=judge,
+        replan_response=(
+            json.dumps({**plan, "specs": replan}) if replan is not None else None
+        ),
+    )
+    if recorder is not None:
+        recorder.append(llm)
     if overrides:
         settings = make_search_settings(
             INDEX_DB_PATH=settings.INDEX_DB_PATH,
@@ -79,7 +94,7 @@ def _ask(
         embedding_client=FakeEmbeddingClient(),
     )
     result = core.answer(query)
-    return result, "\n".join(llm.synthesiser_prompts)
+    return result, llm.synthesiser_prompts[-1] if llm.synthesiser_prompts else ""
 
 
 def _read_ids(prompt: str) -> set[int]:
@@ -594,24 +609,162 @@ def test_a_lookup_keeps_what_the_recall_copy_brings(archive: tuple[Any, Any]) ->
     assert outside, "documents outside the year still reach the writer"
 
 
-def test_a_set_question_left_with_nothing_inside_reads_the_set_s_newest(
+def _judged_away(
+    archive: tuple[Any, Any],
+    bills: list[int],
+    spec: dict[str, object],
+    **overrides: Any,
+) -> tuple[SearchResult, str, set[int]]:
+    """Ask for the bills' total while the judge drops every one of them it sees.
+
+    Returns the result, the answer step's prompt and the bills the judge saw.
+    """
+    recorder: list[RecordingLLM] = []
+    result, prompt = _ask(
+        archive,
+        "What did my electricity bills come to?",
+        # The broad search brings in water bills, which the judge keeps.
+        [spec, _make_spec(semantic="water bill")],
+        _total_reply(bills),
+        set_question=True,
+        judge=judge_response_json(dropped_document_ids=bills),
+        recorder=recorder,
+        SEARCH_GATE_JUDGE=True,
+        **overrides,
+    )
+    seen = _read_ids("\n".join(recorder[0].judge_prompts)) & set(bills)
+    return result, prompt, seen
+
+
+YEAR_2025 = [bill_id(ELECTRIC, 2025, m) for m in range(1, 13)]
+
+
+def test_the_fill_never_reads_a_document_the_judge_dropped(
     archive: tuple[Any, Any],
 ) -> None:
-    year_ids = [bill_id(ELECTRIC, 2025, m) for m in range(1, 13)]
+    every = [bill_id(ELECTRIC, y, m) for y in (2023, 2024, 2025) for m in range(1, 13)]
+    result, prompt, rejected = _judged_away(
+        archive,
+        every,
+        _make_spec(semantic="electricity bill", correspondent=ELECTRIC.name),
+        SEARCH_TOP_K=10,
+        SEARCH_PER_SPEC_K=2,
+    )
+
+    read = _read_ids(prompt)
+    assert rejected, "the judge saw some of the bills"
+    assert read and read <= set(every) - rejected
+    assert result.coverage is not None and result.coverage.matched == 36
+
+
+def test_with_every_set_document_judged_away_the_answer_is_partial(
+    archive: tuple[Any, Any],
+) -> None:
+    result, prompt, rejected = _judged_away(
+        archive,
+        YEAR_2025,
+        _year_spec(ELECTRIC, 2025),
+        SEARCH_TOP_K=20,
+        SEARCH_PER_SPEC_K=20,
+    )
+
+    assert rejected == set(YEAR_2025)
+    assert not _read_ids(prompt) & rejected
+    assert result.coverage is not None and result.coverage.matched is None
+    assert result.answer_status == "partial"
+    assert all(block.get("total") is None for block in result.blocks)
+
+
+def test_a_refinement_reads_nothing_from_outside_the_set(
+    archive: tuple[Any, Any],
+) -> None:
     result, prompt = _ask(
         archive,
         "What did my electricity bills in 2025 come to?",
         [_year_spec(ELECTRIC, 2025)],
-        _total_reply(year_ids),
+        _total_reply(YEAR_2025),
         set_question=True,
-        # The judge drops every bill of the year and keeps what recall found.
-        judge=judge_response_json(dropped_document_ids=year_ids),
+        replies=[{"outcome": "needs_more", "adjustment": "older bills"}],
+        replan=[_make_spec(semantic="water bill")],
+        SEARCH_TOP_K=20,
+        SEARCH_PER_SPEC_K=20,
+    )
+
+    assert result.stats.refined
+    assert _read_ids(prompt) == set(YEAR_2025)
+    assert {source.document_id for source in result.sources} <= set(YEAR_2025)
+    assert result.coverage is not None
+    assert (result.coverage.matched, result.coverage.read) == (12, 12)
+
+
+def test_a_document_kept_earlier_is_read_once_the_set_takes_it_in(
+    archive: tuple[Any, Any],
+) -> None:
+    water_2024 = {bill_id(WATER, 2024, m) for m in range(1, 13)}
+    recorder: list[RecordingLLM] = []
+    _result, prompt = _ask(
+        archive,
+        "What did electricity in 2025 and water in 2024 cost me?",
+        [_year_spec(ELECTRIC, 2025), _make_spec(semantic="water bill 2024")],
+        _total_reply(YEAR_2025),
+        set_question=True,
+        judge=judge_response_json(relevant_document_ids=[]),
+        replies=[{"outcome": "needs_more", "adjustment": "the water bills"}],
+        replan=[_year_spec(ELECTRIC, 2025), _year_spec(WATER, 2024)],
+        recorder=recorder,
         SEARCH_GATE_JUDGE=True,
         SEARCH_TOP_K=20,
         SEARCH_PER_SPEC_K=20,
     )
 
-    read = _read_ids(prompt)
-    assert read and read <= set(year_ids)
-    assert bill_id(ELECTRIC, 2025, 12) in read
-    assert result.coverage is not None and result.coverage.matched == 12
+    first_judged = _read_ids(recorder[0].judge_prompts[0]) & water_2024
+    assert first_judged, "the first pass's judge kept some of 2024's water bills"
+    assert first_judged <= _read_ids(prompt)
+
+
+def test_a_store_error_in_the_fill_keeps_the_reading_and_claims_no_total(
+    archive: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: object, **_kwargs: object) -> object:
+        raise StoreError("newest_document_chunks query failed")
+
+    monkeypatch.setattr(archive[1], "newest_document_chunks", broken)
+    every = [bill_id(ELECTRIC, y, m) for y in (2023, 2024, 2025) for m in range(1, 13)]
+    result, prompt, _rejected = _judged_away(
+        archive,
+        every,
+        _make_spec(semantic="electricity bill", correspondent=ELECTRIC.name),
+        SEARCH_TOP_K=10,
+        SEARCH_PER_SPEC_K=2,
+    )
+
+    assert _read_ids(prompt), "the judged reading still reaches the writer"
+    assert result.coverage is not None and result.coverage.matched is None
+    assert result.answer_status == "partial"
+
+
+def test_keyword_sets_joined_by_a_broad_keyword_search_stay_keywords(
+    archive: tuple[Any, Any],
+) -> None:
+    result, _prompt = _ask(
+        archive,
+        "What did gas in 2024 and water cost me?",
+        [
+            _make_spec(
+                mode="keyword",
+                semantic=None,
+                keywords=["gas"],
+                date_from="2024-01-01",
+                date_to="2024-12-31",
+            ),
+            _make_spec(mode="keyword", semantic=None, keywords=["water"]),
+        ],
+        {"outcome": "answered", "answer": "These [x].", "citations": []},
+        set_question=True,
+        SEARCH_TOP_K=20,
+        SEARCH_PER_SPEC_K=20,
+    )
+
+    assert result.coverage is not None
+    assert result.coverage.matched is not None and result.coverage.matched > 15
+    assert result.coverage.basis == "keywords"
