@@ -6,7 +6,7 @@ import sqlite3
 
 from appdb.migrations import run_migrations
 
-SCHEMA_VERSION: int = 11
+SCHEMA_VERSION: int = 12
 
 # v1: users and sessions. role and status are CHECK-constrained so a bad write
 # fails at the database. sessions.token_hash is the SHA-256 hex of the cookie
@@ -225,6 +225,25 @@ CREATE TABLE IF NOT EXISTS classifier_attempts (
     attempts   INTEGER NOT NULL,
     updated_at TEXT NOT NULL
 );
+"""
+
+
+# v12: answer_cache, search answers kept across restarts. key_hash is the
+# SHA-256 hex of everything that identifies an answer; index_version and
+# fingerprint are kept apart so rows that no longer match can be pruned.
+# result_json is the whole serialised result.
+SCHEMA_V12: str = """
+CREATE TABLE IF NOT EXISTS answer_cache (
+    key_hash      TEXT PRIMARY KEY,
+    asker         TEXT NOT NULL,
+    index_version TEXT NOT NULL,
+    fingerprint   TEXT NOT NULL,
+    result_json   TEXT NOT NULL,
+    created_at    TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_answer_cache_asker_created
+    ON answer_cache (asker, created_at);
 """
 
 
