@@ -7,6 +7,7 @@ with :meth:`ScriptedLLMClient.route`, which returns canned JSON payloads.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -139,6 +140,43 @@ def judge_response_json(
     return json.dumps({"verdicts": built})
 
 
+def fact_reader_response_json(documents: list[dict[str, Any]]) -> str:
+    """Return a fact-reader reply over *documents*.
+
+    Each document is ``{"document_id", "matches", "values"}`` with ``reason``
+    optional; each value is ``{"field", "value", "quote"}`` with ``currency``
+    optional.
+    """
+    return json.dumps(
+        {
+            "documents": [
+                {
+                    "reason": "",
+                    **d,
+                    "values": [{"currency": "", **v} for v in d.get("values", [])],
+                }
+                for d in documents
+            ]
+        }
+    )
+
+
+def set_answer_response_json(
+    answer: str, citations: list[int] | None = None, answer_status: str = "direct"
+) -> str:
+    """Return a set-answer writer reply."""
+    return json.dumps(
+        {"answer": answer, "citations": citations or [], "answer_status": answer_status}
+    )
+
+
+def _text_of(content: object) -> str:
+    """A message's text, whether one string or a list of text parts."""
+    if isinstance(content, list):
+        return "".join(part.get("text", "") for part in content)
+    return str(content)
+
+
 class ScriptedLLMClient:
     """A scripted ``_create_completion`` shared by every LLM stage.
 
@@ -150,6 +188,10 @@ class ScriptedLLMClient:
     the last one is reused, so an over-eager loop shows up in the counts rather
     than crashing. A re-plan reuses *planner_response* unless *replan_response*
     is given.
+
+    *fact_reader_response* answers the document fact reader: a fixed reply, or
+    a function of the user message (one call reads one pack of documents).
+    *set_answer_response* answers the set-answer writer.
     """
 
     def __init__(
@@ -158,6 +200,8 @@ class ScriptedLLMClient:
         synthesiser_responses: list[str],
         judge_response: str | None = None,
         replan_response: str | None = None,
+        fact_reader_response: str | Callable[[str], str] | None = None,
+        set_answer_response: str | None = None,
     ) -> None:
         self._planner_response = planner_response
         self._synthesiser_responses = synthesiser_responses
@@ -167,22 +211,30 @@ class ScriptedLLMClient:
         self.replan_calls = 0
         self.synthesiser_calls = 0
         self.judge_calls = 0
+        self._fact_reader_response = fact_reader_response
+        self._set_answer_response = set_answer_response
+        self.fact_reader_calls = 0
+        self.set_answer_calls = 0
 
     @property
     def total_calls(self) -> int:
-        """Total LLM chat calls — planner + re-plan + judge + synthesiser."""
+        """Total LLM chat calls of every stage."""
         return (
             self.planner_calls
             + self.replan_calls
             + self.judge_calls
             + self.synthesiser_calls
+            + self.fact_reader_calls
+            + self.set_answer_calls
         )
 
-    def route(self, *, model: str, messages: list[dict[str, str]], **_: Any) -> Any:
+    def route(self, *, model: str, messages: list[dict[str, Any]], **_: Any) -> Any:
         """Stand-in for ``OpenAIChatMixin._create_completion``."""
         system = next((m["content"] for m in messages if m["role"] == "system"), "")
+        user = _text_of(
+            next((m["content"] for m in messages if m["role"] == "user"), "")
+        )
         if "search-query planning engine" in system:
-            user = next((m["content"] for m in messages if m["role"] == "user"), "")
             if "This is a RE-PLAN." in user:
                 self.replan_calls += 1
                 return make_chat_completion(
@@ -200,6 +252,25 @@ class ScriptedLLMClient:
                     "judge call made but no judge_response was scripted"
                 )
             return make_chat_completion(self._judge_response)
+
+        if "You are a document fact reader" in system:
+            self.fact_reader_calls += 1
+            reply = self._fact_reader_response
+            if reply is None:
+                raise AssertionError(
+                    "fact reader call made but no fact_reader_response was scripted"
+                )
+            return make_chat_completion(
+                reply if isinstance(reply, str) else reply(user)
+            )
+
+        if "You are a set-answer writer" in system:
+            self.set_answer_calls += 1
+            if self._set_answer_response is None:
+                raise AssertionError(
+                    "set-answer call made but no set_answer_response was scripted"
+                )
+            return make_chat_completion(self._set_answer_response)
 
         # Anything else is a synthesiser call.
         self.synthesiser_calls += 1
