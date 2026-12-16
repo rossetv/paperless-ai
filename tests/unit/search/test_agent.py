@@ -366,6 +366,31 @@ def test_a_length_stop_asks_again_with_more_room(tools, monkeypatch) -> None:
     first, second = (r["max_tokens"] for r in model.requests)
     assert second > first
     assert len(model.requests) == 2
+    assert result.budget_reached is False
+
+
+def test_a_full_context_window_is_not_asked_again_and_the_answer_is_partial(
+    tools, monkeypatch
+) -> None:
+    model = FakeModel(_turn("Cut off mid", stop="context"), _turn("Unwanted."))
+    result = _run(model, monkeypatch)
+
+    assert len(model.requests) == 1
+    assert result.answer == "Cut off mid"
+    assert result.budget_reached is True
+
+
+@pytest.mark.parametrize("final", [False, True], ids=["text", "final_answer"])
+def test_an_answer_still_cut_off_with_more_room_is_partial(
+    tools, monkeypatch, final
+) -> None:
+    calls = [_call("final_answer", "f", answer="Cut off mid")] if final else None
+    model = FakeModel(_turn("" if final else "Cut off mid", calls, stop="length"))
+    result = _run(model, monkeypatch)
+
+    assert len(model.requests) == 2
+    assert result.answer == "Cut off mid"
+    assert result.budget_reached is True
 
 
 def test_steps_are_emitted_in_order_as_they_start_and_end(tools, monkeypatch) -> None:
