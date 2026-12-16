@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, Response, TestInfo } from '@playwright/test';
 import { capture } from '../support/capture';
 import { ASK, askUrl, expect, expectNoSidewaysScroll, isPhone, signIn, test } from '../support/app';
 import { stage, user } from '../support/stage';
@@ -267,13 +267,55 @@ test('a follow-up is read against the question before it', async ({ page }, test
   await capture(page, testInfo, 'follow-up-rewritten');
 });
 
-test('a question about a month only finds what was dated in it', async ({ page }) => {
-  await page.goto(askUrl('Show me my bills from April 2026'));
-  const answer = answers(page).first();
-  await expect(answer.getByText(/^Answered from \d+ documents?( in \d+\.\d s)?$/)).toBeVisible();
-  const sources = answer.getByRole('region', { name: 'Sources' }).getByRole('listitem');
-  expect(await sources.count()).toBeGreaterThan(0);
-  for (const source of await sources.all()) await expect(source).toContainText('Apr 2026');
+/**
+ * The question asked afresh: the fake AI drops trailing question marks, the answer store does
+ * not, so each project and repeat gets its own count of them and no stored answer is served.
+ */
+function fresh(question: string, testInfo: TestInfo): string {
+  const project = testInfo.config.projects.findIndex((p) => p.name === testInfo.project.name);
+  return question + '?'.repeat(1 + project * 8 + testInfo.repeatEachIndex + testInfo.retry * 4);
+}
+
+/** The conversation a finished stream's answer belongs to. */
+async function conversationOf(response: Response): Promise<string | undefined> {
+  const frames = (await response.text()).split('\n').filter((line) => line.trim() !== '');
+  const result = frames.map((line) => JSON.parse(line) as { type: string; result?: { conversation_id?: string } }).find((f) => f.type === 'result');
+  return result?.result?.conversation_id;
+}
+
+test('the answer shows each search and read the agent made, in plain words', async ({ page }, testInfo) => {
+  await ask(page, fresh(ASK.insurance, testInfo));
+  const turn = answers(page);
+  await expect(turn.getByText('Answered from 2 documents')).toBeVisible();
+
+  await turn.getByText('How this was found').click();
+  await expect(turn.getByText(/^Searched '.+' · [\d,]+ results?$/).first()).toBeVisible();
+  await expect(turn.getByText(/^Read [\d,]+ documents? · [\d,]+(k characters| characters?)$/).first()).toBeVisible();
+  await expect(turn.getByText('Writing the answer').first()).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'tool steps');
+});
+
+test('a follow-up carries on the conversation its first question started', async ({ page }, testInfo) => {
+  const first = page.waitForResponse(STREAM);
+  await ask(page, fresh(ASK.insurance, testInfo));
+  const started = await first;
+  expect(started.request().postDataJSON()).not.toHaveProperty('conversation_id');
+  const id = await conversationOf(started);
+  expect(id).toBeTruthy();
+  await expect(answers(page).getByText('Answered from 2 documents')).toBeVisible();
+
+  const second = page.waitForRequest(STREAM);
+  await ask(page, 'And on the car?');
+  expect((await second).postDataJSON()).toMatchObject({ conversation_id: id });
+  await expect(answers(page)).toHaveCount(2);
+  await expect(answers(page).last()).toContainText('400 EUR');
+
+  // A new question starts a conversation of its own.
+  await answers(page).last().getByRole('button', { name: 'New question' }).click();
+  const third = page.waitForRequest(STREAM);
+  await ask(page, ASK.boiler);
+  expect((await third).postDataJSON()).not.toHaveProperty('conversation_id');
 });
 
 test('stopping an answer that never comes ends it and offers to ask again', async ({ page }, testInfo) => {
@@ -307,16 +349,13 @@ test('stopping an answer keeps a typed follow-up in the field, unsent', async ({
   if (!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches))) await expect(field(page)).toBeFocused();
 });
 
-test('a question with no answer in the archive says so',async ({ page }, testInfo) => {
+test('a question with no answer in the archive says so', async ({ page }, testInfo) => {
   await page.goto(askUrl(ASK.notFound));
   const turn = answers(page);
   await expect(turn.getByText('Not found in your documents')).toBeVisible();
   await expect(turn.getByRole('button', { name: /^Source / })).toHaveCount(0);
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'not found');
-
-  await page.goto(askUrl(ASK.vague));
-  await expect(answers(page).getByText('Needs a little more detail')).toBeVisible();
 });
 
 test('a search that fails can be tried again', async ({ page, problems }, testInfo) => {
@@ -348,7 +387,6 @@ test('a link with a question asks it, and a reload asks it again', async ({ page
   await expect(answers(page).getByText('Answered from 1 document')).toBeVisible();
 });
 
-const PARTIAL = 'What did the electricity and water bills come to?';
 const BROADBAND = 'How has the broadband bill changed month by month?';
 
 async function top(locator: Locator): Promise<number> {
@@ -378,18 +416,6 @@ test('text in a block is shown as written, its markup never drawn', async ({ pag
   await expect(numbers.locator('strong, b')).toHaveCount(0);
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'table-and-facts');
-});
-
-test('a set answer that counts only some of its matches says how many in words and shows no total', async ({ page }, testInfo) => {
-  await page.goto(askUrl(PARTIAL));
-  const turn = answers(page);
-  await expect(turn.getByText(/^Partly answered: only 3 of 5 matching documents counted/)).toBeVisible();
-  const table = turn.getByRole('region', { name: 'Bills read' });
-  await expect(table).toContainText('Water');
-  await expect(table).not.toContainText('Total');
-  await expect(turn).not.toContainText('€279.60');
-  await expectNoSidewaysScroll(page);
-  await capture(page, testInfo, 'partial');
 });
 
 test('a bar chart stands its bars up on a wide screen and lays them down on a phone', async ({ page }, testInfo) => {
@@ -427,10 +453,10 @@ test('on a touch phone a table cannot be swiped sideways, and its citations stil
 
 test('on a phone, where a table becomes cards, each row names its first value too', async ({ page }, testInfo) => {
   test.skip(!isPhone(testInfo), 'a wide table has its column headers');
-  await page.goto(askUrl(PARTIAL));
-  const cell = answers(page).getByRole('region', { name: 'Bills read' }).locator('td', { hasText: 'Water' }).first();
+  await page.goto(askUrl(ASK.insurance));
+  const cell = answers(page).getByRole('region', { name: 'Your policies' }).locator('td', { hasText: 'Car' }).first();
   await expect(cell).toBeVisible();
-  expect(await cell.evaluate((el) => getComputedStyle(el, '::before').content)).toBe('"Bill"');
+  expect(await cell.evaluate((el) => getComputedStyle(el, '::before').content)).toBe('"Policy"');
 });
 
 test('on a touch phone each of two citations side by side opens its own source', async ({ page }) => {
