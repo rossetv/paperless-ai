@@ -137,17 +137,20 @@ export function IndexScreen(): React.ReactElement {
       ? latestSync
       : undefined;
   const checkFailedBefore = checkAsked?.failedIds ?? null;
+  const checkToken = useRef(0);
   const refetchFailed = failed.refetch;
   useEffect(() => {
     if (checkCycle === undefined) return;
     setCheckAsked(null);
     // Which documents failed is read again, to tell a new failure from one already known.
-    const say = (after: number[] | null): void =>
+    // A check started meanwhile owns the notice, so this one's late answer is dropped.
+    const token = checkToken.current;
+    // A failed read still resolves, with the last good list in `data`, which is no answer.
+    void refetchFailed().then((result) => {
+      if (token !== checkToken.current) return;
+      const after = result.isSuccess ? result.data.documents.map((d) => d.document_id) : null;
       setNotice({ variant: 'info', message: checkResult(checkCycle, checkFailedBefore, after) });
-    void refetchFailed().then(
-      (result) => say(result.data?.documents.map((d) => d.document_id) ?? null),
-      () => say(null),
-    );
+    });
   }, [checkCycle, checkFailedBefore, refetchFailed]);
   useEffect(() => {
     if (!checking) return undefined;
@@ -195,6 +198,7 @@ export function IndexScreen(): React.ReactElement {
     reconcile.mutate(undefined, {
       onSuccess: () => {
         setNotice(null);
+        checkToken.current += 1;
         // Without the history there is no telling an older sync from this one's: only the limit ends it.
         const was = newestSync(activity.data?.cycles);
         setCheckAsked(
