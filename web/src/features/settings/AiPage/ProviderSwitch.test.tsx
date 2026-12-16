@@ -91,6 +91,13 @@ describe('ProviderSwitch', () => {
     expect(onChoseOllama).toHaveBeenCalledTimes(1);
   });
 
+  it('says on each provider whether its key or address is set, a cleared key as not set', () => {
+    renderSwitch({ ...SAVED, OPENAI_API_KEY: '********', ANTHROPIC_API_KEY: '', OLLAMA_BASE_URL: 'http://ollama.lan:11434/v1/' });
+    expect(screen.getByRole('radio', { name: 'OpenAI' })).toHaveAccessibleDescription('Cloud · Key added');
+    expect(screen.getByRole('radio', { name: 'Anthropic' })).toHaveAccessibleDescription('Cloud · No key yet');
+    expect(screen.getByRole('radio', { name: 'Ollama' })).toHaveAccessibleDescription('On your machine · Address set');
+  });
+
   it('locks the switch and says why while the list of models has not loaded', () => {
     renderSwitch(SAVED, { catalogue: undefined, catalogueFailed: true });
     expect(screen.getByRole('radio', { name: 'Anthropic' })).toBeDisabled();
@@ -99,6 +106,11 @@ describe('ProviderSwitch', () => {
 
   it('shows no table of changes while the jobs match what is saved', () => {
     renderSwitch();
+    expect(screen.queryByText('What changes for each job')).toBeNull();
+  });
+
+  it('shows no table for a change within a job, so nothing is added above it as it is edited', () => {
+    renderSwitch({ ...SAVED, OCR_MODELS: ['gpt-6.1-terra', 'gpt-6-luna'] });
     expect(screen.queryByText('What changes for each job')).toBeNull();
   });
 

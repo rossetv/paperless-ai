@@ -29,12 +29,18 @@
   box-shadow: var(--elevation-card);
 }
 
+/*
+ * A band across the card's top, its text at the rows' inset. It sits inside the card's 1px edge,
+ * so its corners nest in the card's and the edge still shows around it.
+ */
 .note {
   display: flex;
   gap: var(--space-10);
-  margin: var(--space-6) var(--space-6) 0;
-  padding: var(--space-10) var(--space-12);
-  border-radius: var(--radius-item);
+
+  /* A row under it pads 12px; 4 more puts its text 16px below, as at the card's edges. */
+  margin: var(--space-1) var(--space-1) var(--space-4);
+  padding: calc(var(--space-16) - var(--space-1));
+  border-radius: calc(var(--radius-card) - var(--space-1)) calc(var(--radius-card) - var(--space-1)) 0 0;
   background-color: var(--colour-accent-wash);
   font-size: var(--font-size-callout);
   line-height: var(--line-height-body);
@@ -43,6 +49,6 @@
 
 .note-icon {
   flex: none;
-  margin-top: var(--space-2);
+  margin-top: calc((1lh - var(--size-icon-small)) / 2);
   color: var(--colour-accent);
 }

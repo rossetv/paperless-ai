@@ -1,38 +1,76 @@
+/*
+ * One rhythm for every row: content 16px in from the card on every side, 12px above and below
+ * between rows (24px apart, the hairline centred), and 8px between label, control and hint.
+ */
 .row {
   position: relative;
   display: grid;
-  grid-template-areas:
-    'head control'
-    '. hint';
-  grid-template-columns: minmax(var(--width-label), 32%) minmax(0, 1fr);
+
+  /* The label column spans both lines, so a "Default" under the label never pushes the hint down. */
+  grid-template:
+    'head control' auto
+    'head hint' 1fr / minmax(var(--width-label), 32%) minmax(0, 1fr);
   align-items: start;
-  gap: var(--space-6) var(--space-16);
-  padding: var(--space-10) var(--space-16);
+  gap: var(--space-8) var(--space-16);
+  padding: var(--space-12) var(--space-16);
 }
 
-/* A hairline between rows, inset from the card's left edge as in a grouped list. */
+/* Without a hint there is no second line, nor a gap before it. */
+.bare {
+  grid-template-areas: 'head control';
+  grid-template-rows: auto;
+}
+
+/* A row's own top and bottom meet the card's edge: there the inset matches the sides. */
+.row:first-child {
+  padding-top: var(--space-16);
+}
+
+.row:last-child {
+  padding-bottom: var(--space-16);
+}
+
+/* A hairline between rows, inset as far as the rows' text on both sides. */
 .row + .row::before {
   content: '';
   position: absolute;
   top: 0;
-  right: 0;
+  right: var(--space-16);
   left: var(--space-16);
   border-top: var(--space-1) solid var(--colour-line);
 }
 
+/* The label's first line sits on the control's centre line, so the two share a baseline. */
 .head {
   display: flex;
   grid-area: head;
   flex-direction: column;
-  justify-content: center;
   gap: var(--space-2);
   min-width: 0;
-  min-height: var(--size-control);
+  padding-top: calc((var(--size-control) - 1lh) / 2);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-snug);
+}
+
+/* A control that needs the room, such as a list, runs the row's full width under its label. */
+.wide {
+  grid-template:
+    'head'
+    'control'
+    'hint' / minmax(0, 1fr);
+}
+
+.wide.bare {
+  grid-template-areas:
+    'head'
+    'control';
+}
+
+.wide .head {
+  padding-top: 0;
 }
 
 .label {
-  font-size: var(--font-size-body);
-  line-height: var(--line-height-snug);
   color: var(--colour-text-primary);
   overflow-wrap: anywhere;
 }
@@ -74,28 +112,34 @@
 
 @media (width < 700px) {
   .row {
-    grid-template-areas:
+    grid-template:
       'head'
       'control'
-      'hint';
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-8);
-    padding: var(--space-12) var(--space-16);
+      'hint' / minmax(0, 1fr);
   }
 
   .head {
-    min-height: 0;
+    padding-top: 0;
   }
 
   /* A switch stays at the end of its label's line, as in the phone's own settings. */
   .inline {
-    grid-template-areas:
+    grid-template:
       'head control'
-      'hint hint';
-    grid-template-columns: minmax(0, 1fr) auto;
+      'hint hint' / minmax(0, 1fr) auto;
+  }
+
+  .bare {
+    grid-template-areas:
+      'head'
+      'control';
+  }
+
+  .inline.bare {
+    grid-template-areas: 'head control';
   }
 
   .inline .head {
-    min-height: var(--size-control);
+    padding-top: calc((var(--size-control) - 1lh) / 2);
   }
 }

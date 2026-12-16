@@ -1,0 +1,230 @@
+.group {
+  max-width: 100%;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+  color: var(--colour-text-secondary);
+  text-align: left;
+  transition:
+    background-color var(--duration-quick) var(--easing-out),
+    box-shadow var(--duration-quick) var(--easing-out),
+    color var(--duration-quick) var(--easing-out);
+}
+
+.choice:disabled {
+  opacity: var(--opacity-disabled);
+}
+
+.choice:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.checked {
+  color: var(--colour-text-primary);
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.name {
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-snug);
+  white-space: nowrap;
+}
+
+.detail {
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-snug);
+  color: var(--colour-text-tertiary);
+  white-space: nowrap;
+}
+
+/* On a tile, what the provider is and whether it is ready each take a line, so the tile stays narrow. */
+.kind {
+  display: block;
+}
+
+/* Between the two lines the dot is only heard. */
+.separator {
+  position: absolute;
+  width: var(--space-1);
+  height: var(--space-1);
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------- pills: a job's own provider, beside its other settings ---------- */
+
+.pills {
+  display: inline-flex;
+  padding: var(--space-2);
+  border-radius: var(--radius-pill);
+  background-color: var(--colour-field-bg);
+  box-shadow: var(--edge-track);
+}
+
+.pills .choice {
+  position: relative;
+  justify-content: center;
+  height: var(--size-control);
+  padding: 0 var(--space-14) 0 var(--space-12);
+  border-radius: var(--radius-pill);
+}
+
+/* The pill is drawn at control height; its target reaches a finger's. */
+.pills .choice::after {
+  content: '';
+  position: absolute;
+  inset: min(0%, calc((100% - var(--size-touch)) / 2)) 0;
+}
+
+@media (hover: hover) {
+  .pills .choice:where(:hover:not(:disabled)) {
+    color: var(--colour-text-primary);
+  }
+}
+
+.pills .checked {
+  background-color: var(--colour-fill-pressed);
+  box-shadow: var(--elevation-raised);
+}
+
+/* ---------- cards: the one switch for every job, each with what it means ---------- */
+
+.cards {
+  display: inline-grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: var(--space-8);
+}
+
+/* A tile: the mark above the name, then what it means. */
+.cards .choice {
+  display: grid;
+  grid-template-areas:
+    'mark'
+    'name'
+    'detail';
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2) var(--space-10);
+  min-height: var(--size-touch);
+  padding: var(--space-12) var(--space-16) var(--space-14) var(--space-14);
+  border-radius: var(--radius-row);
+  background-color: var(--colour-field-bg);
+  box-shadow: var(--edge-track);
+}
+
+@media (hover: hover) {
+  .cards .choice:hover:not(:disabled) {
+    background-color: var(--colour-fill-hover);
+    color: var(--colour-text-primary);
+  }
+}
+
+.cards .checked,
+.cards .checked:hover:not(:disabled) {
+  background-color: var(--colour-fill);
+  box-shadow: inset 0 0 0 calc(var(--space-1) * 1.5) var(--colour-accent);
+}
+
+.cards .text {
+  display: contents;
+}
+
+.cards .mark {
+  grid-area: mark;
+  width: var(--size-icon);
+  height: var(--size-icon);
+  margin-bottom: var(--space-8);
+}
+
+.cards .name {
+  grid-area: name;
+  font-size: var(--font-size-body);
+}
+
+.cards .detail {
+  grid-area: detail;
+}
+
+.checked .detail {
+  color: var(--colour-text-secondary);
+}
+
+/* A phone: still three side by side, each a small tile with only whether it is ready. */
+@media (width < 700px) {
+  .pills {
+    display: flex;
+    width: 100%;
+    height: calc(var(--size-touch) + var(--space-2) * 2);
+  }
+
+  .pills .choice {
+    flex: 1;
+    height: auto;
+    padding: 0 var(--space-8);
+  }
+
+  .cards {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    width: 100%;
+    gap: var(--space-6);
+  }
+
+  .cards .choice {
+    justify-items: center;
+    gap: var(--space-2);
+    padding: var(--space-10) var(--space-4);
+    text-align: center;
+  }
+
+  .cards .mark {
+    width: var(--size-icon-small);
+    height: var(--size-icon-small);
+    margin-bottom: var(--space-4);
+  }
+
+  .cards .name {
+    font-size: var(--font-size-footnote);
+  }
+
+  .detail {
+    font-size: var(--font-size-caption);
+    white-space: normal;
+  }
+
+  /* What the provider is stays for screen readers; the tile has room only for its state. */
+  .kind {
+    position: absolute;
+    width: var(--space-1);
+    height: var(--space-1);
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* Three names and three marks no longer fit on the line: the names stay. */
+@media (width < 420px) {
+  .pills .mark {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .choice {
+    transition: none;
+  }
+}

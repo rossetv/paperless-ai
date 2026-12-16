@@ -995,7 +995,7 @@ describe('SettingsScreen', () => {
     it('names the model a page runs on, and its Change opens that job on the AI page', async () => {
       const router = await renderApi(SETTINGS, {}, '/settings/reading');
       const change = screen.getByRole('link', { name: /^AI model/ });
-      expect(change).toHaveTextContent('OpenAI · gpt-5.4-mini, then gpt-5.4 · thinking low');
+      expect(change).toHaveTextContent('AI model OpenAI gpt-5.4-mini 1 backup · Thinking low');
       await userEvent.click(change);
       expect(router.state.location.pathname).toBe('/settings/ai');
       expect(await screen.findByRole('button', { name: /^Reading scans/ })).toHaveAttribute('aria-expanded', 'true');
@@ -1033,7 +1033,52 @@ describe('SettingsScreen', () => {
       expect(within(ocr).getByRole('combobox', { name: 'Reading scans model' })).toHaveValue('claude-sonnet-5-5');
       expect(within(ocr).queryByRole('combobox', { name: /backup/ })).toBeNull();
       expect(within(ocr).getByRole('combobox', { name: 'Reading scans thinking' })).toHaveValue('low');
-      expect(screen.getByRole('button', { name: /^Reading scans/ })).toHaveTextContent('Anthropic · Claude Sonnet 5.5 · thinking low');
+      expect(screen.getByRole('button', { name: /^Reading scans/ })).toHaveTextContent('Reading scans Anthropic Claude Sonnet 5.5 · Thinking low');
+    });
+
+    it('counts a model id still being typed as unsaved, and Save takes it while its box keeps the focus', async () => {
+      await renderApi();
+      const ocr = await openJob('Reading scans');
+      await userEvent.selectOptions(within(ocr).getByRole('combobox', { name: 'Reading scans backup 1' }), '__other__');
+      const box = within(ocr).getByRole('textbox', { name: 'Reading scans backup 1, model ID' });
+      await userEvent.clear(box);
+      await userEvent.type(box, 'my-model');
+      expect(await screen.findByText(/unsaved change/)).toBeInTheDocument();
+      expect(box).toHaveFocus();
+      // A tap on Save that leaves the focus in the box, as a phone's browser may.
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(savedChanges()['OCR_MODELS']).toMatch(/^gpt-5\.4-mini, ?my-model$/));
+    });
+
+    it('a backup whose id is cleared blocks Save, saying so, and Discard leaves nothing unsaved', async () => {
+      await renderApi();
+      const ocr = await openJob('Reading scans');
+      await userEvent.selectOptions(within(ocr).getByRole('combobox', { name: 'Reading scans backup 1' }), '__other__');
+      await userEvent.clear(within(ocr).getByRole('textbox', { name: 'Reading scans backup 1, model ID' }));
+      expect(within(ocr).getByText('Enter a model id, or remove this backup.')).toBeInTheDocument();
+      expect(await screen.findByText('Model id missing')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+      await userEvent.click(screen.getByRole('button', { name: 'Fix model' }));
+      await waitFor(() => expect(within(ocr).getByRole('textbox', { name: 'Reading scans backup 1, model ID' })).toHaveFocus());
+      await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
+      expect(within(ocr).queryByText('Enter a model id, or remove this backup.')).toBeNull();
+      // The bar may still be on its way out; it no longer counts anything.
+      const left = screen.queryByText(/unsaved change|Model id missing/);
+      if (left !== null) expect(left.closest('[inert]')).not.toBeNull();
+      expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
+    });
+
+    it('Fix model finds the empty backup after its job has been closed and opened again', async () => {
+      await renderApi();
+      let ocr = await openJob('Reading scans');
+      await userEvent.selectOptions(within(ocr).getByRole('combobox', { name: 'Reading scans backup 1' }), '__other__');
+      await userEvent.clear(within(ocr).getByRole('textbox', { name: 'Reading scans backup 1, model ID' }));
+      const head = screen.getByRole('button', { name: /^Reading scans/ });
+      await userEvent.click(head);
+      await waitFor(() => expect(head).toHaveAttribute('aria-expanded', 'false'));
+      ocr = await openJob('Reading scans');
+      await userEvent.click(screen.getByRole('button', { name: 'Fix model' }));
+      await waitFor(() => expect(within(ocr).getByRole('combobox', { name: 'Reading scans backup 1' })).toHaveFocus());
     });
 
     it('never locks Ollama: choosing it with no address opens the address and holds the save', async () => {

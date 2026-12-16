@@ -17,7 +17,7 @@ import { useUnsavedSettings } from '../useUnsavedSettings';
 import { isConfigured, servicesOf, useConnectionStatus } from '../useConnectionStatus';
 import type { Service } from '../useConnectionStatus';
 import { missingCredential, providersInUse } from '../aiSummary';
-import { PROVIDER_NAMES } from '../providerSwitch';
+import { JOBS, PROVIDER_NAMES } from '../providerSwitch';
 import { AiPage } from '../AiPage/AiPage';
 import { FieldPage } from '../FieldPage/FieldPage';
 import { Overview, SettingsList } from '../Overview/Overview';
@@ -59,6 +59,9 @@ function toDraft(items: SettingItem[]): SettingsDraft {
   }
   return draft;
 }
+
+/** The settings that hold a job's models as a list, tried in turn. */
+const MODEL_LIST_KEYS = JOBS.filter((def) => def.list).map((def) => def.model);
 
 const JUDGE_KEYS = [
   'SEARCH_JUDGE_PROVIDER',
@@ -107,7 +110,14 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
   // Numbers typed out of range, by key. They never reach the draft, yet they are unsaved work:
   // leaving asks, and Save waits until each is put right.
   const [rejected, setRejected] = React.useState<Readonly<Record<string, string>>>({});
-  const rejectedKeys = Object.keys(rejected);
+  const numberKeys = Object.keys(rejected);
+  // A list of models with an empty id in it, its box cleared: it waits in the draft for an id.
+  const emptyModelKeys = MODEL_LIST_KEYS.filter((key) => {
+    const value = draft[key];
+    return Array.isArray(value) && value.some((id) => id.trim() === '');
+  });
+  // Everything that must be put right before Save: numbers out of range, then empty model ids.
+  const rejectedKeys = [...numberKeys, ...emptyModelKeys];
   const isDirty = draftDirty || rejectedKeys.length > 0;
   const defaultKeys = React.useMemo(() => defaultKeySet(items, draft, baseline), [items, draft, baseline]);
   const catalogueQuery = useProviderCatalogue();
@@ -243,12 +253,16 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
     setRejected(({ [key]: _, ...rest }) => (text === null ? rest : { ...rest, [key]: text }));
   };
 
-  /** Takes the person to the first number out of range, on whichever page it is. */
+  /** Takes the person to the first number out of range or empty model id, on whichever page it is. */
   const showRejected = (): void => {
     const key = rejectedKeys[0];
-    const home = SETTINGS_PAGES.find((candidate) => key !== undefined && pageKeys(candidate).includes(key));
-    if (key === undefined || home === undefined) return;
-    navigate(`${home.path}#setting-${key}`, { replace: location.pathname === home.path });
+    if (key === undefined) return;
+    // A job's models are edited on the AI page alone.
+    const path = emptyModelKeys.includes(key)
+      ? '/settings/ai'
+      : SETTINGS_PAGES.find((candidate) => pageKeys(candidate).includes(key))?.path;
+    if (path === undefined) return;
+    navigate(`${path}#setting-${key}`, { replace: location.pathname === path });
   };
 
   const handleDiscard = (): void => {
@@ -258,7 +272,8 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
 
   const handleSave = (): void => {
     if (!isDirty) return;
-    // A number out of range is not in the draft: saving now would quietly drop it.
+    // A number out of range is not in the draft, and an empty model id cannot run: saving now
+    // would quietly drop the one and break the other.
     if (rejectedKeys.length > 0) {
       showRejected();
       return;
@@ -277,6 +292,7 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
         }
       }
     }
+    if (Object.keys(changes).length === 0) return;
     const fromKeyboard = keyboardRef.current;
     setSaveError(null);
     setNotice(null);
@@ -358,15 +374,17 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
 
   // The LLM_PROVIDER the switch writes follows the jobs; it is counted only when nothing else changed.
   const shownChanges = changedKeys.filter((key) => !HIDDEN_KEYS.has(key));
+  // Short enough for a phone's bar; Fix shows which.
   const outOfRange =
-    rejectedKeys.length === 0
-      ? undefined
-      : {
-          // Short enough for a phone's bar; Fix number shows which.
-          message: rejectedKeys.length === 1 ? 'Number out of range' : `${rejectedKeys.length} numbers out of range`,
+    numberKeys.length > 0
+      ? {
+          message: numberKeys.length === 1 ? 'Number out of range' : `${numberKeys.length} numbers out of range`,
           action: 'Fix number',
           onFix: showRejected,
-        };
+        }
+      : emptyModelKeys.length > 0
+        ? { message: 'Model id missing', action: 'Fix model', onFix: showRejected }
+        : undefined;
 
   return (
     <>
@@ -377,7 +395,9 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
       </SettingsFrame>
       <div ref={barRef} className={styles['bar-slot']}>
         <SaveBar
-          dirtyCount={(shownChanges.length > 0 ? shownChanges.length : changedKeys.length) + rejectedKeys.length}
+          dirtyCount={
+            (shownChanges.length > 0 ? shownChanges.length : changedKeys.length) + numberKeys.length
+          }
           changedKeys={changedKeys}
           isPending={save.isPending}
           onDiscard={handleDiscard}

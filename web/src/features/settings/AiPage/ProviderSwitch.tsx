@@ -6,15 +6,16 @@
 import React from 'react';
 import type { LlmProvider, ProviderCatalogue } from '../../../api/types';
 import { Disclosure } from '../../../components/primitives/Disclosure/Disclosure';
-import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { SettingsGroup } from '../SettingsGroup/SettingsGroup';
-import { PROVIDER_OPTIONS } from '../fieldModel/sections';
 import { modelIds, modelLabel, toStrings } from '../aiSummary';
 import { JOBS, PROVIDER_NAMES, STEPS, applyGlobalProvider, describeSetup, jobDef } from '../providerSwitch';
 import type { SetupDescription, Step } from '../providerSwitch';
 import type { PageProps } from '../pageProps';
+import { isConfigured } from '../useConnectionStatus';
 import { dollars } from './ModelPicker';
 import { CATALOGUE_FAILED, CATALOGUE_LOADING } from './Jobs';
+import { PROVIDERS } from './Keys';
+import { ProviderChoice } from './ProviderChoice';
 import styles from './AiPage.module.css';
 
 const ALL_JOBS = 'Reads scans, sorts documents and writes answers. Each job’s model is below.';
@@ -49,15 +50,12 @@ export function ProviderSwitch({
   const before = toStrings(saved);
   const setupNow = describeSetup(now);
   const setupBefore = describeSetup(before);
-  const pending = STEPS.some(
-    (step) =>
-      providerAt(setupNow, step) !== providerAt(setupBefore, step) ||
-      modelIds(now[jobDef(step).model]).join(',') !== modelIds(before[jobDef(step).model]).join(','),
-  );
+  // Only a move to another provider brings the table: a model changed in a job's own editor is
+  // seen there, and a table appearing above it would push the editor down the page.
+  const pending = STEPS.some((step) => providerAt(setupNow, step) !== providerAt(setupBefore, step));
 
-  const choose = (next: string): void => {
+  const choose = (next: LlmProvider): void => {
     if (catalogue === undefined) return;
-    if (next !== 'openai' && next !== 'anthropic' && next !== 'ollama') return;
     const changes = applyGlobalProvider(now, next, catalogue);
     // LLM_PROVIDER only follows the jobs: back where they were saved, it goes back too, so the switch leaves nothing to save.
     const after = { ...now, ...changes };
@@ -75,13 +73,17 @@ export function ProviderSwitch({
   return (
     <SettingsGroup title="Provider">
       <div className={styles['switch']}>
-        <Segmented
+        <ProviderChoice
           label={setupNow.kind === 'mixed' ? 'Provider for every job, mixed: the jobs run on different providers' : 'Provider for every job'}
           value={setupNow.kind === 'single' ? setupNow.provider : ''}
+          providers={PROVIDERS}
+          details={{
+            openai: { kind: 'Cloud', state: isConfigured('openai', values) ? 'Key added' : 'No key yet' },
+            anthropic: { kind: 'Cloud', state: isConfigured('anthropic', values) ? 'Key added' : 'No key yet' },
+            ollama: { kind: 'On your machine', state: isConfigured('ollama', values) ? 'Address set' : 'No address yet' },
+          }}
           onChange={choose}
           disabled={locked}
-          className={styles['switch-segments'] ?? ''}
-          options={PROVIDER_OPTIONS}
         />
         <p className={styles['switch-line']}>
           {locked ? (catalogueFailed ? CATALOGUE_FAILED : CATALOGUE_LOADING) : setupNow.kind === 'mixed' ? MIXED : ALL_JOBS}

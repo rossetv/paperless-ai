@@ -18,6 +18,8 @@ export interface SettingRowProps {
   requiresReindex?: boolean;
   /** A switch sits at the row's end on a phone instead of under the label. */
   inline?: boolean;
+  /** The control runs the row's full width under its label, for one that needs the room. */
+  wide?: boolean;
   /** The settings keys the row edits, space-separated, so each key's home can be found. */
   keys?: string | undefined;
   children: React.ReactNode;
@@ -31,11 +33,13 @@ export function SettingRow({
   isDefault = false,
   requiresReindex = false,
   inline = false,
+  wide = false,
   keys,
   children,
 }: SettingRowProps): React.ReactElement {
+  const hasHint = hint !== undefined && hint !== '';
   return (
-    <div className={cn(styles['row'], inline && styles['inline'])} data-keys={keys}>
+    <div className={cn(styles['row'], inline && styles['inline'], wide && styles['wide'], !hasHint && styles['bare'])} data-keys={keys}>
       <div className={styles['head']}>
         {controlId !== undefined ? (
           <label htmlFor={controlId} className={styles['label']}>
@@ -57,7 +61,7 @@ export function SettingRow({
         )}
       </div>
       <div className={styles['control']}>{children}</div>
-      {hint !== undefined && hint !== '' && <p className={styles['hint']}>{hint}</p>}
+      {hasHint && <p className={styles['hint']}>{hint}</p>}
     </div>
   );
 }
