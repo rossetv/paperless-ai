@@ -57,9 +57,9 @@ class TestSearchSettingsDefaultsOllama:
         s = _build(mocker, _MINIMAL_OLLAMA_ENV)
         assert s.SEARCH_PLANNER_MODEL == "gemma3:12b"
 
-    def test_answer_model_defaults_to_gemma3_27b(self, mocker):
+    def test_answer_model_defaults_to_a_model_that_calls_tools(self, mocker):
         s = _build(mocker, _MINIMAL_OLLAMA_ENV)
-        assert s.SEARCH_ANSWER_MODEL == "gemma3:27b"
+        assert s.SEARCH_ANSWER_MODEL == "qwen3:30b"
 
 
 _SEARCH_CUSTOM = [

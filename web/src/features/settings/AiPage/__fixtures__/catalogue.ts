@@ -38,7 +38,7 @@ export const CATALOGUE: ProviderCatalogue = {
       defaults: {
         ocr: { models: ['gemma3:12b'], effort: 'low' },
         classify: { models: ['gemma3:12b'], effort: 'low' },
-        answer: { model: 'gemma3:27b', effort: 'medium' },
+        answer: { model: 'qwen3:30b', effort: 'medium' },
       },
       models: [],
       embedding_models: [{ id: 'nomic-embed-text', label: 'nomic-embed-text', dimensions: 768, input_per_mtok: null }],
