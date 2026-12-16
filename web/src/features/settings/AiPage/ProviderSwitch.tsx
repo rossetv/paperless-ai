@@ -50,11 +50,9 @@ export function ProviderSwitch({
   const before = toStrings(saved);
   const setupNow = describeSetup(now);
   const setupBefore = describeSetup(before);
-  const pending = STEPS.some(
-    (step) =>
-      providerAt(setupNow, step) !== providerAt(setupBefore, step) ||
-      modelIds(now[jobDef(step).model]).join(',') !== modelIds(before[jobDef(step).model]).join(','),
-  );
+  // Only a move to another provider brings the table: a model changed in a job's own editor is
+  // seen there, and a table appearing above it would push the editor down the page.
+  const pending = STEPS.some((step) => providerAt(setupNow, step) !== providerAt(setupBefore, step));
 
   const choose = (next: LlmProvider): void => {
     if (catalogue === undefined) return;
@@ -80,9 +78,9 @@ export function ProviderSwitch({
           value={setupNow.kind === 'single' ? setupNow.provider : ''}
           providers={PROVIDERS}
           details={{
-            openai: isConfigured('openai', values) ? 'Cloud, key added' : 'Cloud, no key yet',
-            anthropic: isConfigured('anthropic', values) ? 'Cloud, key added' : 'Cloud, no key yet',
-            ollama: isConfigured('ollama', values) ? 'Runs on your machine' : 'Your machine, no address yet',
+            openai: { kind: 'Cloud', state: isConfigured('openai', values) ? 'Key added' : 'No key yet' },
+            anthropic: { kind: 'Cloud', state: isConfigured('anthropic', values) ? 'Key added' : 'No key yet' },
+            ollama: { kind: 'On your machine', state: isConfigured('ollama', values) ? 'Address set' : 'No address yet' },
           }}
           onChange={choose}
           disabled={locked}

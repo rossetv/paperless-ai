@@ -11,8 +11,11 @@ export interface ProviderChoiceProps {
   /** The chosen provider, or '' when none is (the jobs run on several). */
   value: LlmProvider | '';
   providers: readonly LlmProvider[];
-  /** A short line under each name; with it each choice is a card, without it a pill. */
-  details?: Partial<Record<LlmProvider, string>> | undefined;
+  /**
+   * What each provider is and whether it is ready, under its name: with it each choice is a tile,
+   * without it a pill. A narrow screen shows only the state.
+   */
+  details?: Partial<Record<LlmProvider, { kind: string; state: string }>> | undefined;
   onChange: (provider: LlmProvider) => void;
   disabled?: boolean | undefined;
 }
@@ -76,7 +79,7 @@ export function ProviderChoice({ label, value, providers, details, onChange, dis
               </span>
               {detail !== undefined && (
                 <span id={`${id}-${provider}-detail`} className={styles['detail']}>
-                  {detail}
+                  <span className={styles['kind']}>{detail.kind} ·</span> {detail.state}
                 </span>
               )}
             </span>

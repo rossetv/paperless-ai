@@ -11,7 +11,11 @@ function Controlled({ start = 'openai' as LlmProvider | '', onChange = vi.fn() }
       label="Provider for every job"
       value={value}
       providers={['openai', 'anthropic', 'ollama']}
-      details={{ openai: 'Cloud, key added', anthropic: 'Cloud, needs a key', ollama: 'Runs on your own machine' }}
+      details={{
+        openai: { kind: 'Cloud', state: 'Key added' },
+        anthropic: { kind: 'Cloud', state: 'No key yet' },
+        ollama: { kind: 'On your machine', state: 'Address set' },
+      }}
       onChange={(next) => {
         onChange(next);
         setValue(next);
@@ -24,7 +28,7 @@ describe('ProviderChoice', () => {
   it('names each choice by its provider and describes it by what it needs', () => {
     render(<Controlled />);
     const anthropic = screen.getByRole('radio', { name: 'Anthropic' });
-    expect(anthropic).toHaveAccessibleDescription('Cloud, needs a key');
+    expect(anthropic).toHaveAccessibleDescription('Cloud · No key yet');
     expect(screen.getByRole('radio', { name: 'OpenAI' })).toBeChecked();
   });
 

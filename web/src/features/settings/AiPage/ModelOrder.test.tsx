@@ -82,6 +82,26 @@ describe('ModelOrder', () => {
     expect(within(screen.getByRole('list', { name: 'Reading scans models, in the order they are tried' })).getAllByRole('listitem')).toHaveLength(1);
   });
 
+  it('after a removal by keyboard, the focus moves to the next Remove, else the one before, and the removal is said', async () => {
+    setup();
+    screen.getByRole('button', { name: 'Remove Claude Sonnet 5.5' }).focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: 'Remove Claude Opus 5.5' })).toHaveFocus();
+    expect(screen.getByRole('status')).toHaveTextContent('Claude Sonnet 5.5 removed.');
+    screen.getByRole('button', { name: 'Remove Claude 3 Old' }).focus();
+    await userEvent.keyboard('{Enter}');
+    // One model left: nothing more to remove, so the focus goes on to adding one.
+    expect(screen.getByRole('button', { name: 'Add a backup' })).toHaveFocus();
+    expect(screen.getByRole('status')).toHaveTextContent('Claude 3 Old removed.');
+  });
+
+  it('after removing the last row, the focus moves to the Remove before it', async () => {
+    setup();
+    screen.getByRole('button', { name: 'Remove Claude 3 Old' }).focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: 'Remove Claude Opus 5.5' })).toHaveFocus();
+  });
+
   it('adds a backup at the end', async () => {
     const { last } = setup();
     await userEvent.click(screen.getByRole('button', { name: 'Add a backup' }));

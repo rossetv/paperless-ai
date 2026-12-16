@@ -74,8 +74,10 @@
   inset: min(0%, calc((100% - var(--size-touch)) / 2)) 0;
 }
 
-.pills .choice:where(:hover:not(:disabled)) {
-  color: var(--colour-text-primary);
+@media (hover: hover) {
+  .pills .choice:where(:hover:not(:disabled)) {
+    color: var(--colour-text-primary);
+  }
 }
 
 .pills .checked {
@@ -108,9 +110,11 @@
   box-shadow: var(--edge-track);
 }
 
-.cards .choice:hover:not(:disabled) {
-  background-color: var(--colour-fill-hover);
-  color: var(--colour-text-primary);
+@media (hover: hover) {
+  .cards .choice:hover:not(:disabled) {
+    background-color: var(--colour-fill-hover);
+    color: var(--colour-text-primary);
+  }
 }
 
 .cards .checked,
@@ -143,7 +147,7 @@
   color: var(--colour-text-secondary);
 }
 
-/* Too narrow for three side by side: one card per line, as the full width of the card. */
+/* A phone: still three side by side, each a small tile with only whether it is ready. */
 @media (width < 700px) {
   .pills {
     display: flex;
@@ -159,26 +163,41 @@
 
   .cards {
     display: grid;
-    grid-auto-flow: row;
+    grid-auto-columns: minmax(0, 1fr);
     width: 100%;
+    gap: var(--space-6);
   }
 
-  /* A row: the mark beside the name, the detail under the name. */
   .cards .choice {
-    grid-template-areas:
-      'mark name'
-      'mark detail';
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    padding: var(--space-12) var(--space-16) var(--space-12) var(--space-14);
+    justify-items: center;
+    gap: var(--space-2);
+    padding: var(--space-10) var(--space-4);
+    text-align: center;
   }
 
   .cards .mark {
-    margin: 0 var(--space-4) 0 0;
+    width: var(--size-icon-small);
+    height: var(--size-icon-small);
+    margin-bottom: var(--space-4);
+  }
+
+  .cards .name {
+    font-size: var(--font-size-footnote);
   }
 
   .detail {
+    font-size: var(--font-size-caption);
     white-space: normal;
+  }
+
+  /* What the provider is stays for screen readers; the tile has room only for its state. */
+  .kind {
+    position: absolute;
+    width: var(--space-1);
+    height: var(--space-1);
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 

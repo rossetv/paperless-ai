@@ -89,6 +89,18 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
     setSaid(`${name(id)} is now ${place(to, models.length)}.`);
   };
 
+  // Where the focus goes once a removed row is gone: the Remove that took its place, or adding one.
+  const focusAfter = React.useRef<{ key: string | undefined } | null>(null);
+  const addRef = React.useRef<HTMLButtonElement>(null);
+  React.useLayoutEffect(() => {
+    const after = focusAfter.current;
+    focusAfter.current = null;
+    if (after === null) return;
+    const row = after.key === undefined ? undefined : rows.current.get(after.key);
+    const remove = row?.querySelector<HTMLElement>('[data-action="remove"]');
+    (remove ?? addRef.current)?.focus();
+  });
+
   React.useLayoutEffect(() => {
     const from = before.current;
     before.current = null;
@@ -111,6 +123,9 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
     if (event.button !== 0 || models.length < 2) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
+    // The handle takes no focus; without this the focus stays where it was, and the page would
+    // scroll back to it once the move makes the settings unsaved.
+    rows.current.get(keys[from] ?? '')?.querySelector<HTMLElement>('[data-action="up"]')?.focus({ preventScroll: true });
     const rects = keys.map((key) => rows.current.get(key)?.getBoundingClientRect());
     const tops = rects.map((rect) => rect?.top ?? 0);
     const heights = rects.map((rect) => rect?.height ?? 0);
@@ -181,7 +196,7 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
               >
                 <GripIcon />
               </span>
-              <span className={cn(styles['place'], first && styles['place-main'])}>{first ? 'Main' : `Backup ${i}`}</span>
+              <span className={cn(styles['place'], first ? styles['place-main'] : styles['place-backup'])}>{first ? 'Main' : `Backup ${i}`}</span>
               <span className={styles['picker']}>
                 <ModelPicker
                   id={first ? idBase : `${idBase}-${i}`}
@@ -197,6 +212,7 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
                   type="button"
                   className={styles['action']}
                   aria-label={`Move ${name(model)} up`}
+                  data-action="up"
                   aria-disabled={first}
                   onClick={() => move(i, i - 1)}
                 >
@@ -216,8 +232,12 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
                     type="button"
                     className={styles['action']}
                     aria-label={`Remove ${name(model)}`}
+                    data-action="remove"
                     onClick={() => {
                       snapshot();
+                      const left = keys.filter((_, at) => at !== i);
+                      focusAfter.current = { key: left.length > 1 ? (left[i] ?? left[i - 1]) : undefined };
+                      setSaid(`${name(model)} removed.`);
                       change(
                         models.filter((_, at) => at !== i),
                         keys.filter((_, at) => at !== i),
@@ -247,7 +267,7 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
           />
         </div>
       ) : (
-        <button type="button" className={styles['add']} onClick={() => setAdding(true)}>
+        <button ref={addRef} type="button" className={styles['add']} onClick={() => setAdding(true)}>
           <Icon name="plus" size="small" />
           Add a backup
         </button>

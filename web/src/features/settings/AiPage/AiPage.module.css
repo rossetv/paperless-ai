@@ -136,8 +136,10 @@
   transition: background-color var(--duration-quick) var(--easing-out);
 }
 
-.job-head:hover {
-  background-color: var(--colour-fill-hover);
+@media (hover: hover) {
+  .job-head:hover {
+    background-color: var(--colour-fill-hover);
+  }
 }
 
 .job-head:focus-visible {
@@ -150,12 +152,14 @@
  * inside it at one inset on every side, its corners the job's less that inset. It stays one shape
  * while the editor folds away, so the rule follows the fold, not the open state.
  */
-.job:has(> .fold) > .job-head:hover {
-  background-color: transparent;
-}
+@media (hover: hover) {
+  .job:has(> .fold) > .job-head:hover {
+    background-color: transparent;
+  }
 
-.job:has(> .fold):has(> .job-head:hover) {
-  background-color: var(--colour-fill-hover);
+  .job:has(> .fold):has(> .job-head:hover) {
+    background-color: var(--colour-fill-hover);
+  }
 }
 
 .job-text {
