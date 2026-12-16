@@ -83,14 +83,24 @@ class IndexerActivityRecorder:
         self._outage_detail = _OUTAGE_DETAILS[service]
         if began or manual:
             now = utc_now_iso()
-            self._record(
-                kind="sync",
-                started_at=now,
-                finished_at=now,
-                ok=False,
-                summary={},
-                detail=self._outage_detail,
-            )
+            newest = self._newest_cycle()
+            if (
+                newest is not None
+                and not newest.ok
+                and newest.detail == self._outage_detail
+            ):
+                # The same outage again: the row's time moves on, so a person
+                # who asked can see the check ran, without a row per click.
+                self._refresh_finished(newest.id, now)
+            else:
+                self._record(
+                    kind="sync",
+                    started_at=now,
+                    finished_at=now,
+                    ok=False,
+                    summary={},
+                    detail=self._outage_detail,
+                )
         self._heartbeat.beat(detail=self._outage_detail)
 
     def record_sync(
@@ -201,6 +211,21 @@ class IndexerActivityRecorder:
             self._heartbeat.beat_idle()
         else:
             self._heartbeat.beat(detail=self._outage_detail)
+
+    def _newest_cycle(self) -> reconcile_activity.ReconcileCycle | None:
+        """The newest recorded cycle — best-effort; ``None`` when unreadable."""
+        try:
+            rows = reconcile_activity.read_recent(self._conn, limit=1)
+        except _ACTIVITY_WRITE_EXCEPTIONS:
+            return None
+        return rows[0] if rows else None
+
+    def _refresh_finished(self, cycle_id: int, finished_at: str) -> None:
+        """Move a row's finish time on — best-effort; never raises."""
+        try:
+            reconcile_activity.refresh_finished(self._conn, cycle_id, finished_at)
+        except _ACTIVITY_WRITE_EXCEPTIONS as exc:
+            log.warning("indexer.activity_write_failed", error=str(exc))
 
     def _record(
         self,

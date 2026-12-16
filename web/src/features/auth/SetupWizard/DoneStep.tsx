@@ -203,21 +203,22 @@ export function DoneStep({
               ? 'Setup is done'
               : 'A few things are left'}
       </h1>
-      <p className={entry['lede']}>
-        {readiness.isPending
-          ? 'This takes a moment.'
-          : unchecked
-            ? 'You can start now. What is still to do is on the Settings page.'
+      {!unchecked && (
+        <p className={entry['lede']}>
+          {readiness.isPending
+            ? 'This takes a moment.'
             : ready
-          ? 'Everything is connected and your documents can be searched.'
-          : setUp
-            ? 'Your documents are being read now. Search finds more of them as the reading goes on.'
-            : 'You can start now. What is still to do is also on the Settings page.'}
-      </p>
+              ? 'Everything is connected and your documents can be searched.'
+              : setUp
+                ? 'Your documents are being read now. Search finds more of them as the reading goes on.'
+                : 'You can start now. What is still to do is also on the Settings page.'}
+        </p>
+      )}
       <div className={entry['form']}>
         {readiness.isPending && <LoadingState label="Checking each connection" layout="inline" />}
         {unchecked && (
-          <div role="alert">
+          <div role="alert" className={entry['lede']}>
+            <p>The setup check did not answer. You can start now; what is still to do is on the Settings page.</p>
             <Button variant="secondary" onClick={recheck} disabled={readiness.isFetching}>
               {readiness.isFetching ? 'Checking…' : 'Try again'}
             </Button>

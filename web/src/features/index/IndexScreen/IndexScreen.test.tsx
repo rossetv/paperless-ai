@@ -403,9 +403,9 @@ describe('IndexScreen', () => {
   });
 
   describe('Check Paperless now', () => {
-    function start(): () => void {
+    function start(cycles: unknown[] = [{ ...REBUILD_CYCLE, id: 5, summary: {} }]): () => void {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
-      load({ cycles: [{ ...REBUILD_CYCLE, id: 5, summary: {} }] });
+      load({ cycles });
       mocks.reconcile.mockImplementation((_arg: unknown, options: { onSuccess: () => void }) => options.onSuccess());
       const refresh = view();
       fireEvent.click(screen.getByRole('button', { name: 'Check Paperless now' }));
@@ -421,23 +421,34 @@ describe('IndexScreen', () => {
       expect(screen.getByRole('button', { name: 'Checking…' })).toBeDisabled();
       mocks.activity = {
         isError: false,
-        data: { cycles: [{ ...REBUILD_CYCLE, id: 6, summary: { indexed: 2 }, detail: 'indexed 2, 0 failed' }, { ...REBUILD_CYCLE, id: 5 }] },
+        // The cleanup after the sync is newer, and is not the answer.
+        data: { cycles: [{ ...REBUILD_CYCLE, id: 7, kind: 'sweep', summary: { pruned: 0 } }, { ...REBUILD_CYCLE, id: 6, summary: { indexed: 2 }, detail: 'indexed 2, 0 failed' }, { ...REBUILD_CYCLE, id: 5 }] },
         refetch: vi.fn(),
       };
       refresh();
       expect(screen.getByRole('button', { name: 'Check Paperless now' })).toBeEnabled();
-      expect(screen.getByText('Sync finished.')).toBeInTheDocument();
+      expect(screen.getByText('Checked Paperless: 2 documents indexed.')).toBeInTheDocument();
     });
 
-    it('says Paperless is still not answering when the cycle it brought about met an outage', () => {
+    it('says Paperless is still not answering when the same outage row is moved on by the check', () => {
+      const outage = { ...REBUILD_CYCLE, id: 6, ok: false, summary: {}, detail: 'retrying after error: Paperless is not answering', finished_at: '2026-12-15T09:00:00Z' };
+      const refresh = start([outage]);
+      act(() => vi.advanceTimersByTime(5_000));
+      expect(screen.getByRole('button', { name: 'Checking…' })).toBeDisabled();
+      mocks.activity = { isError: false, data: { cycles: [{ ...outage, finished_at: '2026-12-15T09:05:00Z' }] }, refetch: vi.fn() };
+      refresh();
+      expect(screen.getByText('Paperless is still not answering.')).toBeInTheDocument();
+    });
+
+    it('says what a failed sync could not index in plain words', () => {
       const refresh = start();
       mocks.activity = {
         isError: false,
-        data: { cycles: [{ ...REBUILD_CYCLE, id: 6, ok: false, summary: {}, detail: 'retrying after error: Paperless is not answering' }, { ...REBUILD_CYCLE, id: 5 }] },
+        data: { cycles: [{ ...REBUILD_CYCLE, id: 6, ok: false, summary: { indexed: 0, failed: 1 }, detail: 'Index cycle failed' }, { ...REBUILD_CYCLE, id: 5 }] },
         refetch: vi.fn(),
       };
       refresh();
-      expect(screen.getByText('Paperless is still not answering.')).toBeInTheDocument();
+      expect(screen.getByText('Checked Paperless: 1 document couldn’t be indexed.')).toBeInTheDocument();
     });
 
     it('says the check is still running, with no verdict, when no cycle comes in time', () => {

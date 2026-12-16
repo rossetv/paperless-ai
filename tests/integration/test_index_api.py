@@ -226,6 +226,24 @@ def test_activity_hides_a_failed_cycle_detail_from_a_non_admin(index_env) -> Non
     assert response.json()["cycles"][0]["detail"] == "Index cycle failed"
 
 
+def test_activity_shows_everyone_that_paperless_was_not_answering(index_env) -> None:
+    _settings, app_db, _reader = index_env
+    reconcile_activity.record_cycle(
+        app_db,
+        kind="sync",
+        started_at="2026-05-22T12:00:00+00:00",
+        finished_at="2026-05-22T12:00:05+00:00",
+        ok=False,
+        summary={},
+        detail="retrying after error: Paperless is not answering",
+    )
+    response = _viewer_client(index_env).get("/api/index/activity")
+    assert (
+        response.json()["cycles"][0]["detail"]
+        == "retrying after error: Paperless is not answering"
+    )
+
+
 def test_activity_keeps_an_ok_cycle_detail_for_a_non_admin(index_env) -> None:
     _settings, app_db, _reader = index_env
     reconcile_activity.record_cycle(

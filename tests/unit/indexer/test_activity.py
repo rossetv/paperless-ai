@@ -306,7 +306,7 @@ def test_a_cycle_that_could_not_reach_paperless_reads_as_retrying(conn) -> None:
     assert status.public_detail() == "Retrying: Paperless is not answering"
 
 
-def test_an_outage_is_recorded_when_it_begins_and_when_a_person_asked_not_on_every_retry(
+def test_an_outage_is_recorded_once_not_on_every_retry(
     conn,
 ) -> None:
     recorder = IndexerActivityRecorder(conn)
@@ -317,9 +317,25 @@ def test_an_outage_is_recorded_when_it_begins_and_when_a_person_asked_not_on_eve
 
     recorder.record_outage("paperless", manual=True)
     rows = reconcile_activity.read_recent(conn, limit=10)
-    assert len(rows) == 2
+    assert len(rows) == 1
     assert rows[0].ok is False
     assert rows[0].detail == "retrying after error: Paperless is not answering"
+
+
+def test_a_manual_check_in_the_same_outage_moves_the_row_on_and_adds_none(
+    conn, monkeypatch
+) -> None:
+    times = iter(["2026-01-01T00:00:00+00:00", "2026-01-01T00:05:00+00:00"])
+    monkeypatch.setattr("indexer.activity.utc_now_iso", lambda: next(times))
+    recorder = IndexerActivityRecorder(conn)
+
+    recorder.record_outage("paperless")
+    recorder.record_outage("paperless", manual=True)
+
+    rows = reconcile_activity.read_recent(conn, limit=10)
+    assert len(rows) == 1
+    assert rows[0].finished_at == "2026-01-01T00:05:00+00:00"
+    assert rows[0].started_at == "2026-01-01T00:00:00+00:00"
 
 
 def test_the_in_flight_detail_says_retrying_once_an_outage_is_held(
