@@ -1,6 +1,6 @@
-import type { Locator, Page, TestInfo } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { capture } from '../support/capture';
-import { ASK, expect, isPhone, signIn, test } from '../support/app';
+import { expect, isPhone, signIn, test } from '../support/app';
 import { stage, user } from '../support/stage';
 
 type Box = { left: number; right: number } | null;
@@ -243,67 +243,6 @@ test('on a phone a toast covers no fixed control, the wordmark or the way back, 
       await expect(toast).toBeHidden();
     }
   }
-});
-
-/** Whether the toast is wholly on screen, its usual size, and drawn over everything under it. */
-function readable(toast: Locator): Promise<{ size: string; onView: boolean; usualSize: boolean; onTop: boolean }> {
-  return toast.evaluate((host) => {
-    const shown = host.getBoundingClientRect();
-    const inside = (x: number, y: number) => host.contains(document.elementFromPoint(x, y));
-    const middle = shown.top + shown.height / 2;
-    return {
-      size: `${Math.round(shown.width)}x${Math.round(shown.height)} at ${Math.round(shown.top)}`,
-      onView: shown.top >= 0 && shown.bottom <= window.innerHeight,
-      // A short message takes two lines at most, never a panel.
-      usualSize: shown.height <= 120,
-      // Along its middle, from end to end inside the rounded corners.
-      onTop:
-        [0.25, 0.5, 0.75].every((at) => inside(shown.left + shown.width * at, middle)) &&
-        inside(shown.left + shown.height / 2, middle) &&
-        inside(shown.right - shown.height / 2, middle),
-    };
-  });
-}
-
-/** A browser that refuses both ways of copying, so a Copy says so in a toast. */
-async function refuseCopying(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('refused')) } });
-    document.execCommand = () => false;
-  });
-}
-
-/** Copies on each phone width, then checks the refusal's toast is readable and covers no fixed control. */
-async function checkCopyRefusedToast(
-  page: Page,
-  testInfo: TestInfo,
-  copy: Locator,
-  name: string,
-): Promise<void> {
-  const toast = page.getByRole('alert').filter({ hasText: /Couldn.t copy/ });
-  for (const width of [320, 393]) {
-    await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 852 });
-    await copy.click();
-    await expect(toast).toBeVisible();
-    await expect.poll(() => toast.evaluate((el) => el.getAnimations().filter((a) => a.playState === 'running').length)).toBe(0);
-    const seen = await readable(toast);
-    expect(seen, `${width}px`).toMatchObject({ onView: true, usualSize: true, onTop: true });
-    expect(await covered(toast), `toast ${seen.size}, ${width}px`).toEqual([]);
-    await capture(page, testInfo, `${name} toast ${width}`);
-    await toast.getByRole('button', { name: /^Dismiss/ }).click();
-    await expect(toast).toBeHidden();
-  }
-}
-
-test('on a phone a toast on Ask is fully on view, above the question box', async ({ page }, testInfo) => {
-  test.skip(!isPhone(testInfo), 'the box docks at the foot on a phone');
-  await refuseCopying(page);
-  await page.goto(`${stage('populated').url}/`);
-  await page.getByRole('textbox', { name: /^Ask (a question|a follow-up)$/ }).fill(ASK.insurance);
-  await page.keyboard.press('Enter');
-  const turn = page.getByRole('article');
-  await expect(turn.getByText('Answered from 2 documents')).toBeVisible();
-  await checkCopyRefusedToast(page, testInfo, turn.getByRole('button', { name: 'Copy' }), 'ask');
 });
 
 test("the account menu's glass hides the page behind it even where no blur is drawn", async ({ page }) => {

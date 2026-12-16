@@ -98,6 +98,23 @@ export function readableText(text: string): string {
     .trim();
 }
 
+/** How long the text may load before the reader is told Paperless is the slow part. */
+const SLOW_AFTER_MS = 1500;
+
+/** Under the loading line: once the wait runs long, says why and what comes next. */
+function SlowNote(): React.ReactElement | null {
+  const [slow, setSlow] = React.useState(false);
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), SLOW_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return slow ? (
+    <p className={cn(styles['note'], motion['reveal'])}>
+      Paperless is slow to answer. The saved text will show if it doesn’t reply soon.
+    </p>
+  ) : null;
+}
+
 /**
  * The document on its sheet, as the page (the PDF) or as its text, with a
  * switch between them that remembers the last choice. Opened from a
@@ -202,6 +219,7 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
           <p className={cn(styles['note'], motion['reveal'])} role="status">
             Loading the text
           </p>
+          <SlowNote />
         </Paper>
       ) : (
         <Paper className={styles['fitted']}>

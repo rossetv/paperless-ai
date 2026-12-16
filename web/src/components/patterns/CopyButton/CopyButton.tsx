@@ -53,6 +53,8 @@ export function CopyButton({ text, variant = 'secondary', className }: CopyButto
           <span aria-hidden="true" className={styles['sizer']}>
             Copied
           </span>
+          {/* Where there is room, a failure's two lines are held too (see the style), so the button keeps one size in every state. */}
+          <span aria-hidden="true" className={cn(styles['sizer'], styles['sizer-failed'])} />
         </span>
       </Button>
       {/* Always there, so a screen reader hears what changes in it; a failure says what to do instead. */}

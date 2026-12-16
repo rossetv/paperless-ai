@@ -164,6 +164,42 @@ for (const [title, scrolled, narrower] of [
   });
 }
 
+test('a refused Copy leaves every control in the document bar where it stood', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('refused')) } });
+    document.execCommand = () => false;
+  });
+  await openFromLibrary(page, 'Eye test results');
+  await page.getByRole('radio', { name: 'Text' }).click();
+  const copy = page.getByRole('button', { name: 'Copy' });
+  await expect(copy).toBeVisible();
+  const boxes = () => page.locator('button, [role="radio"]').evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)];
+    }),
+  );
+  const before = await boxes();
+  await copy.click();
+  await expect(page.getByRole('button', { name: /^Couldn.t copy/ })).toBeVisible();
+  await capture(page, testInfo, 'copy refused bar');
+  expect(await boxes()).toEqual(before);
+});
+
+test('with Paperless down the text view shows the saved text, and the only console noise is the browser noting each refused fetch', async ({ page, problems }) => {
+  // The browser itself logs every 502 it is handed; the app handles each and logs nothing of its own.
+  problems.allow(/the server responded with a status of 502/);
+  const down = stage('paperless-down');
+  await signIn(page, down, user(down, 'admin'));
+  const found = await page.request.get(`${down.url}/api/documents?query=${encodeURIComponent('Eye test')}`);
+  const id = ((await found.json()) as { documents: { id: number }[] }).documents[0]?.id;
+  expect(id).toBeDefined();
+  await page.goto(`${down.url}/library/document/${id}`);
+  await page.getByRole('radio', { name: 'Text' }).click();
+  await expect(page.getByText('Paperless can’t be reached, so this is the text saved in the search index.')).toBeVisible();
+  await expect(page.getByText(/Clearview Opticians\. Eye test on/)).toBeVisible();
+});
+
 const clause = (n: number): string =>
   `Clause ${n}. The tenant shall keep the premises in good repair and return them at the end of the term ` +
   `in the condition recorded in the inventory, fair wear and tear excepted. Schedule ${n} lists the fixtures covered by this clause.`;
