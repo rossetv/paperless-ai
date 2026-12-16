@@ -8,6 +8,8 @@ for its LLM transport.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 import structlog
 
@@ -518,3 +520,48 @@ class TestDegradedAnswerStatus:
         )
         assert isinstance(outcome, Answered)
         assert outcome.answer_status == "not_found"
+
+
+class TestBlocks:
+    """The model's blocks ride on the answer; a model without a schema may omit them."""
+
+    def _synthesise(self, payload: dict[str, object]) -> Answered:
+        synthesiser = build_synthesizer(
+            make_search_settings(SEARCH_ANSWER_PROVIDER="ollama"), json.dumps(payload)
+        )
+        outcome = synthesiser.synthesise(
+            "What did the plumber charge?", [_chunk(4, "£40")], mode="final"
+        )
+        assert isinstance(outcome, Answered)
+        return outcome
+
+    def test_an_answer_without_blocks_still_answers(self) -> None:
+        outcome = self._synthesise(
+            {"outcome": "answered", "answer": "£40 [4].", "citations": [4]}
+        )
+        assert outcome.answer == "£40 [4]."
+        assert outcome.blocks == ()
+
+    def test_blocks_that_are_not_a_list_are_ignored(self) -> None:
+        outcome = self._synthesise(
+            {
+                "outcome": "answered",
+                "answer": "£40 [4].",
+                "citations": [4],
+                "blocks": "x",
+            }
+        )
+        assert outcome.answer == "£40 [4]."
+        assert outcome.blocks == ()
+
+    def test_blocks_are_carried_for_checking(self) -> None:
+        block = {"type": "figure", "value": "£40", "label": "Plumber", "cite": [4]}
+        outcome = self._synthesise(
+            {
+                "outcome": "answered",
+                "answer": "£40 [4].",
+                "citations": [4],
+                "blocks": [block],
+            }
+        )
+        assert outcome.blocks == (block,)

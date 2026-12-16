@@ -26,6 +26,21 @@ export interface AskResponse extends SearchResponse {
   /** Absent from servers that predate it, which only ever answered directly. */
   answer_status?: AnswerStatus;
   standalone_query?: string | null;
+  /**
+   * Typed parts of the answer (a figure, table, chart, timeline, facts). Left
+   * unknown here on purpose: `readBlocks` checks every field before any is drawn.
+   * Absent from servers that predate them.
+   */
+  blocks?: unknown[];
+  /** How many documents matched and how many the answer read; null when no answer was written. */
+  coverage?: AnswerCoverage | null;
+}
+
+export interface AnswerCoverage {
+  /** Null when the matching documents could not be counted. */
+  matched: number | null;
+  read: number;
+  basis: 'filters' | 'keywords' | 'filters_and_keywords' | null;
 }
 
 export interface HistoryTurn {
