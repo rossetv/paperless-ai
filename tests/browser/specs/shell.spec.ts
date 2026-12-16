@@ -260,9 +260,16 @@ async function refuseCopying(page: Page): Promise<void> {
 }
 
 /** Copies on each phone width, then checks the refusal's toast is readable and covers no fixed control. */
-async function checkCopyRefusedToast(page: Page, testInfo: TestInfo, copy: Locator, name: string): Promise<void> {
+async function checkCopyRefusedToast(
+  page: Page,
+  testInfo: TestInfo,
+  copy: Locator,
+  name: string,
+  widths = [320, 393],
+  alsoClear: Locator[] = [],
+): Promise<void> {
   const toast = page.getByRole('alert').filter({ hasText: /Couldn.t copy/ });
-  for (const width of [320, 393]) {
+  for (const width of widths) {
     await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 852 });
     await copy.click();
     await expect(toast).toBeVisible();
@@ -270,6 +277,11 @@ async function checkCopyRefusedToast(page: Page, testInfo: TestInfo, copy: Locat
     const seen = await readable(toast);
     expect(seen, `${width}px`).toMatchObject({ onView: true, usualSize: true, onTop: true });
     expect(await covered(toast), `toast ${seen.size}, ${width}px`).toEqual([]);
+    const shown = await toast.boundingBox();
+    for (const other of alsoClear) {
+      const box = await other.boundingBox();
+      expect(shown !== null && box !== null && overlap(shown, box), `${await other.textContent()}; toast ${seen.size}, ${width}px`).toBe(false);
+    }
     await capture(page, testInfo, `${name} toast ${width}`);
     await toast.getByRole('button', { name: /^Dismiss/ }).click();
     await expect(toast).toBeHidden();
@@ -287,8 +299,8 @@ test('on a phone a toast on Ask is fully on view, above the question box', async
   await checkCopyRefusedToast(page, testInfo, turn.getByRole('button', { name: 'Copy' }), 'ask');
 });
 
-test("on a phone a toast on a document's text is fully on view, above its bar", async ({ page }, testInfo) => {
-  test.skip(!isPhone(testInfo), 'the bar docks at the foot on a phone');
+test("a toast on a document's text is fully on view, above its bar on a phone and clear of the details beside it", async ({ page }, testInfo) => {
+  const phone = isPhone(testInfo);
   await refuseCopying(page);
   const populated = stage('populated');
   const found = await page.request.get(`${populated.url}/api/documents?query=${encodeURIComponent('Eye test results')}`);
@@ -297,7 +309,9 @@ test("on a phone a toast on a document's text is fully on view, above its bar", 
   await page.goto(`${populated.url}/library/document/${id}`);
   await page.getByRole('radio', { name: 'Text' }).click();
   await expect(page.locator('article')).toContainText('Clearview Opticians');
-  await checkCopyRefusedToast(page, testInfo, page.getByRole('button', { name: 'Copy' }), 'document');
+  // Wide, the details sit beside the page from 1240px: their title and first lines stay readable.
+  const details = [page.getByRole('heading', { name: 'Eye test results' }), page.getByText('Clearview Opticians', { exact: true }).first()];
+  await checkCopyRefusedToast(page, testInfo, page.getByRole('button', { name: 'Copy' }), 'document', phone ? [320, 393] : [1240, 1440], phone ? [] : details);
 });
 
 test("the account menu's glass hides the page behind it even where no blur is drawn", async ({ page }) => {
