@@ -431,3 +431,25 @@ def test_asking_for_the_default_read_limit_shares_the_cached_answer(
     _ask(reader, client, settings=cache_on, read_limit=300)
 
     assert client.planner_calls == 1
+
+
+def test_a_question_turned_away_while_others_read_says_so_and_is_not_cached(
+    reader: StoreReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from search import set_path
+
+    slots = set_path.ReadingSlots(1)
+    assert slots.take(room=0, deadline=0.0, should_stop=None) == "taken"
+    monkeypatch.setattr(set_path, "_reading_slots", slots)
+    busy = {"SEARCH_CACHE_TTL_SECONDS": 3600, "SEARCH_MAX_CONCURRENT": 2}
+    client = _Client(_plan())
+
+    first = _ask(reader, client, settings=busy)
+    _ask(reader, client, settings=busy)
+
+    assert first.continuation is not None and first.continuation.reason == "busy"
+    assert first.answer_status == "partial"
+    assert "other questions" in first.answer.lower()
+    assert "too long" not in first.answer
+    assert client.fact_reader_calls == 0 and client.set_answer_calls == 0
+    assert client.planner_calls == 2  # not served from the cache

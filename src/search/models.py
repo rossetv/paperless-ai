@@ -33,8 +33,9 @@ CoverageBasis = Literal[
     "filters", "keywords", "filters_and_keywords", "similarity", "mixed"
 ]
 
-#: Why a set question stopped before reading every candidate.
-ContinuationReason = Literal["limit", "time", "errors", "quota"]
+#: Why a set question stopped before reading every candidate; ``"busy"`` when
+#: it could not start because other set questions were reading.
+ContinuationReason = Literal["limit", "time", "errors", "quota", "busy"]
 
 #: The planner's date order for a question about the newest or oldest document.
 DateOrder = Literal["newest", "oldest"]

@@ -311,8 +311,9 @@ class ContinuationResponse(BaseModel):
 
     Send the same question again with ``read_limit`` to carry on; documents
     already read are not read again. ``reason`` is why reading stopped:
-    ``"limit"`` (the read limit), ``"time"``, ``"errors"`` or ``"quota"``
-    (the API key's daily allowance).
+    ``"limit"`` (the read limit), ``"time"``, ``"errors"``, ``"quota"``
+    (the API key's daily allowance) or ``"busy"`` (other set questions were
+    reading; ask again in a moment).
     """
 
     read_limit: int
