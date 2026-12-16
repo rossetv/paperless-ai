@@ -10,7 +10,8 @@ JSON response is parsed into an ``Answered`` or ``NeedsMore``.
 - ``mode="exploratory"`` may return NeedsMore when context is thin;
   ``mode="final"`` always yields Answered, even if only to say nothing was found.
 - Every failure (each model erroring, or an unparseable response) degrades to a
-  safe outcome for the mode, so ``synthesise()`` never raises.
+  safe outcome, so ``synthesise()`` never raises. When every model errors the
+  outcome is a final answer saying so, whatever the mode: refining cannot help.
 """
 
 from __future__ import annotations
@@ -63,6 +64,11 @@ _FALLBACK_FINAL_ANSWER = (
 
 _REFUSED_FINAL_ANSWER = (
     "No answer could be produced: the model declined to answer this question."
+)
+
+_PROVIDER_FAILED_ANSWER = (
+    "No answer could be produced: the AI service refused the request. "
+    "Try again, or check the AI provider and model in Settings."
 )
 
 _FALLBACK_EXPLORATORY_ADJUSTMENT = (
@@ -219,8 +225,12 @@ class Synthesizer(OpenAIChatMixin):
                     reason="the model declined to answer",
                     final_answer=_REFUSED_FINAL_ANSWER,
                 )
+            # Another round would meet the same refusal, so even an
+            # exploratory pass ends here.
             return self._degrade(
-                mode, reason="all models failed or returned empty content"
+                "final",
+                reason="all models failed or returned empty content",
+                final_answer=_PROVIDER_FAILED_ANSWER,
             )
 
         return self._parse_response(query, raw_content, mode=mode)

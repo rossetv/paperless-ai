@@ -2,7 +2,9 @@
 
 Provider and HTTP-client error messages can echo request content (document
 text, prompts, search queries, URLs with query strings), so logs carry the
-error's class, status and provider code instead.
+error's class, status and provider code instead. A provider's 4xx keeps the
+API's own error type and message (cut short): it says why a request was
+refused, and it is the API's text, not the request's.
 """
 
 from __future__ import annotations
@@ -17,11 +19,15 @@ _REDACTED_PACKAGES = frozenset(
 
 ExcInfo = tuple[type[BaseException], BaseException, TracebackType | None]
 
+_API_MESSAGE_LIMIT = 300
+
 
 def describe_error(exc: BaseException) -> str:
     """Class name plus HTTP status, provider ``code`` and ``param`` when present.
 
-    Never includes the exception's message.
+    Never includes the exception's message. On a 4xx it adds the error type
+    and message from the provider's response body, the message cut to
+    300 characters.
     """
     parts = [type(exc).__name__]
     status = getattr(exc, "status_code", None)
@@ -34,7 +40,27 @@ def describe_error(exc: BaseException) -> str:
         value = getattr(exc, attr, None)
         if isinstance(value, str | int) and not isinstance(value, bool):
             parts.append(f"{attr}={value}")
+    if isinstance(status, int) and 400 <= status < 500:
+        parts.extend(_api_error(getattr(exc, "body", None)))
     return " ".join(parts)
+
+
+def _api_error(body: object) -> list[str]:
+    """``type=`` and ``message=`` from an OpenAI or Claude error body."""
+    if not isinstance(body, dict):
+        return []
+    # Claude nests the error under "error"; the OpenAI SDK hands over the inner one.
+    error = body.get("error")
+    fields = error if isinstance(error, dict) else body
+    parts = []
+    kind = fields.get("type")
+    if isinstance(kind, str):
+        parts.append(f"type={kind}")
+    message = fields.get("message")
+    if isinstance(message, str) and message.strip():
+        text = " ".join(message.split())[:_API_MESSAGE_LIMIT]
+        parts.append(f'message="{text}"')
+    return parts
 
 
 def _is_redacted(exc: BaseException) -> bool:
