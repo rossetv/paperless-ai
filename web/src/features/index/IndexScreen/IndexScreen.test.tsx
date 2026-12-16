@@ -444,7 +444,7 @@ describe('IndexScreen', () => {
     async function finish(failed: number, after: number[]): Promise<void> {
       const refresh = start([{ ...REBUILD_CYCLE, id: 5, ok: false, summary: { indexed: 0, failed: 1 } }]);
       const documents = after.map((id) => ({ ...FAILED[0]!, document_id: id }));
-      mocks.failed = { isError: false, data: { documents: FAILED }, refetch: vi.fn().mockResolvedValue({ data: { documents } }) };
+      mocks.failed = { isError: false, data: { documents: FAILED }, refetch: vi.fn().mockResolvedValue({ isSuccess: true, data: { documents } }) };
       mocks.activity = {
         isError: false,
         data: { cycles: [{ ...REBUILD_CYCLE, id: 6, ok: false, summary: { indexed: 0, failed }, detail: 'Index cycle failed' }, { ...REBUILD_CYCLE, id: 5 }] },
@@ -461,6 +461,39 @@ describe('IndexScreen', () => {
     it('calls a different failed document new, though the count is the same', async () => {
       await finish(1, [9]);
       expect(screen.getByText('Checked Paperless: 1 new document couldn’t be indexed.')).toBeInTheDocument();
+    });
+
+    it('gives no old-or-new verdict when the failed list cannot be read after the check', async () => {
+      const refresh = start([{ ...REBUILD_CYCLE, id: 5, ok: false, summary: { indexed: 0, failed: 1 } }]);
+      // A failed read resolves with the last good list still in `data`, as the query library does.
+      const stale = { isError: true, isSuccess: false, data: { documents: [FAILED[0]!] } };
+      mocks.failed = { isError: false, data: { documents: FAILED }, refetch: vi.fn().mockResolvedValue(stale) };
+      mocks.activity = {
+        isError: false,
+        data: { cycles: [{ ...REBUILD_CYCLE, id: 6, ok: false, summary: { indexed: 0, failed: 1 }, detail: 'Index cycle failed' }, { ...REBUILD_CYCLE, id: 5 }] },
+        refetch: vi.fn(),
+      };
+      await act(async () => refresh());
+      expect(screen.getByText('Checked Paperless: 1 document couldn’t be indexed.')).toBeInTheDocument();
+    });
+
+    it('drops the answer of a check that a newer check has replaced', async () => {
+      const refresh = start();
+      let answerFirst: (value: unknown) => void = () => undefined;
+      const slow = new Promise((resolve) => {
+        answerFirst = resolve;
+      });
+      mocks.failed = { isError: false, data: { documents: [] }, refetch: vi.fn().mockReturnValue(slow) };
+      mocks.activity = {
+        isError: false,
+        data: { cycles: [{ ...REBUILD_CYCLE, id: 6, summary: { indexed: 2 }, detail: 'indexed 2, 0 failed' }, { ...REBUILD_CYCLE, id: 5 }] },
+        refetch: vi.fn(),
+      };
+      await act(async () => refresh());
+      fireEvent.click(screen.getByRole('button', { name: 'Check Paperless now' }));
+      expect(screen.getByRole('button', { name: 'Checking…' })).toBeDisabled();
+      await act(async () => answerFirst({ isSuccess: true, data: { documents: [] } }));
+      expect(screen.queryByText(/Checked Paperless/)).not.toBeInTheDocument();
     });
 
     it('says how many of the failures are new when some are old', async () => {

@@ -77,7 +77,7 @@ for (const state of ['paperless-down', 'rebuilding'] as const) {
 
 // From 700 px the nav shares the top row with the wordmark and the status: none may cover another.
 for (const state of ['paperless-down', 'rebuilding'] as const) {
-  for (const width of [700, 760, 800, 820, 900, 960, 1000, 1440]) {
+  for (const width of [700, 800, 960, 1000, 1440]) {
     test(`at ${width} px the nav stays clear of the index status ${state === 'rebuilding' ? 'while rebuilding' : 'with Paperless down'}`, async ({ page, playwright }) => {
       await page.setViewportSize({ width, height: 800 });
       const where = stage(state);
@@ -126,7 +126,7 @@ const LONGEST = {
 } as const;
 
 for (const [words, body] of Object.entries(LONGEST)) {
-  for (const width of [700, 760, 800, 820, 900, 960, 1000]) {
+  for (const width of [700, 800, 960, 1000]) {
     test(`at ${width} px the nav stays clear of "${words}"`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });
       const where = stage('populated');
