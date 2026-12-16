@@ -335,7 +335,7 @@ def test_a_partial_total_says_so_in_its_own_words():
 
     assert "£1,284.50 (from the 2 documents checked so far" in text
     assert "could not be confirmed" in text
-    assert "(from the 2 documents checked so far)" in text  # the count's own note
+    assert "over 2 documents (so far)." in text  # the count's own note
 
 
 def test_a_complete_total_carries_no_qualifier():
@@ -690,3 +690,11 @@ def test_a_set_whose_members_could_not_be_decided_is_never_complete():
     assert not facts.complete and facts.excluded == 0
     assert answer_status(facts) == "partial"
     assert "could not be decided" in fallback_answer(facts)
+
+
+def test_a_partial_count_of_every_document_checked_does_not_repeat_its_number():
+    read = [_bill(i, "1.00") for i in range(1, 4)]
+
+    facts = _total(read, order=[1, 2, 3, 4, 5], intent="count")
+
+    assert fill_placeholders("{{count}}", facts) == "3 documents (so far)"

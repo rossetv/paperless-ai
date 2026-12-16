@@ -438,6 +438,37 @@ class SetReader:
             executor.shutdown(wait=False, cancel_futures=True)
         return stopped
 
+    def read_again(
+        self,
+        ids: Sequence[int],
+        *,
+        documents: Mapping[int, IndexedDocument],
+        stamps: Mapping[int, DocumentStamp],
+        fact_cache: FactCache,
+        record_call: Callable[[int], None],
+        usage_sink: list[LlmCallUsage],
+        outcomes: list[str],
+    ) -> dict[int, DocumentReading]:
+        """Read *ids* once more with the stronger reader, on this thread, and
+        cache what it finds. A document it cannot read is left out."""
+        found: dict[int, DocumentReading] = {}
+        try:
+            for pack in self._packs(ids, documents, _Tally()):
+                record_call(calls_for(pack))
+                with self._strong_reader.recorded_call_outcomes() as pack_outcomes:
+                    found.update(self._strong_reader.read(pack, usage_sink=usage_sink))
+                outcomes.extend(pack_outcomes)
+                if CALL_OUT_OF_CREDIT in pack_outcomes:
+                    break
+        except StoreError as exc:
+            log.warning("search.set_text_failed", error=type(exc).__name__)
+        fact_cache.put_many(
+            (key, reading)
+            for i, reading in found.items()
+            if (key := fact_key(documents[i], stamps[i])) is not None
+        )
+        return found
+
     def _estimated_usage(
         self, pack: Sequence[FactDocument], estimate: int
     ) -> LlmCallUsage:

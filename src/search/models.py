@@ -285,7 +285,9 @@ class Coverage:
     what it asks about, the ones its figures come from, and ``unconfirmed``
     how many of those show no value that could be confirmed, and
     ``excluded`` how many documents read were judged not to be what it asks
-    about; all ``None`` for any other question.
+    about (``excluded_as``, in a few words, "receipts"), and
+    ``outside_period`` how many found far outside the period it names were
+    left unread; all ``None`` for any other question.
     """
 
     matched: int | None
@@ -294,6 +296,8 @@ class Coverage:
     relevant: int | None = None
     unconfirmed: int | None = None
     excluded: int | None = None
+    excluded_as: str | None = None
+    outside_period: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

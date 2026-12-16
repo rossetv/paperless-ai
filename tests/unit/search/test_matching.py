@@ -5,12 +5,20 @@ from __future__ import annotations
 from dataclasses import replace
 from unittest.mock import MagicMock
 
-from search.matching import Candidates, find_candidates, reading_order
+from search.matching import (
+    PERIOD_MARGIN_DAYS,
+    Candidates,
+    find_candidates,
+    reading_order,
+)
 from search.models import RetrievalSpec
 from search.retriever import _EMPTY_FILTERS
 
 GAS = replace(_EMPTY_FILTERS, correspondent_id=7)
 YEAR = replace(_EMPTY_FILTERS, date_from="2025-01-01", date_to="2025-12-31")
+# The year as a set question searches it: widened either side.
+WIDE_YEAR = replace(_EMPTY_FILTERS, date_from="2024-10-01", date_to="2026-04-02")
+assert PERIOD_MARGIN_DAYS == 92
 
 
 def _spec(
@@ -57,7 +65,7 @@ def test_the_set_is_the_listing_the_filtered_keyword_hits_and_the_similar_docume
 ):
     store = _store(
         listing=frozenset({1, 2}),
-        keywords={YEAR: frozenset({3}), _EMPTY_FILTERS: frozenset({90, 91})},
+        keywords={WIDE_YEAR: frozenset({3}), _EMPTY_FILTERS: frozenset({90, 91})},
         similar={_EMPTY_FILTERS: {4: _store_similarity(0.9)}},
     )
     specs = [
@@ -106,7 +114,7 @@ def test_the_basis_says_how_the_set_was_found() -> None:
     mixed = _store(
         listing=frozenset({1}), similar={_EMPTY_FILTERS: {2: _store_similarity(0.9)}}
     )
-    both = _store(listing=frozenset({1}), keywords={YEAR: frozenset({2})})
+    both = _store(listing=frozenset({1}), keywords={WIDE_YEAR: frozenset({2})})
     keyword_spec = _spec("keyword", semantic=None, keywords=("gas",), filters=YEAR)
 
     def basis(store: MagicMock, specs: list[RetrievalSpec]) -> str:
@@ -171,29 +179,59 @@ def test_the_floor_is_on_the_scale_of_the_relevance_gate() -> None:
 THE_YEAR = ("2025-01-01", "2025-12-31")
 
 
-def test_the_period_the_question_names_bounds_every_search_of_the_set() -> None:
+def test_a_named_period_holds_an_undated_search_only_where_the_planner_agrees() -> None:
+    gas_year = replace(GAS, date_from=THE_YEAR[0], date_to=THE_YEAR[1])
+    held = replace(_EMPTY_FILTERS, date_from="2024-10-01", date_to="2026-04-02")
     store = _store(
-        keywords={
-            replace(YEAR, date_from=THE_YEAR[0], date_to=THE_YEAR[1]): frozenset()
-        },
         similar={
             _EMPTY_FILTERS: {1: 0.9, 2: 0.9},  # gas bills of every year
-            YEAR: {1: 0.9},  # this year's only
+            held: {1: 0.9},  # those near this year
         },
     )
     store.matching_document_ids.return_value = frozenset({1})
 
     found = find_candidates(
         store,
-        [_spec(filters=GAS), _spec()],
+        [_spec(semantic=None, filters=gas_year), _spec()],
         {"gas bill": [1.0]},
         floor=0.0,
         period=THE_YEAR,
     )
 
     assert found is not None and found.ids == {1}
+    assert found.outside == 1  # counted, not silently dropped
     listed = store.matching_document_ids.call_args.args[0]
-    assert listed == [replace(GAS, date_from=THE_YEAR[0], date_to=THE_YEAR[1])]
+    assert listed == [replace(GAS, date_from="2024-10-01", date_to="2026-04-02")]
+
+
+def test_a_period_the_planner_reads_otherwise_holds_no_search_to_the_words() -> None:
+    # "the 2024/25 tax year": the words read as 2024, the planner as April to April.
+    tax_year = replace(GAS, date_from="2024-04-06", date_to="2025-04-05")
+    store = _store(similar={_EMPTY_FILTERS: {1: 0.9, 2: 0.9}})
+
+    found = find_candidates(
+        store,
+        [_spec(semantic=None, filters=tax_year), _spec()],
+        {"gas bill": [1.0]},
+        floor=0.0,
+        period=("2024-01-01", "2024-12-31"),
+    )
+
+    assert found is not None and found.ids == {1, 2} and found.outside == 0
+    listed = store.matching_document_ids.call_args.args[0]
+    assert listed == [replace(GAS, date_from="2024-01-05", date_to="2025-07-06")]
+
+
+def test_a_named_period_with_no_dates_from_the_planner_holds_nothing() -> None:
+    store = _store(similar={GAS: {1: 0.9, 2: 0.9}})
+
+    found = find_candidates(
+        store, [_spec(filters=GAS)], {"gas bill": [1.0]}, floor=0.0, period=THE_YEAR
+    )
+
+    assert found is not None and found.ids == {1, 2} and found.outside == 0
+    asked = store.similar_document_scores.call_args.args[1]
+    assert asked == GAS
 
 
 def test_a_period_alone_lists_its_documents_only_when_no_search_names_a_kind() -> None:
@@ -205,7 +243,7 @@ def test_a_period_alone_lists_its_documents_only_when_no_search_names_a_kind() -
     alone = store.matching_document_ids.call_args.args[0]
 
     assert with_kind == [GAS]
-    assert alone == [YEAR]
+    assert alone == [WIDE_YEAR]
 
 
 def test_an_unfiltered_keyword_search_stays_out_when_the_period_bounds_it() -> None:
@@ -226,10 +264,10 @@ def test_an_unfiltered_keyword_search_stays_out_when_the_period_bounds_it() -> N
     assert found is not None and found.ids == {1}
 
 
-def test_a_filtered_keyword_search_is_held_to_the_period_too() -> None:
+def test_a_dated_keyword_search_is_widened_never_held_to_the_named_period() -> None:
     years = replace(_EMPTY_FILTERS, date_from="2020-01-01", date_to="2025-12-31")
-    bounded = replace(years, date_from=THE_YEAR[0], date_to=THE_YEAR[1])
-    store = _store(keywords={years: frozenset({1, 2}), bounded: frozenset({1})})
+    widened = replace(years, date_from="2019-10-01", date_to="2026-04-02")
+    store = _store(keywords={widened: frozenset({1, 2})})
 
     found = find_candidates(
         store,
@@ -239,4 +277,14 @@ def test_a_filtered_keyword_search_is_held_to_the_period_too() -> None:
         period=THE_YEAR,
     )
 
-    assert found is not None and found.ids == {1}
+    assert found is not None and found.ids == {1, 2}
+
+
+def test_documents_within_the_period_are_read_first() -> None:
+    candidates = _candidates({1: 0, 2: 0, 3: 0, 4: 1, 6: 1, 5: 3})
+
+    order = reading_order(
+        candidates, CREATED, intent="total", period=("2025-05-01", "2025-12-31")
+    )
+
+    assert order == [2, 4, 6, 1, 3, 5]

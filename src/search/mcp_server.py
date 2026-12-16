@@ -49,6 +49,7 @@ from search.wire import (
     normalise_query,
     to_search_filters,
 )
+from search.set_path import READ_LIMIT
 from search.wire.search import MAX_READ_LIMIT, SYNC_READ_DEADLINE_S
 from store import SearchFilters
 
@@ -570,7 +571,8 @@ def _register_search_tools(
             "budget on every call. Prefer semantic_search and synthesise "
             "yourself; only call this when you truly cannot. Optional 'filters' "
             "narrows results. A question about a whole set (a total, a count, "
-            "every bill of a kind) reads up to 300 matching documents; when the "
+            f"every bill of a kind) reads up to {READ_LIMIT} matching documents; "
+            "when the "
             "result has a 'continuation', ask again with its 'read_limit' "
             f"(at most {MAX_READ_LIMIT}) to read the rest, at further cost."
             + _UNTRUSTED_TOOL_NOTE

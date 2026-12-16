@@ -63,7 +63,13 @@ from search.facts import (
 )
 from search.facts import answer_status as facts_answer_status
 from search.judge import RelevanceJudge
-from search.matching import MARGIN, Candidates, find_candidates, reading_order
+from search.matching import (
+    MARGIN,
+    Candidates,
+    find_candidates,
+    planned_period,
+    reading_order,
+)
 from search.membership import Membership, MembershipJudge
 from search.models import (
     Answered,
@@ -904,6 +910,7 @@ class SearchCore:
                 "filters": candidates.filters,
                 "keywords": candidates.keywords,
                 "similar": candidates.similar,
+                "outside_period": candidates.outside,
                 "margin": MARGIN,
                 "reading": len(reading),
             },
@@ -940,11 +947,12 @@ class SearchCore:
                     return True
             return False
 
+        fact_cache = FactCache(store[0] if (store := self._answer_store()) else None)
         outcome = self._set_reader.read(
             reading,
             documents=documents,
             stamps=stamps,
-            fact_cache=FactCache(store[0] if (store := self._answer_store()) else None),
+            fact_cache=fact_cache,
             bounds=request.bounds,
             first_member=first_member if first_match else None,
             record_call=budget.record_beyond,
@@ -965,13 +973,29 @@ class SearchCore:
             read_ids = [i for i in read_ids if i in membership.members]
         elif not cancelled:
             decide([outcome.facts[i] for i in read_ids])
+            again = _measure_missing(plan, membership, outcome.facts, read_ids)
+            if again:
+                outcome.facts.update(
+                    self._set_reader.read_again(
+                        again,
+                        documents=documents,
+                        stamps=stamps,
+                        fact_cache=fact_cache,
+                        record_call=budget.record_beyond,
+                        usage_sink=sink,
+                        outcomes=outcomes,
+                    )
+                )
         set_facts = aggregate(
             order,
             [
                 ReadDocument(
                     facts=facts_for(
                         outcome.facts[document_id],
-                        member=membership.members.get(document_id, False),
+                        # With part undecided nothing counts, so no table
+                        # shows a part as if it were the set.
+                        member=membership.members.get(document_id, False)
+                        and not membership.failed,
                         fields=plan.fields,
                         labels=membership.labels_for(outcome.facts[document_id].kind),
                         dates=membership.dates,
@@ -1010,6 +1034,8 @@ class SearchCore:
             relevant=len(set_facts.rows),
             unconfirmed=len(set_facts.missing),
             excluded=set_facts.excluded,
+            excluded_as=set_facts.subject or None,
+            outside_period=candidates.outside,
         )
         rest = continuation(
             matched=len(order),
@@ -1071,6 +1097,8 @@ class SearchCore:
             answer, citations = written.answer, written.citations
             status = written.answer_status
             request.written = written.written
+        if candidates.outside:
+            answer = f"{answer} {_outside_note(candidates.outside)}"
 
         raw_blocks = build_blocks(set_facts)
         rows = {row.id: row for row in set_facts.rows}
@@ -1173,10 +1201,12 @@ class SearchCore:
             if candidates is None:
                 return None
             stamps = self._store_reader.document_stamps(candidates.ids)
+            planned = planned_period(specs)
             order = reading_order(
                 candidates,
                 {i: stamp.created for i, stamp in stamps.items()},
                 intent=plan.intent,
+                period=planned if planned != (None, None) else period,
             )
             documents = {
                 doc.id: doc
@@ -2491,6 +2521,49 @@ def _set_passage(row: ReadDocument, set_facts: SetFacts) -> str:
     if found is not None:
         return found.quote
     return row.facts.reason or row.title or f"Document {row.id}"
+
+
+def _measure_missing(
+    plan: RetrievalPlan,
+    membership: Membership,
+    readings: dict[int, DocumentReading],
+    read_ids: list[int],
+) -> list[int]:
+    """The documents that count but show no amount the question adds up, and
+    that the stronger reader has not read yet."""
+    measure = next(
+        (
+            f
+            for f in plan.fields
+            if f.name == plan.measure and f.kind in ("money", "number")
+        ),
+        None,
+    )
+    if measure is None:
+        return []
+    return [
+        i
+        for i in read_ids
+        if membership.members.get(i)
+        and not readings[i].escalated
+        and measure.name
+        not in facts_for(
+            readings[i],
+            member=True,
+            fields=(measure,),
+            labels=membership.labels_for(readings[i].kind),
+            dates={},
+        ).values
+    ]
+
+
+def _outside_note(outside: int) -> str:
+    """What was left unread for lying far outside the period asked about."""
+    found = "1 other document" if outside == 1 else f"{outside:,} other documents"
+    return (
+        f"{found} found well outside the period asked about "
+        f"{'was' if outside == 1 else 'were'} not read."
+    )
 
 
 def _read_detail(

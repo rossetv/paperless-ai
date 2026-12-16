@@ -79,16 +79,21 @@ function statusLine(outcome: TurnOutcome, result: AskResponse, sourceCount: numb
   // A remembered answer takes no time, and "in 0.0 s" would read as a fault.
   const took = result.stats.latency_ms >= 100 ? ` in ${(result.stats.latency_ms / 1000).toFixed(1)} s` : '';
   // Read off the wire unchecked: a set answer counts the documents its figures come from.
-  const { matched, read, relevant, unconfirmed } = (result.coverage ?? {}) as Record<string, unknown>;
+  const { matched, read, relevant, unconfirmed, excluded, excluded_as: excludedAs } = (result.coverage ?? {}) as Record<string, unknown>;
   const count = isCount(relevant) ? relevant : sourceCount;
+  // Documents read and left out are always said, so the count above never looks like the whole find.
+  const left =
+    isCount(excluded) && excluded > 0
+      ? ` · ${excluded.toLocaleString('en-GB')} judged not to ${typeof excludedAs === 'string' && excludedAs.trim() ? `be ${excludedAs.trim()}` : 'count'}`
+      : '';
   switch (outcome) {
     case 'direct':
-      return count > 0 ? `Answered from ${plural(count, 'document')}${took}` : `Answered${took}`;
+      return count > 0 ? `Answered from ${plural(count, 'document')}${took}${left}` : `Answered${took}${left}`;
     case 'partial': {
       if (read === 0) return 'Not answered yet';
       const readAll = isCount(matched) && isCount(read) && read >= matched;
       const why = readAll && isCount(unconfirmed) && unconfirmed > 0 ? `; ${plural(unconfirmed, 'amount')} could not be confirmed` : '';
-      return count > 0 ? `Partly answered from ${plural(count, 'document')}${took}${why}` : `Partly answered${took}${why}`;
+      return count > 0 ? `Partly answered from ${plural(count, 'document')}${took}${why}${left}` : `Partly answered${took}${why}${left}`;
     }
     case 'not_found':
       return result.no_match_reason === 'index_building' ? 'Not searchable yet' : 'Not found in your documents';
@@ -106,6 +111,9 @@ const STOPPED_BY: Record<ContinuationReason, string> = {
   busy: ': other questions that read many documents are running. Try again in a moment.',
 };
 
+/** The most documents one set question reads, over every "Read the rest". */
+const MOST_READ = 2000;
+
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
 /** How much of the matching set a partial answer read, or null when it read all of it or the set was not counted. */
@@ -116,7 +124,12 @@ function coverageLine(result: AskResponse): string | null {
   if (!isCount(read) || !isCount(matched) || read >= matched) return null;
   const reason = (result.continuation as { reason?: unknown } | null | undefined)?.reason;
   const stoppedBy = typeof reason === 'string' && Object.hasOwn(STOPPED_BY, reason) ? STOPPED_BY[reason as ContinuationReason] : '';
-  return `Read ${read === 0 ? 'none' : read.toLocaleString('en-GB')} of ${plural(matched, 'matching document')}${stoppedBy}`;
+  const ofMatched = `Read ${read === 0 ? 'none' : read.toLocaleString('en-GB')} of ${plural(matched, 'matching document')}`;
+  // No way on from here: the question has read as many as one question may.
+  if (result.continuation == null && read >= MOST_READ) {
+    return `${ofMatched}, the most one question reads. Ask about a shorter period to cover the rest.`;
+  }
+  return `${ofMatched}${stoppedBy}`;
 }
 
 /** The offer to read more of a partial answer's matching documents, or null when there is none. */

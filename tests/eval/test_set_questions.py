@@ -40,6 +40,7 @@ import re
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -84,7 +85,7 @@ MEASURED = ("total", "compare", "trend")
 FIRST_MATCH = ("latest", "earliest")
 WRITER_TEXT = (
     "{{count}} documents; total {{total}}; matched {{matched}}; "
-    "checked {{checked}}; {{duplicates}}; {{missing}}; {{excluded}}"
+    "checked {{checked}}; {{duplicates}}; {{missing}}"
 )
 # What each amount line of the archive is called, as a reader labels it.
 AMOUNT_LINES = re.compile(
@@ -148,6 +149,19 @@ def _kind(doc: sa.GenDoc) -> str:
     return KINDS[doc.family]
 
 
+def _period(doc: sa.GenDoc) -> dict[str, str]:
+    """The period a utility bill covers: in this archive, the month before
+    the one it is issued in."""
+    if _kind(doc) != "bill":
+        return {}
+    first = date.fromisoformat(doc.created[:10]).replace(day=1)
+    last = first - timedelta(days=1)
+    return {
+        "period_from": last.replace(day=1).isoformat(),
+        "period_to": last.isoformat(),
+    }
+
+
 class FakeFactReader:
     """The scripted fact reader; thread-safe, as packs are read on workers.
 
@@ -199,6 +213,7 @@ class FakeFactReader:
                 "kind": _kind(doc),
                 "issuer": doc.sender or "",
                 "issued": doc.created,
+                **_period(doc),
                 "amounts": self._amounts(text),
             }
             if self._verdict is not None:
