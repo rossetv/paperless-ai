@@ -1,4 +1,5 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import { capture } from '../support/capture';
 import { expect, isPhone, signIn, test } from '../support/app';
 import { stage, user } from '../support/stage';
 
@@ -107,9 +108,33 @@ function overlap(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 }
 
+/**
+ * What the toast covers, as "name at top-bottom" lines: the wordmark and every control that stays
+ * put on screen (the top row, the nav, a bar at the foot), and the page's title and way back.
+ * Page content scrolling by passes under the toast as it does under the nav and the bars.
+ */
+function covered(toast: Locator): Promise<string[]> {
+  return toast.evaluate((host) => {
+    const shown = host.getBoundingClientRect();
+    const fixed = (el: Element): boolean => {
+      for (let at: Element | null = el; at !== null; at = at.parentElement) if (getComputedStyle(at).position === 'fixed') return true;
+      return false;
+    };
+    const controls = 'a[href], button, input, select, textarea, [role="switch"], [tabindex]:not([tabindex="-1"])';
+    const title = document.querySelector('main h1');
+    const back = [...document.querySelectorAll('main a[href]')].find((el) => el.checkVisibility()) ?? null;
+    return [...new Set([...document.querySelectorAll<HTMLElement>(controls), title, back])]
+      .filter((el): el is HTMLElement => el instanceof HTMLElement && !host.contains(el))
+      .filter((el) => el === title || el === back || fixed(el))
+      .filter((el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
+      .map((el) => ({ el, r: el.getBoundingClientRect() }))
+      .filter(({ r }) => shown.left < r.right && r.left < shown.right && shown.top < r.bottom && r.top < shown.bottom)
+      .map(({ el, r }) => `${el.getAttribute('aria-label') ?? el.textContent?.trim() ?? el.tagName} at ${Math.round(r.top)}-${Math.round(r.bottom)}`);
+  });
+}
+
 test('a toast never covers the page title, the nav, the top row or the account button', async ({ page }, testInfo) => {
-  const phone = isPhone(testInfo);
-  const widths = phone ? [page.viewportSize()?.width ?? 0] : [820, 1024, 1440];
+  test.skip(isPhone(testInfo), 'a phone has its own placement, checked below');
   const save = page.getByRole('button', { name: 'Save', exact: true });
   const toast = page.getByRole('status').filter({ hasText: 'Settings saved.' });
   const account = page.getByRole('button', { name: /account menu/ });
@@ -126,7 +151,7 @@ test('a toast never covers the page title, the nav, the top row or the account b
   ];
   for (const { path, field } of pages) {
     await page.goto(`${stage('populated').url}${path}`);
-    for (const width of widths) {
+    for (const width of [820, 1024, 1440]) {
       await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 900 });
       // Up then back down, so the stage keeps its setting for other specs.
       for (const step of ['Increase', 'Decrease']) {
@@ -146,23 +171,62 @@ test('a toast never covers the page title, the nav, the top row or the account b
         await clear('the account button', await account.boundingBox());
         // The wordmark, the index's state and the account button.
         await clear('the top row', await page.locator('header').first().boundingBox());
-        if (!phone) {
-          await clear('the page title', await page.getByRole('heading', { level: 1 }).boundingBox());
-          // The nav is on the top bar here: each link stays where a click lands.
-          const links = page.getByRole('navigation', { name: 'Main' }).getByRole('link');
-          expect(await links.count()).toBeGreaterThan(1);
-          for (const link of await links.all()) {
-            await clear('a nav link', await link.boundingBox());
-            const reached = await link.evaluate((el) => {
-              const r = el.getBoundingClientRect();
-              return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-            });
-            expect(reached, `a nav link cannot be clicked; ${where}`).toBe(true);
-          }
+        await clear('the page title', await page.getByRole('heading', { level: 1 }).boundingBox());
+        // The nav is on the top bar here: each link stays where a click lands.
+        const links = page.getByRole('navigation', { name: 'Main' }).getByRole('link');
+        expect(await links.count()).toBeGreaterThan(1);
+        for (const link of await links.all()) {
+          await clear('a nav link', await link.boundingBox());
+          const reached = await link.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          });
+          expect(reached, `a nav link cannot be clicked; ${where}`).toBe(true);
         }
         await page.getByRole('button', { name: /^Dismiss/ }).click();
         await expect(toast).toBeHidden();
       }
+    }
+  }
+});
+
+test('on a phone a toast covers no fixed control, the wordmark or the way back, with or without the save bar up', async ({ page }, testInfo) => {
+  test.skip(!isPhone(testInfo), 'the wide layouts are checked above');
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  const toast = page.getByRole('status').filter({ hasText: 'Settings saved.' });
+  const field = 'Pages at once';
+  await page.route('**/api/settings', async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    const response = await route.fetch();
+    return route.fulfill({ response, json: { ...(await response.json()), reindex_triggered: true } });
+  });
+  await page.goto(`${stage('populated').url}/settings/reading`);
+  const settled = async () => {
+    await expect.poll(() => toast.evaluate((el) => el.getAnimations().filter((a) => a.playState === 'running').length)).toBe(0);
+    const shown = await toast.boundingBox();
+    if (shown === null) throw new Error('the toast is not on view');
+    return shown;
+  };
+  for (const width of [320, 360, 393, 430]) {
+    await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 852 });
+    // Up then back down, so the stage keeps its setting for other specs.
+    for (const step of ['Increase', 'Decrease']) {
+      await page.getByRole('button', { name: `${step} ${field}` }).click();
+      await save.click();
+      await expect(toast).toContainText('Re-indexing every document');
+      // From the top of the page, where its title and the way back sit.
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      const shown = await settled();
+      expect(await covered(toast), `toast at ${JSON.stringify(shown)}, ${width}px`).toEqual([]);
+      // An edit while the toast is up brings the save bar: the toast keeps clear of it too.
+      await page.getByRole('button', { name: `${step === 'Increase' ? 'Decrease' : 'Increase'} ${field}` }).click();
+      await expect(save).toBeVisible();
+      const raised = await settled();
+      expect(await covered(toast), `toast at ${JSON.stringify(raised)}, ${width}px, save bar up`).toEqual([]);
+      await page.getByRole('button', { name: 'Discard' }).click();
+      await capture(page, testInfo, `toast ${width} ${step}`);
+      await page.getByRole('button', { name: /^Dismiss/ }).click();
+      await expect(toast).toBeHidden();
     }
   }
 });
