@@ -469,6 +469,19 @@ class TestSetReaderModel:
         assert settings.SEARCH_READER_PROVIDER == provider
         assert settings.SEARCH_READER_MODEL == model
 
+    def test_on_ollama_the_reader_follows_the_answer_jobs_own_model(
+        self, mocker
+    ) -> None:
+        settings = _build(
+            mocker,
+            {
+                **_MINIMAL_ENV,
+                "SEARCH_ANSWER_PROVIDER": "ollama",
+                "SEARCH_ANSWER_MODEL": "qwen3:32b",
+            },
+        )
+        assert settings.SEARCH_READER_MODEL == "qwen3:32b"
+
     def test_explicit_values_win(self, mocker) -> None:
         settings = _build(
             mocker,

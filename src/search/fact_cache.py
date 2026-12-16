@@ -1,6 +1,7 @@
 """What the fact reader found in each document, kept in ``app.db``.
 
-A document's reading is cached under a key made of its content and the
+A document's reading is cached under a key made of what the reader is shown
+(its content hash and the label line: title, date, sender and type) and the
 versions of the reader's prompt and of the value checks, nothing else: the
 reader is told nothing about the question, so one read serves every later
 question about the same document. A re-ask, "Read the rest" or another
@@ -27,7 +28,7 @@ from search.fact_prompts import FACT_PROMPT_VERSION
 from search.facts import DocumentReading, LabelledAmount
 
 if TYPE_CHECKING:
-    from store.models import DocumentStamp
+    from store.models import DocumentStamp, IndexedDocument
 
 log = structlog.get_logger(__name__)
 
@@ -36,11 +37,17 @@ log = structlog.get_logger(__name__)
 FACT_CHECK_VERSION = 3
 
 
-def fact_key(document_id: int, stamp: DocumentStamp) -> str:
-    """The cache key of a document's reading: its content hash and the
-    reader's versions (its id only when it has no content hash)."""
+def fact_key(document: IndexedDocument, stamp: DocumentStamp) -> str | None:
+    """The cache key of a document's reading, or ``None`` when it has no
+    content hash to key it by (it is then read every time)."""
+    if not stamp.content_hash:
+        return None
     identity = [
-        stamp.content_hash or f"#{document_id}",
+        stamp.content_hash,
+        document.title,
+        document.created,
+        document.correspondent,
+        document.document_type,
         FACT_PROMPT_VERSION,
         FACT_CHECK_VERSION,
     ]
@@ -67,6 +74,7 @@ def reading_to_json(reading: DocumentReading) -> str:
                     "value": str(a.value),
                     "currency": a.currency,
                     "quote": a.quote,
+                    "unit": a.unit,
                 }
                 for a in reading.amounts
             ],
@@ -88,11 +96,11 @@ def _date_of(raw: Any) -> date | None:
 def _amount_of(raw: Any) -> LabelledAmount:
     if not isinstance(raw, dict):
         raise ValueError("amount is not an object")
-    parts = raw["label"], raw["value"], raw["currency"], raw["quote"]
+    parts = raw["label"], raw["value"], raw["currency"], raw["quote"], raw["unit"]
     if not all(isinstance(x, str) for x in parts):
         raise ValueError("amount parts are not strings")
-    label, value, currency, quote = parts
-    return LabelledAmount(label, Decimal(value), currency, quote)
+    label, value, currency, quote, unit = parts
+    return LabelledAmount(label, Decimal(value), currency, quote, unit)
 
 
 def reading_from_json(document_id: int, stored: str) -> DocumentReading | None:

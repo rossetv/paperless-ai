@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
@@ -164,7 +165,7 @@ def _judge(user: str, *, also_out: frozenset[int] = frozenset()) -> str:
     rows = re.findall(r"^\[(\d+)\].*read as: (\w+)", user, re.MULTILINE)
     excluded = [int(i) for i, kind in rows if kind != "bill" or int(i) in also_out]
     return membership_response_json(
-        excluded, subject="gas bills", amounts={"bill": ["total due"]}
+        excluded, subject="gas bills", amounts={"amount": {"bill": ["total due"]}}
     )
 
 
@@ -226,6 +227,7 @@ def _ask(
     *,
     events: list[object] | None = None,
     settings: dict[str, Any] | None = None,
+    question: str = QUESTION,
     **kw: Any,
 ) -> SearchResult:
     core = build_search_core(
@@ -240,7 +242,7 @@ def _ask(
         embedding_client=FakeEmbeddingClient(),
     )
     return core.answer(
-        QUESTION, on_event=events.append if events is not None else None, **kw
+        question, on_event=events.append if events is not None else None, **kw
     )
 
 
@@ -596,3 +598,47 @@ def test_when_which_documents_count_cannot_be_decided_nothing_is_counted_or_kept
     assert "could not be decided" in first.answer
     assert not any(b["type"] == "figure" for b in first.blocks)
     assert client.planner_calls == 2  # not served from the cache
+
+
+def test_a_latest_question_after_a_total_answers_from_the_documents_kept(
+    reader: StoreReader, tmp_path: Path
+) -> None:
+    configure_answer_store(_app_db(tmp_path), "fingerprint")
+    _ask(reader, _Client(_plan()), settings={"SEARCH_CACHE_TTL_SECONDS": 3600})
+    latest = _Client(_plan("latest"))
+
+    result = _ask(
+        reader,
+        latest,
+        settings={"SEARCH_CACHE_TTL_SECONDS": 3600},
+        question="Which is my latest Calder Gas bill?",
+    )
+
+    newest_bill = max(BILLS, key=lambda i: (f"2025-{i % 12 + 1:02d}-0{i % 9 + 1}", i))
+    assert latest.planner_calls == 1 and latest.documents_read == []
+    assert newest_bill in result.synthesised_document_ids
+    assert result.answer_status == "direct"
+
+
+def test_a_question_whose_caller_went_claims_no_document_was_left_out(
+    reader: StoreReader, tmp_path: Path
+) -> None:
+    configure_answer_store(_app_db(tmp_path), "fingerprint")
+    cache_on = {"SEARCH_CACHE_TTL_SECONDS": 3600}
+    _ask(reader, _Client(_plan()), settings=cache_on)
+    gone = _Client(_plan())
+
+    went = threading.Event()
+    went.set()
+
+    result = _ask(
+        reader,
+        gone,
+        settings=cache_on,
+        should_stop=went,
+        question="What did my Calder Gas bills come to in 2025?",
+    )
+
+    assert gone.planner_calls == 1 and gone.membership_calls == 0
+    assert result.coverage is not None and result.coverage.excluded == 0
+    assert "judged not to be" not in result.answer

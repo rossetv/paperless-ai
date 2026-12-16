@@ -559,3 +559,43 @@ def test_with_unbounded_search_slots_waiting_questions_wait_and_are_never_busy()
 
     assert [r.stopped for r in results] == [None] * 5
     assert all(len(r.facts) == 3 for r in results)
+
+
+def test_the_estimate_of_a_pack_counts_a_second_read_of_its_longest_document() -> None:
+    short = FactDocument(document_id=1, text="x" * 400)
+    long = FactDocument(document_id=2, text="y" * 4_000)
+
+    alone = pack_estimate([short])
+
+    assert pack_estimate([short, long]) - pack_estimate([long]) < alone
+    assert pack_estimate([long]) >= 2 * (4_000 // 4 + 1_000)
+
+
+def test_a_document_with_no_content_hash_is_read_but_never_cached() -> None:
+    reader = FakeReader()
+    cache = FakeCache()
+    ids = [1, 2]
+    set_reader = SetReader(
+        make_search_settings(LLM_MAX_CONCURRENT=2, SEARCH_MAX_CONCURRENT=4),
+        _store(),
+        reader,  # type: ignore[arg-type]
+        FakeReader(),  # type: ignore[arg-type]
+        slots=ReadingSlots(2),
+    )
+
+    result = set_reader.read(
+        ids,
+        documents={i: make_indexed_document(document_id=i) for i in ids},
+        stamps={1: DocumentStamp("2025-01-01", "hash-1"), 2: DocumentStamp(None, "")},
+        fact_cache=cache,  # type: ignore[arg-type]
+        bounds=ReadBounds(read_limit=300, deadline=FAR),
+        first_member=None,
+        record_call=lambda calls: None,
+        usage_sink=[],
+        outcomes=[],
+        progress=lambda *_: None,
+        spent=lambda: 0,
+    )
+
+    assert set(result.facts) == {1, 2}
+    assert [reading.document_id for reading in cache.stored.values()] == [1]

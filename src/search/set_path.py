@@ -167,14 +167,22 @@ def worker_count(settings: Settings) -> int:
     return UNBOUNDED_WORKERS if slots == 0 else max(1, slots - 1)
 
 
-def pack_estimate(pack: Sequence[FactDocument]) -> int:
-    """The tokens reading *pack* is expected to take."""
+def _read_estimate(pack: Sequence[FactDocument]) -> int:
     text = sum(len(document.text) for document in pack)
     return (
         text // 4
         + _PROMPT_TOKENS * calls_for(pack)
         + _OUTPUT_TOKENS_PER_DOCUMENT * len(pack)
     )
+
+
+def pack_estimate(pack: Sequence[FactDocument]) -> int:
+    """The tokens reading *pack* is expected to take, a second read of its
+    longest document included (a long document's parts are one document)."""
+    if not pack:
+        return 0
+    again = pack if calls_for(pack) > 1 else [max(pack, key=lambda d: len(d.text))]
+    return _read_estimate(pack) + _read_estimate(again)
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,20 +278,21 @@ class SetReader:
         Progress is reported as ``("read", done, total)``, and once as
         ``("wait", 0, 0)`` when another question holds every reading slot.
         """
+        readable = [i for i in order if i in documents and i in stamps]
         keys = {
-            document_id: fact_key(document_id, stamps[document_id])
-            for document_id in order
-            if document_id in documents and document_id in stamps
+            i: key
+            for i in readable
+            if (key := fact_key(documents[i], stamps[i])) is not None
         }
         read = fact_cache.get_many(keys)
         from_cache = len(read)
         tally = _Tally(done=from_cache)
         # A document gone from the store since it was matched cannot be read.
-        unreadable = [i for i in order if i not in keys]
+        unreadable = [i for i in order if i not in documents or i not in stamps]
         tally.failed += len(unreadable)
         tally.done += len(unreadable)
         tally.attempted.update(unreadable)
-        to_read = [i for i in keys if i not in read]
+        to_read = [i for i in readable if i not in read]
         if not to_read or (
             first_member is not None
             and _settled(order, read, tally.attempted, first_member)
@@ -521,7 +530,7 @@ class SetReader:
         fact_cache.put_many(
             (keys[i], reading)
             for i, reading in found.items()
-            if not reading.needs_second_read
+            if i in keys and not reading.needs_second_read
         )
         return found, outcomes, usage, second_reads
 

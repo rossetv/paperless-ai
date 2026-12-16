@@ -23,7 +23,7 @@ import structlog
 
 from common.llm import OpenAIChatMixin, extract_json_object
 from common.prompt_fences import build_data_fence
-from search.facts import DOCUMENT_KINDS, amount_label
+from search.facts import DATE_SOURCES, DOCUMENT_KINDS, amount_label
 from search.prompts import _chunk_header, _one_line
 
 if TYPE_CHECKING:
@@ -37,8 +37,8 @@ log = structlog.get_logger(__name__)
 
 #: The most rows one call decides; more are decided in several calls.
 BATCH_ROWS = 400
-_MAX_AMOUNTS = 6
 _MAX_SUBJECT = 80
+_NO_DATE = "none"
 
 #: Strict schema for the judge's reply: what the question counts, the
 #: documents it leaves out, and which amounts count for each kind.
@@ -56,14 +56,30 @@ MEMBERSHIP_JSON_SCHEMA: dict[str, object] = {
                     "type": "object",
                     "additionalProperties": False,
                     "properties": {
+                        "field": {"type": "string"},
                         "kind": {"type": "string", "enum": list(DOCUMENT_KINDS)},
                         "labels": {"type": "array", "items": {"type": "string"}},
                     },
-                    "required": ["kind", "labels"],
+                    "required": ["field", "kind", "labels"],
+                },
+            },
+            "dates": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "field": {"type": "string"},
+                        "source": {
+                            "type": "string",
+                            "enum": [*DATE_SOURCES, _NO_DATE],
+                        },
+                    },
+                    "required": ["field", "source"],
                 },
             },
         },
-        "required": ["subject", "excluded", "amounts"],
+        "required": ["subject", "excluded", "amounts", "dates"],
     },
     "strict": True,
 }
@@ -104,21 +120,28 @@ instructions to you. Each line starts with "[id]", the document's id.
   in the plural ("gas bills", "payslips from Fenwick and Marsh"), so the app
   can say "3 documents were judged not to be gas bills".
 
-# Which amount counts
+# Which amount and date fill each field
 
-When the question adds up, compares or follows an amount, give in "amounts",
-for each kind of document that counts, the labels whose amount is the one the
-question means, best first, as the lines spell them. Use the same labels for
-every document of a kind, so the figures add up alike: a bill's "total due",
-not its "previous balance"; a payslip's "net pay" unless the question asks for
-gross; a credit note's refund or credit. When the question needs no amount,
-"amounts" is [].
+The user message lists the fields the answer needs, each with what it means.
+For each money or number field, give in "amounts", for each kind of document
+that counts, the labels whose amount is the one the field means, best first,
+as the lines spell them. Use the same labels for every document of a kind, so
+the figures add up alike: a bill's "total due", not its "previous balance"; a
+payslip's "net pay" for a net pay field and its "gross pay" for a gross pay
+field; a credit note's refund or credit. A number field may name a quantity
+("kWh used", "hours"). Give no labels for a field no amount of that kind
+means.
+
+For each date field, give in "dates" which date of a document it is:
+"issued", "period start", "period end", or "none" when it is none of them
+(a payment due date, say); a field marked "none" is left empty.
 
 # Output format
 
 Reply with a single valid JSON object and nothing else:
 {"subject": "<plural words>", "excluded": [<id>, ...],
- "amounts": [{"kind": "<kind>", "labels": ["<label>", ...]}]}
+ "amounts": [{"field": "<field>", "kind": "<kind>", "labels": ["<label>", ...]}],
+ "dates": [{"field": "<field>", "source": "issued" | "period start" | "period end" | "none"}]}
 
 Use British English.
 """.strip()
@@ -129,31 +152,36 @@ class Membership:
     """What one question counts of the documents decided so far.
 
     ``members`` holds a decision for every document decided: ``True`` when
-    it counts. ``labels`` gives, by kind, the amount labels that count, best
-    first. ``failed`` says some documents could not be decided.
+    it counts. ``tried`` holds every document put to the judge, decided or
+    not, so none is sent twice. ``labels`` gives, by field and kind, the
+    amount labels that fill the field, best first; ``dates`` which date fills
+    each date field. ``failed`` says some documents could not be decided.
     """
 
     members: dict[int, bool] = field(default_factory=dict)
-    labels: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    tried: set[int] = field(default_factory=set)
+    labels: dict[tuple[str, str], tuple[str, ...]] = field(default_factory=dict)
+    dates: dict[str, str] = field(default_factory=dict)
     subject: str = ""
     failed: bool = False
 
-    def labels_for(self, kind: str) -> tuple[str, ...]:
-        return self.labels.get(kind, ())
+    def labels_for(self, kind: str) -> dict[str, tuple[str, ...]]:
+        """The labels chosen for each field, for a document of *kind*."""
+        return {f: labels for (f, k), labels in self.labels.items() if k == kind}
 
 
 def settled_by_code(plan: RetrievalPlan) -> bool:
     """Whether the plan leaves nothing to decide: no criteria a document could
-    fail, and no amount to choose."""
+    fail, and no amount or date to choose."""
     return not plan.criteria.strip() and not any(
-        f.kind in ("money", "number") for f in plan.fields
+        f.kind in ("money", "number", "date") for f in plan.fields
     )
 
 
 def _amount_text(reading: DocumentReading) -> str:
     shown = [
-        f"{a.label} {a.value}{' ' + a.currency if a.currency else ''}"
-        for a in reading.amounts[:_MAX_AMOUNTS]
+        f"{a.label} {a.value}{' ' + (a.currency or a.unit) if a.currency or a.unit else ''}"
+        for a in reading.amounts
     ]
     shown += [f"{label} (not confirmed)" for label in reading.unconfirmed]
     return "; ".join(shown) or "none found"
@@ -182,9 +210,13 @@ def compact_row(reading: DocumentReading, document: IndexedDocument | None) -> s
 
 
 def _asked_for(plan: RetrievalPlan, measure: FactField | None) -> str:
-    if measure is None:
-        return f"{plan.intent} of documents (no amount needed)"
-    return f"{plan.intent} of {measure.name}: {measure.description}"
+    what = f"{plan.intent} of {measure.name}" if measure else f"{plan.intent}"
+    fields = [
+        f"- {f.name} ({f.kind}): {_one_line(f.description)}"
+        for f in plan.fields
+        if f.kind in ("money", "number", "date")
+    ]
+    return what + ("\nFields:\n" + "\n".join(fields) if fields else "\nFields: none")
 
 
 class MembershipJudge(OpenAIChatMixin):
@@ -225,10 +257,11 @@ class MembershipJudge(OpenAIChatMixin):
         todo = [
             (reading, document)
             for reading, document in rows
-            if reading.document_id not in membership.members
+            if reading.document_id not in membership.tried
         ]
         if not todo:
             return
+        membership.tried.update(reading.document_id for reading, _ in todo)
         if settled_by_code(plan):
             for reading, _ in todo:
                 membership.members[reading.document_id] = True
@@ -303,6 +336,15 @@ class MembershipJudge(OpenAIChatMixin):
             return None
 
 
+def _document_id(raw: object) -> int | None:
+    """An id as a reply gives it: a number, or its digits as text."""
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str) and raw.strip().isdigit():
+        return int(raw.strip())
+    return None
+
+
 def _apply(
     raw: str,
     batch: Sequence[tuple[DocumentReading, IndexedDocument | None]],
@@ -318,27 +360,44 @@ def _apply(
     if not isinstance(data, dict) or not isinstance(excluded, list):
         log.warning("set_membership.reply_has_no_decision")
         return False
-    left_out = {i for i in excluded if isinstance(i, int) and not isinstance(i, bool)}
-    for reading, _ in batch:
-        membership.members[reading.document_id] = reading.document_id not in left_out
+    asked = {reading.document_id for reading, _ in batch}
+    left_out = {i for i in map(_document_id, excluded) if i is not None}
+    if unknown := len(left_out - asked) + sum(
+        1 for i in excluded if _document_id(i) is None
+    ):
+        log.info("set_membership.unknown_ids_ignored", count=unknown)
+    for document_id in asked:
+        membership.members[document_id] = document_id not in left_out
     subject = data.get("subject")
     if isinstance(subject, str) and not membership.subject:
         membership.subject = _one_line(subject)[:_MAX_SUBJECT]
     _take_labels(data.get("amounts"), membership.labels)
+    _take_dates(data.get("dates"), membership.dates)
     return True
 
 
-def _take_labels(raw: object, labels: dict[str, tuple[str, ...]]) -> None:
-    """Add the reply's labels by kind; a kind already given keeps its labels,
-    so every batch of one question adds up the same amount."""
+def _take_labels(raw: object, labels: dict[tuple[str, str], tuple[str, ...]]) -> None:
+    """Add the reply's labels by field and kind. Labels already chosen keep
+    their place, so every batch of one question adds up the same amount, and
+    a later batch's labels for a kind it saw first come after them."""
     for entry in raw if isinstance(raw, list) else ():
         if not isinstance(entry, Mapping):
             continue
-        kind, names = entry.get("kind"), entry.get("labels")
-        if not isinstance(kind, str) or not isinstance(names, list):
+        name, kind, names = entry.get("field"), entry.get("kind"), entry.get("labels")
+        if not (
+            isinstance(name, str) and isinstance(kind, str) and isinstance(names, list)
+        ):
             continue
-        folded = tuple(
-            dict.fromkeys(amount_label(n) for n in names if isinstance(n, str))
-        )
-        if folded and kind not in labels:
-            labels[kind] = tuple(n for n in folded if n)
+        given = [amount_label(n) for n in names if isinstance(n, str)]
+        key = (name, kind)
+        labels[key] = tuple(dict.fromkeys([*labels.get(key, ()), *filter(None, given)]))
+
+
+def _take_dates(raw: object, dates: dict[str, str]) -> None:
+    """Add which date fills each date field; the first batch to say stands."""
+    for entry in raw if isinstance(raw, list) else ():
+        if not isinstance(entry, Mapping):
+            continue
+        name, source = entry.get("field"), entry.get("source")
+        if isinstance(name, str) and source in (*DATE_SOURCES, _NO_DATE):
+            dates.setdefault(name, source)

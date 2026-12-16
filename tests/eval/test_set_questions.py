@@ -61,6 +61,7 @@ from tests.eval import live_set_eval
 from tests.eval import set_archive as sa
 from tests.eval.archive import DIMENSIONS, FakeEmbeddingClient
 from tests.eval.set_questions import (
+    FIELDS,
     LOOKUP_QUESTIONS,
     SET_QUESTIONS,
     LookupQuestion,
@@ -246,7 +247,9 @@ class FakeJudge:
             or (self._drops is not None and self._drops(i))
         ]
         return membership_response_json(
-            excluded, subject=self._q.name.replace("-", " "), amounts=COUNTED
+            excluded,
+            subject=self._q.name.replace("-", " "),
+            amounts={FIELDS[key]["name"]: COUNTED for key in self._q.fields},
         )
 
 

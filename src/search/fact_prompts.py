@@ -19,7 +19,7 @@ from search.prompts import _chunk_header
 
 #: Part of every fact key: bump it when the prompt or schema changes what a
 #: reader would copy, so facts read under the old wording are not served.
-FACT_PROMPT_VERSION = 2
+FACT_PROMPT_VERSION = 3
 
 _FENCE_LABEL = "DATA"
 
@@ -72,9 +72,16 @@ FACT_JSON_SCHEMA: dict[str, object] = {
                                     "label": _STRING,
                                     "value": _STRING,
                                     "currency": _STRING,
+                                    "unit": _STRING,
                                     "quote": _STRING,
                                 },
-                                "required": ["label", "value", "currency", "quote"],
+                                "required": [
+                                    "label",
+                                    "value",
+                                    "currency",
+                                    "unit",
+                                    "quote",
+                                ],
                             },
                         },
                     },
@@ -152,7 +159,9 @@ document's own text, between its own entry line and the next.
 
 # Amounts
 
-List every amount of money the document states as a figure, each once, with:
+List every amount of money the document states as a figure, each once, and
+every quantity it states with a unit (energy used in kWh, hours worked, miles,
+litres, units), each once, with:
 
 - "label": what the document calls it, in a few plain lower-case words. Use
   these words when they fit: "total due", "amount paid", "refund",
@@ -163,8 +172,11 @@ List every amount of money the document states as a figure, each once, with:
   separator, for example 1284.50 for "€ 1.284,50" or "£1,284.50". Make it
   negative for a refund or a credit, only when the document shows it as one
   (a minus sign, "CR" or "credit" by the figure).
-- "currency": the three-letter code read from the document (£ is GBP, € is
-  EUR, $ is USD unless the document says otherwise), or "" when it shows none.
+- "currency": for money, the ISO 4217 code read from the document (£ is GBP,
+  € is EUR, $ is USD unless the document says otherwise), or "" when it shows
+  none; "" for a quantity.
+- "unit": for a quantity, its unit as the document writes it ("kWh",
+  "hours", "miles"); "" for money.
 - "quote": the shortest verbatim span of that same document (at most 200
   characters) that shows the figure, copied character for character, with the
   number in it as the document prints it.
@@ -184,7 +196,8 @@ text outside the JSON:
      "issued": "<YYYY-MM-DD or empty>", "period_from": "<YYYY-MM-DD or empty>",
      "period_to": "<YYYY-MM-DD or empty>",
      "amounts": [{{"label": "<words>", "value": "<number>",
-                  "currency": "<code or empty>", "quote": "<verbatim span>"}}]}}
+                  "currency": "<code or empty>", "unit": "<unit or empty>",
+                  "quote": "<verbatim span>"}}]}}
   ]
 }}
 
