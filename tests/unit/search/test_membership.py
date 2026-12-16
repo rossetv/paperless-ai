@@ -124,3 +124,17 @@ def test_a_reply_that_decides_nothing_leaves_the_documents_undecided(reply) -> N
     decided = _decide([_bill(1)], _Judge(lambda ids: reply))
 
     assert decided.failed and decided.members == {}
+
+
+def test_a_kind_the_judge_gave_no_labels_falls_back_to_those_given_for_any_kind() -> (
+    None
+):
+    chosen = Membership(
+        labels={
+            ("amount", "bill"): ("total due",),
+            ("amount", "credit note"): ("refund",),
+        }
+    )
+
+    assert chosen.labels_for("invoice") == {"amount": ("total due", "refund")}
+    assert chosen.labels_for("bill") == {"amount": ("total due",)}

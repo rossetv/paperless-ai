@@ -112,6 +112,7 @@ from search.dates import named_period
 from search.relevance import RelevanceThresholds
 from search.set_path import (
     DEADLINE_S,
+    MAX_READ_AGAIN,
     ReadBounds,
     SetRead,
     SetReader,
@@ -318,6 +319,8 @@ _BUSY_REST = (
     "Other questions that read many documents are running right now, so the "
     "rest could not be checked. Try again in a moment."
 )
+#: The intents that add an amount up.
+_MEASURED_INTENTS = frozenset({"total", "compare", "trend"})
 #: Documents a latest or earliest question has decided at a time.
 _DECIDE_STEP = 8
 #: Most sources a set answer lists.
@@ -962,6 +965,7 @@ class SearchCore:
             spent=lambda: tele.tokens_so_far() + sum(call.total for call in sink),
         )
         read_ids = [i for i in order if i in outcome.facts]
+        not_again = 0
         gone = request.bounds.should_stop
         cancelled = outcome.stopped == "cancelled" or (gone is not None and gone())
         if first_match:
@@ -973,7 +977,13 @@ class SearchCore:
             read_ids = [i for i in read_ids if i in membership.members]
         elif not cancelled:
             decide([outcome.facts[i] for i in read_ids])
-            again = _measure_missing(plan, membership, outcome.facts, read_ids)
+            # Only after a read that ran its course, and only where an amount
+            # is added up: a stopped read stays stopped.
+            again = (
+                _measure_missing(plan, membership, outcome.facts, read_ids)
+                if outcome.stopped is None and plan.intent in _MEASURED_INTENTS
+                else []
+            )
             if again:
                 outcome.facts.update(
                     self._set_reader.read_again(
@@ -981,11 +991,17 @@ class SearchCore:
                         documents=documents,
                         stamps=stamps,
                         fact_cache=fact_cache,
+                        bounds=request.bounds,
+                        spent=lambda: (
+                            tele.tokens_so_far() + sum(call.total for call in sink)
+                        ),
                         record_call=budget.record_beyond,
                         usage_sink=sink,
                         outcomes=outcomes,
                     )
                 )
+                cancelled = gone is not None and gone()
+            not_again = max(0, len(again) - MAX_READ_AGAIN)
         set_facts = aggregate(
             order,
             [
@@ -1099,6 +1115,8 @@ class SearchCore:
             request.written = written.written
         if candidates.outside:
             answer = f"{answer} {_outside_note(candidates.outside)}"
+        if not_again and not cancelled:
+            answer = f"{answer} {_not_again_note(not_again)}"
 
         raw_blocks = build_blocks(set_facts)
         rows = {row.id: row for row in set_facts.rows}
@@ -2555,6 +2573,16 @@ def _measure_missing(
             dates={},
         ).values
     ]
+
+
+def _not_again_note(count: int) -> str:
+    """Those left unconfirmed when the second read reached its cap."""
+    documents = "1 document" if count == 1 else f"{count:,} documents"
+    return (
+        f"{documents} whose amount the first read missed "
+        f"{'was' if count == 1 else 'were'} not read a second time; asking "
+        "again reads more of them."
+    )
 
 
 def _outside_note(outside: int) -> str:

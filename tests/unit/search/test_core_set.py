@@ -644,33 +644,99 @@ def test_a_question_whose_caller_went_claims_no_document_was_left_out(
     assert "judged not to be" not in result.answer
 
 
+class _CheapMissesTheTotal(_Client):
+    """A reader whose first read misses the total due of *missed* documents;
+    the answer model's second read finds it."""
+
+    def __init__(self, plan: str, missed: frozenset[int], **kw: Any) -> None:
+        super().__init__(plan, **kw)
+        self.missed = missed
+        self.second_reads = 0
+
+    def route(self, *, model: str, messages: list[dict[str, Any]], **kw: Any) -> Any:
+        completion = super().route(model=model, messages=messages, **kw)
+        if "You are a document fact reader" not in messages[0]["content"]:
+            return completion
+        if model == "answer-model":
+            self.second_reads += 1
+            return completion
+        reply = json.loads(completion.choices[0].message.content)
+        for document in reply["documents"]:
+            if document["document_id"] in self.missed:
+                document["amounts"] = [
+                    a for a in document["amounts"] if a["label"] != "total due"
+                ]
+        completion.choices[0].message.content = json.dumps(reply)
+        return completion
+
+
+_ANSWER_MODEL = {"SEARCH_ANSWER_MODEL": "answer-model"}
+
+
 def test_a_bill_whose_read_misses_the_amount_counted_is_read_again_by_the_answer_model(
     reader: StoreReader,
 ) -> None:
-    class _CheapMissesTheTotal(_Client):
-        def route(
-            self, *, model: str, messages: list[dict[str, Any]], **kw: Any
-        ) -> Any:
-            completion = super().route(model=model, messages=messages, **kw)
-            if "You are a document fact reader" in messages[0]["content"] and (
-                model != "answer-model"
-            ):
-                reply = json.loads(completion.choices[0].message.content)
-                for document in reply["documents"]:
-                    if document["document_id"] == 3:
-                        document["amounts"] = [
-                            a for a in document["amounts"] if a["label"] != "total due"
-                        ]
-                completion.choices[0].message.content = json.dumps(reply)
-            return completion
+    client = _CheapMissesTheTotal(_plan(), frozenset({3}))
 
-    client = _CheapMissesTheTotal(_plan())
+    result = _ask(reader, client, settings=_ANSWER_MODEL)
 
-    result = _ask(reader, client, settings={"SEARCH_ANSWER_MODEL": "answer-model"})
-
-    assert client.models.count("answer-model") >= 2  # the judge and the second read
+    assert client.second_reads == 1
     assert format_amount(TOTAL, "GBP") in result.answer
     assert result.answer_status == "direct"
+
+
+def test_a_read_stopped_by_the_allowance_reads_nothing_a_second_time(
+    reader: StoreReader,
+) -> None:
+    client = _CheapMissesTheTotal(_plan(), frozenset(AMOUNTS))
+
+    result = _ask(reader, client, settings=_ANSWER_MODEL, token_allowance=25_000)
+
+    assert result.continuation is not None and result.continuation.reason == "quota"
+    assert client.second_reads == 0
+
+
+def test_a_caller_gone_after_the_judge_gets_no_second_read_and_no_answer_written(
+    reader: StoreReader,
+) -> None:
+    went = threading.Event()
+
+    def judge_then_go(user: str) -> str:
+        went.set()
+        return _judge(user)
+
+    client = _CheapMissesTheTotal(_plan(), frozenset(AMOUNTS), judge=judge_then_go)
+
+    _ask(reader, client, settings=_ANSWER_MODEL, should_stop=went)
+
+    assert client.second_reads == 0
+    assert client.set_answer_calls == 0
+
+
+def test_a_count_question_reads_nothing_a_second_time(reader: StoreReader) -> None:
+    plan = json.loads(_plan("count"))
+    plan["measure"] = "amount"
+    client = _CheapMissesTheTotal(json.dumps(plan), frozenset(AMOUNTS))
+
+    _ask(reader, client, settings=_ANSWER_MODEL)
+
+    assert client.second_reads == 0
+
+
+def test_at_most_the_cap_is_read_a_second_time_and_the_rest_is_said(
+    reader: StoreReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from search import core, set_path
+
+    monkeypatch.setattr(set_path, "MAX_READ_AGAIN", 2)
+    monkeypatch.setattr(core, "MAX_READ_AGAIN", 2)
+    client = _CheapMissesTheTotal(_plan(), frozenset({1, 2, 3, 4, 5}))
+
+    result = _ask(reader, client, settings=_ANSWER_MODEL)
+
+    assert client.second_reads == 1  # one pack of the two
+    assert result.answer_status == "partial"
+    assert "3 documents whose amount the first read missed" in result.answer
 
 
 def test_when_one_batch_cannot_be_decided_no_part_of_the_set_is_counted(

@@ -16,6 +16,7 @@ from search.facts import DocumentReading, LabelledAmount
 from search.models import Continuation
 from search.set_path import (
     ANSWER_TOKENS,
+    MAX_READ_AGAIN,
     MAX_READ_LIMIT,
     ReadBounds,
     ReadingSlots,
@@ -599,3 +600,76 @@ def test_a_document_with_no_content_hash_is_read_but_never_cached() -> None:
 
     assert set(result.facts) == {1, 2}
     assert [reading.document_id for reading in cache.stored.values()] == [1]
+
+
+def _read_again(
+    count: int,
+    strong: FakeReader,
+    *,
+    bounds: ReadBounds | None = None,
+    slots: ReadingSlots | None = None,
+    spent: Callable[[], int] = lambda: 0,
+) -> dict[int, DocumentReading]:
+    ids = list(range(1, count + 1))
+    set_reader = SetReader(
+        make_search_settings(LLM_MAX_CONCURRENT=2, SEARCH_MAX_CONCURRENT=4),
+        _store(),
+        FakeReader(),  # type: ignore[arg-type]
+        strong,  # type: ignore[arg-type]
+        slots=slots or ReadingSlots(2),
+    )
+    return set_reader.read_again(
+        ids,
+        documents={i: make_indexed_document(document_id=i) for i in ids},
+        stamps={i: DocumentStamp("2025-01-01", f"hash-{i}") for i in ids},
+        fact_cache=FakeCache(),  # type: ignore[arg-type]
+        bounds=bounds or ReadBounds(read_limit=300, deadline=FAR),
+        spent=spent,
+        record_call=lambda calls: None,
+        usage_sink=[],
+        outcomes=[],
+    )
+
+
+def test_no_more_than_the_cap_is_read_a_second_time() -> None:
+    strong = FakeReader(lambda ids: {i: _bill(i) for i in ids})
+
+    found = _read_again(MAX_READ_AGAIN + 5, strong)
+
+    assert sorted(found) == list(range(1, MAX_READ_AGAIN + 1))
+
+
+def test_a_second_read_past_its_deadline_reads_nothing() -> None:
+    strong = FakeReader()
+
+    found = _read_again(
+        3, strong, bounds=ReadBounds(read_limit=300, deadline=time.monotonic() - 1)
+    )
+
+    assert found == {} and strong.calls == []
+
+
+def test_a_second_read_that_would_pass_the_allowance_reads_nothing() -> None:
+    strong = FakeReader()
+    allowance = ANSWER_TOKENS + 10
+
+    found = _read_again(
+        3,
+        strong,
+        bounds=ReadBounds(read_limit=300, deadline=FAR, token_allowance=allowance),
+    )
+
+    assert found == {} and strong.calls == []
+
+
+def test_a_second_read_with_every_reading_slot_taken_reads_nothing() -> None:
+    strong = FakeReader()
+
+    found = _read_again(
+        3,
+        strong,
+        slots=_taken(),
+        bounds=ReadBounds(read_limit=300, deadline=time.monotonic() + 0.05),
+    )
+
+    assert found == {} and strong.calls == []
