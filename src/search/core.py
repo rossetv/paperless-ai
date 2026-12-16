@@ -1586,6 +1586,7 @@ class SearchCore:
             descending=True,
             offset=offset,
             limit=limit,
+            document_ids=tuple(filters.document_ids),
         )
         page = self._store_reader.list_documents(browse)
         hits = tuple(
