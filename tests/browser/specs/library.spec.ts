@@ -148,19 +148,26 @@ test('the grid and the list are two views of the same page, and the choice survi
   await expect(page).not.toHaveURL(/view=grid/);
 });
 
-test('the grid flows cards on across months, so a month of a few documents leaves no row half empty', async ({ page }, testInfo) => {
-  // Bills come a few a month, so the months on this page end part-way along a row.
+test('in the grid each month starts a row of its own under its own heading', async ({ page }, testInfo) => {
+  // Bills come a few a month, so most months end part-way along a row.
   await page.goto(`${stage('populated').url}/library?view=grid&q=bill`);
   await expect(page.getByText('483 matching documents')).toBeVisible();
   await expect(rows(page)).toHaveCount(24);
-  expect(await page.getByRole('heading', { level: 2 }).count()).toBeGreaterThan(3);
 
-  const tops = await rows(page).evaluateAll((links) => links.map((a) => Math.round(a.getBoundingClientRect().top)));
-  const perRow = tops.filter((top) => top === tops[0]).length;
-  expect(perRow).toBeGreaterThanOrEqual(2);
-  expect(new Set(tops).size).toBe(Math.ceil(tops.length / perRow));
+  const months = await page.getByRole('heading', { level: 2 }).evaluateAll((hs) =>
+    hs.map((h) => {
+      const box = h.getBoundingClientRect();
+      const tops = [...(h.parentElement?.querySelectorAll('a') ?? [])].map((a) => Math.round(a.firstElementChild!.getBoundingClientRect().top));
+      return { text: h.textContent, belowHeading: tops.every((t) => t > box.bottom), firstTop: tops[0], rowStarts: new Set(tops).size, count: tops.length };
+    }),
+  );
+  expect(months.length).toBeGreaterThan(3);
+  for (const month of months) expect(month.belowHeading, month.text ?? '').toBe(true);
+  // Each month's cards sit in as many rows as they need, so none is padded out to a fixed height.
+  const first = months.find((m) => m.count > 1)!;
+  expect(first.rowStarts).toBeLessThan(first.count);
   await expectNoSidewaysScroll(page);
-  await capture(page, testInfo, 'grid across months');
+  await capture(page, testInfo, 'grid by month');
 });
 
 test('in the grid each sender starts a row of its own under a heading as wide as the column', async ({ page }, testInfo) => {
