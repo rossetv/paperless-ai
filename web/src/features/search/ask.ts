@@ -126,7 +126,8 @@ export interface Unit {
 
 export type Paragraph = Unit[];
 
-const MARKER = /\[(\d+(?:\s*,\s*\d+)*)\]/g;
+/** `[7]`, `[7, 9]`, and the agent's own `[doc 7]` and `[doc 7, doc 9]`. */
+const MARKER = /\[((?:doc\s*)?\d+(?:\s*,\s*(?:doc\s*)?\d+)*)\]/gi;
 
 /** Plain and `**bold**` runs; an unpaired marker stays text. */
 function boldRuns(text: string): { bold: boolean; value: string }[] {
@@ -167,7 +168,7 @@ export function readAnswer(
         for (const match of run.value.matchAll(MARKER)) {
           addText(run.value.slice(last, match.index), run.bold);
           last = match.index + match[0].length;
-          const ids = (match[1] ?? '').split(',').map((id) => Number.parseInt(id.trim(), 10));
+          const ids = (match[1] ?? '').split(',').map((id) => Number.parseInt(id.replace(/\D/g, ''), 10));
           const known = ids.map((id) => numberOf.get(id));
           if (known.every((n) => n !== undefined)) {
             const cites = known.map((n) => ({ kind: 'cite', n }) as Cite);

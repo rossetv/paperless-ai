@@ -116,6 +116,12 @@ describe('readAnswer', () => {
     expect(units?.at(-1)?.cites.map((c) => c.n)).toEqual([1, 2]);
   });
 
+  it('numbers the agent\'s [doc id] citations the same way, however it groups them', () => {
+    expect(plainAnswer('Paid 39.99 EUR [doc 7][doc 9].', sources)).toBe('Paid 39.99 EUR [1] [2].');
+    expect(plainAnswer('Both [Doc 7, doc 9] and [doc 9,7]', sources)).toBe('Both [1] [2] and [2] [1]');
+    expect(plainAnswer('See [doc 42] here', sources, true)).toBe('See here');
+  });
+
   it('keeps a marker naming no source as text, or drops it when asked', () => {
     expect(plainAnswer('See [42] here', sources)).toBe('See [42] here');
     expect(plainAnswer('See [42] here', sources, true)).toBe('See here');
