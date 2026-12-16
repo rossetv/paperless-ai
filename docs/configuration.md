@@ -127,20 +127,13 @@ Changing the embedding provider or model, or the chunk size or overlap, needs a 
 | `SEARCH_KEY_DAILY_TOKEN_QUOTA` | `0` | LLM tokens one API key may spend per UTC day on answered searches (`/api/search` and the MCP `deep_search` tool). `0`, the default, is no limit: a lookup notes up to 50 documents, so any fixed default would cut a key off mid-day. A key that never had a value set is now unlimited; one set by hand keeps its value. A question about a whole set reads up to 300 documents at about 800 tokens each, so about 250,000 tokens. When reading would pass what the key has left today, it stops and answers from what it read. Signed-in users are never limited. |
 | `SEARCH_CACHE_TTL_SECONDS` | `14400` | How long answers stay in memory; `0` turns answer caching off. Answers are also saved, so a repeat question is answered after a restart, until the index or an answer setting changes (or 30 days pass). |
 | `SEARCH_TOP_K` | `10` | Documents the answer is written from. |
-| `SEARCH_MAX_REFINEMENTS` | `1` | Extra retrieve-and-answer rounds when the first answer falls short. Each round costs several LLM calls. |
 | `SEARCH_IDENTITY_AWARE` | `true` | Tell the models who is asking, so "my passport" means yours. |
 | `SEARCH_MIN_QUERY_CHARS` | `2` | Shorter queries are rejected before any LLM call. |
-| `SEARCH_SKIP_PLANNER_FOR_TRIVIAL` | `false` | Skip the planner for short plain keyword queries. |
-| `SEARCH_GATE_ADEQUACY` | `true` | Let the planner ask for a clearer question. |
 | `SEARCH_RELEVANCE_MIN_SIMILARITY` | `0.60` | Similarity below which, with no keyword hit, nothing counts as close. |
-| `SEARCH_LOOKUP_CANDIDATES` | `50` | Candidates a lookup gathers and notes, from 10 to 200. |
-| `SEARCH_LOOKUP_READ_TOKENS` | `48000` | Tokens of full text a lookup reads before answering, from 8,000 to 100,000. What does not fit is listed by its note, and the answer can ask for more. |
-| `SEARCH_LOOKUP_SCAN` | `off` | Internal, not in Settings. `on` orders a lookup's candidates by a question-aware scan instead of retrieval order. |
-| `SEARCH_JUDGE_*`, `SEARCH_GATE_JUDGE`, `SEARCH_GATE_RELEVANCE` | | No longer used and not shown in Settings. A value still set is accepted and ignored: no cheap step removes a document, and a weak match never ends a search by itself. |
+| `SEARCH_JUDGE_*`, `SEARCH_GATE_JUDGE`, `SEARCH_GATE_RELEVANCE`, `SEARCH_PLANNER_*`, `SEARCH_READER_*`, `SEARCH_NOTES_*`, `SEARCH_LOOKUP_*`, `SEARCH_MAX_REFINEMENTS`, `SEARCH_SKIP_PLANNER_FOR_TRIVIAL`, `SEARCH_GATE_ADEQUACY` | | No longer used and not shown in Settings. A value still set is accepted and ignored: one agent answers every question, no cheap step removes a document, and a weak match never ends a search by itself. |
 | `SEARCH_RELEVANCE_TIER_STRONG` | `0.70` | Similarity for a "Strong match" badge. |
 | `SEARCH_RELEVANCE_TIER_GOOD` | `0.66` | Similarity for "Good match". |
 | `SEARCH_RELEVANCE_TIER_PARTIAL` | `0.60` | Similarity for "Partial match"; below it, "Weak match". |
-| `SEARCH_PLANNER_TAXONOMY_LIMIT` | `100` | Tag, type and correspondent names shown to the planner; `0` for all. |
 | `SEARCH_PER_SPEC_K` | `SEARCH_TOP_K` | Chunks retrieved per sub-query. |
 | `SEARCH_MAX_CHUNKS_PER_DOC` | `3` | Most chunks one document may contribute to an answer. |
 | `SEARCH_AGENT_MAX_STEPS` | `30` | Most tool calls the agent makes for one question. Past it, it answers from what it found. |

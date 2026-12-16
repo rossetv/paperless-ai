@@ -21,24 +21,6 @@ def _make_settings(**overrides: str) -> Settings:
         return Settings.from_environment()
 
 
-class TestSearchPlannerMaxSpecs:
-    def test_default_is_eight(self) -> None:
-        settings = _make_settings()
-        assert settings.SEARCH_PLANNER_MAX_SPECS == 8
-
-    def test_env_override(self) -> None:
-        settings = _make_settings(SEARCH_PLANNER_MAX_SPECS="5")
-        assert settings.SEARCH_PLANNER_MAX_SPECS == 5
-
-    def test_zero_clamps_to_one(self) -> None:
-        settings = _make_settings(SEARCH_PLANNER_MAX_SPECS="0")
-        assert settings.SEARCH_PLANNER_MAX_SPECS == 1
-
-    def test_negative_clamps_to_one(self) -> None:
-        settings = _make_settings(SEARCH_PLANNER_MAX_SPECS="-3")
-        assert settings.SEARCH_PLANNER_MAX_SPECS == 1
-
-
 class TestSearchPerSpecK:
     def test_default_equals_search_top_k_when_unset(self) -> None:
         # SEARCH_TOP_K defaults to 10; SEARCH_PER_SPEC_K must mirror it.
