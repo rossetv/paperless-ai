@@ -105,7 +105,7 @@ def default_models_for(
             answer_model="qwen3:30b",
             judge_model="gemma3:12b",
             reader_model="gemma3:27b",
-            # A local install runs the models it has pulled: the answer's.
+            # A local install runs the models it has pulled.
             notes_model="gemma3:27b",
         )
     if provider == "anthropic":
