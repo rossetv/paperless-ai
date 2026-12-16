@@ -1058,7 +1058,8 @@ describe('SettingsScreen', () => {
       expect(within(ocr).getByText('Enter a model id, or remove this backup.')).toBeInTheDocument();
       expect(await screen.findByText('Model id missing')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
-      expect(screen.getByRole('button', { name: 'Fix model' })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Fix model' }));
+      await waitFor(() => expect(within(ocr).getByRole('textbox', { name: 'Reading scans backup 1, model ID' })).toHaveFocus());
       await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
       expect(within(ocr).queryByText('Enter a model id, or remove this backup.')).toBeNull();
       // The bar may still be on its way out; it no longer counts anything.

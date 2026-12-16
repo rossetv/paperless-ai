@@ -147,6 +147,36 @@ describe('ModelOrder', () => {
     expect(screen.getByRole('combobox', { name: 'Reading scans new backup' })).toHaveFocus();
   });
 
+  it('Cancel and Escape close the new backup’s picker and give the focus back to adding one', async () => {
+    setup();
+    await userEvent.click(screen.getByRole('button', { name: 'Add a backup' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Add a backup' })).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    screen.getByRole('combobox', { name: 'Reading scans new backup' }).focus();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('combobox', { name: 'Reading scans new backup' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Add a backup' })).toHaveFocus();
+  });
+
+  it('a listed id pasted whole into the new backup’s box becomes a backup with the focus in it', async () => {
+    const { last } = setup();
+    await userEvent.click(screen.getByRole('button', { name: 'Add a backup' }));
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Reading scans new backup' }), '__other__');
+    screen.getByRole('textbox', { name: 'Reading scans new backup, model ID' }).focus();
+    await userEvent.paste('claude-opus-5-5');
+    expect(last()).toEqual([...START, 'claude-opus-5-5']);
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Reading scans backup 3' }));
+  });
+
+  it('names an empty row’s buttons and says when it is removed', async () => {
+    setup(['claude-sonnet-5-5', '']);
+    await userEvent.click(screen.getByRole('button', { name: 'Move empty backup 1 up' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Empty backup 1 is now the main model.');
+    await userEvent.click(screen.getByRole('button', { name: 'Remove empty main model' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Empty main model removed.');
+  });
+
   it('adds a backup at the end', async () => {
     const { last } = setup();
     await userEvent.click(screen.getByRole('button', { name: 'Add a backup' }));
