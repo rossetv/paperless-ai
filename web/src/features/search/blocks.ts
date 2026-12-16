@@ -86,7 +86,6 @@ function isRecord(value: unknown): value is Raw {
 }
 
 /** Control, text-direction and zero-width characters, which no plain label holds. */
-// eslint-disable-next-line no-control-regex -- matching control characters is the point
 const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/;
 
 /** A trimmed string of at most `max` characters, or null. */
