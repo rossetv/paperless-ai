@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { ASK, askUrl, expect, signIn, test } from '../support/app';
+import { ASK, askUrl, expect, isPhone, signIn, test } from '../support/app';
 import { stage, user } from '../support/stage';
 
 test.beforeEach(async ({ page }) => {
@@ -56,4 +56,47 @@ test('a refused Copy stays below it when the bar there is hidden', async ({ page
 test('a refused Copy stays below it when the bar there is off to the side', async ({ page }) => {
   await barUnderCopy(page, 'div', 'left: auto; right: 0; width: 40px;');
   expect(await noteSide(page)).toBe('below');
+});
+
+test('in a 320 by 300 window a refused Copy whose note below would be half under the top bars goes to the clearer side', async ({ page }, testInfo) => {
+  test.skip(!isPhone(testInfo), 'Only phones come this narrow.');
+  await page.setViewportSize({ width: 320, height: 300 });
+  const copy = page.getByRole('article').getByRole('button', { name: 'Copy' });
+  // Copy's foot sits 8 px plus half a note above the foot of the top bars, so a note below it would be half covered.
+  await copy.evaluate(async (button) => {
+    let topBars = 0;
+    for (const bar of document.body.querySelectorAll('header, div[aria-hidden="true"]')) {
+      const r = bar.getBoundingClientRect();
+      if (getComputedStyle(bar).position === 'fixed' && r.height < window.innerHeight / 2 && r.top + r.height / 2 < window.innerHeight / 2) {
+        topBars = Math.max(topBars, r.bottom);
+      }
+    }
+    const noteHeight = (button.parentElement?.querySelector('[aria-hidden="true"][class*="callout"]') as HTMLElement).getBoundingClientRect().height;
+    window.scrollBy(0, button.getBoundingClientRect().bottom - (topBars - 8 - noteHeight / 2));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+  await copy.evaluate((el) => (el as HTMLElement).click());
+  const words = page.getByText("Couldn't copy", { exact: true });
+  await expect(words.locator('..')).toHaveCSS('opacity', '1');
+  const cover = await words.evaluate((el) => {
+    const box = el.parentElement as HTMLElement;
+    const note = box.getBoundingClientRect();
+    const button = (box.parentElement as HTMLElement).getBoundingClientRect();
+    const bars: DOMRect[] = [];
+    for (const bar of document.body.querySelectorAll('header, nav, form, div[aria-hidden="true"]')) {
+      const style = getComputedStyle(bar);
+      if (style.position !== 'fixed' || style.visibility === 'hidden' || Number(style.opacity) === 0) continue;
+      const r = bar.getBoundingClientRect();
+      if (r.height === 0 || r.height > window.innerHeight / 2 || r.right <= note.left || r.left >= note.right) continue;
+      bars.push(r);
+    }
+    const covered = (top: number): number => {
+      const bottom = top + note.height;
+      let hidden = Math.max(0, -top) + Math.max(0, bottom - window.innerHeight);
+      for (const r of bars) hidden += Math.max(0, Math.min(bottom, r.bottom) - Math.max(top, r.top));
+      return Math.round(hidden);
+    };
+    return { now: covered(note.top), below: covered(button.bottom + 8), above: covered(button.top - 8 - note.height) };
+  });
+  expect(cover.now, `covered below ${cover.below}, above ${cover.above}`).toBe(Math.min(cover.below, cover.above));
 });
