@@ -67,13 +67,13 @@ export function IndexNotice({ className }: { className?: string | undefined }): 
   return (
     <div role="status" className={className}>
       {problem !== null ? (
-        <Link to="/index" className={pill}>
+        <Link to="/index" className={pill} title={problem}>
           <span className={cn(styles['dot'], waiting && styles['busy'])} aria-hidden="true" />
           <Words full={problem} short={SHORT[problem] ?? problem} />
         </Link>
       ) : (
         rebuild !== undefined && (
-          <Link to="/index" className={pill}>
+          <Link to="/index" className={pill} title={`Rebuilding index${rebuild !== null ? ` ${rebuild}` : ''}`}>
             <span className={cn(styles['dot'], styles['busy'])} aria-hidden="true" />
             <span className={styles['text']}>
               Rebuilding index{rebuild !== null && ' '}

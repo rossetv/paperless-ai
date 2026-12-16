@@ -34,6 +34,16 @@ describe('IndexNotice', () => {
     expect(screen.getByText('Offline')).toHaveAttribute('aria-hidden', 'true');
   });
 
+  it('gives the link the full words as a title, for a pointer that finds only a dot', () => {
+    renderWith({ data: { health: 'down', daemons: [] } });
+    expect(screen.getByRole('link', { name: 'Index offline' })).toHaveAttribute('title', 'Index offline');
+  });
+
+  it('titles a rebuild with its progress in full', () => {
+    renderWith({ data: { health: 'ok', daemons: [], rebuilding: '2026-12-15T09:00:00Z', sync_progress: { done: 420, total: 1000 } } });
+    expect(screen.getByRole('link', { name: /Rebuilding index/ })).toHaveAttribute('title', 'Rebuilding index 42%');
+  });
+
   it('says some workers stopped when the index is degraded', () => {
     renderWith({ data: { health: 'degraded', daemons: [] } });
     expect(screen.getByRole('status')).toHaveTextContent('Some workers stopped');

@@ -11,6 +11,15 @@
   color: var(--colour-text-primary);
   white-space: nowrap;
   text-decoration: none;
+  max-width: calc(var(--size-touch) * 6);
+}
+
+/* A wide fallback font shortens the label with an ellipsis rather than reaching the nav. */
+.text,
+.short {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .notice:hover {
@@ -59,8 +68,12 @@
     white-space: nowrap;
   }
 
+  .notice {
+    max-width: calc(var(--size-touch) * 3);
+  }
+
   .short {
-    display: inline;
+    display: block;
   }
 }
 
