@@ -79,6 +79,13 @@
   transition: box-shadow var(--duration-quick) var(--easing-out);
 }
 
+/* As tall as a text field on a touch screen, and as the unit picker beside a duration. */
+@media (pointer: coarse) {
+  .number {
+    height: var(--size-touch);
+  }
+}
+
 .number:has(input:focus) {
   box-shadow: var(--edge-field-focus);
 }
@@ -169,6 +176,34 @@
 .suffix {
   font-size: var(--font-size-footnote);
   color: var(--colour-text-tertiary);
+}
+
+/* ---------- duration ---------- */
+
+.duration {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-8);
+}
+
+.duration-unit {
+  position: relative;
+  display: flex;
+}
+
+/* A pill beside the number's pill, the same height and shape. */
+.duration-select {
+  width: auto;
+  padding: 0 var(--space-40) 0 var(--space-16);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  appearance: none;
+}
+
+.duration-select option {
+  background-color: var(--colour-option-bg);
+  color: var(--colour-text-strong);
 }
 
 /* ---------- list ---------- */

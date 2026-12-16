@@ -491,7 +491,7 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
             key: 'RECONCILE_INTERVAL',
             label: 'Check for changes every',
             hint: 'How often new and changed documents are picked up.',
-            control: { kind: 'number', min: 1, max: 604_800, suffix: 's' },
+            control: { kind: 'duration', min: 1, max: 604_800, units: ['minutes', 'hours', 'days'] },
           },
         ],
         advanced: [
@@ -499,7 +499,7 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
             key: 'DELETION_SWEEP_INTERVAL',
             label: 'Check for deletions every',
             hint: 'How often documents deleted in Paperless are dropped from search.',
-            control: { kind: 'number', min: 1, max: 604_800, suffix: 's' },
+            control: { kind: 'duration', min: 1, max: 604_800, units: ['minutes', 'hours', 'days'] },
           },
           {
             key: 'EMBEDDING_MAX_CONCURRENT',
@@ -539,7 +539,7 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
             key: 'POLL_INTERVAL',
             label: 'Check Paperless every',
             hint: 'How often Paperless is checked for documents to read or sort.',
-            control: { kind: 'number', min: 1, max: 86_400, suffix: 's' },
+            control: { kind: 'duration', min: 1, max: 86_400, units: ['seconds', 'minutes', 'hours'] },
           },
         ],
         advanced: [
@@ -547,7 +547,7 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
             key: 'REQUEST_TIMEOUT',
             label: 'Wait for an AI answer',
             hint: 'How long to wait for a reply from an AI provider before giving up.',
-            control: { kind: 'number', min: 1, max: 3600, suffix: 's' },
+            control: { kind: 'duration', min: 1, max: 3600, units: ['seconds', 'minutes'] },
           },
           {
             key: 'MAX_RETRIES',
@@ -559,7 +559,7 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
             key: 'MAX_RETRY_BACKOFF_SECONDS',
             label: 'Longest wait between tries',
             hint: 'Each wait is longer than the last, up to this.',
-            control: { kind: 'number', min: 1, max: 3600, suffix: 's' },
+            control: { kind: 'duration', min: 1, max: 3600, units: ['seconds', 'minutes'] },
           },
         ],
       },
@@ -591,7 +591,7 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
             key: 'SEARCH_SESSION_TTL',
             label: 'Stay signed in for',
             hint: 'How long a sign-in with "Keep me signed in" lasts.',
-            control: { kind: 'number', min: 1, max: 315_360_000, suffix: 's' },
+            control: { kind: 'duration', min: 1, max: 315_360_000, units: ['hours', 'days'] },
           },
         ],
       },
