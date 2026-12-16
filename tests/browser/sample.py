@@ -150,6 +150,8 @@ class KnownAnswer:
     status: str = "direct"
     tags: tuple[str, ...] = ()
     """Tag names the planner limits the search to, so the matching set is counted."""
+    partial_reason: str = ""
+    """Why a partial answer is partial, in a few words."""
 
 
 # Keys are questions lower-cased, without a trailing "?". "{0}", "{1}" in the
@@ -244,6 +246,15 @@ KNOWN_ANSWERS: dict[str, KnownAnswer] = {
             },
         ),
     ),
+    # A lookup that finds the renewal notice but not the receipt it was asked for.
+    "did i pay the home insurance renewal in 2025": KnownAnswer(
+        "The home insurance renewal notice shows **312.50 EUR** due on 1 March 2026 "
+        "[{0}]. I found no receipt showing the 2025 renewal was paid.",
+        ("Home insurance policy renewal",),
+        status="partial",
+        partial_reason="no receipt found for the 2025 renewal",
+        tags=("Insurance",),
+    ),
     "what is the excess on the car insurance": KnownAnswer(
         "The car insurance excess is **400 EUR**; the annual premium is 540.00 EUR [{0}].",
         ("Car insurance certificate",),
@@ -327,7 +338,7 @@ KNOWN_ANSWERS: dict[str, KnownAnswer] = {
 FOLLOW_UPS: dict[str, str] = {
     "and on the car": "What is the excess on the car insurance?",
 }
-# The judge keeps nothing for these, so the search ends with no answer.
+# The answer step finds nothing for these, so the search ends with no answer.
 UNANSWERABLE_QUESTIONS = frozenset({"what is the wifi password at the beach house"})
 # The planner asks the person to say more instead of searching.
 CLARIFY_QUESTIONS: dict[str, str] = {
@@ -536,6 +547,17 @@ def _extremes(start: int) -> list[dict]:
         f"excepted. Schedule {n} lists the fixtures covered by this clause."
         for n in range(1, 61)
     )
+
+    def wording(part: str) -> str:
+        """About 30,000 characters of a home policy's terms, far more than one lookup reads whole."""
+        return "\n\n".join(
+            f"Northwind Insurance home policy {part}, section {n}. Cover under this section "
+            f"applies to the buildings and contents named in the schedule while the home is "
+            f"lived in. Claims must be reported within 30 days, and the excess shown in the "
+            f"schedule applies to each claim. Section {n} does not cover gradual wear."
+            for n in range(1, 121)
+        )
+
     rows = [
         (
             LONG_TITLE,
@@ -631,6 +653,20 @@ def _extremes(start: int) -> list[dict]:
             "2021-06-15",
             f"Oakridge Lettings lease, page 1 of 3. {UNREADABLE_MARKER} Signed by both parties.",
             3,
+        ),
+        # Long insurance documents: a lookup over the Insurance tag cannot read them all
+        # whole, so it notes the rest.
+        *(
+            (
+                f"Home insurance policy {part}",
+                "Northwind Insurance",
+                "Policy",
+                ["Insurance", "House"],
+                "2026-02-10",
+                wording(part),
+                40,
+            )
+            for part in ("wording", "claims guide", "terms and conditions")
         ),
     ]
     return [

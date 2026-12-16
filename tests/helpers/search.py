@@ -6,10 +6,11 @@ from typing import TYPE_CHECKING, Any
 
 from search.core import SearchCore
 from search.fact_reader import FactReader
-from search.judge import RelevanceJudge
 from search.membership import MembershipJudge
+from search.note_reader import NoteReader
 from search.planner import QueryPlanner
 from search.retriever import Retriever
+from search.scan import CandidateScanner
 from search.synthesizer import Synthesizer
 
 if TYPE_CHECKING:
@@ -33,24 +34,27 @@ def build_search_core(
     retriever = Retriever(settings, store_reader, embedding_client)
     synthesizer = Synthesizer(settings)
     synthesizer._create_completion = llm_client.route  # type: ignore[method-assign]
-    judge = RelevanceJudge(settings)
-    judge._create_completion = llm_client.route  # type: ignore[method-assign]
     fact_reader = FactReader(settings)
     fact_reader._create_completion = llm_client.route  # type: ignore[method-assign]
     strong_reader = FactReader(settings, strong=True)
     strong_reader._create_completion = llm_client.route  # type: ignore[method-assign]
     membership_judge = MembershipJudge(settings)
     membership_judge._create_completion = llm_client.route  # type: ignore[method-assign]
+    note_reader = NoteReader(settings)
+    note_reader._create_completion = llm_client.route  # type: ignore[method-assign]
+    scanner = CandidateScanner(settings)
+    scanner._create_completion = llm_client.route  # type: ignore[method-assign]
     return SearchCore(
         settings=settings,
         store_reader=store_reader,
         planner=planner,
         retriever=retriever,
         synthesizer=synthesizer,
-        judge=judge,
         fact_reader=fact_reader,
         strong_reader=strong_reader,
         membership_judge=membership_judge,
+        note_reader=note_reader,
+        scanner=scanner,
     )
 
 

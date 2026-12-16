@@ -73,6 +73,21 @@ def test_each_provider_names_its_search_index_models_with_their_dimensions(
     assert providers["anthropic"]["embedding_default"] is None
 
 
+def test_each_provider_names_the_model_that_notes_documents(admin_client) -> None:
+    client, _ = admin_client
+    providers = _providers(client)
+    assert {
+        name: provider["defaults"]["notes"]["model"]
+        for name, provider in providers.items()
+    } == {
+        "openai": "gpt-6-luna",
+        "anthropic": "claude-haiku-5-5",
+        "ollama": "gemma3:27b",
+    }
+    # The judge stays in the payload for older clients.
+    assert providers["openai"]["defaults"]["judge"]["model"]
+
+
 def test_without_an_address_ollama_lists_nothing_and_asks_nothing(admin_client) -> None:
     client, _ = admin_client
     with patch("search.settings_routes._fetch_ollama_models") as fetch:

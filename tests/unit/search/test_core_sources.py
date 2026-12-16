@@ -17,8 +17,6 @@ from tests.helpers.llm import (
     ScriptedLLMClient,
     _make_spec,
     answered_response_json,
-    judge_response_json,
-    make_chat_completion,
     needs_more_response_json,
     planner_response_json,
 )
@@ -350,25 +348,12 @@ class TestSourcesReflectCitations:
         assert result.synthesised_document_ids == (7, 8)
 
 
-class _RejudgingLLM(ScriptedLLMClient):
-    """Keeps document 7 on the first judge call and document 8 after it."""
-
-    def route(self, *, model, messages, **kwargs):  # type: ignore[no-untyped-def]
-        system = next((m["content"] for m in messages if m["role"] == "system"), "")
-        if "document-relevance judge" not in system:
-            return super().route(model=model, messages=messages, **kwargs)
-        self.judge_calls += 1
-        if self.judge_calls == 1:
-            return make_chat_completion(judge_response_json([7]))
-        return make_chat_completion(judge_response_json([8], dropped_document_ids=[7]))
-
-
 class TestSynthesisedDocumentIds:
     """A result names every document whose text a synthesiser call was given."""
 
     def test_a_document_only_an_earlier_pass_was_given_is_named(self) -> None:
         """Pass 1 reads document 7; the refinement finds 8; the answer cites only 8."""
-        llm_client = _RejudgingLLM(
+        llm_client = ScriptedLLMClient(
             planner_response=planner_response_json(),
             replan_response=planner_response_json(
                 specs=[_make_spec(semantic="warranty certificate")]
@@ -387,9 +372,7 @@ class TestSynthesisedDocumentIds:
             _indexed(document_id=document_id) for document_id in ids
         ]
         core = build_search_core(
-            settings=make_search_settings(
-                SEARCH_GATE_JUDGE=True, SEARCH_MAX_REFINEMENTS=1
-            ),
+            settings=make_search_settings(SEARCH_MAX_REFINEMENTS=1),
             llm_client=llm_client,
             store_reader=store_reader,
             embedding_client=_embedding_client(),

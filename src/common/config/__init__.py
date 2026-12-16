@@ -9,7 +9,13 @@ raise ``ValueError`` naming the offending variable, or its subclass
 
 from __future__ import annotations
 
-from ._catalogue import BOOTSTRAP_KEYS, CONFIG_KEYS, REINDEX_KEYS, SECRET_KEYS
+from ._catalogue import (
+    BOOTSTRAP_KEYS,
+    CONFIG_KEYS,
+    HIDDEN_KEYS,
+    REINDEX_KEYS,
+    SECRET_KEYS,
+)
 from ._loader import (
     app_db_path_from_env,
     current_settings,
@@ -40,6 +46,7 @@ from ._loader import _UNCONFIGURED_CACHE as _UNCONFIGURED_CACHE
 __all__ = [
     "BOOTSTRAP_KEYS",
     "CONFIG_KEYS",
+    "HIDDEN_KEYS",
     "REINDEX_KEYS",
     "SECRET_KEYS",
     "UNCONFIGURED_PLACEHOLDER",

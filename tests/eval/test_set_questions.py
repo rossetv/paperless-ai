@@ -36,6 +36,7 @@ closeness finds them unaided is for ``live_set_eval`` to measure.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 from collections.abc import Callable, Iterator
@@ -47,6 +48,7 @@ from typing import Any
 
 import jsonschema
 import pytest
+import structlog
 
 from appdb.connection import connect
 from appdb.schema import ensure_schema
@@ -60,7 +62,7 @@ from store.reader import StoreReader
 from store.writer import StoreWriter
 from tests.eval import live_set_eval
 from tests.eval import set_archive as sa
-from tests.eval.archive import DIMENSIONS, FakeEmbeddingClient
+from tests.eval.archive import DIMENSIONS, FakeEmbeddingClient, RecordingLLM
 from tests.eval.set_questions import (
     FIELDS,
     LOOKUP_QUESTIONS,
@@ -70,7 +72,6 @@ from tests.eval.set_questions import (
 )
 from tests.helpers.factories import make_search_settings
 from tests.helpers.llm import (
-    ScriptedLLMClient,
     _make_spec,
     answered_response_json,
     fact_reader_response_json,
@@ -83,6 +84,8 @@ ARCHIVE = sa.build_archive()
 BY_NAME = {q.name: q for q in SET_QUESTIONS}
 MEASURED = ("total", "compare", "trend")
 FIRST_MATCH = ("latest", "earliest")
+# A document the answer step reads, whole or in part, in its DATA block.
+_ENTRY = re.compile(r"<<<ENTRY [^>]+>>>\n\[(\d+)\]")
 WRITER_TEXT = (
     "{{count}} documents; total {{total}}; matched {{matched}}; "
     "checked {{checked}}; {{duplicates}}; {{missing}}"
@@ -272,7 +275,7 @@ class FakeJudge:
 class Run:
     result: SearchResult
     reader: FakeFactReader
-    client: ScriptedLLMClient
+    client: RecordingLLM
     facts: SetFacts | None = None
     phases: dict[str, PhaseRecord] = field(default_factory=dict)
 
@@ -317,7 +320,7 @@ def ask(
     judge: FakeJudge | None = None,
     **answer: Any,
 ) -> Run:
-    client = ScriptedLLMClient(
+    client = RecordingLLM(
         planner_response=plan or scripted_plan(q),
         synthesiser_responses=[synthesiser or answered_response_json("None.", [])],
         fact_reader_response=reader,
@@ -488,7 +491,17 @@ def test_a_latest_or_earliest_question_answers_from_the_right_document(
     truth = _truth(q)
     expected = truth.earliest_id if q.intent == "earliest" else truth.latest_id
 
-    assert run.result.synthesised_document_ids == (expected,)
+    assert run.client.synthesiser_calls == 1
+    # The answer step is the last call; the recorder files the fact reader's and
+    # membership judge's prompts beside it.
+    prompt = run.client.synthesiser_prompts[-1]
+    read = list(dict.fromkeys(int(i) for i in _ENTRY.findall(prompt)))
+    # The chosen document comes first, then the rest in the asked direction.
+    assert read[0] == expected
+    dates = [ARCHIVE.by_id(i).created for i in read]
+    assert dates == sorted(dates, reverse=q.intent == "latest")
+    assert set(run.result.synthesised_document_ids) == set(read)
+    assert [s.document_id for s in run.result.sources] == [expected]
     assert run.result.answer_status == "direct"
     assert run.result.continuation is None
     assert run.client.set_answer_calls == 0
@@ -682,7 +695,7 @@ def test_a_reader_that_would_reject_the_bills_asked_about_cannot_leave_them_out(
     assert run.result.answer_status == "direct"
 
 
-def test_every_bill_the_judge_leaves_out_is_counted_in_the_answer(
+def test_every_bill_the_judge_leaves_out_is_counted_in_the_coverage_not_the_answer(
     store: StoreReader,
 ) -> None:
     q = BY_NAME["gas-total-2025"]
@@ -694,10 +707,7 @@ def test_every_bill_the_judge_leaves_out_is_counted_in_the_answer(
 
     assert run.result.coverage is not None and run.result.coverage.excluded
     assert run.result.coverage.excluded >= dropped
-    assert (
-        f"{run.result.coverage.excluded} documents were judged not to be gas total 2025"
-        in run.result.answer
-    )
+    assert "judged not to be" not in run.result.answer
     assert run.facts is not None
     assert [r.id for r in run.facts.rows] == [kept]
 
@@ -735,6 +745,20 @@ def test_the_live_eval_calls_a_complete_total_that_is_short_wrong(
     assert live_set_eval._wrong(run.result, run.facts, short, 1.0)
 
 
+@pytest.fixture
+def logging_kept() -> Iterator[None]:
+    """Put back the logging the live eval quiets for good, so later tests in
+    the process still see info events."""
+    root = logging.getLogger()
+    level, handlers = root.level, list(root.handlers)
+    before = structlog.get_config()
+    yield
+    structlog.configure(**before)
+    root.handlers[:] = handlers
+    root.setLevel(level)
+
+
+@pytest.mark.usefixtures("logging_kept")
 def test_the_live_eval_prints_only_the_type_of_an_error_never_a_value(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

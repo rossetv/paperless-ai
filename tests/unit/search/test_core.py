@@ -8,8 +8,10 @@ synthesiser calls by the system prompt, so one driver serves the whole pipeline.
 from __future__ import annotations
 
 import json
+import re
 from unittest.mock import MagicMock
 
+from search.cache import reset_search_result_cache
 from search.core import _spec_search_key, _specs_equal
 from search.models import RetrievalSpec, SearchResult
 from store.models import SearchFilters
@@ -23,7 +25,6 @@ from tests.helpers.llm import (
     ScriptedLLMClient,
     _make_spec,
     answered_response_json,
-    judge_response_json,
     make_chat_completion,
     needs_more_response_json,
     planner_response_json,
@@ -314,10 +315,10 @@ class TestFirstSynthesisMode:
 class TestPerQueryBudget:
     """The pipeline never exceeds the per-query LLM-call ceiling.
 
-    Each refinement pass costs a re-plan plus a synthesise (plus a re-judge when
-    that gate is on), so with the judge off the ceiling is
-    ``2 + 2 * SEARCH_MAX_REFINEMENTS``. No re-plan response is scripted, so every
-    pass is a no-op re-plan + synthesise with no second retrieve.
+    Each refinement pass costs a re-plan plus a synthesise, so a search that
+    never asks to read a noted candidate makes ``2 + 2 * SEARCH_MAX_REFINEMENTS``
+    calls. No re-plan response is scripted, so every pass is a no-op re-plan +
+    synthesise with no second retrieve.
     """
 
     def test_call_count_equals_ceiling(self) -> None:
@@ -664,19 +665,17 @@ def _planner_with_standalone(standalone: str | None) -> str:
 
 
 class _UserTurns(ScriptedLLMClient):
-    """Records the user turn of each planner, judge and synthesiser call."""
+    """Records the user turn of each planner and synthesiser call."""
 
     def __init__(self, *args, **kwargs) -> None:  # type: ignore[no-untyped-def]
         super().__init__(*args, **kwargs)
-        self.users: dict[str, list[str]] = {"plan": [], "judge": [], "synth": []}
+        self.users: dict[str, list[str]] = {"plan": [], "synth": []}
 
     def route(self, *, model, messages, **kw):  # type: ignore[no-untyped-def]
         system = next((m["content"] for m in messages if m["role"] == "system"), "")
         user = next((m["content"] for m in messages if m["role"] == "user"), "")
         if "search-query planning engine" in system:
             self.users["plan"].append(user)
-        elif "document-relevance judge" in system:
-            self.users["judge"].append(user)
         else:
             self.users["synth"].append(user)
         return super().route(model=model, messages=messages, **kw)
@@ -693,20 +692,16 @@ class TestFollowUps:
             embedding_client=_embedding_client(),
         )
 
-    def test_judge_and_answer_get_the_standalone_question(self) -> None:
+    def test_the_answer_gets_the_standalone_question(self) -> None:
         llm_client = _UserTurns(
             planner_response=_planner_with_standalone(
                 "What was my council tax band in 2023?"
             ),
             synthesiser_responses=[answered_response_json("Band C [1].", [1])],
-            judge_response=judge_response_json([1]),
         )
-        result = self._core(llm_client, SEARCH_GATE_JUDGE=True).answer(
-            "and in 2023?", history=_HISTORY
-        )
+        result = self._core(llm_client).answer("and in 2023?", history=_HISTORY)
 
         assert "What was my council tax band in 2024?" in llm_client.users["plan"][0]
-        assert "What was my council tax band in 2023?" in llm_client.users["judge"][0]
         synth = llm_client.users["synth"][0]
         assert "Question: What was my council tax band in 2023?" in synth
         assert "Band D [1]." in synth
@@ -718,11 +713,10 @@ class TestFollowUps:
         llm_client = _UserTurns(
             planner_response="not json",
             synthesiser_responses=[answered_response_json("Band C [1].", [1])],
-            judge_response=judge_response_json([1]),
         )
         embedding_client = _embedding_client()
         core = build_search_core(
-            settings=make_search_settings(SEARCH_GATE_JUDGE=True),
+            settings=make_search_settings(),
             llm_client=llm_client,
             store_reader=_store_reader_with_hits(),
             embedding_client=embedding_client,
@@ -731,7 +725,6 @@ class TestFollowUps:
         core.answer("and in 2023?", history=_HISTORY)
 
         joined = "What was my council tax band in 2024? and in 2023?"
-        assert joined in llm_client.users["judge"][0]
         assert f"Question: {joined}" in llm_client.users["synth"][0]
         embedded = [call.args[0] for call in embedding_client.embed.call_args_list]
         assert any(joined in texts for texts in embedded)
@@ -852,3 +845,47 @@ def test_the_answer_step_sees_each_documents_sender_and_type() -> None:
     synth = llm_client.users["synth"][0]
     assert "from: Northwind Energy" in synth
     assert "type: Invoice" in synth
+
+
+class _SynthPrompts(ScriptedLLMClient):
+    """Keeps the user turn of each answer-step call."""
+
+    def __init__(self, *args, **kwargs) -> None:  # type: ignore[no-untyped-def]
+        super().__init__(*args, **kwargs)
+        self.prompts: list[str] = []
+
+    def route(self, *, model, messages, **kw):  # type: ignore[no-untyped-def]
+        system = next((m["content"] for m in messages if m["role"] == "system"), "")
+        if "answer-synthesis engine" in system:
+            user = next((m["content"] for m in messages if m["role"] == "user"), "")
+            # The fence's nonce differs on every call.
+            self.prompts.append(re.sub(r"[0-9a-f]{32}", "", user))
+        return super().route(model=model, messages=messages, **kw)
+
+
+def test_the_old_judge_and_gate_keys_change_nothing_a_lookup_does() -> None:
+    def ask(**keys: object) -> tuple[int, list[str], str]:
+        reset_search_result_cache()
+        llm_client = _SynthPrompts(
+            planner_response=planner_response_json(),
+            synthesiser_responses=[answered_response_json("A [1].", citations=[1])],
+        )
+        core = build_search_core(
+            settings=make_search_settings(SEARCH_RELEVANCE_MIN_SIMILARITY=0.99, **keys),
+            llm_client=llm_client,
+            store_reader=_store_reader_with_hits(
+                vector_hits=[
+                    make_chunk_hit(chunk_id=1, document_id=1, score=5.0),
+                    make_chunk_hit(chunk_id=2, document_id=2, score=5.0),
+                ]
+            ),
+            embedding_client=_embedding_client(),
+        )
+        result = core.answer("house deeds in Spain")
+        return llm_client.total_calls, llm_client.prompts, result.outcome_kind
+
+    on = ask(SEARCH_GATE_JUDGE=True, SEARCH_GATE_RELEVANCE=True)
+    off = ask(SEARCH_GATE_JUDGE=False, SEARCH_GATE_RELEVANCE=False)
+
+    assert on == off
+    assert on[2] == "answered"

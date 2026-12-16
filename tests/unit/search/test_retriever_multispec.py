@@ -30,6 +30,8 @@ class _FakeStoreReader:
         self._keyword_results = keyword_results or {}
         self._any_word_results = any_word_results or {}
         self.keyword_ks: list[int] = []
+        self.date_limits: list[int] = []
+        self.dated: list[tuple[int, str]] = []
         self.calls: list[tuple[str, object, SearchFilters]] = []
 
     def vector_search(
@@ -40,6 +42,12 @@ class _FakeStoreReader:
         text = _TEXT_BY_VECTOR.get(tuple(embedding), "")
         self.calls.append(("vector", text, filters))
         return self._vector_results.get(text, [])
+
+    def documents_by_date(
+        self, filters: SearchFilters, limit: int, *, newest: bool
+    ) -> list[tuple[int, str]]:
+        self.date_limits.append(limit)
+        return sorted(self.dated, key=lambda d: d[1], reverse=newest)[:limit]
 
     def keyword_search(
         self,
@@ -394,3 +402,72 @@ def test_a_scoped_search_keeps_no_more_chunks_than_an_unscoped_one() -> None:
     )
 
     assert [c.chunk_id for c in chunks] == [1, 2, 3, 4]
+
+
+def test_a_limit_widens_each_pass_to_fill_that_many_documents() -> None:
+    store = _FakeStoreReader()
+    retriever = _retriever(store, SEARCH_PER_SPEC_K=4, SEARCH_MAX_CHUNKS_PER_DOC=3)
+
+    retriever.retrieve(
+        (_spec(mode="keyword", semantic=None, keywords=("a",)),), limit=50
+    )
+
+    assert store.keyword_ks == [150]
+
+
+def test_a_limit_keeps_that_many_documents_where_top_k_would_keep_fewer() -> None:
+    store = _FakeStoreReader(
+        vector_results={
+            "q": [
+                make_chunk_hit(chunk_id=cid, document_id=cid * 10, score=0.01 * cid)
+                for cid in range(1, 9)
+            ]
+        }
+    )
+    retriever = _retriever(store, SEARCH_TOP_K=3, SEARCH_PER_SPEC_K=3)
+    spec = (_spec(semantic="q"),)
+
+    default_docs = {c.document_id for c in retriever.retrieve(spec)[0]}
+    limited_docs = {c.document_id for c in retriever.retrieve(spec, limit=6)[0]}
+
+    assert len(default_docs) == 3
+    assert limited_docs == {10, 20, 30, 40, 50, 60}
+
+
+def test_a_limit_smaller_than_per_spec_k_does_not_narrow_the_fetch() -> None:
+    store = _FakeStoreReader()
+    retriever = _retriever(store, SEARCH_PER_SPEC_K=4, SEARCH_MAX_CHUNKS_PER_DOC=3)
+
+    retriever.retrieve(
+        (_spec(mode="keyword", semantic=None, keywords=("a",)),), limit=2
+    )
+
+    assert store.keyword_ks == [12]
+
+
+def test_a_dated_search_with_a_limit_gives_half_the_limit_to_the_newest() -> None:
+    kind = SearchFilters(
+        date_from=None,
+        date_to=None,
+        correspondent_id=None,
+        document_type_id=3,
+        tag_ids=(),
+    )
+    store = _FakeStoreReader(
+        vector_results={
+            "q": [
+                make_chunk_hit(chunk_id=cid, document_id=cid, score=0.01 * cid)
+                for cid in range(1, 7)
+            ]
+        }
+    )
+    store.dated = [(5, "2026-05-01"), (6, "2026-06-01"), (4, "2026-04-01")]
+    retriever = _retriever(store, SEARCH_TOP_K=10, SEARCH_PER_SPEC_K=10)
+
+    chunks, _ = retriever.retrieve(
+        (_spec(semantic="q", filters=kind),), order="newest", limit=4
+    )
+
+    assert store.date_limits == [2]
+    # Two slots go to the newest documents, the other two to the best matches.
+    assert {c.document_id for c in chunks} == {6, 5, 1, 2}

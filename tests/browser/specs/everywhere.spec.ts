@@ -42,9 +42,9 @@ test('no screen of the app scrolls sideways, whoever looks and however much it h
 
   await fits(page, `${populated.url}/`, () => expect(page.getByRole('heading', { name: 'Ask your documents' })).toBeVisible());
   await fits(page, askUrl(ASK.insurance), () => expect(page.getByText('Answered from 2 documents')).toBeVisible());
-  await fits(page, `${populated.url}/library`, () => expect(page.getByText('2,421 documents')).toBeVisible());
-  await fits(page, `${populated.url}/library?view=grid`, () => expect(page.getByText('2,421 documents')).toBeVisible());
-  await fits(page, `${populated.url}/library?sort=title&desc=1`, () => expect(page.getByText('2,421 documents')).toBeVisible());
+  await fits(page, `${populated.url}/library`, () => expect(page.getByText('2,424 documents')).toBeVisible());
+  await fits(page, `${populated.url}/library?view=grid`, () => expect(page.getByText('2,424 documents')).toBeVisible());
+  await fits(page, `${populated.url}/library?sort=title&desc=1`, () => expect(page.getByText('2,424 documents')).toBeVisible());
   await fits(page, `${populated.url}/index`, () => expect(page.getByRole('region', { name: 'Workers' })).toBeVisible());
   await fits(page, `${populated.url}/settings`, () => expect(page.getByRole('heading', { level: 1 })).toHaveText(/^(Overview|Settings)$/));
   for (const [path, title] of [

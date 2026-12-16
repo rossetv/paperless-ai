@@ -27,7 +27,7 @@ import { ProviderChoice } from './ProviderChoice';
 import { JobSummaryLines } from './ProviderMark';
 import styles from './AiPage.module.css';
 
-const QUESTION_JOBS: readonly Step[] = ['planner', 'judge', 'reader', 'answer'];
+const QUESTION_JOBS: readonly Step[] = ['planner', 'notes', 'reader', 'answer'];
 // Anthropic has no embeddings API.
 const INDEX_PROVIDERS: readonly LlmProvider[] = ['openai', 'ollama'];
 
@@ -104,9 +104,8 @@ function JobEditor({ job, values, onChange, onChangeMany, rejected, onReject, re
     onChangeMany({ EMBEDDING_MODEL: next, ...(dimensions === undefined ? {} : { EMBEDDING_DIMENSIONS: String(dimensions) }) });
   };
 
-  // The judge follows the question job's provider, and the reader the answer job's, until one is
-  // chosen for it.
-  const leader = job === 'judge' ? 'planner' : job === 'reader' ? 'answer' : undefined;
+  // The note writer and the reader follow the answer job's provider until one is chosen for them.
+  const leader = job === 'notes' || job === 'reader' ? 'answer' : undefined;
   const follows =
     leader !== undefined && unsetKeys.has(def.provider) && values[def.provider] === saved[def.provider]
       ? `Follows ${jobDef(leader).label} until you choose one here.`

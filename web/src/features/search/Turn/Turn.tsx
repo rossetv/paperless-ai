@@ -90,6 +90,9 @@ function statusLine(outcome: TurnOutcome, result: AskResponse, sourceCount: numb
     case 'direct':
       return count > 0 ? `Answered from ${plural(count, 'document')}${took}${left}` : `Answered${took}${left}`;
     case 'partial': {
+      // Model-written text off the wire: anything but a non-blank string says nothing.
+      const reason = typeof result.status_reason === 'string' ? result.status_reason.trim().replace(/\.$/, '') : '';
+      if (reason !== '') return `Partly answered: ${reason}`;
       if (read === 0) return 'Not answered yet';
       const readAll = isCount(matched) && isCount(read) && read >= matched;
       const why = readAll && isCount(unconfirmed) && unconfirmed > 0 ? `; ${plural(unconfirmed, 'amount')} could not be confirmed` : '';
@@ -116,12 +119,16 @@ const MOST_READ = 2000;
 
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
-/** How much of the matching set a partial answer read, or null when it read all of it or the set was not counted. */
+/**
+ * How much of the matching set a partial answer read, or null when every match
+ * was read or noted, or the set was not counted.
+ */
 function coverageLine(result: AskResponse): string | null {
   if (result.answer_status !== 'partial') return null;
   // Read off the wire unchecked: anything but two finite counts draws no line.
-  const { read, matched } = (result.coverage ?? {}) as { read?: unknown; matched?: unknown };
-  if (!isCount(read) || !isCount(matched) || read >= matched) return null;
+  const { read, matched, noted: wireNoted } = (result.coverage ?? {}) as { read?: unknown; matched?: unknown; noted?: unknown };
+  const noted = isCount(wireNoted) && wireNoted > 0 ? wireNoted : 0;
+  if (!isCount(read) || !isCount(matched) || read + noted >= matched) return null;
   const reason = (result.continuation as { reason?: unknown } | null | undefined)?.reason;
   const stoppedBy = typeof reason === 'string' && Object.hasOwn(STOPPED_BY, reason) ? STOPPED_BY[reason as ContinuationReason] : '';
   const ofMatched = `Read ${read === 0 ? 'none' : read.toLocaleString('en-GB')} of ${plural(matched, 'matching document')}`;
@@ -129,7 +136,8 @@ function coverageLine(result: AskResponse): string | null {
   if (result.continuation == null && read >= MOST_READ) {
     return `${ofMatched}, the most one question reads. Ask about a shorter period to cover the rest.`;
   }
-  return `${ofMatched}${stoppedBy}`;
+  const andNoted = noted > 0 ? ` and noted ${noted.toLocaleString('en-GB')} more` : '';
+  return `${ofMatched}${andNoted}${stoppedBy}`;
 }
 
 /** The offer to read more of a partial answer's matching documents, or null when there is none. */

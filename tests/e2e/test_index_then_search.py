@@ -12,7 +12,6 @@ from unittest.mock import MagicMock
 
 from indexer.reconciler import Reconciler
 from search.core import SearchCore
-from search.judge import RelevanceJudge
 from search.planner import QueryPlanner
 from search.retriever import Retriever
 from search.synthesizer import Synthesizer
@@ -42,6 +41,7 @@ class _ScriptedLLMClient:
         self._synthesiser_responses = synthesiser_responses
         self.planner_calls = 0
         self.synthesiser_calls = 0
+        self.synthesiser_prompts: list[str] = []
 
     def route(self, *, model: str, messages: list[dict[str, str]], **_: Any) -> Any:
         """Stand-in for ``OpenAIChatMixin._create_completion``."""
@@ -50,6 +50,9 @@ class _ScriptedLLMClient:
             self.planner_calls += 1
             return _completion(self._planner_response)
         self.synthesiser_calls += 1
+        self.synthesiser_prompts.append(
+            next((m["content"] for m in messages if m["role"] == "user"), "")
+        )
         index = min(self.synthesiser_calls - 1, len(self._synthesiser_responses) - 1)
         return _completion(self._synthesiser_responses[index])
 
@@ -130,11 +133,12 @@ def _make_settings(tmp_path: Any) -> MagicMock:
     settings.SEARCH_RELEVANCE_TIER_GOOD = 0.66
     settings.SEARCH_RELEVANCE_TIER_PARTIAL = 0.60
     settings.SEARCH_MIN_QUERY_CHARS = 2
-    # The judge is an extra LLM call; off unless a test opts in.
-    settings.SEARCH_GATE_JUDGE = False
-    settings.SEARCH_JUDGE_MODEL = "gpt-5.4-mini"
-    settings.SEARCH_JUDGE_REASONING_EFFORT = "low"
-    settings.SEARCH_JUDGE_RATIONALES = True
+    settings.SEARCH_LOOKUP_CANDIDATES = 50
+    settings.SEARCH_LOOKUP_READ_TOKENS = 48_000
+    settings.SEARCH_LOOKUP_SCAN = False
+    settings.SEARCH_NOTES_PROVIDER = "openai"
+    settings.SEARCH_NOTES_MODEL = "gpt-5.4-notes"
+    settings.LLM_MAX_CONCURRENT = 4
     settings.SEARCH_IDENTITY_AWARE = True
     settings.SEARCH_PER_SPEC_K = 10
     settings.SEARCH_MAX_CHUNKS_PER_DOC = 3
@@ -232,15 +236,12 @@ def _build_search_core(
     retriever = Retriever(settings, store_reader, query_embedding_client)
     synthesizer = Synthesizer(settings)
     synthesizer._create_completion = llm_client.route  # type: ignore[method-assign]
-    judge = RelevanceJudge(settings)
-    judge._create_completion = llm_client.route  # type: ignore[method-assign]
     return SearchCore(
         settings=settings,
         store_reader=store_reader,
         planner=planner,
         retriever=retriever,
         synthesizer=synthesizer,
-        judge=judge,
     )
 
 
@@ -480,11 +481,11 @@ class TestFailFastGates:
             "expected 0 for a clarify short-circuit"
         )
 
-    def test_offtopic_query_returns_no_match_outcome(self, tmp_path: Any) -> None:
-        """An off-topic query whose retrieval signal is too weak returns 'no_match'.
-
-        The planner returns a normal plan, so only Layer 2 can produce no_match.
-        """
+    def test_offtopic_query_is_left_to_the_answer_step_told_the_match_is_weak(
+        self, tmp_path: Any
+    ) -> None:
+        """A weak retrieval signal never ends a search: the answer step is told the
+        closest match is weak, and its "not found" shows no unrelated sources."""
         settings = _make_settings(tmp_path)
         # Raise the relevance floor so the ≈0.5 off-topic signal falls below it.
         settings.SEARCH_RELEVANCE_MIN_SIMILARITY = 0.9
@@ -494,8 +495,16 @@ class TestFailFastGates:
         try:
             llm_client = _ScriptedLLMClient(
                 planner_response=_planner_json(["house deeds Spain"]),
-                # Synthesiser must not be reached when Layer 2 fires.
-                synthesiser_responses=["SHOULD NOT BE CALLED"],
+                synthesiser_responses=[
+                    json.dumps(
+                        {
+                            "outcome": "answered",
+                            "answer": "Nothing in your documents says.",
+                            "citations": [],
+                            "answer_status": "not_found",
+                        }
+                    )
+                ],
             )
             core = _build_search_core(
                 settings,
@@ -509,18 +518,11 @@ class TestFailFastGates:
         finally:
             store_reader.close()
 
-        assert result.outcome_kind == "no_match", (
-            f"expected no_match, got {result.outcome_kind!r}"
-        )
-        assert len(result.sources) == 0, (
-            f"no_match result must have no sources; got {result.sources}"
-        )
-        # The synthesiser must not have been called — Layer 2 short-circuits
-        # before synthesis.
-        assert llm_client.synthesiser_calls == 0, (
-            f"synthesiser was called {llm_client.synthesiser_calls} time(s); "
-            "expected 0 for a Layer-2 no_match short-circuit"
-        )
+        (prompt,) = llm_client.synthesiser_prompts
+        assert "The closest match is weak (0." in prompt
+        assert result.outcome_kind == "answered"
+        assert result.answer_status == "not_found"
+        assert result.sources == ()
 
     def test_ontopic_query_returns_answered_outcome_with_sources(
         self, tmp_path: Any

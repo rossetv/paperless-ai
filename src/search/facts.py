@@ -26,6 +26,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Literal, get_args
 
 from search.blocks import _UNSAFE, Block
+from search.own_reading import without_own_reading
 
 if TYPE_CHECKING:
     from search.models import AnswerStatus
@@ -430,7 +431,9 @@ class SetFacts:
     answer to a latest or earliest question. ``excluded`` counts the documents
     read and judged not to be what the question asks about (``subject``).
     ``decided`` is false when which documents count could not be decided, so
-    none is counted and the answer is not complete.
+    none is counted and the answer is not complete. The excluded count is
+    written into the answer only when the question ``asked_excluded``; it is
+    always in the coverage.
     """
 
     intent: Intent
@@ -451,6 +454,7 @@ class SetFacts:
     excluded: int = 0
     subject: str = ""
     decided: bool = True
+    asked_excluded: bool = False
 
 
 # --------------------------------------------------------------------------
@@ -661,6 +665,7 @@ def aggregate(
     group_by: str = "",
     subject: str = "",
     decided: bool = True,
+    asked_excluded: bool = False,
 ) -> SetFacts:
     """Work out a set question's answer from the documents read.
 
@@ -763,7 +768,23 @@ def aggregate(
         excluded=excluded,
         subject=" ".join(subject.split())[:_MAX_TEXT],
         decided=decided,
+        asked_excluded=asked_excluded,
     )
+
+
+_ASKS_EXCLUDED = re.compile(
+    r"\b(?:exclude|excluded|excludes|left out|leave out|leaving out|left off"
+    r"|omit|omitted|ignored|skipped"
+    r"|(?:not|never) (?:been )?(?:counted|included)"
+    r"|(?:was|were|is|are|did|do)(?:n['’]t| not) (?:count|counted|include|included)"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def asks_about_excluded(query: str) -> bool:
+    """Whether *query* asks what was left out of the set."""
+    return bool(_ASKS_EXCLUDED.search(query))
 
 
 def answer_status(facts: SetFacts) -> AnswerStatus:
@@ -914,11 +935,12 @@ def placeholder_values(facts: SetFacts) -> dict[str, str]:
             f"{_measure_name(facts)} the app could confirm: {cited}"
             + (f" and {more:,} more" if more > 0 else "")
         )
-    if facts.excluded:
+    # With nothing matching, the count is what explains the empty answer.
+    if facts.excluded and (facts.asked_excluded or not facts.rows):
         values["excluded"] = (
             f"{_documents(facts.excluded)} "
-            f"{'was' if facts.excluded == 1 else 'were'} judged not to be "
-            f"{facts.subject or 'what the question asks about'}"
+            f"{'was' if facts.excluded == 1 else 'were'} read and judged not to be "
+            "what the question asks about"
         )
     if facts.duplicates:
         values["duplicates"] = (
@@ -987,6 +1009,25 @@ def _with_note(text: str, note: str) -> str:
     return f"{text}{'' if text.endswith(('.', '!', '?')) else '.'} {note}"
 
 
+_COVERAGE_OPENING = re.compile(
+    r"^(?:from|based on|going by|according to)\s+the\s+documents?\s+"
+    r"(?:checked|read|reviewed)(?:\s+so far)?\s*,\s*",
+    re.IGNORECASE,
+)
+
+
+def _without_own_coverage_note(text: str) -> str:
+    """*text* without the writer's own caveat about how much was checked.
+
+    The app adds that note itself, once: a whole sentence about the writer's
+    own reading goes (:func:`~search.own_reading.without_own_reading`), and an
+    opening clause like "From the documents checked so far," is cut.
+    """
+    kept = without_own_reading(text).lstrip()
+    cut = _COVERAGE_OPENING.sub("", kept, count=1)
+    return cut[:1].upper() + cut[1:] if cut != kept and cut else cut or text
+
+
 def _fill(text: str, facts: SetFacts) -> tuple[str, bool]:
     """*text* filled in, and whether it now carries the partial sentence.
 
@@ -995,6 +1036,17 @@ def _fill(text: str, facts: SetFacts) -> tuple[str, bool]:
     """
     values = placeholder_values(facts)
     used = {m.group(1).lower() for m in _PLACEHOLDER.finditer(text)}
+    certain = facts.intent in ("latest", "earliest") and facts.complete
+    stated = {name for name in used & _QUALIFIED if name in values}
+    if certain:
+        stated.discard(facts.intent)
+    notes = (
+        facts.checked < facts.matched
+        and bool(stated)
+        and not {"checked", "matched"} <= used
+    )
+    if notes:
+        text = _without_own_coverage_note(text)
     shown = {name for name in used & _FIGURES if name in values}
     leaves_out = bool(shown) and bool(facts.missing)
     if leaves_out and "missing" in used:
@@ -1006,11 +1058,7 @@ def _fill(text: str, facts: SetFacts) -> tuple[str, bool]:
     filled = _REPEATED_CITE.sub(r"[\1]\2", filled)
     if leaves_out and "missing" not in used:
         filled = _with_note(filled, _left_out_note(facts, shown))
-    certain = facts.intent in ("latest", "earliest") and facts.complete
-    stated = {name for name in used & _QUALIFIED if name in values}
-    if certain:
-        stated.discard(facts.intent)
-    if facts.checked < facts.matched and stated and not {"checked", "matched"} <= used:
+    if notes:
         figures = 1 if len(stated) == 1 and len(facts.totals) <= 1 else 2
         return _with_note(filled, _partial_note(facts, figures)), True
     return filled, False

@@ -78,7 +78,8 @@ def test_the_app_schemas_are_found() -> None:
     assert {
         "PLANNER_JSON_SCHEMA",
         "SYNTHESISER_JSON_SCHEMA",
-        "JUDGE_JSON_SCHEMA",
+        "NOTE_JSON_SCHEMA",
+        "SCAN_JSON_SCHEMA",
         "CLASSIFICATION_JSON_SCHEMA",
     } <= names
 

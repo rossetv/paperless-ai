@@ -36,6 +36,8 @@ export interface AskResponse extends SearchResponse {
   coverage?: AnswerCoverage | null;
   /** What is left unread of the matching documents and how to read it; null or absent when nothing is. */
   continuation?: Continuation | null;
+  /** Why a partial answer is partial, in a few words from the model; null or absent otherwise. */
+  status_reason?: string | null;
 }
 
 /** Why reading stopped short of every matching document. */
@@ -64,6 +66,8 @@ export interface AnswerCoverage {
   excluded_as?: string | null;
   /** How many found well outside the period a set question names were left unread. */
   outside_period?: number | null;
+  /** How many more matching documents the answer saw only as a short note; absent from older servers. */
+  noted?: number;
 }
 
 export interface HistoryTurn {

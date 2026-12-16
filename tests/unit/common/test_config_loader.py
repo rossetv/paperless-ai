@@ -147,18 +147,18 @@ def _stored_token_quota(app_db_path: str) -> str | None:
         conn.close()
 
 
-def test_an_install_that_never_set_the_token_quota_gets_the_default_cap(
+def test_an_install_that_never_set_the_token_quota_is_unlimited(
     app_db_path,
 ) -> None:
     _save_settings(app_db_path, {})
     with patch.dict(os.environ, _MINIMAL_ENV, clear=True):
         settings = load_settings(app_db_path)
-    assert settings.SEARCH_KEY_DAILY_TOKEN_QUOTA == 1_000_000
+    assert settings.SEARCH_KEY_DAILY_TOKEN_QUOTA == 0
     # The default is not written back, so a later default still reaches it.
     assert _stored_token_quota(app_db_path) is None
 
 
-@pytest.mark.parametrize("stored", ["0", "250000"])
+@pytest.mark.parametrize("stored", ["0", "250000", "1000000"])
 def test_a_saved_token_quota_is_kept_over_the_default(app_db_path, stored) -> None:
     """A saved ``0`` is the owner choosing no cap, so it must stay ``0``."""
     _save_settings(app_db_path, {"SEARCH_KEY_DAILY_TOKEN_QUOTA": stored})

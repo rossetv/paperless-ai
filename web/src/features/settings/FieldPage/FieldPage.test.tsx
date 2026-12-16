@@ -121,7 +121,7 @@ describe('FieldPage', () => {
     const links = within(screen.getByRole('group', { name: 'AI models' })).getAllByRole('link');
     expect(links.map((link) => link.getAttribute('href'))).toEqual([
       '/settings/ai#job-planner',
-      '/settings/ai#job-judge',
+      '/settings/ai#job-notes',
       '/settings/ai#job-reader',
       '/settings/ai#job-answer',
       '/settings/ai#job-index',

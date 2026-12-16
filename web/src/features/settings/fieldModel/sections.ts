@@ -212,9 +212,8 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
           provider('SEARCH_PLANNER_PROVIDER'),
           oneModel('SEARCH_PLANNER_MODEL'),
           effort('SEARCH_PLANNER_REASONING_EFFORT'),
-          provider('SEARCH_JUDGE_PROVIDER'),
-          oneModel('SEARCH_JUDGE_MODEL'),
-          effort('SEARCH_JUDGE_REASONING_EFFORT'),
+          provider('SEARCH_NOTES_PROVIDER'),
+          oneModel('SEARCH_NOTES_MODEL'),
           provider('SEARCH_READER_PROVIDER'),
           oneModel('SEARCH_READER_MODEL'),
           provider('SEARCH_ANSWER_PROVIDER'),
@@ -400,7 +399,7 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
     path: '/settings/search',
     title: 'Search and answers',
     lede: 'Which documents an answer draws on, how it is made, and how the search index is kept.',
-    jobs: ['planner', 'judge', 'reader', 'answer', 'index'],
+    jobs: ['planner', 'notes', 'reader', 'answer', 'index'],
     groups: [
       {
         id: 'retrieval',
@@ -416,7 +415,7 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
           {
             key: 'SEARCH_RELEVANCE_MIN_SIMILARITY',
             label: 'Closest match needed',
-            hint: 'With nothing this close and no word matching, the answer says nothing was found. 0 shows everything; default 0.60.',
+            hint: 'When nothing is this close, the answer is told the match is weak and looks at fewer documents; it still decides for itself whether any answers. Default 0.60.',
             control: { kind: 'number', min: 0, max: 1, step: 0.01 },
           },
           {
@@ -426,18 +425,26 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
             control: { kind: 'number', min: 0, max: 1, step: 0.01 },
           },
         ],
+        advanced: [
+          {
+            key: 'SEARCH_LOOKUP_CANDIDATES',
+            label: 'Documents looked at',
+            hint: 'How many documents a question gathers and notes before it answers. More finds more, and costs more. Default 50.',
+            control: { kind: 'number', min: 10, max: 200 },
+          },
+          {
+            key: 'SEARCH_LOOKUP_READ_TOKENS',
+            label: 'Reading in full',
+            hint: 'How much text, in tokens, a question reads word for word; the rest it knows from their notes. Default 48,000.',
+            control: { kind: 'number', min: 8_000, max: 100_000, suffix: 'tokens' },
+          },
+        ],
       },
       {
         id: 'answering',
         title: 'How answers are made',
-        subtitle: 'Checking documents before answering, and knowing who is asking.',
+        subtitle: 'Knowing who is asking, and how hard a question tries before it gives up.',
         fields: [
-          {
-            key: 'SEARCH_GATE_JUDGE',
-            label: 'Check documents first',
-            hint: 'Poor matches are dropped before the answer is written, which saves cost. Default on.',
-            control: { kind: 'toggle' },
-          },
           {
             key: 'SEARCH_IDENTITY_AWARE',
             label: 'Know who is asking',
@@ -463,12 +470,6 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
             label: 'Partial match from',
             hint: 'Marked "Partial match" from here; anything lower is a "Weak match". Default 0.60.',
             control: { kind: 'number', min: 0, max: 1, step: 0.01 },
-          },
-          {
-            key: 'SEARCH_JUDGE_RATIONALES',
-            label: 'Explain each document',
-            hint: 'Checking documents writes a line on why each one fits. Costs a little more per question.',
-            control: { kind: 'toggle' },
           },
         ],
       },
