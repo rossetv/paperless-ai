@@ -394,3 +394,44 @@ def test_a_scoped_search_keeps_no_more_chunks_than_an_unscoped_one() -> None:
     )
 
     assert [c.chunk_id for c in chunks] == [1, 2, 3, 4]
+
+
+def test_a_limit_widens_each_pass_to_fill_that_many_documents() -> None:
+    store = _FakeStoreReader()
+    retriever = _retriever(store, SEARCH_PER_SPEC_K=4, SEARCH_MAX_CHUNKS_PER_DOC=3)
+
+    retriever.retrieve(
+        (_spec(mode="keyword", semantic=None, keywords=("a",)),), limit=50
+    )
+
+    assert store.keyword_ks == [150]
+
+
+def test_a_limit_keeps_that_many_documents_where_top_k_would_keep_fewer() -> None:
+    store = _FakeStoreReader(
+        vector_results={
+            "q": [
+                make_chunk_hit(chunk_id=cid, document_id=cid * 10, score=0.01 * cid)
+                for cid in range(1, 9)
+            ]
+        }
+    )
+    retriever = _retriever(store, SEARCH_TOP_K=3, SEARCH_PER_SPEC_K=3)
+    spec = (_spec(semantic="q"),)
+
+    default_docs = {c.document_id for c in retriever.retrieve(spec)[0]}
+    limited_docs = {c.document_id for c in retriever.retrieve(spec, limit=6)[0]}
+
+    assert len(default_docs) == 3
+    assert limited_docs == {10, 20, 30, 40, 50, 60}
+
+
+def test_a_limit_smaller_than_per_spec_k_does_not_narrow_the_fetch() -> None:
+    store = _FakeStoreReader()
+    retriever = _retriever(store, SEARCH_PER_SPEC_K=4, SEARCH_MAX_CHUNKS_PER_DOC=3)
+
+    retriever.retrieve(
+        (_spec(mode="keyword", semantic=None, keywords=("a",)),), limit=2
+    )
+
+    assert store.keyword_ks == [12]
