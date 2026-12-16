@@ -36,6 +36,7 @@ from tests.helpers.llm import (
     _make_spec,
     answered_response_json,
     fact_reader_response_json,
+    membership_response_json,
     planner_response_json,
     set_answer_response_json,
 )
@@ -123,35 +124,48 @@ def _fresh_cache() -> Iterator[None]:
 
 
 _AMOUNT = re.compile(r"Total due (\d+\.\d\d) GBP")
+_PREVIOUS = re.compile(r"Previous balance (\d+\.\d\d) GBP")
 
 
 def _read_amounts(user: str) -> str:
-    """The fact reader: a document with an amount line is a matching bill."""
+    """The fact reader: a document with an amount line is a bill; it gives
+    every amount line, the previous balance too."""
+    assert "Question:" not in user
     documents = []
     for entry in re.split(r"<<<ENTRY [^>]*>>>\n", user)[1:]:
         header, _, text = entry.partition("\n")
         found = re.match(r"\[(\d+)\]", header)
         assert found is not None
-        amount = _AMOUNT.search(text)
+        amounts = [
+            {
+                "label": label,
+                "value": line.group(1),
+                "currency": "GBP",
+                "quote": line.group(0),
+            }
+            for label, pattern in (
+                ("total due", _AMOUNT),
+                ("previous balance", _PREVIOUS),
+            )
+            if (line := pattern.search(text))
+        ]
         documents.append(
             {
                 "document_id": int(found.group(1)),
-                "matches": amount is not None,
-                "values": (
-                    [
-                        {
-                            "field": "amount",
-                            "value": amount.group(1),
-                            "currency": "GBP",
-                            "quote": amount.group(0),
-                        }
-                    ]
-                    if amount
-                    else []
-                ),
+                "kind": "bill" if _AMOUNT.search(text) else "letter",
+                "amounts": amounts,
             }
         )
     return fact_reader_response_json(documents)
+
+
+def _judge(user: str, *, also_out: frozenset[int] = frozenset()) -> str:
+    """The membership judge: a bill counts, a letter does not."""
+    rows = re.findall(r"^\[(\d+)\].*read as: (\w+)", user, re.MULTILINE)
+    excluded = [int(i) for i, kind in rows if kind != "bill" or int(i) in also_out]
+    return membership_response_json(
+        excluded, subject="gas bills", amounts={"bill": ["total due"]}
+    )
 
 
 def _plan(intent: str = "total", **extra: Any) -> str:
@@ -191,8 +205,9 @@ class _Client(ScriptedLLMClient):
             ),
             fact_reader_response=self._read,
             set_answer_response=set_answer_response_json(
-                "You paid {{total}} over {{count}}."
+                "You paid {{total}} over {{count}}. {{excluded}}"
             ),
+            membership_response=kw.pop("judge", _judge),
             **kw,
         )
         self.documents_read: list[int] = []
@@ -271,12 +286,15 @@ def test_a_set_answer_counts_what_it_was_drawn_from_apart_from_what_it_read(
             reply = json.loads(super()._read(user))
             for document in reply["documents"]:
                 if document["document_id"] == 3:
-                    document["values"] = []
-                if document["document_id"] == 4:
-                    document.update(matches=False, values=[])
+                    document["amounts"] = []
             return json.dumps(reply)
 
-    result = _ask(reader, _OneUnconfirmedOneUnrelated(_plan()))
+    result = _ask(
+        reader,
+        _OneUnconfirmedOneUnrelated(
+            _plan(), judge=lambda user: _judge(user, also_out=frozenset({4}))
+        ),
+    )
 
     assert result.answer_status == "partial"
     assert result.coverage is not None
@@ -508,3 +526,73 @@ def test_a_question_turned_away_after_some_were_checked_says_only_the_rest_waits
     assert turned_away.coverage is not None and turned_away.coverage.read == 5
     assert "could not check its documents" not in turned_away.answer
     assert "the rest" in turned_away.answer
+
+
+# --------------------------------------------------------------------------
+# Which documents count
+
+
+def test_which_documents_count_is_decided_by_the_answer_model_over_one_line_each(
+    reader: StoreReader,
+) -> None:
+    client = _Client(_plan())
+
+    result = _ask(reader, client, settings={"SEARCH_ANSWER_MODEL": "answer-model"})
+
+    assert client.membership_calls == 1
+    assert "answer-model" in client.models
+    assert format_amount(TOTAL, "GBP") in result.answer
+    # Each bill's previous balance is read too, but only its total due counts.
+    assert "99.99" not in result.answer
+
+
+def test_every_document_left_out_is_counted_in_the_answer_and_its_coverage(
+    reader: StoreReader,
+) -> None:
+    client = _Client(
+        _plan(), judge=lambda user: _judge(user, also_out=frozenset({1, 2}))
+    )
+
+    result = _ask(reader, client)
+
+    assert result.coverage is not None
+    letters = result.coverage.read - len(AMOUNTS)
+    assert result.coverage.excluded == letters + 2
+    assert result.coverage.relevant == len(AMOUNTS) - 2
+    assert f"{letters + 2} documents were judged not to be gas bills" in result.answer
+
+
+def test_a_document_left_out_once_is_looked_at_again_on_the_next_ask(
+    reader: StoreReader, tmp_path: Path
+) -> None:
+    configure_answer_store(_app_db(tmp_path), "fingerprint")
+    no_answer_cache = {"SEARCH_CACHE_TTL_SECONDS": 3600}
+    _ask(
+        reader,
+        _Client(_plan(), judge=lambda user: _judge(user, also_out=frozenset({1}))),
+        settings=no_answer_cache,
+        read_limit=299,
+    )
+
+    again = _Client(_plan())
+    result = _ask(reader, again, settings=no_answer_cache)
+
+    assert again.documents_read == []  # every document's reading was kept
+    assert again.membership_calls == 1
+    assert format_amount(TOTAL, "GBP") in result.answer
+
+
+def test_when_which_documents_count_cannot_be_decided_nothing_is_counted_or_kept(
+    reader: StoreReader,
+) -> None:
+    cache_on = {"SEARCH_CACHE_TTL_SECONDS": 3600}
+    client = _Client(_plan(), judge="not json")
+
+    first = _ask(reader, client, settings=cache_on)
+    _ask(reader, client, settings=cache_on)
+
+    assert first.answer_status == "partial"
+    assert format_amount(TOTAL, "GBP") not in first.answer
+    assert "could not be decided" in first.answer
+    assert not any(b["type"] == "figure" for b in first.blocks)
+    assert client.planner_calls == 2  # not served from the cache

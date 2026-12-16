@@ -6,12 +6,13 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock
 
 from common.llm import LlmCallUsage
 from search.fact_prompts import FactDocument
-from search.facts import DocumentFacts, FactField
+from search.facts import DocumentReading, LabelledAmount
 from search.models import Continuation
 from search.set_path import (
     ANSWER_TOKENS,
@@ -30,8 +31,16 @@ from tests.helpers.factories import (
     make_search_settings,
 )
 
-FIELDS = (FactField("amount", "money", "the amount due"),)
 FAR = 3_600.0 * 24 * 365
+
+
+def _reading(doc_id: int, kind: str = "letter", **kw: Any) -> DocumentReading:
+    return DocumentReading(doc_id, kind=kind, **kw)
+
+
+def _bill(doc_id: int) -> DocumentReading:
+    total = LabelledAmount("total due", Decimal("10.00"), "GBP", "Total due 10.00")
+    return DocumentReading(doc_id, kind="bill", amounts=(total,))
 
 
 class FakeReader:
@@ -39,11 +48,11 @@ class FakeReader:
 
     def __init__(
         self,
-        reply: Callable[[list[int]], dict[int, DocumentFacts]] | None = None,
+        reply: Callable[[list[int]], dict[int, DocumentReading]] | None = None,
         outcome: str = "ok",
         tokens: int = 100,
     ) -> None:
-        self._reply = reply or (lambda ids: {i: DocumentFacts(i, False) for i in ids})
+        self._reply = reply or (lambda ids: {i: _reading(i) for i in ids})
         self._outcome = outcome
         self._tokens = tokens
         self._local = threading.local()
@@ -55,10 +64,12 @@ class FakeReader:
         self._local.outcomes = []
         yield self._local.outcomes
 
+    model = "reader"
+
     def read(
-        self, pack: list[Any], *, usage_sink: list[LlmCallUsage], **_: Any
-    ) -> dict[int, DocumentFacts]:
-        ids = [d.document_id for d in pack]
+        self, pack: list[Any], *, usage_sink: list[LlmCallUsage]
+    ) -> dict[int, DocumentReading]:
+        ids = list(dict.fromkeys(d.document_id for d in pack))
         with self._lock:
             self.calls.append(ids)
         self._local.outcomes.append(self._outcome)
@@ -70,12 +81,10 @@ class FakeReader:
 
 
 class FakeCache:
-    def __init__(self, stored: dict[str, DocumentFacts] | None = None) -> None:
+    def __init__(self, stored: dict[str, DocumentReading] | None = None) -> None:
         self.stored = dict(stored or {})
 
-    def get_many(
-        self, keys: dict[int, str], fields: object
-    ) -> dict[int, DocumentFacts]:
+    def get_many(self, keys: dict[int, str]) -> dict[int, DocumentReading]:
         return {i: self.stored[k] for i, k in keys.items() if k in self.stored}
 
     def put_many(self, entries: Any) -> None:
@@ -97,7 +106,9 @@ def _read(
     *,
     cache: FakeCache | None = None,
     bounds: ReadBounds | None = None,
-    first_match: bool = False,
+    first_member: Callable[[list[DocumentReading]], bool] | None = None,
+    strong: FakeReader | None = None,
+    calls: list[int] | None = None,
     workers_slots: int = 2,
     slots: ReadingSlots | None = None,
     clock: Callable[[], float] | None = None,
@@ -116,6 +127,7 @@ def _read(
         settings,
         _store(),
         reader,  # type: ignore[arg-type]
+        strong or FakeReader(),  # type: ignore[arg-type]
         slots=slots or ReadingSlots(2),
         grace_s=grace_s,
         **({"clock": clock} if clock else {}),
@@ -126,14 +138,9 @@ def _read(
         documents={i: make_indexed_document(document_id=i) for i in ids},
         stamps={i: DocumentStamp("2025-01-01", f"hash-{i}") for i in ids},
         fact_cache=cache or FakeCache(),  # type: ignore[arg-type]
-        question="how much was every bill",
-        criteria="a bill",
-        fields=FIELDS,
-        asker=None,
-        today="2026-01-01",
         bounds=bounds or ReadBounds(read_limit=300, deadline=FAR),
-        first_match=first_match,
-        record_call=lambda: None,
+        first_member=first_member,
+        record_call=(calls if calls is not None else []).append,
         usage_sink=usage_sink if usage_sink is not None else [],
         outcomes=outcomes if outcomes is not None else [],
         progress=lambda phase, done, total: seen.append((phase, done, total)),
@@ -162,9 +169,7 @@ def test_facts_already_cached_are_not_read_again_and_count_at_once() -> None:
 
 
 def test_three_failed_packs_in_a_row_stop_reading_and_keep_what_was_read() -> None:
-    reader = FakeReader(
-        lambda ids: {i: DocumentFacts(i, True) for i in ids} if 1 in ids else {}
-    )
+    reader = FakeReader(lambda ids: {i: _reading(i) for i in ids} if 1 in ids else {})
     cache = FakeCache()
 
     result = _read(48, reader, cache=cache)
@@ -211,9 +216,9 @@ def test_a_caller_that_has_gone_stops_reading() -> None:
 def test_the_deadline_stops_reading() -> None:
     now = [0.0]
 
-    def slow(ids: list[int]) -> dict[int, DocumentFacts]:
+    def slow(ids: list[int]) -> dict[int, DocumentReading]:
         now[0] += 10.0
-        return {i: DocumentFacts(i, False) for i in ids}
+        return {i: _reading(i) for i in ids}
 
     reader = FakeReader(slow)
 
@@ -243,21 +248,24 @@ def test_an_out_of_credit_read_stops_reading_and_reaches_the_request() -> None:
 def test_a_first_match_read_skips_no_earlier_document_and_stops_once_it_is_settled() -> (
     None
 ):
-    # Document 20 matches, read before; 1 to 19 were never read.
-    cache = _cache_of(
-        FakeReader(lambda ids: {i: DocumentFacts(i, i == 20) for i in ids}),
-        list(range(1, 21)),
-    )
+    # Document 20 counts, read before; 1 to 19 were never read.
+    cache = _cache_of(FakeReader(), list(range(1, 21)))
     for key in list(cache.stored)[:19]:
         del cache.stored[key]
     reader = FakeReader()
 
-    result = _read(40, reader, cache=cache, first_match=True, workers_slots=8)
+    result = _read(
+        40,
+        reader,
+        cache=cache,
+        first_member=lambda readings: any(r.document_id == 20 for r in readings),
+        workers_slots=8,
+    )
 
     # Every document before 20 is tried, then reading stops.
     assert len(reader.calls) == 3 and 19 in reader.calls[-1]
     assert result.stopped is None
-    assert result.facts[20].matches
+    assert 20 in result.facts
 
 
 def test_every_pack_is_read_on_several_workers() -> None:
@@ -358,10 +366,10 @@ def test_the_reading_slot_is_given_back() -> None:
     assert slots.take(room=0, deadline=time.monotonic(), should_stop=None) == "taken"
 
 
-def _slow(seconds: float) -> Callable[[list[int]], dict[int, DocumentFacts]]:
-    def reply(ids: list[int]) -> dict[int, DocumentFacts]:
+def _slow(seconds: float) -> Callable[[list[int]], dict[int, DocumentReading]]:
+    def reply(ids: list[int]) -> dict[int, DocumentReading]:
         time.sleep(seconds)
-        return {i: DocumentFacts(i, True) for i in ids}
+        return {i: _reading(i) for i in ids}
 
     return reply
 
@@ -487,3 +495,67 @@ def test_a_question_turned_away_for_a_busy_server_asks_again_at_the_same_limit()
     assert continuation(
         matched=812, checked=0, read_limit=300, stopped="busy", complete=False
     ) == Continuation(read_limit=300, remaining=812, reason="busy")
+
+
+# --------------------------------------------------------------------------
+# A second, stronger read
+
+
+def test_a_bill_read_with_no_amount_is_read_again_by_the_stronger_reader() -> None:
+    reader = FakeReader(
+        lambda ids: {i: _reading(i, "bill" if i == 2 else "letter") for i in ids}
+    )
+    strong = FakeReader(lambda ids: {i: _bill(i) for i in ids})
+    cache = FakeCache()
+    calls: list[int] = []
+
+    result = _read(3, reader, strong=strong, cache=cache, calls=calls)
+
+    assert strong.calls == [[2]]
+    assert result.facts[2].amounts and result.facts[1].kind == "letter"
+    assert sum(calls) == 2  # the pack, then the second read
+    assert len(cache.stored) == 3
+
+
+def test_a_second_read_that_fails_keeps_the_first_but_does_not_cache_it() -> None:
+    reader = FakeReader(lambda ids: {i: _reading(i, "receipt") for i in ids})
+    strong = FakeReader(lambda ids: {})
+
+    cache = FakeCache()
+    result = _read(2, reader, strong=strong, cache=cache)
+
+    assert result.facts[1].kind == "receipt" and result.facts[1].needs_second_read
+    assert cache.stored == {}
+
+
+# --------------------------------------------------------------------------
+# Unbounded search slots
+
+
+def test_with_unbounded_search_slots_waiting_questions_wait_and_are_never_busy() -> (
+    None
+):
+    slots = _taken()
+    results: list[SetRead] = []
+
+    def ask() -> None:
+        results.append(
+            _read(
+                3,
+                FakeReader(),
+                slots=slots,
+                search_slots=0,
+                bounds=ReadBounds(read_limit=300, deadline=time.monotonic() + 5.0),
+            )
+        )
+
+    waiting = [threading.Thread(target=ask) for _ in range(5)]
+    for thread in waiting:
+        thread.start()
+    time.sleep(0.05)
+    slots.give_back()
+    for thread in waiting:
+        thread.join(timeout=5.0)
+
+    assert [r.stopped for r in results] == [None] * 5
+    assert all(len(r.facts) == 3 for r in results)

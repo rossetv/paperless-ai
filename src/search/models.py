@@ -283,8 +283,9 @@ class Coverage:
     every match was read; every document read when ``matched`` is ``None``.
     For a set question, ``relevant`` is how many of the documents read are
     what it asks about, the ones its figures come from, and ``unconfirmed``
-    how many of those show no value that could be confirmed; both ``None``
-    for any other question.
+    how many of those show no value that could be confirmed, and
+    ``excluded`` how many documents read were judged not to be what it asks
+    about; all ``None`` for any other question.
     """
 
     matched: int | None
@@ -292,6 +293,7 @@ class Coverage:
     basis: CoverageBasis | None
     relevant: int | None = None
     unconfirmed: int | None = None
+    excluded: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

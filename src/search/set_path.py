@@ -1,9 +1,12 @@
 """Reading every candidate of a set question, within its bounds.
 
 The candidates (:mod:`search.matching`) are read in order, in packs, by the
-document fact reader on a few worker threads. Facts already read for the same
-criteria and fields come from the fact cache at no cost, and each pack's facts
-are cached the moment it returns, so a stop for any reason loses nothing read.
+document fact reader on a few worker threads. The reader describes each
+document whatever the question, so a document read for any question before
+comes from the fact cache at no cost, and each pack's readings are cached the
+moment it returns: a stop for any reason loses nothing read. A document whose
+kind states an amount but whose read found none is read once more by the
+stronger reader, and that reading is the one cached.
 
 Reading stops early, leaving a partial answer that a re-ask resumes, when:
 
@@ -50,7 +53,7 @@ from appdb.connection import connect
 from common.llm import CALL_OUT_OF_CREDIT, LlmCallUsage
 from search.fact_cache import fact_key
 from search.fact_prompts import FactDocument
-from search.fact_reader import pack_documents
+from search.fact_reader import calls_for, pack_documents
 from search.facts import SET_INTENTS
 from search.models import Continuation, RetrievalPlan
 from store import StoreError
@@ -59,7 +62,7 @@ if TYPE_CHECKING:
     from common.config import Settings
     from search.fact_cache import FactCache
     from search.fact_reader import FactReader
-    from search.facts import DocumentFacts, FactField
+    from search.facts import DocumentReading
     from search.models import ContinuationReason
     from store.models import DocumentStamp, IndexedDocument
     from store.reader import StoreReader
@@ -167,7 +170,11 @@ def worker_count(settings: Settings) -> int:
 def pack_estimate(pack: Sequence[FactDocument]) -> int:
     """The tokens reading *pack* is expected to take."""
     text = sum(len(document.text) for document in pack)
-    return text // 4 + _PROMPT_TOKENS + _OUTPUT_TOKENS_PER_DOCUMENT * len(pack)
+    return (
+        text // 4
+        + _PROMPT_TOKENS * calls_for(pack)
+        + _OUTPUT_TOKENS_PER_DOCUMENT * len(pack)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,11 +194,11 @@ class ReadBounds:
 
 @dataclass(frozen=True, slots=True)
 class SetRead:
-    """What reading found: ``facts`` by document id, how many of them came
-    from the cache, how many documents could not be read, and why reading
-    stopped early (``None`` when it did not)."""
+    """What reading found: ``facts`` (each document's reading) by document
+    id, how many of them came from the cache, how many documents could not be
+    read, and why reading stopped early (``None`` when it did not)."""
 
-    facts: dict[int, DocumentFacts]
+    facts: dict[int, DocumentReading]
     from_cache: int
     failed: int
     stopped: StopReason | None
@@ -204,13 +211,17 @@ class _Tally:
     attempted: set[int] = field(default_factory=set)
 
 
-_PackResult = tuple[dict[int, "DocumentFacts"], list[str], list["LlmCallUsage"]]
+# What one pack gave back: its readings, call outcomes and usage, and the
+# calls made beyond the one recorded for it (a second, stronger read).
+_PackResult = tuple[dict[int, "DocumentReading"], list[str], list["LlmCallUsage"], int]
 
 
 class SetReader:
     """Reads a set question's candidates through the fact reader and cache.
 
-    Holds no per-question state, so one instance serves every request.
+    *strong_reader* reads again a document whose first read found no amount
+    its kind should state. Holds no per-question state, so one instance
+    serves every request.
     """
 
     def __init__(
@@ -218,6 +229,7 @@ class SetReader:
         settings: Settings,
         store_reader: StoreReader,
         fact_reader: FactReader,
+        strong_reader: FactReader,
         *,
         slots: ReadingSlots | None = None,
         clock: Callable[[], float] = time.monotonic,
@@ -226,6 +238,7 @@ class SetReader:
         self._settings = settings
         self._store_reader = store_reader
         self._fact_reader = fact_reader
+        self._strong_reader = strong_reader
         self._slots = slots if slots is not None else _reading_slots
         self._clock = clock
         self._grace_s = grace_s
@@ -237,14 +250,9 @@ class SetReader:
         documents: Mapping[int, IndexedDocument],
         stamps: Mapping[int, DocumentStamp],
         fact_cache: FactCache,
-        question: str,
-        criteria: str,
-        fields: Sequence[FactField],
-        asker: str | None,
-        today: str,
         bounds: ReadBounds,
-        first_match: bool,
-        record_call: Callable[[], None],
+        first_member: Callable[[list[DocumentReading]], bool] | None,
+        record_call: Callable[[int], None],
         usage_sink: list[LlmCallUsage],
         outcomes: list[str],
         progress: Callable[[str, int, int], None],
@@ -252,26 +260,22 @@ class SetReader:
     ) -> SetRead:
         """Read the documents of *order*, in order; see the module docstring.
 
-        With *first_match* (a latest or earliest question) one pack is read at
-        a time, and reading stops at the first matching document that every
-        document before it was tried before. *record_call* is called before
-        each reader call; *spent* returns the tokens the question has spent.
+        With *first_member* (a latest or earliest question) one pack is read
+        at a time, and reading stops once a document that counts is read with
+        every document before it tried: *first_member* is given the documents
+        read so far, in order, and says whether any of them counts.
+        *record_call* is given the number of reader calls about to be made, or
+        just made for a second read; *spent* returns the tokens the question
+        has spent.
         Progress is reported as ``("read", done, total)``, and once as
         ``("wait", 0, 0)`` when another question holds every reading slot.
         """
         keys = {
-            document_id: fact_key(
-                documents[document_id],
-                stamps[document_id],
-                asker=asker,
-                criteria=criteria,
-                fields=fields,
-                settings=self._settings,
-            )
+            document_id: fact_key(document_id, stamps[document_id])
             for document_id in order
             if document_id in documents and document_id in stamps
         }
-        read = fact_cache.get_many(keys, fields)
+        read = fact_cache.get_many(keys)
         from_cache = len(read)
         tally = _Tally(done=from_cache)
         # A document gone from the store since it was matched cannot be read.
@@ -280,7 +284,10 @@ class SetReader:
         tally.done += len(unreadable)
         tally.attempted.update(unreadable)
         to_read = [i for i in keys if i not in read]
-        if not to_read or (first_match and _settled(order, read, tally.attempted)):
+        if not to_read or (
+            first_member is not None
+            and _settled(order, read, tally.attempted, first_member)
+        ):
             progress("read", tally.done, len(order))
             return SetRead(read, from_cache, tally.failed, None)
 
@@ -307,10 +314,9 @@ class SetReader:
                 read=read,
                 tally=tally,
                 fact_cache=fact_cache,
-                ask=(question, criteria, tuple(fields), asker, today),
                 bounds=bounds,
-                workers=1 if first_match else worker_count(self._settings),
-                first_match=first_match,
+                workers=1 if first_member else worker_count(self._settings),
+                first_member=first_member,
                 record_call=record_call,
                 usage_sink=usage_sink,
                 outcomes=outcomes,
@@ -327,14 +333,13 @@ class SetReader:
         packs: Iterator[list[FactDocument]],
         *,
         keys: Mapping[int, str],
-        read: dict[int, DocumentFacts],
+        read: dict[int, DocumentReading],
         tally: _Tally,
         fact_cache: FactCache,
-        ask: tuple[str, str, tuple[FactField, ...], str | None, str],
         bounds: ReadBounds,
         workers: int,
-        first_match: bool,
-        record_call: Callable[[], None],
+        first_member: Callable[[list[DocumentReading]], bool] | None,
+        record_call: Callable[[int], None],
         usage_sink: list[LlmCallUsage],
         outcomes: list[str],
         progress: Callable[[str, int, int], None],
@@ -349,14 +354,17 @@ class SetReader:
         def handle(future: Future[_PackResult]) -> bool:
             """Take in one finished pack; whether it read anything."""
             pack, _ = pending.pop(future)
-            found, pack_outcomes, usage = future.result()
+            found, pack_outcomes, usage, second_reads = future.result()
+            if second_reads:
+                record_call(second_reads)
             for call in usage:
                 usage_sink.append(call)
             outcomes.extend(pack_outcomes)
             read.update(found)
-            tally.attempted.update(d.document_id for d in pack)
-            tally.failed += len(pack) - len(found)
-            tally.done += len(pack)
+            ids = {d.document_id for d in pack}
+            tally.attempted.update(ids)
+            tally.failed += len(ids) - len(found)
+            tally.done += len(ids)
             progress("read", tally.done, len(order))
             return bool(found)
 
@@ -388,10 +396,8 @@ class SetReader:
                     ):
                         stopped = "quota"
                         break
-                    record_call()
-                    future = executor.submit(
-                        self._read_pack, pack, keys, fact_cache, *ask
-                    )
+                    record_call(calls_for(pack))
+                    future = executor.submit(self._read_pack, pack, keys, fact_cache)
                     pending[future] = (pack, estimate)
                 if stopped in ("time", "cancelled") or not pending:
                     break
@@ -405,7 +411,9 @@ class SetReader:
                     break
                 for future in finished:
                     failures_in_a_row = 0 if handle(future) else failures_in_a_row + 1
-                if first_match and _settled(order, read, tally.attempted):
+                if first_member is not None and _settled(
+                    order, read, tally.attempted, first_member
+                ):
                     break
             if pending:
                 # Packs already sent are paid for: wait a little to charge
@@ -426,8 +434,8 @@ class SetReader:
     ) -> LlmCallUsage:
         output = min(estimate, _OUTPUT_TOKENS_PER_DOCUMENT * len(pack))
         return LlmCallUsage(
-            model=self._settings.SEARCH_JUDGE_MODEL,
-            provider=self._settings.SEARCH_JUDGE_PROVIDER,
+            model=self._fact_reader.model,
+            provider=self._settings.SEARCH_READER_PROVIDER,
             prompt=estimate - output,
             completion=output,
             reasoning=0,
@@ -486,40 +494,53 @@ class SetReader:
         pack: list[FactDocument],
         keys: Mapping[int, str],
         fact_cache: FactCache,
-        question: str,
-        criteria: str,
-        fields: tuple[FactField, ...],
-        asker: str | None,
-        today: str,
     ) -> _PackResult:
-        """Read one pack on a worker thread and cache what it found."""
+        """Read one pack on a worker thread, read again with the stronger
+        reader each document whose read found no amount its kind should
+        state, and cache what was found.
+
+        A document whose second read fails keeps its first reading for this
+        question but is not cached, so a later ask tries the second read again.
+        """
         usage: list[LlmCallUsage] = []
         with self._fact_reader.recorded_call_outcomes() as pack_outcomes:
-            found = self._fact_reader.read(
-                pack,
-                question=question,
-                criteria=criteria,
-                fields=fields,
-                asker=asker,
-                today=today,
-                usage_sink=usage,
-            )
-        fact_cache.put_many((keys[i], facts) for i, facts in found.items())
-        return found, list(pack_outcomes), usage
+            found = self._fact_reader.read(pack, usage_sink=usage)
+        outcomes = list(pack_outcomes)
+        again = [i for i, reading in found.items() if reading.needs_second_read]
+        second_reads = 0
+        if again:
+            redo = [d for d in pack if d.document_id in again]
+            second_reads = calls_for(redo)
+            with self._strong_reader.recorded_call_outcomes() as strong_outcomes:
+                stronger = self._strong_reader.read(redo, usage_sink=usage)
+            outcomes += strong_outcomes
+            found = {
+                i: stronger.get(i, reading) if i in again else reading
+                for i, reading in found.items()
+            }
+        fact_cache.put_many(
+            (keys[i], reading)
+            for i, reading in found.items()
+            if not reading.needs_second_read
+        )
+        return found, outcomes, usage, second_reads
 
 
 def _settled(
-    order: Sequence[int], read: Mapping[int, DocumentFacts], attempted: set[int]
+    order: Sequence[int],
+    read: Mapping[int, DocumentReading],
+    attempted: set[int],
+    first_member: Callable[[list[DocumentReading]], bool],
 ) -> bool:
-    """Whether the first matching document in *order* is found: it was read,
-    and every document before it was read or tried."""
+    """Whether the first document in *order* that counts is found: it was
+    read, and every document before it was read or tried."""
+    prefix: list[int] = []
     for document_id in order:
-        facts = read.get(document_id)
-        if facts is not None and facts.matches:
-            return True
-        if facts is None and document_id not in attempted:
-            return False
-    return False
+        if document_id in read:
+            prefix.append(document_id)
+        elif document_id not in attempted:
+            break
+    return bool(prefix) and first_member([read[i] for i in prefix])
 
 
 def continuation(

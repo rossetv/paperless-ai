@@ -4,10 +4,13 @@ Every question goes through the real pipeline: the real planner parse, matching,
 reading, fact checks, arithmetic and blocks. Only the models are scripted:
 
 - the planner replies with the question's plan;
-- the fact reader decides "matches" as a perfect reader would (from the
-  generator's own record of which documents the question covers) and copies
-  each value from the amount line of the text it is shown, quoting that line,
-  so every value still goes through the real quote and digit checks;
+- the fact reader describes each document as a careful reader would: its kind
+  (from the generator's own record of what it is) and every amount line of the
+  text it is shown, labelled and quoted, so every amount still goes through the
+  real quote and digit checks. It is never told the question;
+- the membership judge decides as a perfect judge would, from the generator's
+  record of which documents the question covers, and names the amount each
+  kind of document adds up;
 - the answer writer replies with placeholders, which code fills.
 
 What the answers must be follows from the generator, never typed in:
@@ -15,8 +18,8 @@ What the answers must be follows from the generator, never typed in:
 - every document the question covers is read (set recall 1.0);
 - a complete answer gives exactly the generator's totals, counts, groups and
   duplicates, with status ``direct`` and every candidate read;
-- an answer over a bill whose amount sits past what the reader is shown stays
-  partial, names the bill as missing and shows no total figure;
+- a bill whose amount sits past the first part of a long document is read
+  whole, in parts, and its amount counted;
 - a question with more than 300 candidates reads 300, offers to read the rest,
   and asking on reads only the documents not read before;
 - a failing reader gives an honest partial that a re-ask completes;
@@ -69,6 +72,7 @@ from tests.helpers.llm import (
     _make_spec,
     answered_response_json,
     fact_reader_response_json,
+    membership_response_json,
     set_answer_response_json,
 )
 from tests.helpers.search import build_search_core
@@ -79,8 +83,40 @@ MEASURED = ("total", "compare", "trend")
 FIRST_MATCH = ("latest", "earliest")
 WRITER_TEXT = (
     "{{count}} documents; total {{total}}; matched {{matched}}; "
-    "checked {{checked}}; {{duplicates}}; {{missing}}"
+    "checked {{checked}}; {{duplicates}}; {{missing}}; {{excluded}}"
 )
+# What each amount line of the archive is called, as a reader labels it.
+AMOUNT_LINES = re.compile(
+    r"(?P<label>Amount due|Total net pay|Gross pay|Total closing balance|"
+    r"Opening balance|Previous balance|Total) (?P<value>-?\d+\.\d\d) "
+    r"(?P<currency>[A-Z]{3})"
+)
+LABELS = {
+    "Amount due": "total due",
+    "Total net pay": "net pay",
+    "Gross pay": "gross pay",
+    "Total closing balance": "closing balance",
+    "Opening balance": "opening balance",
+    "Previous balance": "previous balance",
+    "Total": "total",
+}
+KINDS = {
+    "payslip": "payslip",
+    "statement": "statement",
+    "receipt": "receipt",
+    "insurance": "policy",
+    "council_tax": "tax notice",
+}
+# The amount each kind adds up, as a judge that knows the archive names it.
+COUNTED = {
+    "bill": ["total due"],
+    "credit note": ["total due"],
+    "policy": ["total due"],
+    "tax notice": ["total due"],
+    "receipt": ["total"],
+    "payslip": ["net pay"],
+    "statement": ["closing balance"],
+}
 
 
 def scripted_plan(q: SetQuestion | LookupQuestion) -> str:
@@ -100,13 +136,15 @@ def _truth(q: SetQuestion) -> sa.Truth:
     return sa.truth(ARCHIVE, q.select, q.group_by)
 
 
-def _late_ids(q: SetQuestion) -> tuple[int, ...]:
-    """The covered bills whose amount the reader is not shown in full."""
-    return tuple(i for i in _truth(q).distinct_ids if ARCHIVE.by_id(i).late_amount)
-
-
-def _expect_complete(q: SetQuestion) -> bool:
-    return q.intent not in MEASURED or not _late_ids(q)
+def _kind(doc: sa.GenDoc) -> str:
+    """What *doc* is, whatever it is filed as."""
+    if doc.credit_note:
+        return "credit note"
+    if doc.family in ("electricity", "gas", "water", "broadband"):
+        return "bill"
+    if doc.family == "letter":
+        return sa.DOCUMENT_TYPES[doc.document_type_id].lower()
+    return KINDS[doc.family]
 
 
 class FakeFactReader:
@@ -114,9 +152,9 @@ class FakeFactReader:
 
     *fail_every* makes every n-th call reply with something that is not JSON.
     *unsigned_credits* quotes a credit note's figure without its minus sign.
-    *keeps* narrows which covered documents it judges to match, as a reader
-    told to demand more than the question asks would. *written* is how it
-    writes each value, ``{value}`` and ``{currency}`` filled in.
+    *verdict* adds a reader's own say on whether a document is wanted, as a
+    reader told the question would give, which nothing should heed. *written*
+    is how it writes each amount, ``{value}`` and ``{currency}`` filled in.
     """
 
     def __init__(
@@ -125,57 +163,91 @@ class FakeFactReader:
         *,
         fail_every: int = 0,
         unsigned_credits: bool = False,
-        keeps: Callable[[int], bool] | None = None,
+        verdict: Callable[[int], bool] | None = None,
         written: str = "{value}",
     ) -> None:
         self._q = q
         self._fail_every = fail_every
         self._unsigned_credits = unsigned_credits
-        self._keeps = keeps
+        self._verdict = verdict
         self._written = written
         self._lock = threading.Lock()
         self.calls = 0
         self.read: list[int] = []
+        self.parts: list[int] = []
 
     def __call__(self, user: str) -> str:
         with self._lock:
             self.calls += 1
             if self._fail_every and self.calls % self._fail_every == 0:
                 return "the model is overloaded"
-        fields_line = re.search(r"^Fields: (.*)$", user, re.MULTILINE)
-        assert fields_line is not None
-        names = [f["name"] for f in json.loads(fields_line.group(1))]
+        assert "Question:" not in user and "Criteria:" not in user
         documents: list[dict[str, Any]] = []
         for entry in re.split(r"<<<ENTRY [^>]*>>>\n", user)[1:]:
             header, _, text = entry.partition("\n")
             label = re.match(r"\[(\d+)\]", header)
             assert label is not None
             doc_id = int(label.group(1))
-            documents.append(
-                {
-                    "document_id": doc_id,
-                    "matches": self._q.select(ARCHIVE.by_id(doc_id))
-                    and (self._keeps is None or self._keeps(doc_id)),
-                    "values": self._values(text, names),
-                }
-            )
+            part = re.match(r"\(part (\d+) of \d+\)\n", text)
+            if part is not None:
+                with self._lock:
+                    self.parts.append(doc_id)
+            doc = ARCHIVE.by_id(doc_id)
+            described: dict[str, Any] = {
+                "document_id": doc_id,
+                "kind": _kind(doc),
+                "issuer": doc.sender or "",
+                "issued": doc.created,
+                "amounts": self._amounts(text),
+            }
+            if self._verdict is not None:
+                described["matches"] = self._verdict(doc_id)
+            documents.append(described)
         with self._lock:
             self.read += [d["document_id"] for d in documents]
         return fact_reader_response_json(documents)
 
-    def _values(self, text: str, names: list[str]) -> list[dict[str, str]]:
-        found = sa.AMOUNT_RE.search(text)
-        if found is None:
-            return []
-        value, currency = found.groups()
-        quote = found.group(0)
-        if self._unsigned_credits and value.startswith("-"):
-            quote = text[found.start(1) + 1 : found.end()]  # "38.48 GBP"
-        shown = self._written.format(value=value, currency=currency)
-        return [
-            {"field": n, "value": shown, "currency": currency, "quote": quote}
-            for n in names
+    def _amounts(self, text: str) -> list[dict[str, str]]:
+        amounts = []
+        for found in AMOUNT_LINES.finditer(text):
+            value, currency = found["value"], found["currency"]
+            quote = found.group(0)
+            if self._unsigned_credits and value.startswith("-"):
+                quote = text[found.start("value") + 1 : found.end()]  # "38.48 GBP"
+            amounts.append(
+                {
+                    "label": LABELS[found["label"]],
+                    "value": self._written.format(value=value, currency=currency),
+                    "currency": currency,
+                    "quote": quote,
+                }
+            )
+        return amounts
+
+
+class FakeJudge:
+    """The scripted membership judge: leaves out each document the question
+    does not cover, and with *drops* also each covered one it names."""
+
+    def __init__(
+        self, q: SetQuestion, *, drops: Callable[[int], bool] | None = None
+    ) -> None:
+        self._q = q
+        self._drops = drops
+        self.calls = 0
+
+    def __call__(self, user: str) -> str:
+        self.calls += 1
+        ids = [int(i) for i in re.findall(r"^\[(\d+)\]", user, re.MULTILINE)]
+        excluded = [
+            i
+            for i in ids
+            if not self._q.select(ARCHIVE.by_id(i))
+            or (self._drops is not None and self._drops(i))
         ]
+        return membership_response_json(
+            excluded, subject=self._q.name.replace("-", " "), amounts=COUNTED
+        )
 
 
 @dataclass
@@ -224,6 +296,7 @@ def ask(
     synthesiser: str | None = None,
     settings: dict[str, Any] | None = None,
     plan: str | None = None,
+    judge: FakeJudge | None = None,
     **answer: Any,
 ) -> Run:
     client = ScriptedLLMClient(
@@ -231,6 +304,8 @@ def ask(
         synthesiser_responses=[synthesiser or answered_response_json("None.", [])],
         fact_reader_response=reader,
         set_answer_response=set_answer_response_json(WRITER_TEXT),
+        membership_response=judge
+        or (FakeJudge(q) if isinstance(q, SetQuestion) else None),
     )
     core = build_search_core(
         settings=make_search_settings(
@@ -343,9 +418,7 @@ def test_a_set_question_reads_every_document_it_covers(
     [
         q
         for q in SET_QUESTIONS
-        if q.intent not in FIRST_MATCH
-        and len(_truth(q).ids) <= READ_LIMIT
-        and _expect_complete(q)
+        if q.intent not in FIRST_MATCH and len(_truth(q).ids) <= READ_LIMIT
     ],
     ids=lambda q: q.name,
 )
@@ -372,25 +445,19 @@ def test_a_complete_answer_gives_exactly_the_generated_figures(
         assert {g.label: g.count for g in facts.groups} == truth.group_counts
 
 
-@pytest.mark.parametrize(
-    "q",
-    [q for q in SET_QUESTIONS if not _expect_complete(q)],
-    ids=lambda q: q.name,
-)
-def test_a_sum_over_a_bill_read_only_in_part_stays_partial_and_names_it(
-    q: SetQuestion, runs: dict[str, Run]
+def test_a_bill_whose_amount_sits_past_the_first_part_is_read_whole_and_counted(
+    runs: dict[str, Run],
 ) -> None:
+    q = BY_NAME["electricity-total-2023"]
+    late = [i for i in _truth(q).distinct_ids if ARCHIVE.by_id(i).late_amount]
+    assert late
     run = runs[q.name]
-    truth = _truth(q)
     assert run.facts is not None
 
-    assert run.result.answer_status == "partial"
-    assert run.facts.missing == tuple(sorted(_late_ids(q)))
-    assert tuple(sorted(r.id for r in run.facts.rows)) == truth.distinct_ids
-    assert not _figures(run.result)
-    for currency, total in truth.totals.items():
-        assert format_amount(total, currency) not in run.result.answer
-    assert all(f"[{i}]" in run.result.answer for i in _late_ids(q))
+    assert set(late) <= set(run.reader.parts)
+    assert run.result.answer_status == "direct"
+    assert not run.facts.missing
+    assert _totals(run.facts) == _truth(q).totals
 
 
 @pytest.mark.parametrize(
@@ -576,35 +643,47 @@ def test_a_planner_like_plan_keeps_the_set_to_what_can_match(
     assert run.result.continuation is None
     assert run.facts is not None
     assert {row.id for row in run.facts.rows} >= set(truth.distinct_ids)
-    assert _totals(run.facts) == truth.totals or _late_ids(q)
+    assert _totals(run.facts) == truth.totals
 
 
 # --------------------------------------------------------------------------
 # Readers that judge or write differently from the scripted one
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="a reader's verdict alone decides membership, so rejected members "
-    "go unseen and the total reads as complete",
-)
-def test_a_reader_that_rejects_the_bills_asked_about_never_gives_a_complete_total(
+def test_a_reader_that_would_reject_the_bills_asked_about_cannot_leave_them_out(
     store: StoreReader,
 ) -> None:
     q = BY_NAME["gas-total-2025"]
     kept = _truth(q).distinct_ids[0]
 
-    run = _ask_set(q, store, reader=FakeFactReader(q, keeps=lambda i: i == kept))
+    run = _ask_set(q, store, reader=FakeFactReader(q, verdict=lambda i: i == kept))
 
-    assert run.result.answer_status == "partial"
-    assert "judged not to match" in run.result.answer
-    assert not _figures(run.result)
+    assert run.facts is not None
+    assert tuple(sorted(r.id for r in run.facts.rows)) == _truth(q).distinct_ids
+    assert _totals(run.facts) == _truth(q).totals
+    assert run.result.answer_status == "direct"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the quote check reads a value only when written as a plain number",
-)
+def test_every_bill_the_judge_leaves_out_is_counted_in_the_answer(
+    store: StoreReader,
+) -> None:
+    q = BY_NAME["gas-total-2025"]
+    truth = _truth(q)
+    kept = truth.distinct_ids[0]
+    dropped = len(truth.distinct_ids) - 1
+
+    run = _ask_set(q, store, judge=FakeJudge(q, drops=lambda i: i != kept))
+
+    assert run.result.coverage is not None and run.result.coverage.excluded
+    assert run.result.coverage.excluded >= dropped
+    assert (
+        f"{run.result.coverage.excluded} documents were judged not to be gas total 2025"
+        in run.result.answer
+    )
+    assert run.facts is not None
+    assert [r.id for r in run.facts.rows] == [kept]
+
+
 @pytest.mark.parametrize(
     "written", ["£{value}", "{value} {currency}", "{currency} {value}"]
 )

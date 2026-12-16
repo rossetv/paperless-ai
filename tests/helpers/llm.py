@@ -143,20 +143,44 @@ def judge_response_json(
 def fact_reader_response_json(documents: list[dict[str, Any]]) -> str:
     """Return a fact-reader reply over *documents*.
 
-    Each document is ``{"document_id", "matches", "values"}`` with ``reason``
-    optional; each value is ``{"field", "value", "quote"}`` with ``currency``
-    optional.
+    Each document is ``{"document_id", "kind", "amounts"}`` with ``issuer``,
+    ``issued``, ``period_from`` and ``period_to`` optional; each amount is
+    ``{"label", "value", "quote"}`` with ``currency`` optional.
     """
     return json.dumps(
         {
             "documents": [
                 {
-                    "reason": "",
+                    "kind": "other",
+                    "issuer": "",
+                    "issued": "",
+                    "period_from": "",
+                    "period_to": "",
                     **d,
-                    "values": [{"currency": "", **v} for v in d.get("values", [])],
+                    "amounts": [{"currency": "", **a} for a in d.get("amounts", [])],
                 }
                 for d in documents
             ]
+        }
+    )
+
+
+def membership_response_json(
+    excluded: list[int] | tuple[int, ...] = (),
+    *,
+    subject: str = "",
+    amounts: dict[str, list[str]] | None = None,
+) -> str:
+    """Return a set membership judge's reply: the documents left out, what
+    the question counts, and the amount labels that count by kind."""
+    return json.dumps(
+        {
+            "subject": subject,
+            "excluded": list(excluded),
+            "amounts": [
+                {"kind": kind, "labels": labels}
+                for kind, labels in (amounts or {}).items()
+            ],
         }
     )
 
@@ -189,9 +213,11 @@ class ScriptedLLMClient:
     than crashing. A re-plan reuses *planner_response* unless *replan_response*
     is given.
 
-    *fact_reader_response* answers the document fact reader: a fixed reply, or
-    a function of the user message (one call reads one pack of documents).
-    *set_answer_response* answers the set-answer writer.
+    *fact_reader_response* answers the document fact reader, the stronger
+    second read included: a fixed reply, or a function of the user message
+    (one call reads one pack of documents). *membership_response* answers the
+    set membership judge the same way. *set_answer_response* answers the
+    set-answer writer.
     """
 
     def __init__(
@@ -202,6 +228,7 @@ class ScriptedLLMClient:
         replan_response: str | None = None,
         fact_reader_response: str | Callable[[str], str] | None = None,
         set_answer_response: str | None = None,
+        membership_response: str | Callable[[str], str] | None = None,
     ) -> None:
         self._planner_response = planner_response
         self._synthesiser_responses = synthesiser_responses
@@ -215,6 +242,9 @@ class ScriptedLLMClient:
         self._set_answer_response = set_answer_response
         self.fact_reader_calls = 0
         self.set_answer_calls = 0
+        self._membership_response = membership_response
+        self.membership_calls = 0
+        self.models: list[str] = []
 
     @property
     def total_calls(self) -> int:
@@ -226,10 +256,12 @@ class ScriptedLLMClient:
             + self.synthesiser_calls
             + self.fact_reader_calls
             + self.set_answer_calls
+            + self.membership_calls
         )
 
     def route(self, *, model: str, messages: list[dict[str, Any]], **_: Any) -> Any:
         """Stand-in for ``OpenAIChatMixin._create_completion``."""
+        self.models.append(model)
         system = next((m["content"] for m in messages if m["role"] == "system"), "")
         user = _text_of(
             next((m["content"] for m in messages if m["role"] == "user"), "")
@@ -262,6 +294,17 @@ class ScriptedLLMClient:
                 )
             return make_chat_completion(
                 reply if isinstance(reply, str) else reply(user)
+            )
+
+        if "You are a set membership judge" in system:
+            self.membership_calls += 1
+            judged = self._membership_response
+            if judged is None:
+                raise AssertionError(
+                    "membership call made but no membership_response was scripted"
+                )
+            return make_chat_completion(
+                judged if isinstance(judged, str) else judged(user)
             )
 
         if "You are a set-answer writer" in system:

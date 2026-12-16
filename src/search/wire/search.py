@@ -301,7 +301,8 @@ class CoverageResponse(BaseModel):
     part of the set. For a set question, ``relevant`` is how many of the
     documents read are what it asks about, the ones its figures come from,
     and ``unconfirmed`` how many of those show no value that could be
-    confirmed; both ``None`` for any other question.
+    confirmed, and ``excluded`` how many documents read were judged not to be
+    what it asks about; all ``None`` for any other question.
     """
 
     matched: int | None
@@ -309,6 +310,7 @@ class CoverageResponse(BaseModel):
     basis: CoverageBasis | None
     relevant: int | None = None
     unconfirmed: int | None = None
+    excluded: int | None = None
 
 
 class ContinuationResponse(BaseModel):
@@ -502,6 +504,7 @@ def to_search_response(result: SearchResult) -> SearchResponse:
                 basis=result.coverage.basis,
                 relevant=result.coverage.relevant,
                 unconfirmed=result.coverage.unconfirmed,
+                excluded=result.coverage.excluded,
             )
             if result.coverage is not None
             else None

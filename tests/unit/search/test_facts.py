@@ -11,6 +11,8 @@ import pytest
 from search.blocks import read_blocks
 from search.facts import (
     DocumentFacts,
+    DocumentReading,
+    LabelledAmount,
     FactField,
     FactValue,
     ReadDocument,
@@ -18,6 +20,7 @@ from search.facts import (
     answer_status,
     build_blocks,
     fallback_answer,
+    facts_for,
     fill_placeholders,
     read_value,
 )
@@ -85,12 +88,39 @@ def test_a_money_value_is_kept_when_its_quote_shows_it_in_another_layout():
     [
         ("1284.50", "Carried forward € 1.284,50"),  # quote not in this document
         ("99.00", "Total  DUE € 1.284,50"),  # value not among the quote's digits
-        ("1,284.50", "Total  DUE € 1.284,50"),  # not a plain number
+        ("€12.84", "Total  DUE € 1.284,50"),  # a currency does not move the point
+        ("1,284.50 EUR", "Previous balance £12.00"),  # another number entirely
+        ("12,84", "Total  DUE € 1.284,50"),  # a comma is never a decimal point
+        ("1284.50 eurozone", "Total  DUE € 1.284,50"),  # not a currency
         ("", "Total  DUE € 1.284,50"),  # the document does not state it
     ],
 )
 def test_a_money_value_its_document_does_not_show_is_dropped(value, quote):
     assert read_value(AMOUNT, value, currency="EUR", quote=quote, text=TEXT) is None
+
+
+@pytest.mark.parametrize(
+    ("value", "currency", "shown", "code"),
+    [
+        ("£1,284.50", "", "1284.50", "GBP"),
+        ("1,284.50 GBP", "", "1284.50", "GBP"),
+        ("USD 1284.50", "", "1284.50", "USD"),
+        ("€ 1284.50", "", "1284.50", "EUR"),
+        ("-£1,284.50", "GBP", "-1284.50", "GBP"),
+        ("£-1284.50", "GBP", "-1284.50", "GBP"),
+        ("1,284.50", "EUR", "1284.50", "EUR"),
+    ],
+)
+def test_a_money_value_written_with_its_currency_or_thousands_commas_is_kept(
+    value, currency, shown, code
+):
+    sign = "-" if shown.startswith("-") else ""
+    quote = f"Total due {sign}£1,284.50"
+
+    found = read_value(AMOUNT, value, currency=currency, quote=quote, text=quote)
+
+    assert found is not None
+    assert (found.value, found.currency) == (Decimal(shown), code)
 
 
 @pytest.mark.parametrize(
@@ -359,7 +389,10 @@ def test_nothing_matching_is_not_found_except_for_a_count():
 
     assert answer_status(_total(read)) == "not_found"
     assert answer_status(aggregate([1], read, intent="count", fields=())) == "direct"
-    assert fallback_answer(_total(read)) == "No documents match."
+    assert fallback_answer(_total(read)) == (
+        "No documents match. 1 document was judged not to be what the question "
+        "asks about."
+    )
 
 
 # --------------------------------------------------------------------------
@@ -488,3 +521,77 @@ def test_the_average_of_a_plain_number_is_rounded():
 )
 def test_a_separator_dash_or_credit_card_does_not_make_a_charge_a_credit(quote):
     assert read_value(AMOUNT, "-45.00", currency="GBP", quote=quote, text=quote) is None
+
+
+# --------------------------------------------------------------------------
+# One question's view of a neutral reading
+
+
+def _due(value: str, label: str = "total due") -> LabelledAmount:
+    return LabelledAmount(label, Decimal(value), "GBP", f"{label} £{value}")
+
+
+_READ_BILL = DocumentReading(
+    7,
+    kind="bill",
+    issuer="Calder Gas",
+    issued=date(2025, 3, 5),
+    amounts=(_due("30.00", "previous balance"), _due("48.10")),
+)
+
+
+def test_the_amount_counted_is_the_first_label_chosen_that_the_document_states():
+    facts = facts_for(
+        _READ_BILL,
+        member=True,
+        fields=(AMOUNT, PAID_ON),
+        labels=("amount due", "total due", "previous balance"),
+    )
+
+    assert facts.matches
+    assert facts.values["amount"].value == Decimal("48.10")
+    assert facts.values["paid_on"].value == date(2025, 3, 5)
+
+
+def test_two_different_amounts_under_the_label_chosen_count_as_unconfirmed():
+    reading = DocumentReading(
+        7, kind="statement", amounts=(_due("10.00"), _due("12.00"))
+    )
+
+    facts = facts_for(reading, member=True, fields=(AMOUNT,), labels=("total due",))
+
+    assert "amount" not in facts.values
+    assert facts.unconfirmed == ("amount",)
+
+
+def test_with_no_label_chosen_no_amount_counts():
+    facts = facts_for(_READ_BILL, member=True, fields=(AMOUNT,), labels=())
+
+    assert facts.values == {} and facts.unconfirmed == ()
+
+
+def test_a_text_field_naming_the_sender_is_the_issuer_and_any_other_is_left_empty():
+    supplier = FactField("supplier_name", "text", "who sent it")
+    tariff = FactField("tariff", "text", "the tariff")
+
+    facts = facts_for(_READ_BILL, member=True, fields=(supplier, tariff), labels=())
+
+    assert facts.values["supplier_name"].value == "Calder Gas"
+    assert "tariff" not in facts.values
+
+
+def test_documents_read_and_left_out_are_counted_and_named_in_the_answer():
+    kept, out = _bill(1, "10.00"), _bill(2, "20.00", matches=False)
+
+    facts = _total([kept, out], subject="gas bills")
+
+    assert facts.complete and facts.excluded == 1
+    assert "1 document was judged not to be gas bills" in fallback_answer(facts)
+
+
+def test_a_set_whose_members_could_not_be_decided_is_never_complete():
+    facts = _total([_bill(1, "10.00", matches=False)], decided=False)
+
+    assert not facts.complete and facts.excluded == 0
+    assert answer_status(facts) == "partial"
+    assert "could not be decided" in fallback_answer(facts)

@@ -9,6 +9,7 @@ documents, and anything named after a document, sit inside a nonce fence.
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 from typing import TYPE_CHECKING, get_args
 
@@ -21,9 +22,11 @@ if TYPE_CHECKING:
     from common.config import Settings
     from search.facts import FactValue, ReadDocument, SetFacts
 
-#: The most rows the writer is shown; the blocks carry the whole set.
+#: The most rows the writer is shown. The figures cover the whole set (code
+#: works them out) and the blocks carry it; the writer needs only rows to cite.
 MAX_ROWS = 120
 
+_CITED = re.compile(r"\[(\d+)\]")
 _MAX_VALUE = 120
 _MAX_QUOTE = 200
 
@@ -94,7 +97,10 @@ refers to.
 
 When the user message says the answer is not complete, say so plainly: some
 documents are not checked yet, or some values could not be confirmed.  Never
-present a figure as the whole answer when it is not.  {{{{matched}}}} counts the
+present a figure as the whole answer when it is not.  When the user message
+gives {{{{excluded}}}}, say it: those documents were read and judged not to be
+what the question asks about, and the person asking should know.
+{{{{matched}}}} counts the
 documents that could match before they were read, {{{{count}}}} the ones that do:
 never call the first "matching documents" or write {{{{count}}}} as part of it,
 since the rest are simply not what the question asks about.
@@ -140,6 +146,8 @@ def _completeness(facts: SetFacts) -> str:
             f"{len(facts.missing):,} matching documents have no value the app "
             "could confirm"
         )
+    if not facts.decided:
+        reasons.append("which documents count could not be decided")
     return "Complete: no" + (f" — {'; '.join(reasons)}." if reasons else ".")
 
 
@@ -165,14 +173,19 @@ def _row_text(row: ReadDocument) -> str:
         lines.append(f"{_one_line(name)}: {_value_text(value)}")
     for name in row.facts.unconfirmed:
         lines.append(f"{_one_line(name)}: given, but not found in the document")
-    if row.facts.truncated:
-        lines.append("(only the start and end of this document were read)")
     return "\n".join(lines)
 
 
 def _ordered_rows(facts: SetFacts) -> list[ReadDocument]:
-    """Largest first for a sum or a comparison, else in date order."""
-    rows = list(facts.rows)
+    """The rows a figure cites first (the highest, the lowest, the earliest,
+    the latest and those missing a value), then the rest: largest first for a
+    sum or a comparison, else in date order."""
+    cited = {
+        int(i)
+        for text in placeholder_values(facts).values()
+        for i in _CITED.findall(text)
+    }
+    rows = sorted(facts.rows, key=lambda row: row.id not in cited)
     measure = facts.measure
     if measure is None or facts.intent not in ("total", "compare"):
         return rows
@@ -183,7 +196,7 @@ def _ordered_rows(facts: SetFacts) -> list[ReadDocument]:
             return (True, Decimal(0))
         return (False, -found.value)
 
-    return sorted(rows, key=size)
+    return sorted(rows, key=lambda row: (row.id not in cited, size(row)))
 
 
 def _groups_text(facts: SetFacts) -> str:
@@ -232,8 +245,9 @@ def build_set_answer_user_message(
     rows = _ordered_rows(facts)
     shown = rows[:MAX_ROWS]
     left_out = (
-        f" The first {len(shown):,} are listed below; "
-        f"{len(rows) - len(shown):,} more are left out here."
+        f" {len(shown):,} of them are listed below to cite; the other "
+        f"{len(rows) - len(shown):,} are left out here, though every figure "
+        "counts them."
         if len(rows) > len(shown)
         else ""
     )

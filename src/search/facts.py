@@ -56,6 +56,7 @@ PLACEHOLDERS = (
     "duplicates",
     "matched",
     "checked",
+    "excluded",
 )
 
 _MEASURED = frozenset({"total", "compare", "trend"})
@@ -87,6 +88,14 @@ _SIGN_AFTER = re.compile(
 )
 _PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_]+)\s*\}\}")
 _SYMBOLS = {"GBP": "£", "EUR": "€", "USD": "$"}
+_CODES = {symbol: code for code, symbol in _SYMBOLS.items()}
+# A money value as a reader may write it: a sign, a currency symbol or code
+# before or after, and commas between groups of three digits.
+_WRITTEN_MONEY = re.compile(
+    r"(?P<sign_a>[-−])?\s*(?P<before>[£€$]|[A-Z]{3}(?=[\s\d-]))?\s*(?P<sign_b>[-−])?\s*"
+    r"(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d{1,4})?|\d{1,12}(?:\.\d{1,4})?)"
+    r"\s*(?P<after>[£€$]|[A-Z]{3})?"
+)
 _CENT = Decimal("0.01")
 
 
@@ -126,6 +135,194 @@ class DocumentFacts:
     values: Mapping[str, FactValue] = field(default_factory=dict)
     truncated: bool = False
     unconfirmed: tuple[str, ...] = ()
+
+
+#: What a document is, as the reader names it.
+DOCUMENT_KINDS: tuple[str, ...] = (
+    "bill",
+    "invoice",
+    "credit note",
+    "receipt",
+    "statement",
+    "payslip",
+    "tax notice",
+    "policy",
+    "letter",
+    "leaflet",
+    "other",
+)
+#: Kinds that state an amount: one read with none found is read again.
+AMOUNT_KINDS: frozenset[str] = frozenset(
+    {
+        "bill",
+        "invoice",
+        "credit note",
+        "receipt",
+        "statement",
+        "payslip",
+        "tax notice",
+        "policy",
+    }
+)
+_MAX_LABEL = 40
+_MAX_ISSUER = 80
+_MONEY = FactField("amount", "money", "")
+# A text field the issuer answers, by the words its name is made of.
+_ISSUER_FIELD = re.compile(
+    r"(?:^|_)(?:issuer|sender|supplier|from|company|provider|employer|merchant|"
+    r"shop|store|vendor|bank|insurer|correspondent)(?:_|$)"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class LabelledAmount:
+    """An amount a document states, with what the document calls it."""
+
+    label: str
+    value: Decimal
+    currency: str
+    quote: str
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentReading:
+    """What the reader found in one document, whatever the question.
+
+    It describes and decides nothing: which documents a question counts, and
+    which of the amounts, is decided afterwards. ``unconfirmed`` names the
+    amounts given whose value failed its check. ``escalated`` says the
+    stronger model read it, after the first read found no amount.
+    """
+
+    document_id: int
+    kind: str = "other"
+    issuer: str = ""
+    issued: date | None = None
+    period_from: date | None = None
+    period_to: date | None = None
+    amounts: tuple[LabelledAmount, ...] = ()
+    unconfirmed: tuple[str, ...] = ()
+    escalated: bool = False
+
+    @property
+    def needs_second_read(self) -> bool:
+        """A kind that states an amount, with none found, not yet read again."""
+        return self.kind in AMOUNT_KINDS and not self.amounts and not self.escalated
+
+
+def amount_label(label: str) -> str:
+    """*label* folded to lower-case words, as labels are compared."""
+    return " ".join(label.replace("_", " ").casefold().split())[:_MAX_LABEL]
+
+
+def document_kind(kind: str) -> str:
+    """*kind* when it is one of :data:`DOCUMENT_KINDS`, else ``"other"``."""
+    folded = amount_label(kind)
+    return folded if folded in DOCUMENT_KINDS else "other"
+
+
+def read_amount(
+    label: str, value: str, *, currency: str, quote: str, text: str
+) -> LabelledAmount | None:
+    """A labelled amount, kept only when :func:`read_value` confirms it."""
+    found = read_value(_MONEY, value, currency=currency, quote=quote, text=text)
+    name = amount_label(label)
+    if found is None or not name or not isinstance(found.value, Decimal):
+        return None
+    return LabelledAmount(name, found.value, found.currency, found.quote)
+
+
+def read_date(value: str, text: str) -> date | None:
+    """An ISO date the document's *text* shows the year of, else ``None``."""
+    value = value.strip()
+    if not _ISO_DAY.fullmatch(value):
+        return None
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if str(parsed.year) in text else None
+
+
+def read_issuer(value: str) -> str:
+    """The issuer's name on one line, or ``""`` when it carries markup."""
+    cleaned = " ".join(value.split())[:_MAX_ISSUER]
+    return "" if _UNSAFE.search(cleaned) else cleaned
+
+
+def merge_readings(readings: Sequence[DocumentReading]) -> DocumentReading:
+    """The readings of the parts of one long document as one: the first part
+    that names each fact gives it, and every amount any part found is kept."""
+    first = readings[0]
+    kinds = [r.kind for r in readings if r.kind != "other"]
+    amounts: dict[tuple[str, Decimal, str], LabelledAmount] = {}
+    for reading in readings:
+        for found in reading.amounts:
+            amounts.setdefault((found.label, found.value, found.currency), found)
+    return DocumentReading(
+        document_id=first.document_id,
+        kind=kinds[0] if kinds else "other",
+        issuer=next((r.issuer for r in readings if r.issuer), ""),
+        issued=next((r.issued for r in readings if r.issued), None),
+        period_from=next((r.period_from for r in readings if r.period_from), None),
+        period_to=next((r.period_to for r in readings if r.period_to), None),
+        amounts=tuple(amounts.values()),
+        unconfirmed=tuple(
+            dict.fromkeys(label for r in readings for label in r.unconfirmed)
+        ),
+        escalated=any(r.escalated for r in readings),
+    )
+
+
+def _chosen_amount(
+    reading: DocumentReading, labels: Sequence[str]
+) -> tuple[LabelledAmount | None, bool]:
+    """The amount under the first of *labels* the document states, and
+    whether a value was seen but cannot stand (unconfirmed, or two
+    different values under one label)."""
+    for label in (amount_label(name) for name in labels):
+        found = {(a.value, a.currency): a for a in reading.amounts if a.label == label}
+        if len(found) == 1:
+            return next(iter(found.values())), False
+        if found or label in reading.unconfirmed:
+            return None, True
+    return None, False
+
+
+def facts_for(
+    reading: DocumentReading,
+    *,
+    member: bool,
+    fields: Sequence[FactField],
+    labels: Sequence[str],
+) -> DocumentFacts:
+    """One question's view of *reading*: whether it counts, and each field's
+    value: a money or number field from the amount under the first of
+    *labels* it states, a date from the date it was issued (else the end of
+    the period it covers), and a text field naming a sender from its issuer.
+    """
+    values: dict[str, FactValue] = {}
+    unconfirmed: list[str] = []
+    for fact_field in fields:
+        if fact_field.kind in ("money", "number"):
+            found, doubtful = _chosen_amount(reading, labels)
+            if found is not None:
+                currency = found.currency if fact_field.kind == "money" else ""
+                values[fact_field.name] = FactValue(found.value, currency, found.quote)
+            elif doubtful:
+                unconfirmed.append(fact_field.name)
+        elif fact_field.kind == "date":
+            day = reading.issued or reading.period_to
+            if day is not None:
+                values[fact_field.name] = FactValue(day, "", "")
+        elif reading.issuer and _ISSUER_FIELD.search(fact_field.name.casefold()):
+            values[fact_field.name] = FactValue(reading.issuer, "", "")
+    return DocumentFacts(
+        document_id=reading.document_id,
+        matches=member,
+        values=values,
+        unconfirmed=tuple(unconfirmed),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,7 +374,10 @@ class SetFacts:
     (undated last). ``missing`` are the rows whose measure could not be
     confirmed. ``matched`` counts the candidates, ``checked`` those read.
     ``chosen`` is the first matching candidate in reading order, which is the
-    answer to a latest or earliest question.
+    answer to a latest or earliest question. ``excluded`` counts the documents
+    read and judged not to be what the question asks about (``subject``).
+    ``decided`` is false when which documents count could not be decided, so
+    none is counted and the answer is not complete.
     """
 
     intent: Intent
@@ -195,6 +395,9 @@ class SetFacts:
     checked: int
     chosen: int | None
     complete: bool
+    excluded: int = 0
+    subject: str = ""
+    decided: bool = True
 
 
 # --------------------------------------------------------------------------
@@ -222,6 +425,19 @@ def _quoted_numbers(quote: str) -> set[Decimal]:
     return numbers
 
 
+def _written_money(value: str) -> tuple[str, str] | None:
+    """*value* as a plain number and the currency it names (``""`` when none),
+    or ``None`` when it is not a money value as a reader writes one."""
+    found = _WRITTEN_MONEY.fullmatch(value)
+    if found is None or (found["sign_a"] and found["sign_b"]):
+        return None
+    if found["before"] and found["after"]:
+        return None
+    sign = "-" if found["sign_a"] or found["sign_b"] else ""
+    named = found["before"] or found["after"] or ""
+    return f"{sign}{found['number'].replace(',', '')}", _CODES.get(named, named)
+
+
 def read_value(
     fact_field: FactField, value: str, *, currency: str, quote: str, text: str
 ) -> FactValue | None:
@@ -229,7 +445,10 @@ def read_value(
 
     It must parse for its kind, its *quote* must be in the document *text*
     (case and whitespace aside), and the quote must show it: the same number,
-    sign and decimal point included, or the date's year. An empty value (not stated) is ``None`` too.
+    sign and decimal point included, or the date's year. A money value may be
+    written with its currency, before or after, and with commas between
+    thousands; the currency it names counts when *currency* gives none. An
+    empty value (not stated) is ``None`` too.
     """
     value = value.strip()
     quote = quote.strip()
@@ -239,6 +458,12 @@ def read_value(
     if not folded_quote or folded_quote not in _fold(text):
         return None
     parsed: Decimal | date | str
+    if fact_field.kind == "money":
+        written = _written_money(value)
+        if written is None:
+            return None
+        value, named = written
+        currency = currency.strip() or named
     if fact_field.kind in ("money", "number"):
         if not _NUMBER.fullmatch(value):
             return None
@@ -371,6 +596,8 @@ def aggregate(
     fields: Sequence[FactField],
     measure: str = "",
     group_by: str = "",
+    subject: str = "",
+    decided: bool = True,
 ) -> SetFacts:
     """Work out a set question's answer from the documents read.
 
@@ -379,7 +606,8 @@ def aggregate(
     when every candidate was read and, for a sum, every matching document's
     measure was confirmed (a truncated document's is not). For latest and
     earliest it is complete when the first matching candidate was read whole
-    and every candidate before it was read.
+    and every candidate before it was read. It is never complete when which
+    documents count was not *decided*.
     """
     candidates = list(dict.fromkeys(order))
     read = {d.id: d for d in documents}
@@ -447,6 +675,11 @@ def aggregate(
                 break
     else:
         complete = checked == len(candidates) and not missing
+    excluded = (
+        sum(1 for i in candidates if i in read and not read[i].facts.matches)
+        if decided
+        else 0
+    )
 
     return SetFacts(
         intent=intent,
@@ -463,7 +696,10 @@ def aggregate(
         matched=len(candidates),
         checked=checked,
         chosen=chosen,
-        complete=complete,
+        complete=complete and decided,
+        excluded=excluded,
+        subject=" ".join(subject.split())[:_MAX_TEXT],
+        decided=decided,
     )
 
 
@@ -615,6 +851,12 @@ def placeholder_values(facts: SetFacts) -> dict[str, str]:
             f"{_measure_name(facts)} the app could confirm: {cited}"
             + (f" and {more:,} more" if more > 0 else "")
         )
+    if facts.excluded:
+        values["excluded"] = (
+            f"{_documents(facts.excluded)} "
+            f"{'was' if facts.excluded == 1 else 'were'} judged not to be "
+            f"{facts.subject or 'what the question asks about'}"
+        )
     if facts.duplicates:
         values["duplicates"] = (
             "1 document was a second copy and is counted once"
@@ -634,7 +876,12 @@ def fill_placeholders(text: str, facts: SetFacts) -> str:
 def fallback_answer(facts: SetFacts) -> str:
     """A plain answer built from the values alone, for when writing one fails."""
     values = placeholder_values(facts)
-    if not facts.rows:
+    if not facts.decided:
+        sentences = [
+            "Which of the documents read count for this question could not be "
+            "decided, so nothing is counted yet. Ask again to try once more."
+        ]
+    elif not facts.rows:
         sentences = ["No documents match."]
     elif facts.intent in ("latest", "earliest") and facts.chosen is not None:
         sentences = [f"The {facts.intent} matching document is [{facts.chosen}]."]
@@ -650,6 +897,8 @@ def fallback_answer(facts: SetFacts) -> str:
             sentences.append("{{missing}}.")
         if "duplicates" in values:
             sentences.append("{{duplicates}}.")
+    if "excluded" in values:
+        sentences.append("{{excluded}}.")
     if facts.checked < facts.matched:
         sentences.append(
             "Checked {{checked}} of {{matched}} documents that could match."

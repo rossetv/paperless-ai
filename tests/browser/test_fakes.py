@@ -496,7 +496,7 @@ def test_a_lookup_plan_carries_no_set_fields() -> None:
     assert "intent" not in reply
 
 
-def test_the_fact_reader_matches_by_the_headers_type_and_quotes_the_amount(
+def test_the_fact_reader_names_a_receipt_by_the_headers_type_and_quotes_its_total(
     quick_reads: None,
 ) -> None:
     user = _reader_turn(
@@ -510,14 +510,29 @@ def test_the_fact_reader_matches_by_the_headers_type_and_quotes_the_amount(
     reply = fakes.chat_reply(_READER_SYSTEM, user, "search_document_facts")
 
     by_id = {d["document_id"]: d for d in reply["documents"]}
-    assert by_id[11]["matches"] is True
-    assert by_id[11]["values"] == [
-        {"field": "amount", "value": "42.50", "currency": "EUR", "quote": "42.50 EUR"}
+    assert by_id[11]["kind"] == "receipt"
+    assert by_id[11]["amounts"] == [
+        {"label": "total", "value": "42.50", "currency": "EUR", "quote": "42.50 EUR"}
     ]
-    assert by_id[12]["matches"] is False
-    assert by_id[12]["values"] == []
-    assert by_id[13]["matches"] is True
-    assert by_id[13]["values"] == []
+    assert (by_id[12]["kind"], by_id[12]["amounts"]) == ("letter", [])
+    assert (by_id[13]["kind"], by_id[13]["amounts"]) == ("receipt", [])
+
+
+def test_the_membership_judge_counts_receipts_by_their_total() -> None:
+    user = (
+        "Question: q\n<<<DATA x>>>\n"
+        "[11] Vet visit (2025-01-02) | from: Vet | type: Receipt || read as: "
+        "receipt | amounts: total 42.50 EUR\n"
+        "[12] Gas bill (2025-01-03) | from: Gas | type: Bill || read as: letter "
+        "| amounts: none found\n<<<END DATA x>>>"
+    )
+
+    reply = fakes.chat_reply(
+        "You are a set membership judge.", user, "search_set_members"
+    )
+
+    assert reply["excluded"] == [12]
+    assert reply["amounts"] == [{"kind": "receipt", "labels": ["total"]}]
 
 
 def test_the_fact_reader_is_found_by_its_prompt_when_no_schema_is_named(
@@ -554,4 +569,4 @@ def test_the_fakes_serve_a_fact_reader_call_over_http(ai: FakeAI) -> None:
 
     reply = _chat(_openai(ai), _READER_SYSTEM, user)
 
-    assert reply["documents"][0]["values"][0]["value"] == "8.25"
+    assert reply["documents"][0]["amounts"][0]["value"] == "8.25"

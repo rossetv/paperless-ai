@@ -31,6 +31,7 @@ from __future__ import annotations
 import re
 import threading
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import TYPE_CHECKING
@@ -52,15 +53,18 @@ from search.fact_cache import FactCache
 from search.fact_reader import FactReader
 from search.facts import (
     SET_INTENTS,
+    DocumentReading,
     ReadDocument,
     SetFacts,
     aggregate,
     build_blocks,
+    facts_for,
     fallback_answer,
 )
 from search.facts import answer_status as facts_answer_status
 from search.judge import RelevanceJudge
 from search.matching import MARGIN, Candidates, find_candidates, reading_order
+from search.membership import Membership, MembershipJudge
 from search.models import (
     Answered,
     AnswerStatus,
@@ -212,6 +216,13 @@ class _LlmBudget:
                 f"the per-query limit is {self.max_calls}."
             )
 
+    def record_beyond(self, calls: int) -> None:
+        """Register *calls* calls that the limit makes room for: reading a set
+        is bounded by its read limit, not by the per-query call limit."""
+        self.max_calls += calls
+        for _ in range(calls):
+            self.record()
+
 
 class _UsageSink(list["LlmCallUsage"]):
     """A phase's usage sink that also reports each call the moment it lands.
@@ -325,6 +336,8 @@ class SearchCore:
         synthesizer: Synthesizer,
         judge: RelevanceJudge,
         fact_reader: FactReader | None = None,
+        strong_reader: FactReader | None = None,
+        membership_judge: MembershipJudge | None = None,
     ) -> None:
         self._settings = settings
         self._store_reader = store_reader
@@ -333,8 +346,12 @@ class SearchCore:
         self._synthesizer = synthesizer
         self._judge = judge
         self._set_reader = SetReader(
-            settings, store_reader, fact_reader or FactReader(settings)
+            settings,
+            store_reader,
+            fact_reader or FactReader(settings),
+            strong_reader or FactReader(settings, strong=True),
         )
+        self._membership = membership_judge or MembershipJudge(settings)
         # A search queued under this core can finish after a settings save has
         # replaced it; its answer must not land in the cache built since.
         self._cache_generation = cache_generation()
@@ -895,48 +912,77 @@ class SearchCore:
         tele.start("read", "Checking documents")
         read_started = time.monotonic()
         sink = budget.usage_sink()
-        # One call a pack at most, and a pack holds a document at least.
-        budget.max_calls += len(reading)
+        membership = Membership()
+        first_match = plan.intent in ("latest", "earliest")
+
+        def decide(readings: Sequence[DocumentReading]) -> None:
+            self._membership.decide(
+                [(r, documents.get(r.document_id)) for r in readings],
+                membership,
+                plan=plan,
+                question=asked,
+                asker=asker,
+                today=today.isoformat(),
+                record_call=lambda: budget.record_beyond(1),
+                usage_sink=sink,
+                outcomes=outcomes,
+            )
+
+        def first_member(readings: list[DocumentReading]) -> bool:
+            decide(readings)
+            return any(membership.members.get(r.document_id) for r in readings)
+
         outcome = self._set_reader.read(
             reading,
             documents=documents,
             stamps=stamps,
             fact_cache=FactCache(store[0] if (store := self._answer_store()) else None),
-            question=asked,
-            criteria=plan.criteria or asked,
-            fields=plan.fields,
-            asker=asker,
-            today=today.isoformat(),
             bounds=request.bounds,
-            first_match=plan.intent in ("latest", "earliest"),
-            record_call=budget.record,
+            first_member=first_member if first_match else None,
+            record_call=budget.record_beyond,
             usage_sink=sink,
             outcomes=outcomes,
             progress=tele.progress,
             spent=lambda: tele.tokens_so_far() + sum(call.total for call in sink),
         )
+        read_ids = [i for i in order if i in outcome.facts]
+        if not first_match and outcome.stopped != "cancelled":
+            decide([outcome.facts[i] for i in read_ids])
+        if first_match:
+            # Past the first document that counts nothing needs deciding.
+            read_ids = [i for i in read_ids if i in membership.members]
         set_facts = aggregate(
             order,
             [
                 ReadDocument(
-                    facts=facts,
+                    facts=facts_for(
+                        outcome.facts[document_id],
+                        member=membership.members.get(document_id, False),
+                        fields=plan.fields,
+                        labels=membership.labels_for(outcome.facts[document_id].kind),
+                    ),
                     title=documents[document_id].title,
                     created=documents[document_id].created,
-                    correspondent=documents[document_id].correspondent,
+                    # One filed with no sender is grouped by who issued it.
+                    correspondent=documents[document_id].correspondent
+                    or outcome.facts[document_id].issuer
+                    or None,
                     document_type=documents[document_id].document_type,
                     content_hash=stamps[document_id].content_hash,
                 )
-                for document_id, facts in outcome.facts.items()
+                for document_id in read_ids
             ],
             intent=plan.intent,
             fields=plan.fields,
             measure=plan.measure,
             group_by=plan.group_by,
+            subject=membership.subject,
+            decided=not membership.failed,
         )
         tele.done(
             "read",
             "Checking documents",
-            _read_detail(outcome, set_facts, reading, documents),
+            _read_detail(outcome, set_facts, reading, documents, membership),
             usage_sink=sink,
             started=read_started,
         )
@@ -948,6 +994,7 @@ class SearchCore:
             basis=candidates.basis,
             relevant=len(set_facts.rows),
             unconfirmed=len(set_facts.missing),
+            excluded=set_facts.excluded,
         )
         rest = continuation(
             matched=len(order),
@@ -977,9 +1024,10 @@ class SearchCore:
             if answered is not None:
                 return replace(answered, continuation=rest)
 
-        if outcome.stopped in ("cancelled", "busy"):
+        if outcome.stopped in ("cancelled", "busy") or not set_facts.decided:
             # Nobody is waiting for the answer, or there is next to nothing to
-            # write about, so no call is made for it.
+            # write about, so no call is made for it. Not having decided which
+            # documents count is never kept: the next ask decides afresh.
             answer = fallback_answer(set_facts)
             if outcome.stopped == "busy":
                 answer = f"{answer} {_BUSY_REST}" if set_facts.checked else _BUSY_ANSWER
@@ -2435,35 +2483,35 @@ def _read_detail(
     set_facts: SetFacts,
     reading: list[int],
     documents: dict[int, IndexedDocument],
+    membership: Membership,
 ) -> dict[str, object]:
     """The ``read`` phase's trace detail; documents listed in reading order."""
     facts = outcome.facts
     return {
         "read": set_facts.checked,
         "from_cache": outcome.from_cache,
-        "matching": sum(1 for f in facts.values() if f.matches),
+        "matching": sum(1 for counts in membership.members.values() if counts),
+        "excluded": set_facts.excluded,
+        "undecided": not set_facts.decided,
         "failed": outcome.failed,
         "unconfirmed": sum(1 for f in facts.values() if f.unconfirmed),
-        "truncated": sum(1 for f in facts.values() if f.truncated),
+        "read_again": sum(1 for f in facts.values() if f.escalated),
         "stopped": outcome.stopped,
         "documents": [
             {
                 "doc_id": document_id,
                 "title": _title_for(documents, document_id),
-                "matches": facts[document_id].matches,
-                "reason": facts[document_id].reason,
+                "matches": membership.members.get(document_id),
+                "reason": " | ".join(
+                    part
+                    for part in (facts[document_id].kind, facts[document_id].issuer)
+                    if part
+                ),
                 "values": {
-                    name: " ".join(
-                        part
-                        for part in (
-                            value.value.isoformat()
-                            if isinstance(value.value, date)
-                            else str(value.value),
-                            value.currency,
-                        )
-                        if part
+                    amount.label: " ".join(
+                        part for part in (str(amount.value), amount.currency) if part
                     )
-                    for name, value in facts[document_id].values.items()
+                    for amount in facts[document_id].amounts
                 },
             }
             for document_id in reading

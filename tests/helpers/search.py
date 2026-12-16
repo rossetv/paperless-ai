@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from search.core import SearchCore
 from search.fact_reader import FactReader
 from search.judge import RelevanceJudge
+from search.membership import MembershipJudge
 from search.planner import QueryPlanner
 from search.retriever import Retriever
 from search.synthesizer import Synthesizer
@@ -36,6 +37,10 @@ def build_search_core(
     judge._create_completion = llm_client.route  # type: ignore[method-assign]
     fact_reader = FactReader(settings)
     fact_reader._create_completion = llm_client.route  # type: ignore[method-assign]
+    strong_reader = FactReader(settings, strong=True)
+    strong_reader._create_completion = llm_client.route  # type: ignore[method-assign]
+    membership_judge = MembershipJudge(settings)
+    membership_judge._create_completion = llm_client.route  # type: ignore[method-assign]
     return SearchCore(
         settings=settings,
         store_reader=store_reader,
@@ -44,6 +49,8 @@ def build_search_core(
         synthesizer=synthesizer,
         judge=judge,
         fact_reader=fact_reader,
+        strong_reader=strong_reader,
+        membership_judge=membership_judge,
     )
 
 

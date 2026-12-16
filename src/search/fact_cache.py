@@ -1,11 +1,12 @@
 """What the fact reader found in each document, kept in ``app.db``.
 
-A document's facts are cached under a key made of everything that produced
-them: the document's text and index fields, the asker, the criteria and
-fields, the reader model and the prompt version. So a re-ask, or "Read the
-rest", reads only documents not read before, and an edit to any input reads a
-document afresh. A database failure is a miss: a search never fails for the
-cache.
+A document's reading is cached under a key made of its content and the
+versions of the reader's prompt and of the value checks, nothing else: the
+reader is told nothing about the question, so one read serves every later
+question about the same document. A re-ask, "Read the rest" or another
+question reads only documents not read before. Which documents a question
+counts is decided afresh every time and never cached here. A database failure
+is a miss: a search never fails for the cache.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
@@ -23,46 +24,23 @@ import structlog
 from appdb import set_reads
 from appdb.connection import connect
 from search.fact_prompts import FACT_PROMPT_VERSION
-from search.facts import DocumentFacts, FactField, FactValue
+from search.facts import DocumentReading, LabelledAmount
 
 if TYPE_CHECKING:
-    from common.config import Settings
-    from store.models import DocumentStamp, IndexedDocument
+    from store.models import DocumentStamp
 
 log = structlog.get_logger(__name__)
 
 #: Part of every fact key: bump it when :func:`search.facts.read_value`'s
 #: rules change, so values confirmed under the old rules are not served.
-FACT_CHECK_VERSION = 2
+FACT_CHECK_VERSION = 3
 
 
-def fact_key(
-    document: IndexedDocument,
-    stamp: DocumentStamp,
-    *,
-    asker: str | None,
-    criteria: str,
-    fields: Sequence[FactField],
-    settings: Settings,
-) -> str:
-    """The cache key of *document*'s facts for one question's criteria and fields.
-
-    The question and today's date are left out: the criteria the reader judges
-    by stand alone, so rewording a question with the same plan reuses facts.
-    """
+def fact_key(document_id: int, stamp: DocumentStamp) -> str:
+    """The cache key of a document's reading: its content hash and the
+    reader's versions (its id only when it has no content hash)."""
     identity = [
-        document.id,
-        stamp.content_hash,
-        document.title,
-        document.created,
-        document.correspondent,
-        document.document_type,
-        asker or "",
-        criteria,
-        [[f.name, f.kind, f.description] for f in fields],
-        settings.SEARCH_JUDGE_PROVIDER,
-        settings.SEARCH_JUDGE_MODEL,
-        settings.SEARCH_JUDGE_REASONING_EFFORT,
+        stamp.content_hash or f"#{document_id}",
         FACT_PROMPT_VERSION,
         FACT_CHECK_VERSION,
     ]
@@ -70,89 +48,93 @@ def fact_key(
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
-def facts_to_json(facts: DocumentFacts) -> str:
-    """Encode *facts* for the cache (the document id is stored beside it)."""
+def _day(value: date | None) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+def reading_to_json(reading: DocumentReading) -> str:
+    """Encode *reading* for the cache (the document id is stored beside it)."""
     return json.dumps(
         {
-            "matches": facts.matches,
-            "reason": facts.reason,
-            "values": {
-                name: {
-                    "value": (
-                        v.value.isoformat()
-                        if isinstance(v.value, date)
-                        else str(v.value)
-                    ),
-                    "currency": v.currency,
-                    "quote": v.quote,
+            "kind": reading.kind,
+            "issuer": reading.issuer,
+            "issued": _day(reading.issued),
+            "period_from": _day(reading.period_from),
+            "period_to": _day(reading.period_to),
+            "amounts": [
+                {
+                    "label": a.label,
+                    "value": str(a.value),
+                    "currency": a.currency,
+                    "quote": a.quote,
                 }
-                for name, v in facts.values.items()
-            },
-            "truncated": facts.truncated,
-            "unconfirmed": list(facts.unconfirmed),
+                for a in reading.amounts
+            ],
+            "unconfirmed": list(reading.unconfirmed),
+            "escalated": reading.escalated,
         },
         ensure_ascii=False,
     )
 
 
-def _value(fact_field: FactField, raw: Any) -> FactValue:
+def _date_of(raw: Any) -> date | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError("date is not a string")
+    return date.fromisoformat(raw)
+
+
+def _amount_of(raw: Any) -> LabelledAmount:
     if not isinstance(raw, dict):
-        raise ValueError("value is not an object")
-    value, currency, quote = raw["value"], raw["currency"], raw["quote"]
-    if not all(isinstance(x, str) for x in (value, currency, quote)):
-        raise ValueError("value parts are not strings")
-    parsed: Decimal | date | str
-    if fact_field.kind in ("money", "number"):
-        parsed = Decimal(value)
-    elif fact_field.kind == "date":
-        parsed = date.fromisoformat(value)
-    else:
-        parsed = value
-    return FactValue(parsed, currency, quote)
+        raise ValueError("amount is not an object")
+    parts = raw["label"], raw["value"], raw["currency"], raw["quote"]
+    if not all(isinstance(x, str) for x in parts):
+        raise ValueError("amount parts are not strings")
+    label, value, currency, quote = parts
+    return LabelledAmount(label, Decimal(value), currency, quote)
 
 
-def facts_from_json(
-    document_id: int, stored: str, fields: Sequence[FactField]
-) -> DocumentFacts | None:
-    """Decode a cached row, or ``None`` when it does not read as facts for *fields*."""
-    by_name = {f.name: f for f in fields}
+def reading_from_json(document_id: int, stored: str) -> DocumentReading | None:
+    """Decode a cached row, or ``None`` when it does not read as a reading."""
     try:
         data = json.loads(stored)
-        matches, reason, truncated = data["matches"], data["reason"], data["truncated"]
-        raw_values, unconfirmed = data["values"], data["unconfirmed"]
+        kind, issuer = data["kind"], data["issuer"]
+        raw_amounts, unconfirmed = data["amounts"], data["unconfirmed"]
+        escalated = data["escalated"]
         if not (
-            isinstance(matches, bool)
-            and isinstance(reason, str)
-            and isinstance(truncated, bool)
-            and isinstance(raw_values, dict)
+            isinstance(kind, str)
+            and isinstance(issuer, str)
+            and isinstance(raw_amounts, list)
             and isinstance(unconfirmed, list)
             and all(isinstance(u, str) for u in unconfirmed)
+            and isinstance(escalated, bool)
         ):
             return None
-        values = {name: _value(by_name[name], raw) for name, raw in raw_values.items()}
+        return DocumentReading(
+            document_id=document_id,
+            kind=kind,
+            issuer=issuer,
+            issued=_date_of(data["issued"]),
+            period_from=_date_of(data["period_from"]),
+            period_to=_date_of(data["period_to"]),
+            amounts=tuple(_amount_of(a) for a in raw_amounts),
+            unconfirmed=tuple(unconfirmed),
+            escalated=escalated,
+        )
     except (ValueError, KeyError, TypeError, InvalidOperation):
         return None
-    return DocumentFacts(
-        document_id=document_id,
-        matches=matches,
-        reason=reason,
-        values=values,
-        truncated=truncated,
-        unconfirmed=tuple(unconfirmed),
-    )
 
 
 class FactCache:
-    """Facts by key in ``app.db``; off (every get a miss, every put dropped)
-    when there is no *app_db_path*."""
+    """Readings by key in ``app.db``; off (every get a miss, every put
+    dropped) when there is no *app_db_path*."""
 
     def __init__(self, app_db_path: str | None) -> None:
         self._app_db_path = app_db_path
 
-    def get_many(
-        self, keys: Mapping[int, str], fields: Sequence[FactField]
-    ) -> dict[int, DocumentFacts]:
-        """Return ``{document_id: facts}`` for the ``{document_id: key}`` stored."""
+    def get_many(self, keys: Mapping[int, str]) -> dict[int, DocumentReading]:
+        """Return ``{document_id: reading}`` for the ``{document_id: key}`` stored."""
         if not self._app_db_path or not keys:
             return {}
         try:
@@ -164,19 +146,19 @@ class FactCache:
         except sqlite3.Error as exc:
             log.warning("search.fact_cache_read_failed", error=type(exc).__name__)
             return {}
-        found: dict[int, DocumentFacts] = {}
+        found: dict[int, DocumentReading] = {}
         for document_id, key in keys.items():
             row = stored.get(key)
-            facts = None if row is None else facts_from_json(document_id, row, fields)
-            if facts is not None:
-                found[document_id] = facts
+            reading = None if row is None else reading_from_json(document_id, row)
+            if reading is not None:
+                found[document_id] = reading
         return found
 
-    def put_many(self, entries: Iterable[tuple[str, DocumentFacts]]) -> None:
-        """Store each ``(key, facts)``."""
+    def put_many(self, entries: Iterable[tuple[str, DocumentReading]]) -> None:
+        """Store each ``(key, reading)``."""
         if not self._app_db_path:
             return
-        rows = [(key, f.document_id, facts_to_json(f)) for key, f in entries]
+        rows = [(key, r.document_id, reading_to_json(r)) for key, r in entries]
         if not rows:
             return
         try:
