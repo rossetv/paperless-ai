@@ -132,8 +132,15 @@
   }
 }
 
-/* On a phone the bar spans the screen above the nav. */
+/* On a phone the bar spans the screen above the nav. Docked there, it gives its top edge as
+   --bar-top, so a toast rises above it. */
 @media (width < 700px) {
+  :root:has(.bar) {
+    --bar-top: calc(
+      var(--safe-bottom) + var(--space-10) * 2 + var(--size-touch) + var(--space-16) + var(--size-bar-phone)
+    );
+  }
+
   .bar {
     right: var(--space-12);
     bottom: calc(var(--safe-bottom) + var(--space-10) * 2 + var(--size-touch) + var(--space-16));
