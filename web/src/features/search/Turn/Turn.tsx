@@ -7,7 +7,7 @@ import { CopyButton } from '../../../components/patterns/CopyButton/CopyButton';
 import type { PhaseRecord, SearchPhase } from '../../../api/types';
 import { cn } from '../../../lib/cn';
 import { readDurationToken } from '../../../lib/motion';
-import { AnswerBlocks, AnswerFigure } from '../AnswerBlocks/AnswerBlocks';
+import { AnswerBlocks, AnswerFigure, lastBlockDelay } from '../AnswerBlocks/AnswerBlocks';
 import { AnswerText, revealStep } from '../AnswerText/AnswerText';
 import { readBlocks } from '../blocks';
 import { IndexNotReadyScreen } from '../IndexNotReadyScreen/IndexNotReadyScreen';
@@ -170,11 +170,13 @@ export function Turn({
   );
   const figure = blocks.find((block) => block.type === 'figure');
 
-  // The actions wait until the last word is in, so nothing moves under the reader.
+  // The actions wait until the answer is in, so nothing moves under the reader.
   const words = result !== null && live ? readAnswer(result.answer, sources).reduce((n, units) => n + units.length, 0) : 0;
-  // A long answer would otherwise hold them back so long they read as disabled.
   const proseMs = Math.round(words * revealStep(words));
-  const settle = Math.min(proseMs, ACTIONS_IN_MS - readDurationToken('--duration-standard', 240));
+  const fade = readDurationToken('--duration-standard', 240);
+  const lastBlock = lastBlockDelay(blocks, proseMs);
+  // Prose alone: a long answer would otherwise hold them back so long they read as disabled.
+  const settle = lastBlock !== null ? lastBlock + fade : Math.min(proseMs, ACTIONS_IN_MS - fade);
   const settleStyle = live ? ({ '--settle': `${Math.max(0, Math.round(settle))}ms` } as React.CSSProperties) : undefined;
 
   const openCite = (n: number): void => {

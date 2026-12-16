@@ -51,6 +51,12 @@
     position: absolute;
     inset: calc((var(--size-touch) - var(--size-cite)) / -2) min(calc((100% - var(--size-touch)) / 2), calc(var(--space-1) * -1));
   }
+
+  /* At a table's right edge the target grows leftward only, so the table never scrolls sideways. */
+  .table .cite-col .cite:last-child::after {
+    right: 0;
+    left: min(calc(100% - var(--size-touch)), calc(var(--space-1) * -1));
+  }
 }
 
 /* ---------- figure ---------- */
@@ -254,8 +260,14 @@
     text-align: left;
   }
 
+  /* The column headers are hidden, so the row's name keeps its column's name for a screen reader. */
   .reflow .table tbody td:first-child::before {
-    content: none;
+    position: absolute;
+    width: var(--space-1);
+    height: var(--space-1);
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .reflow .table .cite-col {

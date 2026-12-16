@@ -375,4 +375,20 @@ describe('Turn', () => {
     // The fade itself takes the standard 240 ms; both together stay within 400 ms.
     expect(settle + 240).toBeLessThanOrEqual(400);
   });
+
+  it('holds the actions of a new answer back until its last block is in', () => {
+    renderTurn({
+      state: done({
+        blocks: [
+          { type: 'facts', title: 'Lease terms', items: [{ label: 'Term', value: '12 months', cite: [7] }] },
+          { type: 'facts', title: 'Deposit', items: [{ label: 'Held by', value: 'The agent', cite: [9] }] },
+        ],
+      }),
+      live: true,
+    });
+    const settle = Number.parseInt(screen.getByRole('article').style.getPropertyValue('--settle'), 10);
+    const last = screen.getByRole('region', { name: 'Deposit' });
+    const lastIn = Number.parseInt(last.style.getPropertyValue('--delay'), 10) + 240;
+    expect(settle).toBeGreaterThanOrEqual(lastIn);
+  });
 });

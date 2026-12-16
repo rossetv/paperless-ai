@@ -123,12 +123,11 @@ function cellText(cell: Cell, column: TableColumn, currency: string | null): str
   return column.kind === 'date' ? formatShortDate(cell) : cell;
 }
 
-function AnswerTable({ block, ...cite }: CiteProps & { block: TableBlock }): React.ReactElement {
+function AnswerTable({ block, titleId, ...cite }: CiteProps & { block: TableBlock; titleId: string }): React.ReactElement {
   const hasCites = block.rows.some((row) => row.cites.length > 0);
   return (
     <div className={cn(styles['table-box'], block.columns.length > 2 && styles['reflow'])}>
-      <table className={styles['table']}>
-        {block.title !== null && <caption className="visually-hidden">{block.title}</caption>}
+      <table className={styles['table']} aria-labelledby={block.title !== null ? titleId : undefined}>
         <thead>
           <tr>
             {block.columns.map((column, i) => (
@@ -235,7 +234,7 @@ function barPath(x: number, y: number, w: number, h: number): string {
   return `M${x} ${y + h}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + h}Z`;
 }
 
-function AnswerChart({ block, ...cite }: CiteProps & { block: ChartBlock }): React.ReactElement {
+function AnswerChart({ block, titleId, ...cite }: CiteProps & { block: ChartBlock; titleId: string }): React.ReactElement {
   const box = React.useRef<HTMLDivElement>(null);
   const width = useWidth(box, 640);
   const [active, setActive] = React.useState<number | null>(null);
@@ -432,12 +431,15 @@ function AnswerChart({ block, ...cite }: CiteProps & { block: ChartBlock }): Rea
   return (
     <figure className={styles['chart']} ref={box}>
       <figcaption className={styles['chart-head']}>
-        {block.title !== null && <span className={styles['title']}>{block.title}</span>}
+        {block.title !== null && (
+          <span id={titleId} className={styles['title']}>
+            {block.title}
+          </span>
+        )}
         {readout}
       </figcaption>
       {plot}
-      <table className="visually-hidden">
-        {block.title !== null && <caption>{block.title}</caption>}
+      <table className="visually-hidden" aria-labelledby={block.title !== null ? titleId : undefined}>
         <thead>
           <tr>
             <th scope="col">Point</th>
@@ -553,18 +555,26 @@ export interface AnswerBlocksProps extends CiteProps {
 
 const REVEAL_GAP_MS = 90;
 
+/** When the last of these blocks starts to come in, for blocks that wait `revealAfter` ms; null when none is drawn here. */
+export function lastBlockDelay(blocks: readonly Block[], revealAfter: number): number | null {
+  const count = blocks.filter((block) => block.type !== 'figure').length;
+  return count === 0 ? null : revealAfter + (count - 1) * REVEAL_GAP_MS;
+}
+
 /** The blocks that follow the prose, each under its title. A figure leads the answer and is not drawn here. */
 export function AnswerBlocks({
   blocks,
   revealAfter = null,
   ...cite
 }: AnswerBlocksProps): React.ReactElement | null {
+  const ids = React.useId();
   const shown = blocks.filter((block) => block.type !== 'figure');
   if (shown.length === 0) return null;
   return (
     <div className={styles['blocks']}>
       {shown.map((block, i) => {
         const title = 'title' in block ? block.title : null;
+        const titleId = `${ids}-${i}`;
         return (
           <section
             key={i}
@@ -574,15 +584,16 @@ export function AnswerBlocks({
                 ? ({ '--delay': `${revealAfter + i * REVEAL_GAP_MS}ms` } as React.CSSProperties)
                 : undefined
             }
-            aria-label={title ?? undefined}
+            aria-labelledby={title !== null ? titleId : undefined}
           >
             {title !== null && block.type !== 'chart' && (
-              <h3 className={styles['title']}>
+              // Named by the title alone, so the region and table it names are not read with its citations.
+              <h3 id={titleId} className={styles['title']} aria-label={title}>
                 <WithCites text={title} cites={'cites' in block ? block.cites : []} {...cite} />
               </h3>
             )}
-            {block.type === 'table' && <AnswerTable block={block} {...cite} />}
-            {block.type === 'chart' && <AnswerChart block={block} {...cite} />}
+            {block.type === 'table' && <AnswerTable block={block} titleId={titleId} {...cite} />}
+            {block.type === 'chart' && <AnswerChart block={block} titleId={titleId} {...cite} />}
             {block.type === 'timeline' && <AnswerTimeline block={block} {...cite} />}
             {block.type === 'facts' && <AnswerFacts block={block} {...cite} />}
           </section>
