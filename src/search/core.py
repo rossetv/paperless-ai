@@ -849,8 +849,11 @@ class SearchCore:
             and match_set is not None
             and not aggregate_citations(list(outcome.blocks)).issubset(match_set.ids)
         )
+        # An answer that says it is partial covers only part of the set,
+        # however much of the set was read.
+        partial = isinstance(outcome, Answered) and outcome.answer_status == "partial"
         aggregates = not (
-            set_question and (uncounted or history or strays)
+            set_question and (uncounted or history or strays or partial)
         ) and _aggregates_allowed(coverage, set_question)
         blocks = (
             read_blocks(
@@ -889,6 +892,14 @@ class SearchCore:
                 outcome,
                 coverage,
                 unread=self._unread_titles(lookup, match_set, documents_by_id),
+                counted=(
+                    len(aggregate_citations(list(outcome.blocks)) & match_set.ids)
+                    if adds_up
+                    and isinstance(outcome, Answered)
+                    and match_set is not None
+                    and not match_set.dropped
+                    else None
+                ),
             ),
         )
 
@@ -3076,10 +3087,12 @@ def _partial_reason(
     *,
     unread: Sequence[str],
     instead: str | None = None,
+    counted: int | None = None,
 ) -> str:
     """Why an answer is partial, in a few words: the model's own, else
     *instead*, else the small set's documents not read in full, else how much
-    of the matching set was read."""
+    of the matching set was read, else how many of it the answer adds up
+    (*counted*)."""
     if isinstance(outcome, Answered) and outcome.partial_reason:
         return outcome.partial_reason
     if instead:
@@ -3093,6 +3106,8 @@ def _partial_reason(
         return (
             f"{coverage.read:,} of {coverage.matched:,} matching documents read in full"
         )
+    if counted is not None and coverage.matched and counted < coverage.matched:
+        return f"only {counted:,} of {coverage.matched:,} matching documents counted"
     return "the documents read answer only part of the question"
 
 

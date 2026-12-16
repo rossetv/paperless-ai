@@ -1126,3 +1126,24 @@ def test_a_set_of_long_documents_that_fits_is_read_whole(
     table = next(block for block in result.blocks if block["type"] == "table")
     assert table["total"] == {"label": "Total"}
     assert result.answer_status == "direct"
+
+
+def test_a_total_the_answer_calls_partial_is_not_shown_though_the_set_was_read(
+    archive: tuple[Any, Any],
+) -> None:
+    quarter = [bill_id(GAS, 2024, m) for m in (1, 2, 3)]
+    reply = {**_total_reply(quarter[:2]), "answer_status": "partial"}
+
+    result, _prompt = _ask(
+        archive,
+        "What did the gas bills come to in the first quarter of 2024?",
+        [_year_spec(GAS, 2024, date_to="2024-03-31")],
+        reply,
+    )
+
+    assert result.coverage is not None
+    assert (result.coverage.matched, result.coverage.read) == (3, 3)
+    wire = to_search_response(result)
+    _partial_with_no_total(result)
+    assert not any(block.get("aggregate") for block in wire.blocks)
+    assert wire.status_reason == "only 2 of 3 matching documents counted"
