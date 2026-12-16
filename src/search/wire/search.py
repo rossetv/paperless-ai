@@ -222,6 +222,7 @@ class SearchStatsResponse(BaseModel):
     llm_calls: int
     latency_ms: int
     refined: bool
+    """Always ``False`` for an agent answer."""
 
 
 class TokenUsageResponse(BaseModel):
@@ -356,6 +357,8 @@ class SearchResponse(BaseModel):
     no_match_reason: NoMatchReason | None = None
     """Why the result is a no-match — ``None`` for ``"answered"`` and ``"clarify"`` results.
 
+    Always ``None`` for an agent answer.
+
     ``"empty_retrieval"`` — the retriever found no chunks at all.
     ``"index_building"`` — nothing is indexed yet.
     ``"weak_relevance"`` and ``"judge_rejected"`` are no longer sent; a weak
@@ -386,7 +389,7 @@ class SearchResponse(BaseModel):
     no answer was written, and for every agent answer."""
     continuation: ContinuationResponse | None = None
     """How to read what a set question left unread; ``None`` when nothing
-    was left, and for every other question."""
+    was left; always ``None`` for an agent answer."""
     conversation_id: str | None = None
     """Send it back with a follow-up to continue this conversation; ``None``
     when none is kept."""

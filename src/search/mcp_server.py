@@ -539,6 +539,8 @@ def _register_search_tools(
             "nothing, so 'plan.specs' is empty, 'coverage' and "
             "'candidate_count' are null, and each source's 'score' is 0.0 and "
             "'relevance_tier' a fixed 'good': none of them is a judgement. "
+            "'continuation' and 'no_match_reason' are always null and "
+            "'stats.refined' is always false. "
             "Spends the archive owner's paid LLM API "
             "budget on every call. Prefer semantic_search and synthesise "
             "yourself; only call this when you truly cannot. Optional "
