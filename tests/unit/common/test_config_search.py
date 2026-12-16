@@ -574,7 +574,7 @@ class TestLookupSettings:
         "key, low, high",
         [
             ("SEARCH_LOOKUP_CANDIDATES", 10, 200),
-            ("SEARCH_LOOKUP_READ_TOKENS", 8_000, 200_000),
+            ("SEARCH_LOOKUP_READ_TOKENS", 8_000, 100_000),
         ],
     )
     def test_the_range_ends_are_accepted(self, mocker, key, low, high) -> None:
