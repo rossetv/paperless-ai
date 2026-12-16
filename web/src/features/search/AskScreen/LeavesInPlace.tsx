@@ -8,7 +8,38 @@ interface Departure {
 }
 
 /**
- * A still copy of `element`, pinned where it stands now; null where nothing
+ * Gives each element of `copy` that is caught mid-entrance in `element` the look it has at this
+ * moment, since the copy's own entrances do not play.
+ */
+function holdAsShown(element: HTMLElement, copy: HTMLElement): void {
+  if (typeof element.getAnimations !== 'function') return;
+  const moving = new Set<Element>();
+  for (const animation of element.getAnimations({ subtree: true })) {
+    const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
+    if (target !== null) moving.add(target);
+  }
+  if (moving.size === 0) return;
+  // The copy has the same shape as the view, so the two are walked side by side.
+  const from = document.createTreeWalker(element, NodeFilter.SHOW_ELEMENT);
+  const to = document.createTreeWalker(copy, NodeFilter.SHOW_ELEMENT);
+  let a: Node | null = from.currentNode;
+  let b: Node | null = to.currentNode;
+  while (a !== null && b !== null) {
+    if (a instanceof Element && b instanceof HTMLElement && moving.has(a)) {
+      const now = getComputedStyle(a);
+      b.style.opacity = now.opacity;
+      b.style.transform = now.transform;
+      b.style.translate = now.translate;
+      b.style.rotate = now.rotate;
+      b.style.scale = now.scale;
+    }
+    a = from.nextNode();
+    b = to.nextNode();
+  }
+}
+
+/**
+ * A still copy of `element` as it looks now, pinned where it stands; null where nothing
  * would be seen to leave (reduced motion, no animation, nothing laid out).
  */
 function departureOf(element: HTMLElement): Departure | null {
@@ -17,6 +48,7 @@ function departureOf(element: HTMLElement): Departure | null {
   const rect = element.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) return null;
   const copy = element.cloneNode(true) as HTMLElement;
+  holdAsShown(element, copy);
   for (const node of copy.querySelectorAll('[id]')) node.removeAttribute('id');
   copy.className = styles['leaving'] ?? '';
   copy.setAttribute('aria-hidden', 'true');
@@ -26,6 +58,8 @@ function departureOf(element: HTMLElement): Departure | null {
     left: `${rect.left}px`,
     width: `${rect.width}px`,
     height: `${rect.height}px`,
+    // It shrinks about the middle of the window, so what was being read stays where it was read.
+    transformOrigin: `50% ${window.innerHeight / 2 - rect.top}px`,
   });
   return { copy, parent };
 }
@@ -34,10 +68,8 @@ function depart({ copy, parent }: Departure): void {
   parent.append(copy);
   // Quicker than the view arriving, so the two are never read over each other.
   const fade = copy.animate(
-    [
-      { opacity: 1, transform: 'none' },
-      { opacity: 0, transform: 'scale(0.98)' },
-    ],
+    // From how the view looked as it went: it may itself have been fading in.
+    [{ opacity: 0, transform: 'scale(0.98)' }],
     { duration: readDurationToken('--duration-quick', 150), easing: 'ease-out', fill: 'forwards' },
   );
   void fade.finished.then(

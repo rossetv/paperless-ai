@@ -31,10 +31,9 @@
   position: fixed;
   margin: 0;
   pointer-events: none;
-  transform-origin: 50% 0;
 }
 
-/* Frozen as it was: the copy's own entrances do not play again. */
+/* The copy's own entrances do not play again: what was mid-entrance is held as it looked, inline. */
 .leaving * {
   animation: none !important;
   transition: none !important;
