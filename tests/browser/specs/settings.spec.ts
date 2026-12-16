@@ -273,18 +273,22 @@ test('the AI page fits the screen with Anthropic chosen and its job editors open
 test('a job editor grows open and folds shut, and with reduced motion simply appears and goes', async ({ page }, testInfo) => {
   await openSettings(page, 'populated', '/settings/ai');
   const head = page.getByRole('button', { name: /^Reading scans/ });
-  /** Clicks the row in the page, then reports the editor two frames later: there, and moving? */
+  /** Clicks the row in the page, then reports the editor once it is seen moving, or after 200 ms and two frames of not: there, and moving? */
   const toggle = () =>
     head.evaluate(
       (el) =>
         new Promise<{ present: boolean; moving: boolean }>((resolve) => {
+          const start = performance.now();
+          let frames = 0;
+          const look = () => {
+            frames += 1;
+            const editor = document.getElementById('job-ocr-editor');
+            const moving = (editor?.parentElement?.getAnimations().length ?? 0) > 0;
+            if (moving || (frames >= 2 && performance.now() - start >= 200)) resolve({ present: editor !== null, moving });
+            else requestAnimationFrame(look);
+          };
           (el as HTMLElement).click();
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => {
-              const editor = document.getElementById('job-ocr-editor');
-              resolve({ present: editor !== null, moving: (editor?.parentElement?.getAnimations().length ?? 0) > 0 });
-            }),
-          );
+          requestAnimationFrame(look);
         }),
     );
   const editor = page.locator('#job-ocr-editor');
@@ -337,7 +341,9 @@ test('a tap on the pill above or below the digits lands in the number box', asyn
   await capture(page, testInfo, 'focused');
 });
 
-test('a save that finds a connection down says so in the page, with no toast over it, and leaves the way back clear', async ({ page }, testInfo) => {
+test('a save that finds a connection down says so in the page, with no toast over it, and leaves the way back clear', async ({ page, problems }, testInfo) => {
+  // The save is answered with a 502 on purpose, and the browser logs it.
+  problems.allow(/status of 502/);
   await openSettings(page, 'paperless-down', '/settings/paperless');
   await page.getByRole('button', { name: 'Replace' }).first().click();
   await page.getByLabel('API token').fill('stage-paperless-token');
