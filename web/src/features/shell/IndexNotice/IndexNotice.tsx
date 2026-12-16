@@ -30,6 +30,28 @@ export function rebuildProgress(status: ReturnType<typeof useIndexStatus>): stri
   return `${Math.min(100, Math.floor((progress.done / progress.total) * 100))}%`;
 }
 
+/** The same state in one word, for the room left of the account button on a tablet. */
+const SHORT: Record<string, string> = {
+  'Index offline': 'Offline',
+  'Some workers stopped': 'Some stopped',
+  'Waiting for Paperless': 'Waiting',
+  'Waiting for the AI provider': 'Waiting',
+  'Retrying after an error': 'Retrying',
+  'Index status unavailable': 'Unavailable',
+};
+
+/** The words of the pill: the full ones, and a short form shown where the full ones do not fit. */
+function Words({ full, short }: { full: string; short: string }): React.ReactElement {
+  return (
+    <>
+      <span className={styles['text']}>{full}</span>
+      <span className={styles['short']} aria-hidden="true">
+        {short}
+      </span>
+    </>
+  );
+}
+
 /**
  * The index's state beside the account button. It stays out of the way while
  * the index is healthy, says calmly when it is being rebuilt and plainly when
@@ -47,7 +69,7 @@ export function IndexNotice({ className }: { className?: string | undefined }): 
       {problem !== null ? (
         <Link to="/index" className={pill}>
           <span className={cn(styles['dot'], waiting && styles['busy'])} aria-hidden="true" />
-          <span className={styles['text']}>{problem}</span>
+          <Words full={problem} short={SHORT[problem] ?? problem} />
         </Link>
       ) : (
         rebuild !== undefined && (
@@ -55,6 +77,10 @@ export function IndexNotice({ className }: { className?: string | undefined }): 
             <span className={cn(styles['dot'], styles['busy'])} aria-hidden="true" />
             <span className={styles['text']}>
               Rebuilding index{rebuild !== null && ' '}
+              {rebuild !== null && <span className={styles['quiet']}>{rebuild}</span>}
+            </span>
+            <span className={styles['short']} aria-hidden="true">
+              Rebuilding{rebuild !== null && ' '}
               {rebuild !== null && <span className={styles['quiet']}>{rebuild}</span>}
             </span>
           </Link>
