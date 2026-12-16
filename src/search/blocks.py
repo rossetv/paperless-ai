@@ -413,13 +413,17 @@ def _without_aggregates(raw: Mapping[str, object]) -> Mapping[str, object] | Non
 
 
 def _marks_sum(part: object, kind: object) -> bool:
-    """Whether a row, fact or event says it is a sum: its flag, or, without one
-    (a model with no schema), a label that is nothing but an aggregate's name."""
+    """Whether a row, fact or event says it is a sum of a set: its flag, or,
+    without one (a model with no schema), a label that is nothing but an
+    aggregate's name on a part citing several documents. Named so from one
+    document, it is that document's own total, as for a figure."""
     if not isinstance(part, dict):
         return False
     flag = _flag(part)
     if flag is not None:
         return flag
+    if not _spans_documents(part):
+        return False
     if kind == "table":
         return _named_total(part)
     label = part.get("title" if kind == "timeline" else "label")
