@@ -1,5 +1,4 @@
 import React from 'react';
-import { createPortal } from 'react-dom';
 import { useDocumentText } from '../../../api/hooks';
 import { errorDetail } from '../../../api/client';
 import { cn } from '../../../lib/cn';
@@ -146,7 +145,6 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
     [doc, passages],
   );
   const [current, setCurrent] = React.useState(0);
-  // The notice goes to the body: the bar's glass and the sheet's rise-in animation would each make a fixed notice sit against them, not the screen.
   const [copyFailed, setCopyFailed] = React.useState(0);
   const markRefs = React.useRef<Array<HTMLElement | null>>([]);
 
@@ -219,18 +217,15 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
           onChange={(v) => choose(v as View)}
         />
       </div>
-      {copyFailed > 0 &&
-        createPortal(
-          <Toast
-            key={copyFailed}
-            variant="error"
-            className={cn(styles['notice'])}
-            message={COPY_FAILED}
-            onDismiss={() => setCopyFailed(0)}
-            dismissAfterMs={6000}
-          />,
-          document.body,
-        )}
+      {copyFailed > 0 && (
+        <Toast
+          key={copyFailed}
+          variant="error"
+          message={COPY_FAILED}
+          onDismiss={() => setCopyFailed(0)}
+          dismissAfterMs={6000}
+        />
+      )}
 
       {view === 'page' ? (
         <DocumentPaper documentId={documentId} title={title} passages={passages} onShowText={() => choose('text')} />
