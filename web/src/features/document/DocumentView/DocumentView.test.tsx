@@ -157,9 +157,10 @@ describe('DocumentView', () => {
     expect(await screen.findByRole('button', { name: /copied/i })).toBeInTheDocument();
   });
 
-  it('holds the copy button’s place on the page view without offering it', () => {
+  it('offers no copy button on the page view', () => {
     renderView({ cited: false, passages: [] });
-    expect(document.querySelector('[inert] button')).toHaveTextContent('Copy');
+    expect(screen.queryByRole('button', { name: /copy/i })).not.toBeInTheDocument();
+    expect(document.querySelector('[inert]')).toBeNull();
   });
 
   it('names its copy button where it can be seen, not only to a screen reader', async () => {

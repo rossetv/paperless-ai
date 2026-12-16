@@ -111,6 +111,7 @@ function CopyTextButton({ text, onFailed }: { text: string; onFailed: () => void
   return (
     <Button
       variant="ghost"
+      className={styles['copy']}
       icon={copied ? 'check' : 'copy'}
       onClick={() => {
         void copyText(text).then((done) => (done ? setCopied(true) : onFailed()));
@@ -118,7 +119,7 @@ function CopyTextButton({ text, onFailed }: { text: string; onFailed: () => void
     >
       <span className={styles['copy-label']}>
         <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
-        {/* The longer word sets the width, so the switch beside it does not move when the label changes. */}
+        {/* The longer word sets the width, so the steps beside it do not move when the label changes. */}
         <span aria-hidden="true" className={styles['copy-sizer']}>
           Copied
         </span>
@@ -189,28 +190,10 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
 
   return (
     <div className={styles['view']}>
+      {/* The switch comes last, at the bar's pinned right end, so what appears before it grows the bar leftwards and never moves it. */}
       <div className={cn(glass['glass'], glass['dense'], styles['bar'])}>
-        <Segmented
-          label="Show the document as"
-          options={VIEW_OPTIONS}
-          value={view}
-          onChange={(v) => choose(v as View)}
-        />
-        {/* Kept in the layout, unreachable, until there is text to copy, so the switch does not slide when it appears. */}
-        <span
-          className={copyText === '' ? styles['copy-held'] : undefined}
-          inert={copyText === ''}
-          aria-hidden={copyText === '' ? true : undefined}
-        >
-          <CopyTextButton text={copyText} onFailed={() => setCopyFailed((n) => n + 1)} />
-        </span>
-        {/* With several passages cited its place is held from the start, so the switch does not move when the text arrives. */}
-        {passages.length > 1 && (
-          <div
-            className={cn(styles['stepper'], !stepping && styles['copy-held'])}
-            inert={!stepping}
-            aria-hidden={stepping ? undefined : true}
-          >
+        {stepping && (
+          <div className={styles['stepper']}>
             <IconButton label="Previous passage" onClick={() => step(-1)} disabled={current === 0}>
               <Icon name="chevron-up" size="small" />
             </IconButton>
@@ -223,6 +206,13 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
             </IconButton>
           </div>
         )}
+        {copyText !== '' && <CopyTextButton text={copyText} onFailed={() => setCopyFailed((n) => n + 1)} />}
+        <Segmented
+          label="Show the document as"
+          options={VIEW_OPTIONS}
+          value={view}
+          onChange={(v) => choose(v as View)}
+        />
       </div>
       {copyFailed > 0 &&
         createPortal(
@@ -247,7 +237,7 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
           onRetry={() => void textQuery.refetch()}
         />
       ) : doc === undefined ? (
-        <Paper as="div">
+        <Paper as="div" className={styles['fitted']}>
           <p className={cn(styles['note'], motion['reveal'])} role="status">
             Loading the text
           </p>

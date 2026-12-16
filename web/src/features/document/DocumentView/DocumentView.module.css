@@ -17,9 +17,9 @@
   z-index: var(--z-content);
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-12);
   align-self: flex-end;
+  max-width: 100%;
   margin: var(--space-12) var(--space-12) calc((var(--bar-height) + var(--space-12)) * -1);
   padding: var(--space-4);
   border-radius: var(--radius-pill);
@@ -31,10 +31,6 @@
  */
 .notice.notice {
   top: calc(var(--safe-top) + var(--space-96) + var(--size-control) + var(--space-8) + var(--space-24));
-}
-
-.copy-held {
-  visibility: hidden;
 }
 
 .copy-label {
@@ -118,7 +114,17 @@
 @media (width < 700px) {
   .bar {
     top: calc(var(--safe-top) + var(--space-56));
+    gap: var(--space-4);
     margin: 0 0 var(--space-12);
+  }
+
+  /* Narrow enough that the bar with Copy and the steps fits a phone's column. */
+  .view .copy {
+    padding: 0 var(--space-12);
+  }
+
+  .count {
+    min-width: var(--space-44);
   }
 
   .notice.notice {
