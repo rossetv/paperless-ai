@@ -506,7 +506,7 @@ def test_view_reports_step_defaults_as_the_server_resolves_them() -> None:
     for key in ("OCR_PROVIDER", "CLASSIFY_PROVIDER", "SEARCH_ANSWER_PROVIDER"):
         assert default[key] == "ollama"
     assert default["OCR_MODELS"] == "gemma3:27b, gemma3:12b"
-    assert default["SEARCH_ANSWER_MODEL"] == "gemma3:27b"
+    assert default["SEARCH_ANSWER_MODEL"] == "qwen3:30b"
 
 
 def test_validate_refuses_clearing_the_key_with_the_connections_message() -> None:
