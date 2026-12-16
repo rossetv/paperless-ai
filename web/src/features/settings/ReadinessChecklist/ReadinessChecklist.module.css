@@ -3,7 +3,7 @@
   align-items: flex-start;
   gap: var(--space-10);
   min-height: var(--size-touch);
-  padding: var(--space-12) var(--space-16);
+  padding: var(--space-16) var(--space-16) var(--space-12);
   font-size: var(--font-size-body);
   line-height: var(--line-height-snug);
   color: var(--colour-text-primary);
@@ -100,8 +100,8 @@
   content: '';
   position: absolute;
   top: 0;
-  right: 0;
-  left: calc(var(--space-16) + var(--size-status-dot) + var(--space-10));
+  right: var(--space-16);
+  left: var(--space-16);
   border-top: var(--space-1) solid var(--colour-line);
 }
 

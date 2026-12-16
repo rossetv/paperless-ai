@@ -34,8 +34,9 @@ export function SettingRow({
   keys,
   children,
 }: SettingRowProps): React.ReactElement {
+  const hasHint = hint !== undefined && hint !== '';
   return (
-    <div className={cn(styles['row'], inline && styles['inline'])} data-keys={keys}>
+    <div className={cn(styles['row'], inline && styles['inline'], !hasHint && styles['bare'])} data-keys={keys}>
       <div className={styles['head']}>
         {controlId !== undefined ? (
           <label htmlFor={controlId} className={styles['label']}>
@@ -57,7 +58,7 @@ export function SettingRow({
         )}
       </div>
       <div className={styles['control']}>{children}</div>
-      {hint !== undefined && hint !== '' && <p className={styles['hint']}>{hint}</p>}
+      {hasHint && <p className={styles['hint']}>{hint}</p>}
     </div>
   );
 }

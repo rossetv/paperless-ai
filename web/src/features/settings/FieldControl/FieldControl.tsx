@@ -7,6 +7,7 @@ import { TextField } from '../controls/TextField';
 import { ListField } from '../controls/ListField';
 import { TagField } from '../controls/TagField';
 import { NumberField } from '../controls/NumberField';
+import { DurationField } from '../controls/DurationField';
 import { Toggle } from '../../../components/primitives/Toggle/Toggle';
 import { Segmented } from '../../../components/primitives/Segmented/Segmented';
 import { SecretField } from '../SecretField/SecretField';
@@ -48,6 +49,21 @@ export function FieldControl({
           max={control.max}
           {...(control.step !== undefined ? { step: control.step } : {})}
           suffix={control.suffix}
+          onChange={(next) => onChange(field.key, next)}
+          rejected={rejected[field.key]}
+          onReject={(text) => onReject(field.key, text)}
+        />
+      );
+
+    case 'duration':
+      return (
+        <DurationField
+          id={controlId}
+          label={field.label}
+          value={typeof value === 'number' ? value : 0}
+          min={control.min}
+          max={control.max}
+          units={control.units}
           onChange={(next) => onChange(field.key, next)}
           rejected={rejected[field.key]}
           onReject={(text) => onReject(field.key, text)}

@@ -20,6 +20,8 @@ export interface NumberFieldProps {
   step?: number;
   /** A unit after the number: "s", "px", "chars". */
   suffix?: string | undefined;
+  /** The unit the range is in, when another control beside the box names it: "minutes". */
+  rangeUnit?: string | undefined;
 }
 
 /**
@@ -41,6 +43,7 @@ export function NumberField({
   max,
   step = 1,
   suffix,
+  rangeUnit,
 }: NumberFieldProps): React.ReactElement {
   const [draft, setDraft] = React.useState(String(value));
   const [shown, setShown] = React.useState(value);
@@ -62,7 +65,7 @@ export function NumberField({
   const storedOutside = !outOfRange && (value < min || value > max);
   const noted = outOfRange || storedOutside;
   const text = rejected ?? draft;
-  const span = `${min.toLocaleString('en')} to ${max.toLocaleString('en')}`;
+  const span = `${min.toLocaleString('en')} to ${max.toLocaleString('en')}${rangeUnit !== undefined ? ` ${rangeUnit}` : ''}`;
   const note = storedOutside
     ? `${value.toLocaleString('en')} is kept. New values must be ${span}.`
     : `Enter a number from ${span}.`;
