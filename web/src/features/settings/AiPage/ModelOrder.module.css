@@ -2,18 +2,27 @@
 .order {
   --hit: var(--size-touch);
 
-  display: flex;
+  /*
+   * The columns every row and the new backup's line share: handle, place, picker, buttons. The
+   * place column is as wide as the widest label drawn ("Main", or a backup's with no model), so
+   * the pickers line up whatever it says.
+   */
+  display: grid;
   flex: 1;
-  flex-direction: column;
-  gap: var(--space-8);
+  grid-template-columns: var(--hit) max-content minmax(0, 1fr) auto;
+  gap: var(--space-8) var(--space-6);
   min-width: 0;
   container-type: inline-size;
 }
 
+.order > * {
+  grid-column: 1 / -1;
+}
+
 .list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-8);
+  display: grid;
+  grid-template-columns: subgrid;
+  gap: var(--space-8) var(--space-6);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -29,8 +38,9 @@
 .row {
   position: relative;
   display: grid;
+  grid-column: 1 / -1;
   grid-template-areas: 'handle place picker actions';
-  grid-template-columns: var(--hit) calc(var(--space-32) + var(--space-4)) minmax(0, 1fr) auto;
+  grid-template-columns: subgrid;
   align-items: start;
   column-gap: var(--space-6);
   border-radius: var(--radius-field);
@@ -106,6 +116,14 @@
   clip-path: inset(50%);
 }
 
+/* An empty picker has no name to say which backup it is, so the place is drawn. */
+.row-empty .place-backup {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+}
+
 .picker {
   display: flex;
   grid-area: picker;
@@ -158,10 +176,17 @@
 
 /* The new backup's picker lines up with the others'. */
 .new {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-6);
-  padding-left: calc(var(--hit) + var(--space-32) + var(--space-4) + var(--space-6) * 2);
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: start;
+}
+
+.new > :first-child {
+  grid-column: 3;
+}
+
+.new > :last-child {
+  grid-column: 4;
 }
 
 /*
@@ -194,7 +219,8 @@
   }
 
   .new {
-    padding-left: 0;
+    display: flex;
+    gap: var(--space-6);
   }
 }
 
@@ -226,7 +252,8 @@
     }
 
     .new {
-      padding-left: 0;
+      display: flex;
+      gap: var(--space-6);
     }
   }
 }
@@ -254,7 +281,7 @@
 
 .add {
   display: inline-flex;
-  align-self: flex-start;
+  justify-self: start;
   align-items: center;
   gap: var(--space-6);
   min-height: var(--size-touch);

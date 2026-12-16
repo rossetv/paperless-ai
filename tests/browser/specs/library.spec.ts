@@ -364,18 +364,17 @@ test('Back from a document lands where the list was left', async ({ page }) => {
 test('Back from a document opened in the grid lands where the grid was left', async ({ page }) => {
   await page.getByRole('radio', { name: 'Grid' }).click();
   await expect(page).toHaveURL(/view=grid/);
+  // The grid is drawn and still before it is scrolled and measured: a late reflow would move the
+  // card between choosing it and clicking it, and the click would scroll the page.
+  await expect(rows(page).first()).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeGreaterThanOrEqual(900);
   await page.evaluate(() => window.scrollTo(0, 900));
-  const before = await page.evaluate(() => window.scrollY);
-  expect(before).toBeGreaterThan(300);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(900);
+  const before = 900;
   // The first card wholly on screen after the scroll, opened without scrolling to it.
-  const count = await rows(page).count();
-  let card = rows(page).first();
-  for (let i = 0; i < count; i += 1) {
-    if (await rows(page).nth(i).evaluate((el) => el.getBoundingClientRect().top > 120)) {
-      card = rows(page).nth(i);
-      break;
-    }
-  }
+  const firstWhole = () => rows(page).evaluateAll((els) => els.findIndex((el) => el.getBoundingClientRect().top > 120));
+  await expect.poll(firstWhole).toBeGreaterThanOrEqual(0);
+  const card = rows(page).nth(await firstWhole());
   await expect(card).toBeInViewport({ ratio: 1 });
   await card.click();
   await expect(page).toHaveURL(/\/library\/document\/\d+/);

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import openai
+
 from common.anthropic_chat import ModelRefusal
 from search.models import Answered, NeedsMore, RetrievedChunk
 from search.prompts import SYNTHESISER_JSON_SCHEMA
@@ -121,8 +123,9 @@ class TestApiErrorNeverEscapes:
         # Both configured models were attempted before degrading.
         assert synthesiser._create_completion.call_count == 2  # type: ignore[attr-defined]
 
-    def test_authentication_error_in_exploratory_mode_returns_needs_more(self) -> None:
-        """A wrong/expired key in exploratory mode degrades to NeedsMore, never raises."""
+    def test_every_model_failing_in_exploratory_mode_ends_the_search(self) -> None:
+        """Refining cannot mend a provider that refuses: the outcome is an
+        answer, so the search spends no more rounds."""
         chunks = [_chunk(1, "Some text.")]
         settings = make_search_settings(SEARCH_ANSWER_MODEL="m", CLASSIFY_MODELS=["m"])
         synthesiser = Synthesizer(settings)
@@ -132,7 +135,55 @@ class TestApiErrorNeverEscapes:
 
         outcome = synthesiser.synthesise("a query", chunks, mode="exploratory")
 
-        assert isinstance(outcome, NeedsMore)
+        assert isinstance(outcome, Answered)
+        assert outcome.answer_status == "not_found"
+
+    def test_every_model_failing_says_the_ai_service_refused(self) -> None:
+        chunks = [_chunk(1, "Some text.")]
+        settings = make_search_settings(SEARCH_ANSWER_MODEL="m", CLASSIFY_MODELS=["m"])
+        synthesiser = Synthesizer(settings)
+        synthesiser._create_completion = MagicMock(  # type: ignore[method-assign]
+            side_effect=make_authentication_error()
+        )
+
+        outcome = synthesiser.synthesise("a query", chunks, mode="final")
+
+        assert isinstance(outcome, Answered)
+        assert "refused" in outcome.answer
+        assert "Settings" in outcome.answer
+        assert "parseable" not in outcome.answer
+
+    def test_a_rejected_request_says_the_ai_service_refused_it(self) -> None:
+        response = MagicMock(status_code=400, headers={})
+        outcome = _synthesise_failing(
+            openai.BadRequestError(message="bad", response=response, body=None),
+            "final",
+        )
+
+        assert isinstance(outcome, Answered)
+        assert "refused" in outcome.answer
+
+    def test_an_outage_says_the_ai_service_is_unavailable(self) -> None:
+        outcome = _synthesise_failing(make_internal_server_error(), "final")
+
+        assert isinstance(outcome, Answered)
+        assert "unavailable" in outcome.answer
+        assert "refused" not in outcome.answer
+
+    def test_an_outage_in_exploratory_mode_ends_the_search(self) -> None:
+        outcome = _synthesise_failing(make_internal_server_error(), "exploratory")
+
+        assert isinstance(outcome, Answered)
+
+    def test_a_reply_with_no_message_says_the_model_could_not_answer(self) -> None:
+        empty = make_chat_completion("x")
+        empty.choices = []
+
+        outcome = _synthesise_failing(empty, "final")
+
+        assert isinstance(outcome, Answered)
+        assert "could not answer" in outcome.answer
+        assert "refused" not in outcome.answer
 
     def test_authentication_then_success_falls_through(self) -> None:
         """A non-retryable error on model 1 still lets model 2 answer."""
@@ -155,6 +206,17 @@ class TestApiErrorNeverEscapes:
         assert isinstance(outcome, Answered)
         assert outcome.answer == "model two answered [1]."
         assert synthesiser._create_completion.call_count == 2  # type: ignore[attr-defined]
+
+
+def _synthesise_failing(result: object, mode: str) -> object:
+    """Synthesise once with a single model whose every call gives *result*."""
+    settings = make_search_settings(SEARCH_ANSWER_MODEL="m", CLASSIFY_MODELS=["m"])
+    synthesiser = Synthesizer(settings)
+    kind = "side_effect" if isinstance(result, Exception) else "return_value"
+    synthesiser._create_completion = MagicMock(  # type: ignore[method-assign]
+        **{kind: result}
+    )
+    return synthesiser.synthesise("a query", [_chunk(1, "Some text.")], mode=mode)  # type: ignore[arg-type]
 
 
 class TestSynthReasoningEffortForwarded:
@@ -370,7 +432,7 @@ class TestSynthRefusal:
         assert "parseable" not in outcome.answer
         assert outcome.citations == ()
 
-    def test_final_mode_unparseable_reply_still_says_so(self) -> None:
+    def test_final_mode_unparseable_reply_says_the_model_could_not_answer(self) -> None:
         synthesiser = build_synthesizer(make_search_settings(), "not json at all")
 
         outcome = synthesiser.synthesise(
@@ -378,7 +440,8 @@ class TestSynthRefusal:
         )
 
         assert isinstance(outcome, Answered)
-        assert "parseable" in outcome.answer
+        assert "could not answer" in outcome.answer
+        assert "refused" not in outcome.answer
         assert "declined" not in outcome.answer
 
     def test_exploratory_refusal_asks_for_more(self) -> None:

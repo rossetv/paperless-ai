@@ -18,6 +18,7 @@ from search.blocks import (
     states_aggregate,
 )
 from search.models import SearchResult
+from search.prompts import SYNTHESISER_JSON_SCHEMA
 from tests.helpers.factories import (
     make_chunk_hit,
     make_facet_set,
@@ -138,6 +139,73 @@ def test_each_kind_comes_through_in_its_plain_shape() -> None:
     ]
     # What leaves is plain JSON.
     assert json.loads(json.dumps(blocks)) == [dict(b) for b in blocks]
+
+
+def _empty(schema: dict[str, object]) -> object:
+    """The value a strict-schema model writes for a field it leaves unused."""
+    if "enum" in schema:
+        return schema["enum"][0]  # type: ignore[index]
+    kind = schema.get("type")
+    if kind == "object":
+        properties = schema["properties"]
+        return {k: _empty(v) for k, v in properties.items()}  # type: ignore[attr-defined]
+    return {"string": "", "boolean": False, "array": [], "number": 0}[kind]  # type: ignore[index]
+
+
+_FLAT_BLOCK = SYNTHESISER_JSON_SCHEMA["schema"]["properties"]["blocks"]["items"]  # type: ignore[index]
+
+# Another kind's fields, filled as a careless model might.
+_FOREIGN_JUNK: dict[str, object] = {
+    "value": "<b>junk</b>",
+    "label": "see https://junk.example",
+    "aggregate": True,
+    "cite": [11, 12, 99],
+    "delta": {"text": "<i>junk</i>", "tone": "up"},
+    "currency": "not a code",
+    "columns": [{"label": "", "kind": "money"}],
+    "rows": [{"cells": ["Total", 1], "aggregate": True, "cite": [11, 12]}],
+    "total": {"label": "Total"},
+    "kind": "pie",
+    "unit": "<u>",
+    "average": True,
+    "highlight": "Nowhere",
+    "points": [{"label": "x", "value": -1, "cite": [99]}],
+    "events": [{"date": "soon", "title": "", "detail": "", "aggregate": True}],
+    "items": [{"label": "", "value": "", "aggregate": True, "cite": []}],
+}
+
+
+_OWN_FIELDS = {
+    "figure": {"value", "label", "aggregate", "cite", "delta"},
+    "table": {"currency", "columns", "rows", "total"},
+    "chart": {"kind", "currency", "unit", "average", "highlight", "points"},
+    "timeline": {"events"},
+    "facts": {"items"},
+}
+
+
+def _flat(plain: dict[str, object], *, junk: bool) -> dict[str, object]:
+    """*plain* as the flat schema has it: every kind's fields, the others
+    empty or, with *junk*, filled with values its own kind would refuse."""
+    own = _OWN_FIELDS[str(plain["type"])] | {"type", "title"}
+    flat = {
+        key: (_FOREIGN_JUNK[key] if junk and key not in own else value)
+        for key, value in _empty(_FLAT_BLOCK).items()  # type: ignore[union-attr]
+    }
+    return {**flat, **plain}
+
+
+@pytest.mark.parametrize("junk", [False, True])
+@pytest.mark.parametrize("aggregates", [True, False])
+def test_a_flat_block_reads_as_its_plain_shape(junk: bool, aggregates: bool) -> None:
+    plain = [_figure(), _table(), _chart(), _timeline(), _facts()]
+    flat = [_flat(block, junk=junk) for block in plain]
+
+    read = read_blocks(flat, SOURCES, aggregates=aggregates)
+
+    assert read == read_blocks(plain, SOURCES, aggregates=aggregates)
+    assert len(read) == 5
+    assert states_aggregate(flat) == states_aggregate(plain)
 
 
 @pytest.mark.parametrize(
