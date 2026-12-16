@@ -102,6 +102,31 @@ describe('ModelOrder', () => {
     expect(screen.getByRole('button', { name: 'Remove Claude Opus 5.5' })).toHaveFocus();
   });
 
+  it('types a new backup’s id letter by letter, adding it only once it is done', async () => {
+    const { onChange, last } = setup();
+    await userEvent.click(screen.getByRole('button', { name: 'Add a backup' }));
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Reading scans new backup' }), '__other__');
+    const box = screen.getByRole('textbox', { name: 'Reading scans new backup, model ID' });
+    await userEvent.type(box, 'claude-own');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(box).toHaveFocus();
+    expect(box).toHaveValue('claude-own');
+    await userEvent.keyboard('{Enter}');
+    expect(last()).toEqual([...START, 'claude-own']);
+  });
+
+  it('keeps a model while its typed id is cleared and retyped, and saves it when the box is left', async () => {
+    const { onChange, last } = setup();
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Reading scans backup 1' }), '__other__');
+    const box = screen.getByRole('textbox', { name: 'Reading scans backup 1, model ID' });
+    await userEvent.clear(box);
+    await userEvent.type(box, 'claude-own');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(box).toHaveFocus();
+    await userEvent.tab();
+    expect(last()).toEqual(['claude-sonnet-5-5', 'claude-own', 'claude-3-old']);
+  });
+
   it('adds a backup at the end', async () => {
     const { last } = setup();
     await userEvent.click(screen.getByRole('button', { name: 'Add a backup' }));

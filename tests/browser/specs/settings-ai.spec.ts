@@ -113,3 +113,24 @@ test('a finger on the handle drags the row and leaves the page where it was', as
   expect(await onScreen(list)).toBe(at);
   await context.close();
 });
+
+test('a backup’s own model id typed key by key stays in its box until Enter, then joins the list', async ({ page }) => {
+  const target = stage('populated');
+  await signIn(page, target, user(target, 'admin'));
+  await page.goto(`${target.url}/settings/ai`);
+  await page.getByRole('button', { name: /^Reading scans/ }).click();
+  const list = page.getByRole('list', { name: 'Reading scans models, in the order they are tried' });
+  await expect(list.getByRole('listitem')).toHaveCount(2);
+
+  await page.getByRole('button', { name: 'Add a backup' }).click();
+  await page.getByRole('combobox', { name: 'Reading scans new backup' }).selectOption('__other__');
+  const box = page.getByRole('textbox', { name: 'Reading scans new backup, model ID' });
+  await box.pressSequentially('my-own-model');
+  await expect(box).toHaveValue('my-own-model');
+  await expect(box).toBeFocused();
+  await expect(list.getByRole('listitem')).toHaveCount(2);
+
+  await box.press('Enter');
+  await expect(list.getByRole('listitem')).toHaveCount(3);
+  await expect(page.getByRole('textbox', { name: 'Reading scans backup 2, model ID' })).toHaveValue('my-own-model');
+});

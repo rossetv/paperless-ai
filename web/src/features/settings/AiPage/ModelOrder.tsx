@@ -5,7 +5,7 @@ import { cn } from '../../../lib/cn';
 import { canAnimate, prefersReducedMotion, readDurationToken } from '../../../lib/motion';
 import { modelLabel } from '../aiSummary';
 import { ModelPicker } from './ModelPicker';
-import type { PickerOption } from './ModelPicker';
+import type { ModelPickerProps, PickerOption } from './ModelPicker';
 import styles from './ModelOrder.module.css';
 
 export interface ModelOrderProps {
@@ -36,6 +36,51 @@ interface Drag {
   tops: number[];
   heights: number[];
   step: number;
+}
+
+/**
+ * A model picker whose typed id is held until it is done, on Enter or when the focus leaves it,
+ * so a half-typed id is never saved, and a cleared one never drops the row. A listed model is
+ * taken at once.
+ */
+function HeldPicker({
+  className,
+  value,
+  onCommit,
+  ...picker
+}: Omit<ModelPickerProps, 'onChange'> & { className: string | undefined; onCommit: (id: string) => void }): React.ReactElement {
+  const [typed, setTyped] = React.useState<string | null>(null);
+  const commit = (): void => {
+    if (typed === null) return;
+    setTyped(null);
+    const id = typed.trim();
+    if (id !== '' && id !== value) onCommit(id);
+  };
+  return (
+    <span
+      className={className}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) commit();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && typed !== null) {
+          event.preventDefault();
+          commit();
+        }
+      }}
+    >
+      <ModelPicker
+        {...picker}
+        value={typed ?? value}
+        onChange={(next) => {
+          if (picker.options.some((option) => option.id === next)) {
+            setTyped(null);
+            onCommit(next);
+          } else setTyped(next);
+        }}
+      />
+    </span>
+  );
 }
 
 function GripIcon(): React.ReactElement {
@@ -197,16 +242,15 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
                 <GripIcon />
               </span>
               <span className={cn(styles['place'], first ? styles['place-main'] : styles['place-backup'])}>{first ? 'Main' : `Backup ${i}`}</span>
-              <span className={styles['picker']}>
-                <ModelPicker
-                  id={first ? idBase : `${idBase}-${i}`}
-                  label={first ? `${label} model` : `${label} backup ${i}`}
-                  value={model}
-                  options={options}
-                  placeholder={placeholder}
-                  onChange={(next) => change(models.map((m, at) => (at === i ? next : m)), keys)}
-                />
-              </span>
+              <HeldPicker
+                className={styles['picker']}
+                id={first ? idBase : `${idBase}-${i}`}
+                label={first ? `${label} model` : `${label} backup ${i}`}
+                value={model}
+                options={options}
+                placeholder={placeholder}
+                onCommit={(next) => change(models.map((m, at) => (at === i ? next : m)), keys)}
+              />
               <span className={styles['actions']}>
                 <button
                   type="button"
@@ -253,19 +297,18 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
         })}
       </ol>
       {adding ? (
-        <div className={styles['new']}>
-          <ModelPicker
-            id={`${idBase}-new`}
-            label={`${label} new backup`}
-            value=""
-            options={options}
-            placeholder={placeholder}
-            onChange={(next) => {
-              setAdding(false);
-              change([...saved, next], [...(saved.length === 0 ? [] : keys), newKey()]);
-            }}
-          />
-        </div>
+        <HeldPicker
+          className={styles['new']}
+          id={`${idBase}-new`}
+          label={`${label} new backup`}
+          value=""
+          options={options}
+          placeholder={placeholder}
+          onCommit={(next) => {
+            setAdding(false);
+            change([...saved, next], [...(saved.length === 0 ? [] : keys), newKey()]);
+          }}
+        />
       ) : (
         <button ref={addRef} type="button" className={styles['add']} onClick={() => setAdding(true)}>
           <Icon name="plus" size="small" />
