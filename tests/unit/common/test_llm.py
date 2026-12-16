@@ -645,7 +645,8 @@ class TestWaitForFlexCapacity:
 
 
 class TestProviderErrorLogging:
-    """Provider error messages can quote the prompt, so logs carry only their kind."""
+    """Provider error messages can quote the prompt, so logs carry their kind;
+    a refused (4xx) request adds the API's own message."""
 
     @pytest.fixture(autouse=True)
     def _reset_cache(self):
@@ -689,7 +690,19 @@ class TestProviderErrorLogging:
 
         logged = [e for e in captured if e["event"] == event]
         assert logged
-        assert type(error).__name__ in logged[0]["error"]
+        _assert_logs_only_what_the_api_said(error, logged[0], captured)
+
+
+def _assert_logs_only_what_the_api_said(error, logged, captured):
+    """The log names the error; only a 4xx other than 401 and 403 adds the
+    message its API body holds."""
+    assert type(error).__name__ in logged["error"]
+    status = getattr(error, "status_code", None)
+    api_said = "SENTINEL" in repr(getattr(error, "body", None))
+    shows_message = isinstance(status, int) and 400 <= status < 500
+    if shows_message and status not in (401, 403) and api_said:
+        assert "SENTINEL" in logged["error"]
+    else:
         assert "SENTINEL" not in repr(captured)
 
 
@@ -863,9 +876,76 @@ class TestAnthropicSteps:
         assert registry["anthropic"].messages.create.call_count == 1
         logged = [e for e in captured if e["event"] == event]
         assert logged
-        assert type(error).__name__ in logged[0]["error"]
-        assert "SENTINEL" not in repr(captured)
+        _assert_logs_only_what_the_api_said(error, logged[0], captured)
         assert step.get_stats()["api_errors"] == 1
+
+    def test_a_rejected_schema_is_retried_once_without_it(self, registry):
+        registry["anthropic"].messages.create.side_effect = [
+            _anthropic_error(
+                anthropic.BadRequestError, 400, "The compiled grammar is too large"
+            ),
+            _claude_message("without the schema"),
+        ]
+        schema = {"type": "object", "properties": {}, "additionalProperties": False}
+
+        response = _StepClient("anthropic")._create_with_compat(
+            {
+                "model": "claude-haiku-5-5",
+                "messages": [{"role": "user", "content": "hi"}],
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "s", "schema": schema},
+                },
+            },
+            "claude-haiku-5-5",
+        )
+
+        assert response.choices[0].message.content == "without the schema"
+        calls = registry["anthropic"].messages.create.call_args_list
+        assert "output_config" in calls[0].kwargs
+        assert "output_config" not in calls[1].kwargs
+
+    def test_a_schema_rejected_again_without_it_fails_the_model(self, registry):
+        registry["anthropic"].messages.create.side_effect = _anthropic_error(
+            anthropic.BadRequestError, 400, "Schema is too complex for compilation."
+        )
+
+        response = _StepClient("anthropic")._create_with_compat(
+            {
+                "model": "claude-haiku-5-5",
+                "messages": [],
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "s", "schema": {"type": "object"}},
+                },
+            },
+            "claude-haiku-5-5",
+        )
+
+        assert response is None
+        assert registry["anthropic"].messages.create.call_count == 2
+
+    def test_a_400_that_is_not_about_the_schema_is_not_retried(self, registry):
+        registry["anthropic"].messages.create.side_effect = _anthropic_error(
+            anthropic.BadRequestError, 400, "prompt is too long: 250000 tokens"
+        )
+
+        with structlog.testing.capture_logs() as captured:
+            response = _StepClient("anthropic")._create_with_compat(
+                {
+                    "model": "claude-haiku-5-5",
+                    "messages": [],
+                    "response_format": {
+                        "type": "json_schema",
+                        "json_schema": {"name": "s", "schema": {"type": "object"}},
+                    },
+                },
+                "claude-haiku-5-5",
+            )
+
+        assert response is None
+        assert registry["anthropic"].messages.create.call_count == 1
+        assert [e["event"] for e in captured] == ["llm.request_rejected"]
 
     def test_a_refusal_moves_to_the_next_model_in_the_list(self, registry):
         registry["anthropic"].messages.create.side_effect = [
