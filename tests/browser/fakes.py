@@ -652,16 +652,13 @@ def _agent_turn(messages: list[dict[str, Any]]) -> _Turn:
         ]
     follow_up = FOLLOW_UPS.get(key)
     if follow_up is not None:
-        return "", [
-            (
-                "final_answer",
-                _final_answer(
-                    normalise_question(follow_up),
-                    _documents(messages[:last]),
-                    None,
-                ),
-            )
-        ]
+        # The earlier answer may have come from the cache, with none of its tool
+        # results kept; then the question is searched afresh.
+        key = normalise_question(follow_up)
+        earlier = _final_answer(key, _documents(messages[:last]), None)
+        if earlier["sources"]:
+            return "", [("final_answer", earlier)]
+        asked = follow_up
     month = _MONTH.search(asked)
     asked_month = None
     if month:
@@ -683,6 +680,12 @@ def _agent_turn(messages: list[dict[str, Any]]) -> _Turn:
                 "date_to": asked_month.strftime(f"%Y-%m-{last_day}"),
             }
         return "", [("semantic_search", args)]
+    known = KNOWN_ANSWERS.get(key)
+    held = {title for title, _ in docs.values()}
+    missing = [title for title in known.titles if title not in held] if known else []
+    if missing and called.count("semantic_search") < 3:
+        # The first search missed a document the answer needs; look for it by name.
+        return "", [("semantic_search", {"query": missing[0]})]
     answer = _final_answer(key, docs, asked_month)
     if called[-1] == "semantic_search" and answer["sources"]:
         time.sleep(READ_DELAY)

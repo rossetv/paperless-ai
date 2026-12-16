@@ -7,7 +7,7 @@ import re
 import threading
 import urllib.error
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import anthropic
@@ -175,11 +175,14 @@ class _Conversation:
         self.messages: list[dict] = [{"role": "system", "content": "agent"}]
 
     def ask(
-        self, question: str, found: list[dict] | None = None
+        self,
+        question: str,
+        found: list[dict] | Callable[[str], list[dict]] | None = None,
     ) -> list[tuple[str, dict]]:
         """Ask *question*; the search returns *found*. Returns the calls made."""
         self.messages.append({"role": "user", "content": _TODAY + question})
         calls: list[tuple[str, dict]] = []
+        titles: dict[int, str] = {}
         while not calls or calls[-1][0] != "final_answer":
             reply = self.client.chat.completions.create(
                 model="m", messages=self.messages, tools=_TOOLS
@@ -191,10 +194,11 @@ class _Conversation:
                 args = json.loads(call.function.arguments)
                 calls.append((call.function.name, args))
                 if call.function.name == "semantic_search":
-                    result = {"sources": found or []}
+                    rows = found(args["query"]) if callable(found) else found
+                    result = {"sources": rows or []}
+                    titles.update({r["document_id"]: r["title"] for r in rows or []})
                 elif call.function.name == "fetch_documents":
                     ids = args["document_ids"]
-                    titles = {r["document_id"]: r["title"] for r in found or []}
                     result = {
                         "documents": [
                             {"document_id": i, "title": titles.get(i, "")} for i in ids
@@ -320,6 +324,40 @@ def test_a_follow_up_is_answered_from_the_earlier_turn_with_no_new_search(
     assert [name for name, _ in calls] == ["final_answer"]
     assert calls[0][1]["sources"] == [6]
     assert "400 EUR" in calls[0][1]["answer"]
+
+
+def test_a_search_that_misses_a_document_the_answer_needs_looks_for_it_by_name(
+    ai: FakeAI,
+) -> None:
+    conversation = _agent(ai)
+    question = "How has the broadband bill changed month by month?"
+    first = _row(6, "Broadband contract confirmation")
+
+    notice = _row(7, "Broadband price rise notice")
+    calls = conversation.ask(
+        question, lambda query: [notice] if "rise" in query else [first]
+    )
+
+    searches = [args["query"] for name, args in calls if name == "semantic_search"]
+    assert searches == [question, "Broadband price rise notice"]
+    assert calls[-1][1]["sources"] == [6, 7]
+
+
+def test_a_follow_up_whose_earlier_results_are_gone_searches_again(ai: FakeAI) -> None:
+    conversation = _agent(ai)
+    conversation.messages.append({"role": "user", "content": _TODAY + "Earlier."})
+    conversation.messages.append({"role": "assistant", "content": "Answered."})
+    found = [_row(6, "Car insurance certificate")]
+
+    calls = conversation.ask("And on the car?", found)
+
+    assert [name for name, _ in calls] == [
+        "semantic_search",
+        "fetch_documents",
+        "final_answer",
+    ]
+    assert calls[0][1]["query"] == "What is the excess on the car insurance?"
+    assert calls[-1][1]["sources"] == [6]
 
 
 def test_anthropic_messages_play_the_same_loop_with_tool_use_blocks(
