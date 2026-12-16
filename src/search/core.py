@@ -290,6 +290,11 @@ class _SetRequest:
     written: bool = True
 
 
+#: A set question that could not start reading because others were.
+_BUSY_ANSWER = (
+    "Other questions that read many documents are running right now, so this "
+    "one could not check its documents. Try again in a moment."
+)
 #: Most sources a set answer lists.
 _MAX_SET_SOURCES = 60
 #: Most documents the ``read`` phase's trace lists.
@@ -957,9 +962,14 @@ class SearchCore:
             if answered is not None:
                 return replace(answered, continuation=rest)
 
-        if outcome.stopped == "cancelled":
-            # Nobody is waiting for the answer, so no call is made for it.
+        if outcome.stopped in ("cancelled", "busy"):
+            # Nobody is waiting for the answer, or there is next to nothing to
+            # write about, so no call is made for it.
             answer = fallback_answer(set_facts)
+            if outcome.stopped == "busy":
+                answer = (
+                    f"{answer} {_BUSY_ANSWER}" if set_facts.checked else _BUSY_ANSWER
+                )
             citations: tuple[int, ...] = ()
             status = facts_answer_status(set_facts)
             request.written = False

@@ -11,7 +11,9 @@ Reading stops early, leaving a partial answer that a re-ask resumes, when:
 - :data:`MAX_FAILED_PACKS` packs fail in a row, or the account is out of
   credit (``errors``);
 - the next pack would spend past the caller's token allowance (``quota``);
-- the caller goes away (``cancelled``, never shown to anyone).
+- the caller goes away (``cancelled``, never shown to anyone);
+- other set questions hold every reading slot, and waiting for one would take
+  the last search slot a lookup could use (``busy``).
 
 Packs still being read when time runs out or the caller goes are waited for,
 up to :data:`IN_FLIGHT_GRACE_S`, so their tokens are charged; one still
@@ -25,7 +27,7 @@ the request.
 At most :data:`READING_SLOTS` questions read at once in the process
 (:class:`ReadingSlots`). Another one waits for a slot, but only while that
 leaves a search slot (``SEARCH_MAX_CONCURRENT``) free for a lookup; otherwise
-it stops at once, for time. A wait ends within a second of the caller going.
+it stops at once (``busy``). A wait ends within a second of the caller going.
 A lookup never takes a reading slot.
 """
 
@@ -88,7 +90,7 @@ _OUTPUT_TOKENS_PER_DOCUMENT = 60
 # Documents whose text is fetched from the store at a time, then packed.
 _TEXT_BATCH = 32
 
-StopReason = Literal["time", "errors", "quota", "cancelled"]
+StopReason = Literal["time", "errors", "quota", "busy", "cancelled"]
 
 
 class ReadingSlots:
@@ -108,32 +110,32 @@ class ReadingSlots:
         should_stop: Callable[[], bool] | None,
         on_wait: Callable[[], None] = lambda: None,
         clock: Callable[[], float] = time.monotonic,
-    ) -> bool:
-        """Take a slot, waiting for one until *deadline*; whether one was taken.
+    ) -> Literal["taken", "busy", "missed"]:
+        """Take a slot, waiting for one until *deadline*.
 
         *room* is how many searches may run at once (0: no limit). A question
         waits only while the questions holding or waiting for a slot, it
-        included, leave one of them for a lookup. *on_wait* is called once
-        when the question starts to wait. A wait ends when *should_stop*
-        says so.
+        included, leave one of them for a lookup; otherwise it is ``busy``.
+        *on_wait* is called once when the question starts to wait. A wait
+        that reaches *deadline*, or that *should_stop* ends, has ``missed``.
         """
         with self._changed:
             if self._free > 0:
                 self._free -= 1
-                return True
+                return "taken"
             busy = self._slots - self._free + self._waiting + 1
             if room > 0 and busy >= room:
-                return False
+                return "busy"
             self._waiting += 1
             try:
                 on_wait()
                 while self._free == 0:
                     left = deadline - clock()
                     if left <= 0 or (should_stop is not None and should_stop()):
-                        return False
+                        return "missed"
                     self._changed.wait(min(left, _WAIT_STEP_S))
                 self._free -= 1
-                return True
+                return "taken"
             finally:
                 self._waiting -= 1
 
@@ -282,17 +284,19 @@ class SetReader:
         if not to_read or (first_match and _settled(order, read, tally.attempted)):
             return SetRead(read, from_cache, tally.failed, None)
 
-        if not self._slots.take(
+        slot = self._slots.take(
             room=self._settings.SEARCH_MAX_CONCURRENT,
             deadline=bounds.deadline,
             should_stop=bounds.should_stop,
             on_wait=lambda: progress("wait", 0, 0),
             clock=self._clock,
-        ):
+        )
+        if slot != "taken":
             gone = bounds.should_stop is not None and bounds.should_stop()
-            return SetRead(
-                read, from_cache, tally.failed, "cancelled" if gone else "time"
+            missed: StopReason = (
+                "busy" if slot == "busy" else "cancelled" if gone else "time"
             )
+            return SetRead(read, from_cache, tally.failed, missed)
         try:
             stopped = self._read_packs(
                 order,
@@ -536,7 +540,7 @@ def continuation(
         return None
     remaining = matched - checked
     reason: ContinuationReason
-    if stopped in ("time", "quota", "errors"):
+    if stopped in ("time", "quota", "errors", "busy"):
         reason = stopped
     elif checked < min(read_limit, matched):
         # Reading reached the limit with some documents unread: a retry

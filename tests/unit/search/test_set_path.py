@@ -273,7 +273,9 @@ def _taken(count: int = 1) -> ReadingSlots:
     """Reading slots another question holds every one of."""
     slots = ReadingSlots(count)
     for _ in range(count):
-        assert slots.take(room=0, deadline=time.monotonic(), should_stop=None)
+        assert slots.take(room=0, deadline=time.monotonic(), should_stop=None) == (
+            "taken"
+        )
     return slots
 
 
@@ -327,7 +329,7 @@ def test_a_question_never_waits_in_the_last_search_slot_a_lookup_could_use() -> 
         progress=progress,
     )
 
-    assert result.stopped == "time"
+    assert result.stopped == "busy"
     assert ("wait", 0, 0) not in progress
     assert time.monotonic() - started < 1.0
 
@@ -337,7 +339,7 @@ def test_the_reading_slot_is_given_back() -> None:
 
     _read(10, FakeReader(), slots=slots)
 
-    assert slots.take(room=0, deadline=time.monotonic(), should_stop=None)
+    assert slots.take(room=0, deadline=time.monotonic(), should_stop=None) == "taken"
 
 
 def _slow(seconds: float) -> Callable[[list[int]], dict[int, DocumentFacts]]:
@@ -461,3 +463,11 @@ def test_nothing_is_left_when_every_candidate_was_read_or_the_answer_is_certain(
         continuation(matched=40, checked=3, read_limit=300, stopped=None, complete=True)
         is None
     )
+
+
+def test_a_question_turned_away_for_a_busy_server_asks_again_at_the_same_limit() -> (
+    None
+):
+    assert continuation(
+        matched=812, checked=0, read_limit=300, stopped="busy", complete=False
+    ) == Continuation(read_limit=300, remaining=812, reason="busy")
