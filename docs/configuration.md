@@ -43,7 +43,7 @@ Each step can use its own provider: `openai`, `anthropic` or `ollama`. A step's 
 | `OPENAI_FLEX_TIER` | `true` | Run OCR and classification on OpenAI's Flex tier: about half price, slower. Search always uses the standard tier. Steps on Anthropic ignore it. |
 | `OCR_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain, tried in order. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b,gemma3:12b`. |
 | `CLASSIFY_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b,gemma3:12b`. |
-| `SEARCH_ANSWER_MODEL` | `gpt-6.1-terra` | The answering agent: the one model that searches, reads and writes every answer. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b`, which must support tool calls. |
+| `SEARCH_ANSWER_MODEL` | `gpt-6.1-terra` | The answering agent: the one model that searches, reads and writes every answer. Anthropic: `claude-sonnet-5-5`. Ollama: `qwen3:30b`, which must support tool calls (`gemma3` does not). |
 | `OCR_REASONING_EFFORT` | `none` | Each effort is one of `none`, `low`, `medium`, `high`, `xhigh`, or `max` (Anthropic only). Models that don't take the parameter ignore it. On Claude, `none` means low effort with thinking off. |
 | `CLASSIFY_REASONING_EFFORT` | `low` | |
 | `SEARCH_ANSWER_REASONING_EFFORT` | `medium` | |
