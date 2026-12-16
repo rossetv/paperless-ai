@@ -333,7 +333,7 @@ def run_agent(
                     [],
                     None,
                     limited or cut,
-                    cut_off=cut and not limited,
+                    cut_off=cut and not limited and not run.out_of_tokens(),
                 )
             final = next((c for c in turn.tool_calls if c.name == FINAL_ANSWER), None)
             if final is not None:
@@ -363,7 +363,7 @@ def run_agent(
                     final.arguments.get("sources"),
                     limited or cut,
                     not_found=final.arguments.get("status") == "not_found",
-                    cut_off=cut and not limited,
+                    cut_off=cut and not limited and not run.out_of_tokens(),
                 )
             if limited and grace >= _GRACE_TURNS:
                 for call in turn.tool_calls:
