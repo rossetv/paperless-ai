@@ -103,4 +103,8 @@
   .far {
     animation: none;
   }
+
+  .lights {
+    transition: none;
+  }
 }

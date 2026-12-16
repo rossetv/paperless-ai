@@ -91,6 +91,9 @@
   /* Anything that floats: glass bars, menus, toasts, sheets. */
   --elevation-float:             0 1px 2px rgb(0 0 0 / 40%), 0 12px 32px -8px rgb(0 0 0 / 55%);
 
+  /* A floating bar raised under the pointer or while typed in; the same two shadows, further down. */
+  --elevation-lifted:            0 2px 4px rgb(0 0 0 / 40%), 0 20px 44px -10px rgb(0 0 0 / 62%);
+
   /* A selected segment or a raised chip on a track. */
   --elevation-raised:            inset 0 1px 0 rgb(255 255 255 / 10%), 0 1px 2px rgb(0 0 0 / 20%);
   --elevation-knob:              0 1px 3px rgb(0 0 0 / 40%);
