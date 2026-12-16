@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { capture } from '../support/capture';
-import { expect, expectNoSidewaysScroll, isPhone, signIn, test } from '../support/app';
+import { apiAs, expect, expectNoSidewaysScroll, isPhone, signIn, test } from '../support/app';
 import { stage, user } from '../support/stage';
 
 /** Lets the page settle: two frames, so anything a change sets off has run. */
@@ -36,46 +36,110 @@ async function onScreen(list: Locator): Promise<number> {
 
 const picked = (list: Locator) => list.getByRole('combobox').evaluateAll((boxes) => (boxes as HTMLSelectElement[]).map((box) => box.value));
 
-test('a backup dragged above the main model becomes the main model, and stays so after saving and reloading', async ({ page }, testInfo) => {
-  // Every project shares the stage's saved settings: the phone and the wide screen each move a
-  // different job, and only Chromium saves, so no two runs reorder the same list at once.
-  const job = isPhone(testInfo) ? 'Reading scans' : 'Sorting and tagging';
-  const saves = testInfo.project.name.startsWith('chromium');
-  const target = stage('populated');
-  await signIn(page, target, user(target, 'admin'));
-  await page.goto(`${target.url}/settings/ai`);
-  const head = page.getByRole('button', { name: new RegExp(`^${job}`) });
-  await head.click();
-  const list = page.getByRole('list', { name: `${job} models, in the order they are tried` });
-  const rows = list.getByRole('listitem');
-  await expect(rows).toHaveCount(2);
-  const [main, backup] = await picked(list);
+// These two save "Sorting and tagging" on the same stage, so they take turns.
+test.describe('saving a job\'s models', () => {
+  test.describe.configure({ mode: 'serial' });
 
-  // The summary that was clicked to open the job is out of sight: dropping must not bring it back.
-  await hideSummary(page, head);
-  const at = await onScreen(list);
-  await dragAbove(page, rows.nth(1).locator('[data-drag-handle]'), rows.nth(0));
-  await expect.poll(() => picked(list)).toEqual([backup, main]);
-  await settled(page);
-  expect(await onScreen(list)).toBe(at);
-  await expect(page.getByRole('combobox', { name: `${job} model` })).toHaveValue(backup as string);
-  await expect(page.getByRole('status').filter({ hasText: 'is now the main model' })).toHaveCount(1);
-  await expect(page.getByRole('button', { name: new RegExp(`^${job}`) })).toContainText('1 backup');
-  await expectNoSidewaysScroll(page);
-  await capture(page, testInfo, 'dragged');
-  if (!saves) return;
+  test('a backup dragged above the main model becomes the main model, and stays so after saving and reloading', async ({ page }, testInfo) => {
+    // Every project shares the stage's saved settings: the phone and the wide screen each move a
+    // different job, and only Chromium saves, so no two runs reorder the same list at once.
+    const job = isPhone(testInfo) ? 'Reading scans' : 'Sorting and tagging';
+    const saves = testInfo.project.name.startsWith('chromium');
+    const target = stage('populated');
+    await signIn(page, target, user(target, 'admin'));
+    await page.goto(`${target.url}/settings/ai`);
+    const head = page.getByRole('button', { name: new RegExp(`^${job}`) });
+    await head.click();
+    const list = page.getByRole('list', { name: `${job} models, in the order they are tried` });
+    const rows = list.getByRole('listitem');
+    await expect(rows).toHaveCount(2);
+    const [main, backup] = await picked(list);
 
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByText('Settings saved.')).toBeVisible();
-  await page.reload();
-  await page.getByRole('button', { name: new RegExp(`^${job}`) }).click();
-  await expect.poll(() => picked(list)).toEqual([backup, main]);
+    // The summary that was clicked to open the job is out of sight: dropping must not bring it back.
+    await hideSummary(page, head);
+    const at = await onScreen(list);
+    await dragAbove(page, rows.nth(1).locator('[data-drag-handle]'), rows.nth(0));
+    await expect.poll(() => picked(list)).toEqual([backup, main]);
+    await settled(page);
+    expect(await onScreen(list)).toBe(at);
+    await expect(page.getByRole('combobox', { name: `${job} model` })).toHaveValue(backup as string);
+    await expect(page.getByRole('status').filter({ hasText: 'is now the main model' })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: new RegExp(`^${job}`) })).toContainText('1 backup');
+    await expectNoSidewaysScroll(page);
+    await capture(page, testInfo, 'dragged');
+    if (!saves) return;
 
-  // Put it back, so the shared stage stays as it was.
-  await rows.nth(1).getByRole('button', { name: /^Move .* up$/ }).click();
-  await expect.poll(() => picked(list)).toEqual([main, backup]);
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByText(/unsaved change/)).toBeHidden();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText('Settings saved.')).toBeVisible();
+    await page.reload();
+    await page.getByRole('button', { name: new RegExp(`^${job}`) }).click();
+    await expect.poll(() => picked(list)).toEqual([backup, main]);
+
+    // Put it back, so the shared stage stays as it was.
+    await rows.nth(1).getByRole('button', { name: /^Move .* up$/ }).click();
+    await expect.poll(() => picked(list)).toEqual([main, backup]);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText(/unsaved change/)).toBeHidden();
+  });
+
+  test('Save pressed while a model id is still being typed saves it with the other change', async ({ page, playwright }, testInfo) => {
+    test.skip(isPhone(testInfo) || !testInfo.project.name.startsWith('chromium'), 'saves the shared stage, so one wide project does it');
+    const target = stage('populated');
+    await signIn(page, target, user(target, 'admin'));
+    await page.goto(`${target.url}/settings/ai`);
+    await page.getByRole('button', { name: /^Sorting and tagging/ }).click();
+    const list = page.getByRole('list', { name: 'Sorting and tagging models, in the order they are tried' });
+    const thinking = page.getByRole('combobox', { name: 'Sorting and tagging thinking' });
+    const backup = page.getByRole('combobox', { name: 'Sorting and tagging backup 1' });
+    // What the stage has, own ids included, to put back however the test ends.
+    const effort = await thinking.inputValue();
+    const models = await list.getByRole('listitem').evaluateAll((rows) =>
+      rows.map((row) => {
+        const box = row.querySelector('input');
+        return box !== null ? box.value : (row.querySelector('select')?.value ?? '');
+      }),
+    );
+    try {
+      const otherEffort = await thinking.locator('option').evaluateAll(
+        (options, current) => (options as HTMLOptionElement[]).map((o) => o.value).find((v) => v !== current),
+        effort,
+      );
+      await thinking.selectOption(otherEffort as string);
+      await backup.selectOption('__other__');
+      const box = page.getByRole('textbox', { name: 'Sorting and tagging backup 1, model ID' });
+      await box.fill('');
+      await box.pressSequentially('gpt-own-model');
+
+      // The press lands where Save was: the button must not move under it.
+      const save = page.getByRole('button', { name: 'Save', exact: true });
+      const before = await save.boundingBox();
+      if (before === null) throw new Error('Save is not on screen');
+      const [x, y] = [before.x + before.width / 2, before.y + before.height / 2];
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      // A pressed button may shrink a little; the point pressed must still be on it.
+      const during = await save.boundingBox();
+      if (during === null) throw new Error('Save went away mid-press');
+      expect(x).toBeGreaterThan(during.x);
+      expect(x).toBeLessThan(during.x + during.width);
+      expect(y).toBeGreaterThan(during.y);
+      expect(y).toBeLessThan(during.y + during.height);
+      await page.mouse.up();
+      await expect(page.getByText('Settings saved.')).toBeVisible();
+
+      await page.reload();
+      await page.getByRole('button', { name: /^Sorting and tagging/ }).click();
+      await expect(page.getByRole('textbox', { name: 'Sorting and tagging backup 1, model ID' })).toHaveValue('gpt-own-model');
+      await expect(thinking).toHaveValue(otherEffort as string);
+    } finally {
+      const admin = await apiAs(playwright, target, user(target, 'admin'));
+      const put = await admin.put('/api/settings', {
+        data: { changes: { CLASSIFY_MODELS: models.join(', '), CLASSIFY_REASONING_EFFORT: effort } },
+      });
+      expect(put.ok()).toBe(true);
+      await admin.dispose();
+    }
+  });
 });
 
 test('a finger on the handle drags the row and leaves the page where it was', async ({ browser }, testInfo) => {
@@ -130,43 +194,6 @@ test('a backup’s own model id typed key by key becomes a backup at once, its b
   await expect(box).toHaveValue('gpt-6-luna-2');
   await expect(box).toBeFocused();
   await expect(page.getByText('1 unsaved change')).toBeVisible();
-});
-
-test('Save pressed while a model id is still being typed saves it with the other change', async ({ page }, testInfo) => {
-  test.skip(isPhone(testInfo) || !testInfo.project.name.startsWith('chromium'), 'saves the shared stage, so one wide project does it');
-  const target = stage('populated');
-  await signIn(page, target, user(target, 'admin'));
-  await page.goto(`${target.url}/settings/ai`);
-  await page.getByRole('button', { name: /^Sorting and tagging/ }).click();
-  const thinking = page.getByRole('combobox', { name: 'Sorting and tagging thinking' });
-  const backup = page.getByRole('combobox', { name: 'Sorting and tagging backup 1' });
-  const [effort, model] = [await thinking.inputValue(), await backup.inputValue()];
-  const otherEffort = await thinking.locator('option').evaluateAll(
-    (options, current) => (options as HTMLOptionElement[]).map((o) => o.value).find((v) => v !== current),
-    effort,
-  );
-  await thinking.selectOption(otherEffort as string);
-
-  await backup.selectOption('__other__');
-  const box = page.getByRole('textbox', { name: 'Sorting and tagging backup 1, model ID' });
-  await box.fill('');
-  await box.pressSequentially('gpt-own-model');
-  const save = page.getByRole('button', { name: 'Save', exact: true });
-  const before = await save.boundingBox();
-  await save.click();
-  await expect(page.getByText('Settings saved.')).toBeVisible();
-  expect(before).not.toBeNull();
-
-  await page.reload();
-  await page.getByRole('button', { name: /^Sorting and tagging/ }).click();
-  await expect(page.getByRole('textbox', { name: 'Sorting and tagging backup 1, model ID' })).toHaveValue('gpt-own-model');
-  await expect(thinking).toHaveValue(otherEffort as string);
-
-  // Put it back, so the shared stage stays as it was.
-  await backup.selectOption(model);
-  await thinking.selectOption(effort);
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByText(/unsaved change/)).toBeHidden();
 });
 
 test('each provider tile keeps its text inside it, on a wide screen and a narrow one', async ({ page }, testInfo) => {
