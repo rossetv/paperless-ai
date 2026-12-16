@@ -106,6 +106,18 @@
   clip-path: inset(50%);
 }
 
+/* An empty picker has no name to say which backup it is, so the place is drawn, with room for its words. */
+.row-empty {
+  grid-template-columns: var(--hit) max-content minmax(0, 1fr) auto;
+}
+
+.row-empty .place-backup {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+}
+
 .picker {
   display: flex;
   grid-area: picker;

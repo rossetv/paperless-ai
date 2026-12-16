@@ -218,7 +218,7 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
                 if (el === null) rows.current.delete(key);
                 else rows.current.set(key, el);
               }}
-              className={cn(styles['row'], drag !== null && !dragged && styles['making-room'], dragged && styles['dragged'])}
+              className={cn(styles['row'], !first && model.trim() === '' && styles['row-empty'], drag !== null && !dragged && styles['making-room'], dragged && styles['dragged'])}
               style={shift === 0 ? undefined : { transform: `translateY(${shift}px)` }}
             >
               <span
