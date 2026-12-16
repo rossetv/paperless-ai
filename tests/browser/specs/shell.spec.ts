@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { capture } from '../support/capture';
-import { expect, isPhone, signIn, test } from '../support/app';
+import { ASK, askUrl, expect, isPhone, signIn, test } from '../support/app';
 import { stage, user } from '../support/stage';
 
 type Box = { left: number; right: number } | null;
@@ -293,4 +293,30 @@ test('on a phone the show-password eye takes a 44px touch', async ({ page }, tes
   await page.context().clearCookies();
   await page.goto(`${stage('populated').url}/login`);
   await touchable(page, 'show password', page.getByRole('button', { name: /^Show / }));
+});
+
+test("an answer's action row scrolled under the top edge is faded out with the rest, not drawn over the fade", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 393, height: 260 });
+  await page.goto(askUrl(ASK.insurance));
+  const copy = page.getByRole('article').getByRole('button', { name: 'Copy' });
+  await expect(copy).toBeVisible();
+  await expect.poll(() => page.getByRole('article').evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length)).toBe(0);
+  // The row's button is brought up under the fade.
+  const top = (await copy.boundingBox())?.y ?? 0;
+  await page.evaluate((by) => window.scrollBy(0, by), top - 20);
+  await expect.poll(async () => (await copy.boundingBox())?.y ?? 999).toBeLessThan(40);
+  await capture(page, testInfo, 'action row under the fade');
+  const order = await page.evaluate(() => {
+    const fade = Array.from(document.querySelectorAll<HTMLElement>('[aria-hidden="true"]')).find((el) => /fade-top/.test(String(el.className)));
+    const button = Array.from(document.querySelectorAll('article button')).find((el) => el.textContent?.includes('Copy'));
+    if (fade === undefined || button === undefined) return { fade: -1, button: -1 };
+    const r = button.getBoundingClientRect();
+    // The fade takes no taps; made hittable for a moment, the list runs from what is drawn on top down.
+    fade.style.pointerEvents = 'auto';
+    const drawn = document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    fade.style.pointerEvents = '';
+    return { fade: drawn.indexOf(fade), button: drawn.findIndex((el) => el === button || button.contains(el)) };
+  });
+  expect(order.fade).toBeGreaterThanOrEqual(0);
+  expect(order.fade).toBeLessThan(order.button);
 });

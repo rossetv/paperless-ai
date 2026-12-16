@@ -52,7 +52,7 @@
     visibility var(--duration-quick);
 }
 
-.callout.above {
+.callout[data-above] {
   top: auto;
   bottom: calc(100% + var(--space-8));
 }

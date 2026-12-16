@@ -47,6 +47,8 @@ function pdfAnswers(status: number, type: string): void {
 }
 
 beforeEach(() => {
+  // jsdom draws nothing, so it cannot say what is under a point.
+  document.elementFromPoint = () => null;
   pdfFetch = vi.fn();
   pdfAnswers(206, 'application/pdf');
   vi.stubGlobal('fetch', pdfFetch);

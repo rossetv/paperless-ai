@@ -102,6 +102,46 @@ test('a refused Copy is told in words beside the button, wholly on screen, and n
   expect(during.map((b) => b.slice(1))).toEqual(before.map((b) => b.slice(1)));
 });
 
+test('a refused Copy just above the Ask box is told above it, not hidden under it', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('refused')) } });
+    document.execCommand = () => false;
+  });
+  await page.goto(askUrl(ASK.insurance));
+  const turn = answers(page);
+  const copy = turn.getByRole('button', { name: 'Copy' });
+  await expect(copy).toBeVisible();
+  await expect.poll(() => turn.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length)).toBe(0);
+  // The window as tall as puts the button a hand's breadth above the box's top edge.
+  const bar = page.getByRole('textbox', { name: /^Ask a follow-up$/ });
+  const top = (): Promise<number> => bar.evaluate((el) => {
+    let node: Element | null = el;
+    while (node !== null && getComputedStyle(node).position !== 'fixed') node = node.parentElement;
+    return (node ?? el).getBoundingClientRect().top;
+  });
+  const fromFoot = (page.viewportSize()?.height ?? 0) - (await top());
+  const found = await copy.boundingBox();
+  const copyBottom = (found?.y ?? 0) + (found?.height ?? 0);
+  const height = Math.round(copyBottom + 8 + fromFoot);
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 393, height });
+  await expect.poll(top).toBeGreaterThan(copyBottom);
+  await copy.click();
+  const words = turn.getByText("Couldn't copy", { exact: true });
+  await expect(words.locator('..')).toHaveCSS('opacity', '1');
+  const callout = await words.locator('..').boundingBox();
+  const box = await bar.evaluate((el) => {
+    let node: Element | null = el;
+    while (node !== null && getComputedStyle(node).position !== 'fixed') node = node.parentElement;
+    const r = (node ?? el).getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom };
+  });
+  await capture(page, testInfo, 'copy refused above the box');
+  expect(callout).not.toBeNull();
+  // Wholly clear of the box, above or below it.
+  expect((callout?.y ?? 0) + (callout?.height ?? 0) <= box.top || (callout?.y ?? 0) >= box.bottom).toBe(true);
+  expect(callout?.y).toBeGreaterThanOrEqual(0);
+});
+
 test('on the narrowest phone a refused Copy stays on screen and the idle actions take two rows at most', async ({ page }) => {
   test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'A mouse needs no narrow phone.');
   await page.addInitScript(() => {
