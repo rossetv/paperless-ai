@@ -434,8 +434,12 @@ def test_a_certain_latest_whose_document_lacks_what_was_asked_is_partial(
 
 @pytest.mark.parametrize(
     "reply",
-    [_answered("No bill was found.", [], "not_found"), "not json"],
-    ids=["not-found", "failed"],
+    [
+        _answered("No bill was found.", [], "not_found"),
+        "not json",
+        _answered("  ", [], "direct"),
+    ],
+    ids=["not-found", "failed", "blank"],
 )
 def test_a_certain_latest_the_model_did_not_answer_is_written_from_the_facts_and_not_kept(
     reader: StoreReader, reply: str
@@ -447,7 +451,7 @@ def test_a_certain_latest_the_model_did_not_answer_is_written_from_the_facts_and
     _ask(reader, client, settings=cache_on)
 
     assert first.answer_status == "direct"
-    assert "No bill was found" not in first.answer
+    assert first.answer.strip() and "No bill was found" not in first.answer
     assert "Checked" not in first.answer
     assert NEWEST_BILL in {source.document_id for source in first.sources}
     assert client.synthesiser_calls == 2  # asked again, not served from the cache

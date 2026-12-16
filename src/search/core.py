@@ -2599,10 +2599,10 @@ def _certain_outcome(
       chosen document as its source, direct.
     - Not found, citing the chosen document: its words, partial; it read the
       right document and says what was asked is not in it.
-    - Anything else (not found otherwise, a failed or degraded reply, a
-      citation of another document only): a sentence code writes, direct.
+    - Anything else (not found otherwise, a blank, failed or degraded reply,
+      a citation of another document only): a sentence code writes, direct.
     """
-    if isinstance(outcome, Answered):
+    if isinstance(outcome, Answered) and outcome.answer.strip():
         cited = set(outcome.citations) | {
             int(i) for i in _INLINE_CITATION.findall(outcome.answer)
         }
