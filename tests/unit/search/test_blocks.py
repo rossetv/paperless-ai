@@ -11,7 +11,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from search.blocks import MAX_BLOCKS, read_blocks, states_aggregate
+from search.blocks import (
+    MAX_BLOCKS,
+    aggregate_citations,
+    read_blocks,
+    states_aggregate,
+)
 from search.models import SearchResult
 from tests.helpers.factories import (
     make_chunk_hit,
@@ -587,3 +592,10 @@ def test_values_one_document_states_are_no_aggregate() -> None:
         },
     ]
     assert not states_aggregate(single)
+
+
+def test_an_unflagged_part_named_a_total_still_adds_up() -> None:
+    total = {"label": "Total", "value": "£600", "cite": [11, 12]}
+    blocks = [_facts(items=[total])]
+    assert states_aggregate(blocks)
+    assert aggregate_citations(blocks) == {11, 12}
