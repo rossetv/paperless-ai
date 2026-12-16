@@ -216,10 +216,10 @@ export function DocumentView({ documentId, title, passages, cited, onUnmarked }:
         />
       ) : doc === undefined ? (
         <Paper as="div" className={styles['fitted']}>
-          <p className={cn(styles['note'], motion['reveal'])} role="status">
-            Loading the text
-          </p>
-          <SlowNote />
+          <div role="status">
+            <p className={cn(styles['note'], motion['reveal'])}>Loading the text</p>
+            <SlowNote />
+          </div>
         </Paper>
       ) : (
         <Paper className={styles['fitted']}>

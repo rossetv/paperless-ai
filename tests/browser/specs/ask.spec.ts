@@ -52,7 +52,7 @@ test('an answer names its sources and each one can be read', async ({ page }, te
   await capture(page, testInfo, 'answer');
 });
 
-test('a refused Copy is told on the button in words, and nothing beside it moves', async ({ page }, testInfo) => {
+test('a refused Copy is told in words beside the button, wholly on screen, and nothing moves; at rest its word is level with its icon', async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('refused')) } });
     document.execCommand = () => false;
@@ -71,13 +71,58 @@ test('a refused Copy is told on the button in words, and nothing beside it moves
   await expect.poll(() => turn.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length)).toBe(0);
   const before = await boxes();
   await capture(page, testInfo, 'copy before');
+  const level = await copy.evaluate((el) => {
+    const middle = (node: Element) => {
+      const r = node.getBoundingClientRect();
+      return r.top + r.height / 2;
+    };
+    const word = Array.from(el.querySelectorAll('span')).find((n) => n.textContent === 'Copy');
+    const icon = el.querySelector('svg');
+    return word && icon ? Math.abs(middle(word) - middle(icon)) : -1;
+  });
+  expect(level).toBeGreaterThanOrEqual(0);
+  expect(level).toBeLessThanOrEqual(1);
   await copy.click();
-  await expect(turn.getByRole('button', { name: /^Couldn.t copy/ })).toBeVisible();
+  const words = turn.getByText("Couldn't copy", { exact: true });
+  await expect(words).toBeVisible();
+  await expect(words.locator('..')).toHaveCSS('opacity', '1');
+  await expect(turn.getByText('Select the text', { exact: true })).toBeVisible();
+  const callout = await page.locator('[aria-hidden="true"]').filter({ has: page.getByText("Couldn't copy", { exact: true }) }).boundingBox();
+  const view = page.viewportSize();
+  expect(callout && view).toBeTruthy();
+  if (callout && view) {
+    expect(callout.x).toBeGreaterThanOrEqual(0);
+    expect(callout.x + callout.width).toBeLessThanOrEqual(view.width);
+    expect(callout.y + callout.height).toBeLessThanOrEqual(view.height);
+  }
   await expect(page.getByRole('alert')).toHaveCount(0);
   await capture(page, testInfo, 'copy refused');
   const during = await boxes();
   // The words differ; where every button stands, and how big, does not.
   expect(during.map((b) => b.slice(1))).toEqual(before.map((b) => b.slice(1)));
+});
+
+test('on the narrowest phone a refused Copy stays on screen and the idle actions take two rows at most', async ({ page }) => {
+  test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'A mouse needs no narrow phone.');
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('refused')) } });
+    document.execCommand = () => false;
+  });
+  await page.setViewportSize({ width: 320, height: page.viewportSize()?.height ?? 852 });
+  await page.goto(askUrl(ASK.insurance));
+  const turn = answers(page);
+  const copy = turn.getByRole('button', { name: 'Copy' });
+  const rows = await turn.getByRole('button').evaluateAll((els) =>
+    new Set(els.filter((el) => /^(Copy|Ask about these|New question)$/.test(el.textContent ?? '')).map((el) => Math.round(el.getBoundingClientRect().top))).size,
+  );
+  expect(rows).toBeLessThanOrEqual(2);
+  await copy.click();
+  const words = turn.getByText("Couldn't copy", { exact: true });
+  await expect(words).toBeVisible();
+  const box = await page.locator('[aria-hidden="true"]').filter({ has: page.getByText("Couldn't copy", { exact: true }) }).boundingBox();
+  expect(box).not.toBeNull();
+  expect(box?.x).toBeGreaterThanOrEqual(0);
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(320);
 });
 
 test('on the narrowest phone the scope chip and the hint beside it read whole', async ({ page }, testInfo) => {

@@ -156,7 +156,10 @@
   text-align: left;
 }
 
+/* Above what follows it, so a notice that hangs below a button is not painted over by the next row. */
 .actions {
+  position: relative;
+  z-index: var(--z-content);
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-8);
