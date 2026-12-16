@@ -2353,6 +2353,9 @@ class SearchCore:
             new_specs, order, limit=self._settings.SEARCH_LOOKUP_CANDIDATES
         )
         match_set = _union(match_set, self._match_set(new_specs))
+        if _dated(new_specs):
+            # A re-plan bound to dates is shown nothing from outside them.
+            lookup.lists_others = False
         self._emit_refine_marker(
             needs_more.adjustment,
             _spec_detail_for_resolved(new_specs),
@@ -2939,8 +2942,13 @@ def _picks_one(plan: RetrievalPlan, specs: Sequence[RetrievalSpec]) -> bool:
     return (
         plan.intent in ("lookup", "latest", "earliest")
         and plan.set_question is not True
-        and not any(s.filters.date_from or s.filters.date_to for s in specs)
+        and not _dated(specs)
     )
+
+
+def _dated(specs: Sequence[RetrievalSpec]) -> bool:
+    """Whether any of *specs* is bounded by a date."""
+    return any(s.filters.date_from or s.filters.date_to for s in specs)
 
 
 def _is_set_question(plan: RetrievalPlan, query: str) -> bool:

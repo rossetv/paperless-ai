@@ -18,6 +18,7 @@ import pytest
 
 from search import lookup_path
 from search.cache import reset_search_result_cache
+from search.core import SearchCore
 from search.models import SearchResult
 from store.models import SearchFilters
 from store.reader import StoreReader
@@ -75,6 +76,7 @@ def _ask(
     notes: Callable[[str], str] = _noting,
     scope: tuple[int, ...] = (),
     plan: str | None = None,
+    replan: str | None = None,
     scan: Callable[[str], str] | None = None,
     **overrides: Any,
 ) -> tuple[SearchResult, RecordingLLM]:
@@ -83,6 +85,7 @@ def _ask(
         [json.dumps(reply) for reply in replies],
         note_writer_response=notes,
         scan_response=scan,
+        replan_response=replan,
     )
     settings = make_search_settings(
         **{
@@ -618,23 +621,84 @@ def test_an_answer_ordered_without_a_scan_score_is_not_kept(
     assert len(again.synthesiser_prompts) == int(scan_fails)
 
 
-def test_a_total_shows_the_answer_step_nothing_from_outside_its_set(
+INSURER = {d.id for d in ARCHIVE.docs if d.correspondent_id == la.ASHGROVE}
+
+
+def _shown(prompt: str) -> set[int]:
+    return set(_read(prompt)) | set(_noted(prompt))
+
+
+def test_a_lookup_marked_as_a_set_question_shows_nothing_from_outside_its_set(
     store: StoreReader,
 ) -> None:
     case = CASES["last-payment-inside-a-later-pack"]
-    insurer = {d.id for d in ARCHIVE.docs if d.correspondent_id == la.ASHGROVE}
-    total = json.loads(case.plan_json)
-    total["set_question"] = True
+    marked = json.loads(case.plan_json)
+    marked["set_question"] = True
 
     result, llm = _ask(
         store,
         case,
-        [_answer(min(insurer))],
+        [_answer(min(INSURER))],
+        plan=json.dumps(marked),
+        SEARCH_LOOKUP_READ_TOKENS=50,
+    )
+
+    (prompt,) = llm.synthesiser_prompts
+    assert _retrieved(result) - INSURER, "the broad search found other documents"
+    assert _noted(prompt), "the tight budget leaves some of the set noted"
+    assert _shown(prompt) <= INSURER
+
+
+def test_a_total_the_set_path_hands_on_shows_nothing_from_outside_its_set(
+    store: StoreReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The set path finds nothing to read, so the lookup answers the total.
+    monkeypatch.setattr(SearchCore, "_candidates", lambda *_a, **_k: None)
+    case = CASES["last-payment-inside-a-later-pack"]
+    total = json.loads(case.plan_json)
+    total.update(
+        intent="total",
+        criteria="A payment to Ashgrove Direct",
+        fields=[{"name": "amount", "kind": "money", "description": "paid"}],
+        measure="amount",
+        group_by="",
+    )
+
+    result, llm = _ask(
+        store,
+        case,
+        [_answer(min(INSURER))],
         plan=json.dumps(total),
         SEARCH_LOOKUP_READ_TOKENS=50,
     )
 
     (prompt,) = llm.synthesiser_prompts
-    assert _retrieved(result) - insurer, "the broad search found other documents"
-    assert _noted(prompt), "the tight budget leaves some of the set noted"
-    assert _read(prompt).keys() | _noted(prompt).keys() <= insurer
+    assert _retrieved(result) - INSURER, "the broad search found other documents"
+    assert _shown(prompt) <= INSURER
+
+
+def test_a_refinement_bound_to_dates_stops_listing_what_is_outside_the_set(
+    store: StoreReader,
+) -> None:
+    case = CASES["last-payment-inside-a-later-pack"]
+    dated = json.loads(case.plan_json)
+    dated["specs"][0]["filter_guess"].update(
+        date_from="2020-01-01", date_to="2030-12-31"
+    )
+    dated["specs"] = dated["specs"][:1]
+
+    _result, llm = _ask(
+        store,
+        case,
+        [
+            {"outcome": "needs_more", "adjustment": "the payments"},
+            _answer(min(INSURER)),
+        ],
+        replan=json.dumps(dated),
+        SEARCH_LOOKUP_READ_TOKENS=50,
+        SEARCH_MAX_REFINEMENTS=1,
+    )
+
+    first, last = llm.synthesiser_prompts
+    assert _shown(first) - INSURER, "a lookup lists what is outside its set"
+    assert _shown(last) <= INSURER
