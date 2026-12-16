@@ -34,10 +34,11 @@ Each step can use its own provider: `openai`, `anthropic` or `ollama`. A step's 
 
 | Variable | Default | |
 |:---|:---|:---|
-| `LLM_PROVIDER` | `openai` | `openai`, `anthropic` or `ollama`. In **Settings → AI**, the **Provider** switch sets this and all five job providers at once, with that provider's recommended models and thinking; the search index stays where it is. Nothing changes until saved. |
+| `LLM_PROVIDER` | `openai` | `openai`, `anthropic` or `ollama`. In **Settings → AI**, the **Provider** switch sets this and every job's provider at once, with that provider's recommended models and thinking; the search index stays where it is. Nothing changes until saved. |
 | `OCR_PROVIDER`, `CLASSIFY_PROVIDER` | `LLM_PROVIDER` | Override the provider for one daemon. |
 | `SEARCH_PLANNER_PROVIDER`, `SEARCH_ANSWER_PROVIDER` | `LLM_PROVIDER` | Override the provider for one search stage. |
 | `SEARCH_JUDGE_PROVIDER` | `SEARCH_PLANNER_PROVIDER` | |
+| `SEARCH_READER_PROVIDER` | `SEARCH_ANSWER_PROVIDER` | Reads every document a question about a whole set covers ("how much did I spend on gas in 2025"). |
 | `OPENAI_API_KEY` | | Required while any step, or embeddings, uses OpenAI. Until the provider's key is set, here or in the first-run setup, the daemons wait. |
 | `ANTHROPIC_API_KEY` | | Required while any step uses Anthropic. Create one in the Claude Console, under *API keys*. Seeds the setting on first start only; after that, paste or change it in **Settings → AI**, under *Keys and addresses*. Stored like `OPENAI_API_KEY`. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1/` | Must end in `/v1/`. |
@@ -46,6 +47,7 @@ Each step can use its own provider: `openai`, `anthropic` or `ollama`. A step's 
 | `CLASSIFY_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b,gemma3:12b`. |
 | `SEARCH_PLANNER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:12b`. |
 | `SEARCH_JUDGE_MODEL` | `gpt-6-luna` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:12b`. |
+| `SEARCH_READER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b`. It only describes each document; the answer model decides which ones count. |
 | `SEARCH_ANSWER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-opus-5-5`. Ollama: `gemma3:27b`. |
 | `OCR_REASONING_EFFORT` | `none` | Each effort is one of `none`, `low`, `medium`, `high`, `xhigh`, or `max` (Anthropic only). Models that don't take the parameter ignore it. On Claude, `none` means low effort with thinking off. |
 | `CLASSIFY_REASONING_EFFORT` | `low` | |

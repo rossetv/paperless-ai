@@ -17,6 +17,7 @@ const SETTINGS = {
   CLASSIFY_PROVIDER: 'openai',
   SEARCH_PLANNER_PROVIDER: 'openai',
   SEARCH_JUDGE_PROVIDER: 'openai',
+  SEARCH_READER_PROVIDER: 'openai',
   SEARCH_ANSWER_PROVIDER: 'openai',
   OPENAI_API_KEY: '********',
   OLLAMA_BASE_URL: 'http://ollama.lan:11434/v1/',
@@ -32,6 +33,7 @@ const SETTINGS = {
   SEARCH_ANSWER_REASONING_EFFORT: 'medium',
   SEARCH_JUDGE_MODEL: 'gpt-5.4-mini',
   SEARCH_JUDGE_REASONING_EFFORT: 'low',
+  SEARCH_READER_MODEL: 'gpt-5.4',
   SEARCH_MAX_CONCURRENT: 4,
   SEARCH_SESSION_TTL: 604800,
   SEARCH_SERVER_HOST: '0.0.0.0',
@@ -973,6 +975,7 @@ describe('SettingsScreen', () => {
       'CLASSIFY_PROVIDER',
       'SEARCH_PLANNER_PROVIDER',
       'SEARCH_JUDGE_PROVIDER',
+      'SEARCH_READER_PROVIDER',
       'SEARCH_ANSWER_PROVIDER',
     ];
 
@@ -1194,7 +1197,7 @@ describe('SettingsScreen', () => {
     it('names each question job a provider runs when they are split', async () => {
       await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' });
       expect(within(screen.getByRole('region', { name: 'OpenAI' })).getByText(/^Used for:/)).toHaveTextContent(
-        'Used for: reading scans, sorting, understanding questions, checking documents, search index',
+        'Used for: reading scans, sorting, understanding questions, checking documents, reading documents, search index',
       );
       expect(within(screen.getByRole('region', { name: 'Anthropic' })).getByText(/^Used for:/)).toHaveTextContent('Used for: writing answers');
     });
@@ -1240,6 +1243,8 @@ describe('SettingsScreen', () => {
         SEARCH_PLANNER_REASONING_EFFORT: 'medium',
         SEARCH_JUDGE_PROVIDER: 'anthropic',
         SEARCH_JUDGE_MODEL: 'claude-sonnet-5-5',
+        SEARCH_READER_PROVIDER: 'anthropic',
+        SEARCH_READER_MODEL: 'claude-sonnet-5-5',
         SEARCH_ANSWER_PROVIDER: 'anthropic',
         SEARCH_ANSWER_MODEL: 'claude-opus-5-5',
         ANTHROPIC_API_KEY: '********',
@@ -1270,6 +1275,21 @@ describe('SettingsScreen', () => {
           SEARCH_JUDGE_PROVIDER: 'openai',
           SEARCH_JUDGE_MODEL: 'gpt-6-luna',
           SEARCH_JUDGE_REASONING_EFFORT: 'none',
+        }),
+      );
+    });
+
+    it('keeps an unset reader where it is shown when only the answer job moves', async () => {
+      const readerKeys = ['SEARCH_READER_PROVIDER', 'SEARCH_READER_MODEL'];
+      await renderApi(SETTINGS, { defaultKeys: new Set(readerKeys) });
+      expect(within(await openJob('Reading documents')).getByText(/Follows Writing answers/)).toBeInTheDocument();
+      await userEvent.click(within(await openJob('Writing answers')).getByRole('radio', { name: 'Anthropic' }));
+      await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
+      await waitFor(() =>
+        expect(savedChanges()).toMatchObject({
+          SEARCH_ANSWER_PROVIDER: 'anthropic',
+          SEARCH_READER_PROVIDER: 'openai',
+          SEARCH_READER_MODEL: 'gpt-5.4',
         }),
       );
     });
@@ -1497,7 +1517,7 @@ describe('SettingsScreen', () => {
     });
   });
 
-  it('renders each of the 79 keys on exactly one page, and every AI choice on the AI page alone', async () => {
+  it('renders each of the 81 keys on exactly one page, and every AI choice on the AI page alone', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     const router = renderScreen('/settings');
     await screen.findByRole('heading', { level: 1, name: 'Overview' });
@@ -1512,7 +1532,7 @@ describe('SettingsScreen', () => {
       expect([...shown].sort()).toEqual([...pageKeys(page)].sort());
       for (const key of shown) homes.set(key, [...(homes.get(key) ?? []), page.id]);
     }
-    expect(homes.size).toBe(79);
+    expect(homes.size).toBe(81);
     for (const [key, pages] of homes) {
       expect(pages, key).toHaveLength(1);
       if (/^(OCR|CLASSIFY|SEARCH_[A-Z]+|EMBEDDING)_(PROVIDER|MODELS?|REASONING_EFFORT)$/.test(key)) expect(pages).toEqual(['ai']);

@@ -320,7 +320,7 @@ def test_validate_refuses_anthropic_without_a_key_and_names_the_steps() -> None:
             environ=_SECRETS,
         )
     assert str(exc.value).endswith(
-        "before using Anthropic for: Reading scans, Writing answers."
+        "before using Anthropic for: Reading scans, Writing answers, Reading documents."
     )
 
 

@@ -5,10 +5,10 @@ import type { Job } from './fieldModel/types';
 
 export type { Job };
 
-/** The five jobs that run on a chat model; the search index runs on an embedding model. */
+/** The jobs that run on a chat model; the search index runs on an embedding model. */
 export type Step = Exclude<Job, 'index'>;
 
-export const STEPS: readonly Step[] = ['ocr', 'classify', 'planner', 'judge', 'answer'];
+export const STEPS: readonly Step[] = ['ocr', 'classify', 'planner', 'judge', 'reader', 'answer'];
 
 export interface JobDef {
   job: Job;
@@ -18,8 +18,8 @@ export interface JobDef {
   short: string;
   provider: string;
   model: string;
-  /** The thinking level, or the search index's dimensions. */
-  third: string;
+  /** The thinking level, or the search index's dimensions; none for a job with neither. */
+  third?: string;
   /** True when the model key holds an ordered list, tried in turn. */
   list: boolean;
 }
@@ -29,6 +29,7 @@ export const JOBS: readonly JobDef[] = [
   { job: 'classify', label: 'Sorting and tagging', short: 'sorting', provider: 'CLASSIFY_PROVIDER', model: 'CLASSIFY_MODELS', third: 'CLASSIFY_REASONING_EFFORT', list: true },
   { job: 'planner', label: 'Understanding questions', short: 'answers', provider: 'SEARCH_PLANNER_PROVIDER', model: 'SEARCH_PLANNER_MODEL', third: 'SEARCH_PLANNER_REASONING_EFFORT', list: false },
   { job: 'judge', label: 'Checking documents', short: 'answers', provider: 'SEARCH_JUDGE_PROVIDER', model: 'SEARCH_JUDGE_MODEL', third: 'SEARCH_JUDGE_REASONING_EFFORT', list: false },
+  { job: 'reader', label: 'Reading documents', short: 'answers', provider: 'SEARCH_READER_PROVIDER', model: 'SEARCH_READER_MODEL', list: false },
   { job: 'answer', label: 'Writing answers', short: 'answers', provider: 'SEARCH_ANSWER_PROVIDER', model: 'SEARCH_ANSWER_MODEL', third: 'SEARCH_ANSWER_REASONING_EFFORT', list: false },
   { job: 'index', label: 'Search index', short: 'search index', provider: 'EMBEDDING_PROVIDER', model: 'EMBEDDING_MODEL', third: 'EMBEDDING_DIMENSIONS', list: false },
 ];
@@ -65,11 +66,12 @@ export function applyStepProvider(
   const keys = jobDef(step);
   const defaults = catalogue.providers[provider].defaults[step];
   const model = 'models' in defaults ? defaults.models.join(',') : defaults.model;
-  return onlyChanged(values, { [keys.provider]: provider, [keys.model]: model, [keys.third]: defaults.effort });
+  const effort = keys.third !== undefined && 'effort' in defaults ? { [keys.third]: defaults.effort } : {};
+  return onlyChanged(values, { [keys.provider]: provider, [keys.model]: model, ...effort });
 }
 
 /**
- * The merged changes that put all five jobs on `provider`, and LLM_PROVIDER with them, so the
+ * The merged changes that put every chat job on `provider`, and LLM_PROVIDER with them, so the
  * setup wizard and Settings agree. The search index is never touched: it cannot run on Anthropic,
  * and moving it rebuilds the index.
  */
@@ -130,8 +132,10 @@ export function providersByJob(values: Values): Record<Job, LlmProvider> {
   const byJob = Object.fromEntries(
     STEPS.map((step) => [step, providerOf(values, jobDef(step).provider, global)]),
   ) as Record<Job, LlmProvider>;
-  // The server's judge follows the planner, and the search index ignores LLM_PROVIDER.
+  // On the server the judge follows the planner, the reader follows the answer job, and the
+  // search index ignores LLM_PROVIDER.
   byJob.judge = providerOf(values, jobDef('judge').provider, byJob.planner);
+  byJob.reader = providerOf(values, jobDef('reader').provider, byJob.answer);
   byJob.index = providerOf(values, 'EMBEDDING_PROVIDER');
   return byJob;
 }

@@ -440,3 +440,54 @@ class TestSearchTlsFiles:
         tls_keys = {"SEARCH_TLS_CERT_FILE", "SEARCH_TLS_KEY_FILE"}
         assert tls_keys <= BOOTSTRAP_KEYS
         assert not tls_keys & CONFIG_KEYS
+
+
+class TestSetReaderModel:
+    def test_unset_provider_follows_the_answer_job_not_llm_provider(
+        self, mocker
+    ) -> None:
+        settings = _build(
+            mocker,
+            {
+                **_MINIMAL_ENV,
+                "ANTHROPIC_API_KEY": "sk-ant-test",
+                "LLM_PROVIDER": "openai",
+                "SEARCH_ANSWER_PROVIDER": "anthropic",
+            },
+        )
+        assert settings.SEARCH_READER_PROVIDER == "anthropic"
+        assert settings.SEARCH_READER_MODEL == "claude-sonnet-5-5"
+
+    @pytest.mark.parametrize(
+        "provider, model",
+        [("openai", "gpt-6.1-terra"), ("ollama", "gemma3:27b")],
+    )
+    def test_default_model_is_the_reader_model_of_its_provider(
+        self, mocker, provider, model
+    ) -> None:
+        settings = _build(mocker, {**_MINIMAL_ENV, "SEARCH_ANSWER_PROVIDER": provider})
+        assert settings.SEARCH_READER_PROVIDER == provider
+        assert settings.SEARCH_READER_MODEL == model
+
+    def test_explicit_values_win(self, mocker) -> None:
+        settings = _build(
+            mocker,
+            {
+                **_MINIMAL_ENV,
+                "SEARCH_ANSWER_PROVIDER": "openai",
+                "SEARCH_READER_PROVIDER": "ollama",
+                "SEARCH_READER_MODEL": "llama4:70b",
+            },
+        )
+        assert settings.SEARCH_READER_PROVIDER == "ollama"
+        assert settings.SEARCH_READER_MODEL == "llama4:70b"
+        assert settings.OLLAMA_BASE_URL is not None
+
+    def test_a_reader_on_anthropic_needs_its_key(self, mocker) -> None:
+        with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
+            _build(mocker, {**_MINIMAL_ENV, "SEARCH_READER_PROVIDER": "anthropic"})
+
+    def test_both_keys_can_be_stored(self) -> None:
+        from common.config import CONFIG_KEYS
+
+        assert {"SEARCH_READER_PROVIDER", "SEARCH_READER_MODEL"} <= CONFIG_KEYS

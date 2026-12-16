@@ -16,6 +16,7 @@ function entry(tag: string) {
       classify: { models: [`${tag}-cls`], effort: `${tag}-e2` },
       planner: { model: `${tag}-plan`, effort: `${tag}-e3` },
       judge: { model: `${tag}-judge`, effort: `${tag}-e4` },
+      reader: { model: `${tag}-read` },
       answer: { model: `${tag}-ans`, effort: `${tag}-e5` },
     },
     models: [],
@@ -60,10 +61,10 @@ describe('applyStepProvider', () => {
 });
 
 describe('applyGlobalProvider', () => {
-  it('changes all five steps and LLM_PROVIDER, and never the search index', () => {
+  it('changes every chat job and LLM_PROVIDER, and never the search index', () => {
     const values = { LLM_PROVIDER: 'openai', EMBEDDING_PROVIDER: 'openai', EMBEDDING_MODEL: 'x' };
     const changes = applyGlobalProvider(values, 'anthropic', catalogue);
-    expect(Object.keys(changes)).toHaveLength(16);
+    expect(Object.keys(changes)).toHaveLength(18);
     expect(changes['LLM_PROVIDER']).toBe('anthropic');
     expect(Object.keys(changes).some((k) => k.startsWith('EMBEDDING_'))).toBe(false);
     expect(changes['SEARCH_ANSWER_MODEL']).toBe('a-ans');

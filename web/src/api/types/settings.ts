@@ -100,6 +100,8 @@ export interface ProviderCatalogueEntry {
     classify: ListStepDefaults;
     planner: SingleStepDefaults;
     judge: SingleStepDefaults;
+    /** Reading every document of a set question: a model only, as it has no thinking setting. */
+    reader: { model: string };
     answer: SingleStepDefaults;
   };
   models: ProviderModel[];
