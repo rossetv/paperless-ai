@@ -16,6 +16,7 @@ import pytest
 from appdb import conversations
 from appdb.connection import connect
 from appdb.schema import ensure_schema
+from common.tool_chat import AssistantTurn, ToolCall, Usage
 from search import agent
 from search.agent import AgentResult, AgentStep
 from search.agent_tools import KEYWORD_SEARCH, ToolContext
@@ -46,6 +47,7 @@ class FakeAgent:
         self,
         *answers: str,
         budget_reached: bool = False,
+        cut_off: bool = False,
         not_found: bool = False,
         tool_results: tuple[str, ...] = (),
         during: Any = None,
@@ -54,6 +56,7 @@ class FakeAgent:
         self.answers = list(answers)
         self.calls: list[dict[str, Any]] = []
         self.budget_reached = budget_reached
+        self.cut_off = cut_off
         self.not_found = not_found
         self.tool_results = tool_results
         self.during = during
@@ -118,6 +121,7 @@ class FakeAgent:
                 llm_calls=2,
             ),
             budget_reached=self.budget_reached,
+            cut_off=self.cut_off,
             not_found=self.not_found,
             passages={7: "Excess 250 EUR"},
         )
@@ -274,8 +278,53 @@ def test_a_cached_answer_in_a_new_conversation_is_kept_for_its_follow_ups(
     assert fresh.conversation_id != first.conversation_id
     assert len(fake.calls) == 2
     sent = fake.calls[1]["items"]
-    assert sent[-1]["text"] == "Once."
     assert "Where is the lease?" in sent[-2]["text"]
+    assert sent[-1]["text"].startswith("Once.")
+
+
+def test_a_cached_answer_is_kept_as_plain_text_that_names_its_sources(
+    core, app_db, monkeypatch
+) -> None:
+    core._store_reader.get_documents.return_value = [
+        make_indexed_document(
+            document_id=7,
+            title="Seven",
+            correspondent="North Lettings",
+            created="2024-01-15T00:00:00+00:00",
+        )
+    ]
+    _fake(monkeypatch, "In the drawer.")
+    _ask(core, app_db, "Where is the lease?")
+    fresh = _ask(core, app_db, "Where is the lease?")
+
+    kept = _stored(app_db, fresh.conversation_id).items
+    assert [i["role"] for i in kept] == ["user", "assistant"]
+    assert kept[1]["tool_calls"] == []
+    for shown in ("[doc 7]", "Seven", "North Lettings", "2024-01-15"):
+        assert shown in kept[1]["text"]
+
+
+def test_a_follow_up_to_a_cached_answer_can_cite_its_sources(
+    core, app_db, monkeypatch
+) -> None:
+    run_agent = agent.run_agent
+    _fake(monkeypatch, "In the drawer [doc 7].")
+    _ask(core, app_db, "Where is the lease?")
+    fresh = _ask(core, app_db, "Where is the lease?")
+
+    monkeypatch.setattr(agent, "run_agent", run_agent)
+    answer = ToolCall(
+        "f", "final_answer", {"answer": "Signed [doc 7].", "sources": [7]}
+    )
+    monkeypatch.setattr(
+        agent, "run_turn", lambda **_: AssistantTurn("", [answer], "tool", Usage())
+    )
+    follow_up = _ask(
+        core, app_db, "Who signed it?", conversation_id=fresh.conversation_id
+    )
+
+    assert [s.document_id for s in follow_up.sources] == [7]
+    assert follow_up.sources[0].snippet == "Excess 250 EUR"
 
 
 def test_a_changed_conversation_or_archive_misses_the_cache(
@@ -492,6 +541,20 @@ def test_a_reached_limit_gives_a_partial_answer_that_is_not_cached(
 
     assert first.answer_status == "partial"
     assert first.status_reason
+    assert len(fake.calls) == 2
+
+
+def test_a_cut_off_answer_is_partial_and_does_not_blame_the_search_limits(
+    core, app_db, monkeypatch
+) -> None:
+    fake = _fake(monkeypatch, "Cut", "Cut again", budget_reached=True, cut_off=True)
+
+    first = _ask(core, app_db, "Everything?")
+    _ask(core, app_db, "Everything?")
+
+    assert first.answer_status == "partial"
+    assert "cut off" in first.status_reason
+    assert "Settings" not in first.status_reason
     assert len(fake.calls) == 2
 
 
@@ -765,22 +828,85 @@ def test_a_model_account_out_of_credit_fails_the_ask_and_charges_what_was_spent(
     assert spent == [15]
 
 
-def test_any_other_model_error_is_not_called_out_of_credit(
-    core, app_db, monkeypatch
-) -> None:
+def _status_error(kind: type[Exception], status: int) -> Exception:
+    import httpx
+
+    response = httpx.Response(
+        status, request=httpx.Request("POST", "https://api.example/v1/messages")
+    )
+    return kind("upstream said no", response=response, body=None)  # type: ignore[call-arg]
+
+
+def _busy_errors() -> list[Exception]:
+    import anthropic
+    import httpx
     import openai
 
-    def fail(_core: Any, **kwargs: Any) -> AgentResult:
-        raise openai.RateLimitError(
+    return [
+        openai.RateLimitError(
             message="slow down",
             response=MagicMock(status_code=429, headers={}),
             body={"code": "rate_limit_exceeded"},
-        )
+        ),
+        _status_error(anthropic.OverloadedError, 529),
+        anthropic.APITimeoutError(
+            request=httpx.Request("POST", "https://api.example/v1/messages")
+        ),
+    ]
+
+
+def _failing_agent(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    def fail(_core: Any, **kwargs: Any) -> AgentResult:
+        raise error
 
     monkeypatch.setattr(agent, "run_agent", fail)
 
-    with pytest.raises(openai.RateLimitError):
+
+@pytest.mark.parametrize("which", [0, 1, 2], ids=["rate_limit", "overload", "timeout"])
+def test_a_busy_model_fails_the_ask_in_words_that_say_to_try_again(
+    core, app_db, monkeypatch, which
+) -> None:
+    from search.errors import ProviderOutOfCreditError, SearchError
+
+    _failing_agent(monkeypatch, _busy_errors()[which])
+
+    with pytest.raises(SearchError) as caught:
         _ask(core, app_db, "a query")
+
+    assert not isinstance(caught.value, ProviderOutOfCreditError)
+    assert "try again" in str(caught.value).lower()
+    assert "upstream" not in str(caught.value)
+
+
+def test_a_model_that_turns_the_request_down_fails_the_ask_in_plain_words(
+    core, app_db, monkeypatch
+) -> None:
+    import anthropic
+
+    from search.errors import SearchError
+
+    _failing_agent(monkeypatch, _status_error(anthropic.BadRequestError, 400))
+
+    with pytest.raises(SearchError) as caught:
+        _ask(core, app_db, "a query")
+
+    assert "AI settings" in str(caught.value)
+    assert "upstream" not in str(caught.value)
+
+
+def test_a_model_refusal_fails_the_ask_asking_for_other_words(
+    core, app_db, monkeypatch
+) -> None:
+    from common.anthropic_chat import ModelRefusal
+    from search.errors import SearchError
+
+    _failing_agent(monkeypatch, ModelRefusal("claude-test", "cyber"))
+
+    with pytest.raises(SearchError) as caught:
+        _ask(core, app_db, "a query")
+
+    assert "other words" in str(caught.value)
+    assert "claude-test" not in str(caught.value)
 
 
 def test_a_source_carries_the_passage_the_agent_saw(core, app_db, monkeypatch) -> None:
