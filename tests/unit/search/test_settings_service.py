@@ -99,17 +99,61 @@ def test_validate_refuses_a_lookup_size_outside_its_range(key, value) -> None:
         validate_change_set(changes={key: value}, config_table={}, environ=_SECRETS)
 
 
-def test_the_notes_step_defaults_follow_the_answer_provider() -> None:
-    views = view_settings(
-        config_table={
-            "SEARCH_ANSWER_PROVIDER": "anthropic",
-            "ANTHROPIC_API_KEY": "sk-ant-x",
-        },
+def test_the_retired_planner_reader_and_notes_keys_are_not_listed() -> None:
+    views = view_settings(config_table={}, environ=_SECRETS)
+    listed = {v.key for v in views}
+    retired = {
+        f"SEARCH_{step}_{kind}"
+        for step in ("PLANNER", "READER", "NOTES")
+        for kind in ("PROVIDER", "MODEL")
+    }
+    assert not retired & listed
+    assert "SEARCH_ANSWER_MODEL" in listed
+
+
+def test_the_retired_keys_are_still_accepted_in_a_save() -> None:
+    changed = validate_change_set(
+        changes={"SEARCH_NOTES_PROVIDER": "ollama", "SEARCH_READER_MODEL": "x"},
+        config_table={},
         environ=_SECRETS,
     )
-    default = {v.key: v.default_value for v in views}
-    assert default["SEARCH_NOTES_PROVIDER"] == "anthropic"
-    assert default["SEARCH_NOTES_MODEL"] == "claude-haiku-5-5"
+    assert changed == {"SEARCH_NOTES_PROVIDER", "SEARCH_READER_MODEL"}
+
+
+def test_the_agent_limits_default_and_are_listed() -> None:
+    views = {v.key: v for v in view_settings(config_table={}, environ=_SECRETS)}
+    assert views["SEARCH_AGENT_MAX_STEPS"].default_value == "30"
+    assert views["SEARCH_AGENT_MAX_TOOL_CHARS"].default_value == "600000"
+    assert views["SEARCH_AGENT_MAX_SECONDS"].default_value == "240"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("SEARCH_AGENT_MAX_STEPS", "4"),
+        ("SEARCH_AGENT_MAX_STEPS", "101"),
+        ("SEARCH_AGENT_MAX_TOOL_CHARS", "49999"),
+        ("SEARCH_AGENT_MAX_TOOL_CHARS", "3000001"),
+        ("SEARCH_AGENT_MAX_SECONDS", "29"),
+        ("SEARCH_AGENT_MAX_SECONDS", "901"),
+    ],
+)
+def test_an_agent_limit_outside_its_range_is_refused(key: str, value: str) -> None:
+    with pytest.raises(ValueError, match=key):
+        validate_change_set(changes={key: value}, config_table={}, environ=_SECRETS)
+
+
+def test_an_agent_limit_at_its_bounds_is_accepted() -> None:
+    changed = validate_change_set(
+        changes={
+            "SEARCH_AGENT_MAX_STEPS": "5",
+            "SEARCH_AGENT_MAX_TOOL_CHARS": "3000000",
+            "SEARCH_AGENT_MAX_SECONDS": "900",
+        },
+        config_table={},
+        environ=_SECRETS,
+    )
+    assert len(changed) == 3
 
 
 def test_validate_rejects_an_unknown_key() -> None:
@@ -160,9 +204,9 @@ def test_validate_rejects_selecting_ollama_without_a_base_url() -> None:
 
 
 def test_validate_names_the_offending_step_in_the_ollama_message() -> None:
-    with pytest.raises(ValueError, match="using Ollama for: Noting documents"):
+    with pytest.raises(ValueError, match="using Ollama for: Answering agent"):
         validate_change_set(
-            changes={"SEARCH_NOTES_PROVIDER": "ollama"},
+            changes={"SEARCH_ANSWER_PROVIDER": "ollama"},
             config_table={},
             environ={"PAPERLESS_TOKEN": "t", "OPENAI_API_KEY": "k"},
         )
@@ -364,8 +408,7 @@ def test_validate_refuses_anthropic_without_a_key_and_names_the_steps() -> None:
             environ=_SECRETS,
         )
     assert str(exc.value).endswith(
-        "before using Anthropic for: Reading scans, Writing answers, "
-        "Reading documents, Noting documents."
+        "before using Anthropic for: Reading scans, Answering agent."
     )
 
 
@@ -467,11 +510,6 @@ def test_view_reports_step_defaults_as_the_server_resolves_them() -> None:
         assert default[key] == "ollama"
     assert default["OCR_MODELS"] == "gemma3:27b, gemma3:12b"
     assert default["SEARCH_ANSWER_MODEL"] == "gemma3:27b"
-    # An unset noter follows the answer step's provider, and on Ollama its model.
-    assert default["SEARCH_NOTES_PROVIDER"] == "ollama"
-    assert default["SEARCH_NOTES_MODEL"] == "gemma3:27b"
-    # A saved planner model does not change the default of the model key itself.
-    assert default["SEARCH_PLANNER_MODEL"] == "claude-sonnet-5-5"
 
 
 def test_validate_refuses_clearing_the_key_with_the_connections_message() -> None:

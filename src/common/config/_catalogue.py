@@ -113,6 +113,9 @@ CONFIG_KEYS: frozenset[str] = frozenset(
         "SEARCH_LOOKUP_CANDIDATES",
         "SEARCH_LOOKUP_READ_TOKENS",
         "SEARCH_LOOKUP_SCAN",
+        "SEARCH_AGENT_MAX_STEPS",
+        "SEARCH_AGENT_MAX_TOOL_CHARS",
+        "SEARCH_AGENT_MAX_SECONDS",
         "SEARCH_JUDGE_REASONING_EFFORT",
         "SEARCH_JUDGE_RATIONALES",
         "SEARCH_IDENTITY_AWARE",
@@ -127,9 +130,17 @@ CONFIG_KEYS: frozenset[str] = frozenset(
 
 # Keys the search no longer reads or offers: the Settings screen does not list
 # them, but a stored or environment value still parses and a save may still
-# send one. SEARCH_LOOKUP_SCAN is internal, so it is not listed either.
+# send one. SEARCH_LOOKUP_SCAN is internal, so it is not listed either. The
+# planner, reader and notes keys are retired: one answering agent does their work.
 HIDDEN_KEYS: frozenset[str] = frozenset(
     {
+        "SEARCH_PLANNER_PROVIDER",
+        "SEARCH_PLANNER_MODEL",
+        "SEARCH_PLANNER_REASONING_EFFORT",
+        "SEARCH_READER_PROVIDER",
+        "SEARCH_READER_MODEL",
+        "SEARCH_NOTES_PROVIDER",
+        "SEARCH_NOTES_MODEL",
         "SEARCH_JUDGE_PROVIDER",
         "SEARCH_JUDGE_MODEL",
         "SEARCH_JUDGE_REASONING_EFFORT",

@@ -371,6 +371,13 @@ class Settings:
     SEARCH_LOOKUP_READ_TOKENS: int
     """The token budget for the documents a lookup reads in full
     (8,000 to 200,000, default 48,000)."""
+    SEARCH_AGENT_MAX_STEPS: int
+    """The most searches and reads one answer may make (5 to 100, default 30)."""
+    SEARCH_AGENT_MAX_TOOL_CHARS: int
+    """The most text, in characters, the searches and reads of one answer may
+    return in all (50,000 to 3,000,000, default 600,000)."""
+    SEARCH_AGENT_MAX_SECONDS: int
+    """The longest one answer may take, in seconds (30 to 900, default 240)."""
     SEARCH_LOOKUP_SCAN: bool
     """Order a lookup's candidates by a question-aware scan instead of by
     retrieval order. Internal: it has no Settings row."""
@@ -1037,6 +1044,24 @@ def _build_settings_reporting_missing(
             # a larger stored value is cut to it, and only a save is refused.
             min(_get_int_env(source, "SEARCH_LOOKUP_READ_TOKENS", 48_000), 100_000),
             minimum=8_000,
+        ),
+        SEARCH_AGENT_MAX_STEPS=_require_at_least_one(
+            "SEARCH_AGENT_MAX_STEPS",
+            _get_int_env(source, "SEARCH_AGENT_MAX_STEPS", 30),
+            minimum=5,
+            maximum=100,
+        ),
+        SEARCH_AGENT_MAX_TOOL_CHARS=_require_at_least_one(
+            "SEARCH_AGENT_MAX_TOOL_CHARS",
+            _get_int_env(source, "SEARCH_AGENT_MAX_TOOL_CHARS", 600_000),
+            minimum=50_000,
+            maximum=3_000_000,
+        ),
+        SEARCH_AGENT_MAX_SECONDS=_require_at_least_one(
+            "SEARCH_AGENT_MAX_SECONDS",
+            _get_int_env(source, "SEARCH_AGENT_MAX_SECONDS", 240),
+            minimum=30,
+            maximum=900,
         ),
         SEARCH_LOOKUP_SCAN=_get_bool_env(source, "SEARCH_LOOKUP_SCAN", False),
         SEARCH_JUDGE_REASONING_EFFORT=judge_effort,

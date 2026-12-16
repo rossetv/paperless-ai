@@ -30,38 +30,10 @@ const catalogue: ProviderCatalogue = {
 const allOn = (p: LlmProvider): Record<string, string> => ({
   OCR_PROVIDER: p,
   CLASSIFY_PROVIDER: p,
-  SEARCH_PLANNER_PROVIDER: p,
-  SEARCH_NOTES_PROVIDER: p,
   SEARCH_ANSWER_PROVIDER: p,
 });
 
 describe('applyStepProvider', () => {
-  it('puts the reader on the answer job\'s own model when both run on Ollama, as the server does', () => {
-    const values = { SEARCH_ANSWER_PROVIDER: 'ollama', SEARCH_ANSWER_MODEL: 'qwen3:32b' };
-
-    expect(applyStepProvider(values, 'reader', 'ollama', catalogue)).toEqual({
-      SEARCH_READER_PROVIDER: 'ollama',
-      SEARCH_READER_MODEL: 'qwen3:32b',
-    });
-    expect(applyStepProvider({ SEARCH_ANSWER_PROVIDER: 'openai' }, 'reader', 'ollama', catalogue)).toEqual({
-      SEARCH_READER_PROVIDER: 'ollama',
-      SEARCH_READER_MODEL: 'l-read',
-    });
-  });
-
-  it('puts the note writer on the answer job\'s own model when both run on Ollama, and on its default otherwise', () => {
-    const values = { SEARCH_ANSWER_PROVIDER: 'ollama', SEARCH_ANSWER_MODEL: 'qwen3:32b' };
-
-    expect(applyStepProvider(values, 'notes', 'ollama', catalogue)).toEqual({
-      SEARCH_NOTES_PROVIDER: 'ollama',
-      SEARCH_NOTES_MODEL: 'qwen3:32b',
-    });
-    expect(applyStepProvider({ SEARCH_ANSWER_PROVIDER: 'openai' }, 'notes', 'ollama', catalogue)).toEqual({
-      SEARCH_NOTES_PROVIDER: 'ollama',
-      SEARCH_NOTES_MODEL: 'l-notes',
-    });
-  });
-
   it('sets provider, CSV models and effort for a list step', () => {
     expect(applyStepProvider({}, 'ocr', 'anthropic', catalogue)).toEqual({
       OCR_PROVIDER: 'anthropic',
@@ -70,10 +42,11 @@ describe('applyStepProvider', () => {
     });
   });
 
-  it('sets a single model for a search step', () => {
-    expect(applyStepProvider({}, 'notes', 'anthropic', catalogue)).toEqual({
-      SEARCH_NOTES_PROVIDER: 'anthropic',
-      SEARCH_NOTES_MODEL: 'a-notes',
+  it('sets a single model for the answering agent', () => {
+    expect(applyStepProvider({}, 'answer', 'anthropic', catalogue)).toEqual({
+      SEARCH_ANSWER_PROVIDER: 'anthropic',
+      SEARCH_ANSWER_MODEL: 'a-ans',
+      SEARCH_ANSWER_REASONING_EFFORT: 'a-e5',
     });
   });
 
@@ -86,18 +59,17 @@ describe('applyStepProvider', () => {
 });
 
 describe('applyGlobalProvider', () => {
-  it('moves the reader to the model the answer job moves to on Ollama', () => {
+  it('moves the answering agent to the model it takes on Ollama, and asks no retired key', () => {
     const changes = applyGlobalProvider({ ...allOn('openai'), SEARCH_ANSWER_MODEL: 'o-ans' }, 'ollama', catalogue);
 
     expect(changes['SEARCH_ANSWER_MODEL']).toBe('l-ans');
-    expect(changes['SEARCH_READER_MODEL']).toBe('l-ans');
-    expect(changes['SEARCH_NOTES_MODEL']).toBe('l-ans');
+    expect(Object.keys(changes).filter((key) => /SEARCH_(PLANNER|READER|NOTES)/.test(key))).toEqual([]);
   });
 
   it('changes every chat job and LLM_PROVIDER, and never the search index', () => {
     const values = { LLM_PROVIDER: 'openai', EMBEDDING_PROVIDER: 'openai', EMBEDDING_MODEL: 'x' };
     const changes = applyGlobalProvider(values, 'anthropic', catalogue);
-    expect(Object.keys(changes)).toHaveLength(17);
+    expect(Object.keys(changes)).toHaveLength(10);
     expect(changes['LLM_PROVIDER']).toBe('anthropic');
     expect(Object.keys(changes).some((k) => k.startsWith('EMBEDDING_'))).toBe(false);
     expect(changes['SEARCH_ANSWER_MODEL']).toBe('a-ans');
@@ -132,10 +104,10 @@ describe('describeSetup', () => {
   });
 
   it('detects a mixed setup and lists each step', () => {
-    const d = describeSetup({ ...allOn('openai'), SEARCH_NOTES_PROVIDER: 'ollama' });
+    const d = describeSetup({ ...allOn('openai'), SEARCH_ANSWER_PROVIDER: 'ollama' });
     expect(d.kind).toBe('mixed');
     if (d.kind === 'mixed') {
-      expect(d.byStep.notes).toBe('ollama');
+      expect(d.byStep.answer).toBe('ollama');
       expect(d.byStep.ocr).toBe('openai');
     }
   });
@@ -148,10 +120,10 @@ describe('describeSetup', () => {
     expect(describeSetup({})).toMatchObject({ kind: 'single', provider: 'openai' });
   });
 
-  it('resolves an unset note writer to the answer job, not LLM_PROVIDER', () => {
+  it('reads the provider set for answers, not LLM_PROVIDER, when it is set', () => {
     const d = describeSetup({ LLM_PROVIDER: 'openai', SEARCH_ANSWER_PROVIDER: 'ollama' });
     expect(d.kind).toBe('mixed');
-    if (d.kind === 'mixed') expect(d.byStep.notes).toBe('ollama');
+    if (d.kind === 'mixed') expect(d.byStep.answer).toBe('ollama');
   });
 
   it('resolves unset embeddings to openai whatever LLM_PROVIDER is', () => {
@@ -165,7 +137,7 @@ describe('summariseChanges', () => {
       summariseChanges([
         'OCR_PROVIDER',
         'OCR_MODELS',
-        'SEARCH_NOTES_MODEL',
+        'SEARCH_ANSWER_MODEL',
         'SEARCH_ANSWER_REASONING_EFFORT',
         'PAPERLESS_URL',
       ]),

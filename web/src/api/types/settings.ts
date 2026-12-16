@@ -91,6 +91,8 @@ export interface ProviderModel {
   output_per_mtok: number | null;
   cache_read_per_mtok: number | null;
   current: boolean;
+  /** False for a model that cannot call tools, so cannot be the answering agent; null when unknown. */
+  can_answer?: boolean | null;
 }
 
 /** One provider's per-step defaults and model list. */

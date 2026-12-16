@@ -101,10 +101,7 @@ _ANTHROPIC_CURRENT_MODELS = (
 _JOB_MODEL_KEYS = (
     "OCR_MODELS",
     "CLASSIFY_MODELS",
-    "SEARCH_PLANNER_MODEL",
     "SEARCH_ANSWER_MODEL",
-    "SEARCH_READER_MODEL",
-    "SEARCH_NOTES_MODEL",
 )
 
 # Cheapest first, as the Settings screen has always offered them.
@@ -633,6 +630,7 @@ def _model_entry(
     prices: dict[str, ModelPrice],
     *,
     current: bool,
+    can_answer: bool | None = None,
 ) -> ProviderModelResponse:
     price = prices.get(model_id)
     return ProviderModelResponse(
@@ -642,6 +640,7 @@ def _model_entry(
         output_per_mtok=price.output_per_mtok if price else None,
         cache_read_per_mtok=price.cache_read_per_mtok if price else None,
         current=current,
+        can_answer=can_answer,
     )
 
 
@@ -663,10 +662,12 @@ def _provider_defaults(
     )
 
 
-def _fetch_ollama_models(merged: dict[str, str]) -> list[str]:
-    """Return the ids ``GET {OLLAMA_BASE_URL}/models`` lists.
+def _fetch_ollama_models(merged: dict[str, str]) -> dict[str, bool | None]:
+    """Return the models ``GET {OLLAMA_BASE_URL}/models`` lists, each with whether
+    Ollama says it can call tools (``None`` when it could not be asked).
 
-    Raises :exc:`httpx.HTTPError`, :exc:`OSError` or :exc:`ValueError` on failure.
+    Raises :exc:`httpx.HTTPError`, :exc:`OSError` or :exc:`ValueError` when the
+    list itself cannot be read.
     """
     check_url_transport(merged, "OLLAMA_BASE_URL")
     base_url = merged["OLLAMA_BASE_URL"].strip().rstrip("/")
@@ -677,24 +678,52 @@ def _fetch_ollama_models(merged: dict[str, str]) -> list[str]:
         response = client.get(f"{base_url}/models", timeout=_OLLAMA_LIST_TIMEOUT)
         response.raise_for_status()
         data = response.json().get("data", [])
-    return [
-        entry["id"]
-        for entry in data
-        if isinstance(entry, dict) and isinstance(entry.get("id"), str)
-    ]
+        ids = [
+            entry["id"]
+            for entry in data
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+        ]
+        native = base_url.removesuffix("/v1")
+        return {
+            model_id: (
+                None
+                if _is_embedding_model(model_id)
+                else _ollama_can_call_tools(client, native, model_id)
+            )
+            for model_id in ids
+        }
 
 
-# (address, expiry on the monotonic clock, listed ids).
-_ollama_list_cache: tuple[str, float, list[str]] | None = None
+def _ollama_can_call_tools(
+    client: httpx.Client, native_url: str, model_id: str
+) -> bool | None:
+    """Whether Ollama's ``/api/show`` lists the ``tools`` capability; ``None`` if unknown."""
+    try:
+        response = client.post(
+            f"{native_url}/api/show",
+            json={"model": model_id},
+            timeout=_OLLAMA_LIST_TIMEOUT,
+        )
+        response.raise_for_status()
+        capabilities = response.json().get("capabilities")
+    except (httpx.HTTPError, ValueError):
+        return None
+    if not isinstance(capabilities, list):
+        return None
+    return "tools" in capabilities
+
+
+# (address, expiry on the monotonic clock, listed models with their tool support).
+_ollama_list_cache: tuple[str, float, dict[str, bool | None]] | None = None
 _ollama_list_lock = threading.Lock()
 
 
-def _listed_ollama_models(merged: dict[str, str]) -> list[str]:
+def _listed_ollama_models(merged: dict[str, str]) -> dict[str, bool | None]:
     """Return the models the saved Ollama server lists, cached; empty on failure."""
     global _ollama_list_cache  # noqa: PLW0603
     address = (merged.get("OLLAMA_BASE_URL") or "").strip()
     if not address:
-        return []
+        return {}
     with _ollama_list_lock:
         cached = _ollama_list_cache
         if cached and cached[0] == address and time.monotonic() < cached[1]:
@@ -707,10 +736,17 @@ def _listed_ollama_models(merged: dict[str, str]) -> list[str]:
                 "search.settings_ollama_models_unavailable",
                 error=describe_error(exc),
             )
-            listed = []
+            listed = {}
             ttl = _OLLAMA_LIST_FAILURE_TTL
         _ollama_list_cache = (address, time.monotonic() + ttl, listed)
         return listed
+
+
+def _ollama_label(model_id: str, can_answer: bool | None) -> str:
+    # The pickers show the label as is, so the missing ability is said in words.
+    if can_answer is False:
+        return f"{model_id} · cannot answer questions (no tool support)"
+    return model_id
 
 
 def _is_embedding_model(model_id: str) -> bool:
@@ -803,6 +839,7 @@ def _providers(app_db: sqlite3.Connection) -> ProvidersResponse:
         if model_id not in current_ids
     ]
     ollama_listed = _listed_ollama_models(merged)
+    ollama_ids = list(ollama_listed)
     return ProvidersResponse(
         providers={
             "openai": ProviderCatalogueResponse(
@@ -820,11 +857,17 @@ def _providers(app_db: sqlite3.Connection) -> ProvidersResponse:
             "ollama": ProviderCatalogueResponse(
                 defaults=_provider_defaults("ollama"),
                 models=[
-                    _model_entry(model_id, model_id, {}, current=True)
-                    for model_id in ollama_listed
+                    _model_entry(
+                        model_id,
+                        _ollama_label(model_id, ollama_listed[model_id]),
+                        {},
+                        current=True,
+                        can_answer=ollama_listed[model_id],
+                    )
+                    for model_id in ollama_ids
                     if not _is_embedding_model(model_id)
                 ],
-                embedding_models=_embedding_models("ollama", prices, ollama_listed),
+                embedding_models=_embedding_models("ollama", prices, ollama_ids),
                 embedding_default=_embedding_default("ollama"),
             ),
         }

@@ -611,3 +611,33 @@ class TestLookupSettings:
 def test_a_judge_pinned_to_anthropic_needs_no_anthropic_key(mocker) -> None:
     settings = _build(mocker, {**_MINIMAL_ENV, "SEARCH_JUDGE_PROVIDER": "anthropic"})
     assert settings.SEARCH_JUDGE_PROVIDER == "anthropic"
+
+
+def test_the_agent_limits_default_and_read_from_the_environment(mocker) -> None:
+    settings = _build(mocker, _MINIMAL_ENV)
+    assert settings.SEARCH_AGENT_MAX_STEPS == 30
+    assert settings.SEARCH_AGENT_MAX_TOOL_CHARS == 600_000
+    assert settings.SEARCH_AGENT_MAX_SECONDS == 240
+    settings = _build(
+        mocker,
+        {
+            **_MINIMAL_ENV,
+            "SEARCH_AGENT_MAX_STEPS": "5",
+            "SEARCH_AGENT_MAX_SECONDS": "900",
+        },
+    )
+    assert settings.SEARCH_AGENT_MAX_STEPS == 5
+    assert settings.SEARCH_AGENT_MAX_SECONDS == 900
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("SEARCH_AGENT_MAX_STEPS", "101"),
+        ("SEARCH_AGENT_MAX_TOOL_CHARS", "49999"),
+        ("SEARCH_AGENT_MAX_SECONDS", "29"),
+    ],
+)
+def test_an_agent_limit_out_of_range_is_refused(mocker, name: str, value: str) -> None:
+    with pytest.raises(ValueError, match=name):
+        _build(mocker, {**_MINIMAL_ENV, name: value})
