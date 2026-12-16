@@ -700,7 +700,7 @@ def test_which_documents_count_is_decided_by_the_answer_model_over_one_line_each
     assert "99.99" not in result.answer
 
 
-def test_every_document_left_out_is_counted_in_the_answer_and_its_coverage(
+def test_every_document_left_out_is_counted_in_the_coverage_not_the_answer(
     reader: StoreReader,
 ) -> None:
     client = _Client(
@@ -713,7 +713,7 @@ def test_every_document_left_out_is_counted_in_the_answer_and_its_coverage(
     letters = result.coverage.read - len(AMOUNTS)
     assert result.coverage.excluded == letters + 2
     assert result.coverage.relevant == len(AMOUNTS) - 2
-    assert f"{letters + 2} documents were judged not to be gas bills" in result.answer
+    assert "judged not to be" not in result.answer
 
 
 def test_a_document_left_out_once_is_looked_at_again_on_the_next_ask(

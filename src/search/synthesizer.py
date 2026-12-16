@@ -385,9 +385,8 @@ class Synthesizer(OpenAIChatMixin):
         The model writes placeholders and code fills them. A failed call, an
         unreadable reply, and a reply that writes a number of its own all give
         the answer code builds from the same values (``written=False``). How
-        many documents were judged not to count is always said, added by code
-        when the model left it out. The
-        status is always the one *facts* gives, never the model's.
+        many documents were judged not to count is said only when the
+        question asks what was left out. The status is always the one *facts* gives, never the model's.
 
         Raises:
             ProviderOutOfCreditError: the answer step's account is out of credit.
@@ -421,7 +420,7 @@ class Synthesizer(OpenAIChatMixin):
             answer = ""
         written = bool(answer)
         answer = answer or fallback_answer(facts)
-        # Documents left out are never left unsaid, whatever the model wrote.
+        # Said only when asked: the count is not a figure the person wanted.
         excluded = placeholder_values(facts).get("excluded")
         if excluded and excluded not in answer:
             answer = f"{answer} {excluded}."
