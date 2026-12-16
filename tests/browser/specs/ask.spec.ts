@@ -52,6 +52,29 @@ test('an answer names its sources and each one can be read', async ({ page }, te
   await capture(page, testInfo, 'answer');
 });
 
+test('on the narrowest phone the scope chip and the hint beside it read whole', async ({ page }, testInfo) => {
+  test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'A mouse needs no narrow phone.');
+  await page.setViewportSize({ width: 320, height: page.viewportSize()?.height ?? 852 });
+  await page.goto(askUrl(ASK.insurance));
+  await answers(page).getByRole('button', { name: 'Ask about these' }).click();
+  const input = page.getByRole('textbox', { name: /^Ask about / });
+  await expect(input).toBeVisible();
+  const clipped = await input.evaluate((el) => {
+    const bar = el.closest('form');
+    const label = bar?.querySelector('span[title]') as HTMLElement | null;
+    const style = getComputedStyle(el);
+    const ctx = document.createElement('canvas').getContext('2d');
+    if (ctx === null || label === null) throw new Error('no chip or canvas');
+    ctx.font = style.font;
+    const room = (el as HTMLInputElement).clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const hint = (el as HTMLInputElement).placeholder;
+    return { chip: label.scrollWidth > label.clientWidth, hint: ctx.measureText(hint).width > room };
+  });
+  await capture(page, testInfo, 'scoped-320');
+  expect(clipped).toEqual({ chip: false, hint: false });
+  await expectNoSidewaysScroll(page);
+});
+
 test('on a touch screen a citation can be tapped a finger wide around it', async ({ page }) => {
   test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'a mouse needs no wider target');
   await page.goto(askUrl(ASK.electricity));
