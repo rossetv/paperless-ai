@@ -64,6 +64,14 @@ class TaxonomyEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class DocumentStamp:
+    """What identifies one version of a document: its date and content hash."""
+
+    created: str | None
+    content_hash: str
+
+
+@dataclass(frozen=True, slots=True)
 class ChunkHit:
     """One chunk with its relevance score.
 

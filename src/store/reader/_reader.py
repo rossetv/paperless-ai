@@ -11,6 +11,7 @@ from store.models import (
     ChunkHit,
     DocumentBrowseQuery,
     DocumentPage,
+    DocumentStamp,
     DocumentSummary,
     FacetSet,
     FilterCatalog,
@@ -141,6 +142,26 @@ class StoreReader:
         See :func:`store.reader._counts.chunk_counts`.
         """
         return _counts.chunk_counts(self._conn, self._query_lock, document_ids)
+
+    def similar_document_scores(
+        self, query_embedding: Sequence[float], filters: SearchFilters
+    ) -> dict[int, float]:
+        """Return each matching document's best chunk similarity, no top-k.
+
+        See :func:`store.reader._counts.similar_document_scores`.
+        """
+        return _counts.similar_document_scores(
+            self._conn, self._query_lock, query_embedding, filters
+        )
+
+    def document_stamps(
+        self, document_ids: Collection[int]
+    ) -> dict[int, DocumentStamp]:
+        """Return the date and content hash of each of *document_ids*.
+
+        See :func:`store.reader._counts.document_stamps`.
+        """
+        return _counts.document_stamps(self._conn, self._query_lock, document_ids)
 
     def newest_document_chunks(
         self, document_ids: Collection[int], documents: int, per_doc: int
