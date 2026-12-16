@@ -91,7 +91,7 @@ Point everything at Ollama, embeddings included, and no OpenAI key is needed. Ad
     EMBEDDING_DIMENSIONS: "768"
 ```
 
-Pull `gemma3:27b` and `gemma3:12b` into Ollama first; they are the default models.
+Pull `gemma3:27b` and `gemma3:12b` (OCR and classification) and `qwen3:30b` (answering questions) into Ollama first; they are the default models.
 
 ## Connect an AI assistant
 
