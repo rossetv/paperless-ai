@@ -1,0 +1,887 @@
+"""The facts a set question's reader found in each document, and the answer worked out from them.
+
+A set question ("how much did I spend on gas in 2025") is answered by reading
+every candidate document on its own and copying typed values out of it. This
+module holds what that reading produces and everything done with it in code:
+
+- :func:`read_value` keeps a value only when it parses for its kind and its
+  verbatim quote, found in the document's own text, shows it;
+- :func:`aggregate` counts, adds up (in :class:`~decimal.Decimal`, per
+  currency), groups and orders the matching documents, and says whether the
+  result is complete: every candidate read, and every value it needs confirmed;
+- :func:`fill_placeholders`, :func:`fallback_answer` and :func:`build_blocks`
+  turn the result into words and blocks. A figure from a partial set always
+  carries its qualifier in the words, so it never reads as complete.
+
+Pure: no I/O, no model calls.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+from typing import TYPE_CHECKING, Literal, get_args
+
+from search.blocks import _UNSAFE, Block
+
+if TYPE_CHECKING:
+    from search.models import AnswerStatus
+
+Intent = Literal[
+    "lookup", "total", "count", "list", "compare", "trend", "latest", "earliest"
+]
+#: Every intent that reads the whole matching set instead of the top passages.
+SET_INTENTS: frozenset[str] = frozenset(get_args(Intent)) - {"lookup"}
+
+FieldKind = Literal["money", "number", "date", "text"]
+FIELD_KINDS: tuple[str, ...] = get_args(FieldKind)
+
+#: The fixed ``group_by`` words; a text field's name is the only other choice.
+GROUP_BY_WORDS = ("month", "year", "sender", "type")
+
+#: Every placeholder the answer writer may use; code puts the values in.
+PLACEHOLDERS = (
+    "count",
+    "total",
+    "average",
+    "highest",
+    "lowest",
+    "earliest",
+    "latest",
+    "change",
+    "missing",
+    "duplicates",
+    "matched",
+    "checked",
+)
+
+_MEASURED = frozenset({"total", "compare", "trend"})
+_PERIODS = ("month", "year")
+_MAX_TEXT = 120
+_MAX_QUOTE = 200
+_MAX_POINTS = 24
+_MAX_ROWS = 50
+_MAX_CITES = 20
+_UNDATED = "Undated"
+
+_NUMBER = re.compile(r"-?\d{1,12}(?:\.\d{1,4})?")
+_ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+_CURRENCY = re.compile(r"[A-Z]{3}")
+_NOT_DIGIT = re.compile(r"\D")
+_PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_]+)\s*\}\}")
+_SYMBOLS = {"GBP": "£", "EUR": "€", "USD": "$"}
+_CENT = Decimal("0.01")
+
+
+@dataclass(frozen=True, slots=True)
+class FactField:
+    """One value the reader copies from each matching document."""
+
+    name: str
+    kind: FieldKind
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
+class FactValue:
+    """A confirmed value: :class:`Decimal` for money and number, a
+    :class:`date` for a date, a string for text. ``currency`` is a three-letter
+    code, or ``""`` when the document does not show one (always ``""`` but for
+    money)."""
+
+    value: Decimal | date | str
+    currency: str
+    quote: str
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentFacts:
+    """What the reader found in one document.
+
+    ``values`` holds only confirmed values; ``unconfirmed`` names the fields
+    whose value was given but failed its check. ``truncated`` says the reader
+    saw only the start and end of a long document.
+    """
+
+    document_id: int
+    matches: bool
+    reason: str = ""
+    values: Mapping[str, FactValue] = field(default_factory=dict)
+    truncated: bool = False
+    unconfirmed: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ReadDocument:
+    """A document that was read, with the index fields the answer shows."""
+
+    facts: DocumentFacts
+    title: str | None = None
+    created: str | None = None
+    correspondent: str | None = None
+    document_type: str | None = None
+    content_hash: str | None = None
+
+    @property
+    def id(self) -> int:
+        return self.facts.document_id
+
+
+@dataclass(frozen=True, slots=True)
+class CurrencyTotal:
+    """The measure added up over the rows in one currency (``""``: not shown)."""
+
+    currency: str
+    total: Decimal
+    count: int
+    highest: tuple[Decimal, int]
+    lowest: tuple[Decimal, int]
+
+    @property
+    def average(self) -> Decimal:
+        return self.total / self.count
+
+
+@dataclass(frozen=True, slots=True)
+class Group:
+    """The rows sharing one month, year, sender, type or text value."""
+
+    label: str
+    count: int
+    totals: Mapping[str, Decimal]
+    document_ids: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SetFacts:
+    """A set question's answer, worked out in code from what was read.
+
+    ``rows`` are the matching documents, each scan counted once, oldest first
+    (undated last). ``missing`` are the rows whose measure could not be
+    confirmed. ``matched`` counts the candidates, ``checked`` those read.
+    ``chosen`` is the first matching candidate in reading order, which is the
+    answer to a latest or earliest question.
+    """
+
+    intent: Intent
+    fields: tuple[FactField, ...]
+    measure: FactField | None
+    date_field: FactField | None
+    rows: tuple[ReadDocument, ...]
+    duplicates: int
+    missing: tuple[int, ...]
+    totals: tuple[CurrencyTotal, ...]
+    group_by: str
+    groups: tuple[Group, ...]
+    change: Decimal | None
+    matched: int
+    checked: int
+    chosen: int | None
+    complete: bool
+
+
+# --------------------------------------------------------------------------
+# Reading one value
+
+
+def _fold(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def _digit_forms(number: str) -> set[str]:
+    """The digit strings a quote may show *number* as: ``1284.50`` is
+    ``128450`` or ``12845``; trailing zeros of the fraction may be left off."""
+    whole, _, fraction = number.lstrip("-").partition(".")
+    whole = whole.lstrip("0")
+    forms = {
+        whole + fraction[:n]
+        for n in range(len(fraction) + 1)
+        if not fraction[n:].strip("0")
+    }
+    forms.discard("")
+    return forms or {"0"}
+
+
+def read_value(
+    fact_field: FactField, value: str, *, currency: str, quote: str, text: str
+) -> FactValue | None:
+    """The reader's *value* for *fact_field*, or ``None`` unless it checks out.
+
+    It must parse for its kind, its *quote* must be in the document *text*
+    (case and whitespace aside), and the quote must show it: the number's
+    digits, or the date's year. An empty value (not stated) is ``None`` too.
+    """
+    value = value.strip()
+    quote = quote.strip()
+    if not value or not quote or len(quote) > _MAX_QUOTE:
+        return None
+    folded_quote = _fold(quote)
+    if not folded_quote or folded_quote not in _fold(text):
+        return None
+    parsed: Decimal | date | str
+    if fact_field.kind in ("money", "number"):
+        if not _NUMBER.fullmatch(value):
+            return None
+        quote_digits = _NOT_DIGIT.sub("", quote)
+        if not any(form in quote_digits for form in _digit_forms(value)):
+            return None
+        parsed = Decimal(value)
+    elif fact_field.kind == "date":
+        if not _ISO_DAY.fullmatch(value):
+            return None
+        try:
+            parsed = date.fromisoformat(value)
+        except ValueError:
+            return None
+        if str(parsed.year) not in quote:
+            return None
+    else:
+        if len(value) > _MAX_TEXT or _UNSAFE.search(value):
+            return None
+        parsed = value
+    code = currency.strip().upper() if fact_field.kind == "money" else ""
+    return FactValue(parsed, code if _CURRENCY.fullmatch(code) else "", quote)
+
+
+# --------------------------------------------------------------------------
+# Working the answer out
+
+
+def dedupe(rows: Sequence[ReadDocument]) -> tuple[tuple[ReadDocument, ...], int]:
+    """*rows* with each scan counted once (same content hash, lowest id kept),
+    in id order, and how many copies were dropped."""
+    kept: dict[str, ReadDocument] = {}
+    for row in sorted(rows, key=lambda r: r.id):
+        kept.setdefault(row.content_hash or f"#{row.id}", row)
+    return tuple(kept.values()), len(rows) - len(kept)
+
+
+def _created(row: ReadDocument) -> date | None:
+    try:
+        return date.fromisoformat((row.created or "")[:10])
+    except ValueError:
+        return None
+
+
+def _row_date(row: ReadDocument, date_field: FactField | None) -> date | None:
+    """The row's own date field when it has one, else its index date."""
+    if date_field is not None:
+        found = row.facts.values.get(date_field.name)
+        if found is not None and isinstance(found.value, date):
+            return found.value
+    return _created(row)
+
+
+def _amount(row: ReadDocument, measure: FactField) -> tuple[Decimal, str] | None:
+    """The row's confirmed measure and its currency; none from a truncated row,
+    whose amount may sit in the part left unread."""
+    found = row.facts.values.get(measure.name)
+    if row.facts.truncated or found is None or not isinstance(found.value, Decimal):
+        return None
+    return found.value, found.currency
+
+
+def _group_label(row: ReadDocument, group_by: str, date_field: FactField | None) -> str:
+    if group_by in _PERIODS:
+        day = _row_date(row, date_field)
+        if day is None:
+            return _UNDATED
+        return f"{day:%Y-%m}" if group_by == "month" else f"{day:%Y}"
+    if group_by == "sender":
+        return row.correspondent or "No sender"
+    if group_by == "type":
+        return row.document_type or "No type"
+    found = row.facts.values.get(group_by)
+    return str(found.value) if found is not None else "Not shown"
+
+
+def _groups(
+    rows: Sequence[ReadDocument],
+    group_by: str,
+    date_field: FactField | None,
+    measure: FactField | None,
+) -> tuple[Group, ...]:
+    members: dict[str, list[ReadDocument]] = {}
+    for row in rows:
+        members.setdefault(_group_label(row, group_by, date_field), []).append(row)
+    groups = []
+    for label, grouped in members.items():
+        totals: dict[str, Decimal] = {}
+        for row in grouped:
+            found = _amount(row, measure) if measure is not None else None
+            if found is not None:
+                value, currency = found
+                totals[currency] = totals.get(currency, Decimal(0)) + value
+        groups.append(Group(label, len(grouped), totals, tuple(r.id for r in grouped)))
+    if group_by in _PERIODS:
+        groups.sort(key=lambda g: (g.label == _UNDATED, g.label))
+    else:
+        groups.sort(
+            key=lambda g: (-sum(g.totals.values(), Decimal(0)), -g.count, g.label)
+        )
+    return tuple(groups)
+
+
+def _totals(
+    rows: Sequence[ReadDocument], measure: FactField
+) -> tuple[CurrencyTotal, ...]:
+    by_currency: dict[str, list[tuple[Decimal, int]]] = {}
+    for row in rows:
+        found = _amount(row, measure)
+        if found is not None:
+            by_currency.setdefault(found[1], []).append((found[0], row.id))
+    totals = [
+        CurrencyTotal(
+            currency,
+            sum((v for v, _ in values), Decimal(0)),
+            len(values),
+            max(values, key=lambda p: (p[0], -p[1])),
+            min(values, key=lambda p: (p[0], p[1])),
+        )
+        for currency, values in by_currency.items()
+    ]
+    totals.sort(key=lambda t: (t.currency == "", -t.count, t.currency))
+    return tuple(totals)
+
+
+def aggregate(
+    order: Sequence[int],
+    documents: Sequence[ReadDocument],
+    *,
+    intent: Intent,
+    fields: Sequence[FactField],
+    measure: str = "",
+    group_by: str = "",
+) -> SetFacts:
+    """Work out a set question's answer from the documents read.
+
+    *order* is every candidate's id in reading order; *documents* are those
+    that were read (any outside *order* are ignored). The answer is complete
+    when every candidate was read and, for a sum, every matching document's
+    measure was confirmed (a truncated document's is not). For latest and
+    earliest it is complete when the first matching candidate was read whole
+    and every candidate before it was read.
+    """
+    candidates = list(dict.fromkeys(order))
+    read = {d.id: d for d in documents}
+    checked = sum(1 for i in candidates if i in read)
+    date_field = next((f for f in fields if f.kind == "date"), None)
+    measure_field = next(
+        (
+            f
+            for f in fields
+            if intent in _MEASURED
+            and f.name == measure
+            and f.kind in ("money", "number")
+        ),
+        None,
+    )
+    rows, duplicates = dedupe(
+        [read[i] for i in candidates if i in read and read[i].facts.matches]
+    )
+    rows = tuple(
+        sorted(
+            rows,
+            key=lambda r: (
+                _row_date(r, date_field) is None,
+                _row_date(r, date_field) or date.min,
+                r.id,
+            ),
+        )
+    )
+    missing: tuple[int, ...] = ()
+    totals: tuple[CurrencyTotal, ...] = ()
+    if measure_field is not None:
+        missing = tuple(r.id for r in rows if _amount(r, measure_field) is None)
+        totals = _totals(rows, measure_field)
+
+    grouping = group_by
+    if intent in ("total", "trend") and grouping not in _PERIODS:
+        grouping = group_by if intent == "total" and group_by else "month"
+    groups = _groups(rows, grouping, date_field, measure_field) if grouping else ()
+    if (
+        grouping == "month"
+        and intent in ("total", "trend")
+        and len(groups) > _MAX_POINTS
+    ):
+        grouping = "year"
+        groups = _groups(rows, grouping, date_field, measure_field)
+
+    change: Decimal | None = None
+    dated = [g for g in groups if g.label != _UNDATED]
+    if intent == "trend" and len(totals) == 1 and len(dated) >= 2:
+        currency = totals[0].currency
+        change = dated[-1].totals.get(currency, Decimal(0)) - dated[0].totals.get(
+            currency, Decimal(0)
+        )
+
+    chosen: int | None = None
+    if intent in ("latest", "earliest"):
+        complete = checked == len(candidates)
+        for position, i in enumerate(candidates):
+            if i in read and read[i].facts.matches:
+                chosen = i
+                before = candidates[:position]
+                complete = not read[i].facts.truncated and all(
+                    j in read for j in before
+                )
+                break
+    else:
+        complete = checked == len(candidates) and not missing
+
+    return SetFacts(
+        intent=intent,
+        fields=tuple(fields),
+        measure=measure_field,
+        date_field=date_field,
+        rows=rows,
+        duplicates=duplicates,
+        missing=missing,
+        totals=totals,
+        group_by=grouping,
+        groups=groups,
+        change=change,
+        matched=len(candidates),
+        checked=checked,
+        chosen=chosen,
+        complete=complete,
+    )
+
+
+def answer_status(facts: SetFacts) -> AnswerStatus:
+    """``partial`` unless complete; then ``not_found`` when nothing matched
+    (a count of none is still a direct answer), else ``direct``."""
+    if not facts.complete:
+        return "partial"
+    if not facts.rows and facts.intent != "count":
+        return "not_found"
+    return "direct"
+
+
+# --------------------------------------------------------------------------
+# Words
+
+
+def format_amount(value: Decimal, currency: str, kind: str = "money") -> str:
+    """``£1,284.50``, ``-€3.20``, ``12.00 CHF``; a number without a currency
+    keeps its own decimals (``1,284.5``)."""
+    if kind == "money":
+        shown = value.quantize(_CENT, rounding=ROUND_HALF_UP)
+        digits = f"{abs(shown):,.2f}"
+    else:
+        shown = value
+        digits = f"{abs(value).normalize():,f}"
+    sign = "-" if shown < 0 else ""
+    symbol = _SYMBOLS.get(currency)
+    if symbol:
+        return f"{sign}{symbol}{digits}"
+    return f"{sign}{digits} {currency}" if currency else f"{sign}{digits}"
+
+
+def _documents(n: int) -> str:
+    return f"{n:,} document" if n == 1 else f"{n:,} documents"
+
+
+def _day(value: date) -> str:
+    return f"{value.day} {value:%B %Y}"
+
+
+def _measure_name(facts: SetFacts) -> str:
+    return facts.measure.name.replace("_", " ") if facts.measure else "value"
+
+
+def _qualifier(facts: SetFacts, kind: Literal["count", "value", "date"]) -> str:
+    """Why a figure is not the whole answer, or ``""`` when it is.
+
+    A count is exact once every candidate is read, missing amounts or not; a
+    date likewise. A sum or average is not while any amount is missing.
+    """
+    if facts.complete:
+        return ""
+    parts = []
+    if facts.checked < facts.matched:
+        parts.append(f"from the {_documents(facts.checked)} checked so far")
+    if kind == "value" and facts.missing:
+        parts.append(
+            f"leaving out {_documents(len(facts.missing))} whose "
+            f"{_measure_name(facts)} could not be confirmed"
+        )
+    if not parts and (kind == "value" or not facts.missing):
+        parts.append("from what could be read so far")
+    return f" ({', '.join(parts)})" if parts else ""
+
+
+def _join(items: Sequence[str]) -> str:
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def _per_currency(facts: SetFacts, show: Callable[[CurrencyTotal], str]) -> str:
+    def one(t: CurrencyTotal) -> str:
+        shown = show(t)
+        return (
+            f"{shown} with no currency shown"
+            if len(facts.totals) > 1 and not t.currency
+            else shown
+        )
+
+    text = _join([one(t) for t in facts.totals])
+    if len(facts.totals) > 1:
+        text += " (each currency added up on its own)"
+    return text
+
+
+def placeholder_values(facts: SetFacts) -> dict[str, str]:
+    """The text each placeholder stands for; one with no value is left out.
+
+    When the answer is not complete, every count, sum, average, extreme and
+    date carries its qualifier in its own text.
+    """
+    kind = facts.measure.kind if facts.measure else "money"
+
+    def amount(value: Decimal, currency: str) -> str:
+        return format_amount(value, currency, kind)
+
+    values = {
+        "count": _documents(len(facts.rows)) + _qualifier(facts, "count"),
+        "matched": f"{facts.matched:,}",
+        "checked": f"{facts.checked:,}",
+    }
+    value_note = _qualifier(facts, "value")
+    if facts.totals:
+        values["total"] = (
+            _per_currency(facts, lambda t: amount(t.total, t.currency)) + value_note
+        )
+        values["average"] = (
+            _per_currency(facts, lambda t: amount(t.average, t.currency))
+            + " per document"
+            + value_note
+        )
+        values["highest"] = (
+            _per_currency(
+                facts, lambda t: f"{amount(t.highest[0], t.currency)} [{t.highest[1]}]"
+            )
+            + value_note
+        )
+        values["lowest"] = (
+            _per_currency(
+                facts, lambda t: f"{amount(t.lowest[0], t.currency)} [{t.lowest[1]}]"
+            )
+            + value_note
+        )
+    dated = [(d, r.id) for r in facts.rows if (d := _row_date(r, facts.date_field))]
+    if dated:
+        date_note = _qualifier(facts, "date")
+        values["earliest"] = f"{_day(dated[0][0])} [{dated[0][1]}]{date_note}"
+        values["latest"] = f"{_day(dated[-1][0])} [{dated[-1][1]}]{date_note}"
+    if facts.change is not None:
+        periods = [g for g in facts.groups if g.label != _UNDATED]
+        span = f"from {periods[0].label} to {periods[-1].label}"
+        if facts.change == 0:
+            values["change"] = f"unchanged {span}{value_note}"
+        else:
+            direction = "up" if facts.change > 0 else "down"
+            shown = amount(abs(facts.change), facts.totals[0].currency)
+            values["change"] = f"{direction} {shown} {span}{value_note}"
+    if facts.missing:
+        cited = "".join(f"[{i}]" for i in facts.missing[:_MAX_CITES])
+        more = len(facts.missing) - _MAX_CITES
+        values["missing"] = (
+            f"{_documents(len(facts.missing))} "
+            f"{'matches' if len(facts.missing) == 1 else 'match'} but "
+            f"{'shows' if len(facts.missing) == 1 else 'show'} no "
+            f"{_measure_name(facts)} the app could confirm: {cited}"
+            + (f" and {more:,} more" if more > 0 else "")
+        )
+    if facts.duplicates:
+        values["duplicates"] = (
+            "1 document was a second copy and is counted once"
+            if facts.duplicates == 1
+            else f"{facts.duplicates:,} documents were second copies and are counted once"
+        )
+    return values
+
+
+def fill_placeholders(text: str, facts: SetFacts) -> str:
+    """*text* with each ``{{name}}`` replaced by its value; an unknown one,
+    or one with no value, is removed."""
+    values = placeholder_values(facts)
+    return _PLACEHOLDER.sub(lambda m: values.get(m.group(1).lower(), ""), text)
+
+
+def fallback_answer(facts: SetFacts) -> str:
+    """A plain answer built from the values alone, for when writing one fails."""
+    values = placeholder_values(facts)
+    if not facts.rows:
+        sentences = ["No documents match."]
+    elif facts.intent in ("latest", "earliest") and facts.chosen is not None:
+        sentences = [f"The {facts.intent} matching document is [{facts.chosen}]."]
+    else:
+        sentences = ["{{count}} match."]
+        if "total" in values:
+            sentences = ["{{count}} match; together they come to {{total}}."]
+        if "change" in values:
+            sentences.append("From the first period to the last, it went {{change}}.")
+        if facts.intent == "list" and "earliest" in values:
+            sentences.append("They run from {{earliest}} to {{latest}}.")
+        if "missing" in values:
+            sentences.append("{{missing}}.")
+        if "duplicates" in values:
+            sentences.append("{{duplicates}}.")
+    if facts.checked < facts.matched:
+        sentences.append(
+            "Checked {{checked}} of {{matched}} documents that could match."
+        )
+    return fill_placeholders(" ".join(sentences), facts)
+
+
+# --------------------------------------------------------------------------
+# Blocks
+
+
+def _plain(text: str | None, limit: int, fallback: str) -> str:
+    """*text* as one line with nothing the block reader refuses, cut to *limit*."""
+    cleaned = " ".join(_UNSAFE.sub(" ", text or "").split())
+    if not cleaned:
+        return fallback
+    return cleaned if len(cleaned) <= limit else cleaned[: limit - 1].rstrip() + "…"
+
+
+def _title(row: ReadDocument) -> str:
+    return _plain(row.title, 80, f"Document {row.id}")
+
+
+def _label(name: str) -> str:
+    return _plain(name.replace("_", " ").capitalize(), 40, "Value")
+
+
+_Money = tuple[Decimal, str]
+
+
+def _table(
+    title: str | None,
+    columns: Sequence[tuple[str, str]],
+    rows: Sequence[tuple[list[object], list[int], bool]],
+    *,
+    total: bool = False,
+) -> Block:
+    """A raw table; money cells come as ``(amount, currency)`` and become
+    numbers in the table's one currency, or text when the currencies differ."""
+    currencies = {
+        cell[1] for cells, _, _ in rows for cell in cells if isinstance(cell, tuple)
+    }
+    one = next(iter(currencies)) if len(currencies) == 1 else None
+    money_kind = "money" if one else "number" if one == "" else "text"
+    out_columns = [
+        {"label": label, "kind": money_kind if kind == "money" else kind}
+        for label, kind in columns
+    ]
+
+    def cell(value: object) -> object:
+        if isinstance(value, tuple):
+            amount, currency = value
+            return (
+                float(amount)
+                if money_kind != "text"
+                else format_amount(amount, currency)
+            )
+        if isinstance(value, Decimal):
+            return float(value)
+        return value
+
+    return {
+        "type": "table",
+        "title": title,
+        "currency": one or None,
+        "columns": out_columns,
+        "rows": [
+            {"cells": [cell(c) for c in cells], "cite": cite, "aggregate": counted}
+            for cells, cite, counted in rows[:_MAX_ROWS]
+        ],
+        "total": {"label": "Total"}
+        if total and money_kind in ("money", "number")
+        else None,
+    }
+
+
+def _cut_title(shown: int, of: int) -> str | None:
+    return f"First {shown:,} of {of:,}" if of > shown else None
+
+
+def _cell_of(row: ReadDocument, fact_field: FactField) -> object:
+    found = row.facts.values.get(fact_field.name)
+    if found is None:
+        return None
+    if fact_field.kind == "money" and isinstance(found.value, Decimal):
+        return (found.value, found.currency)
+    if isinstance(found.value, date):
+        return found.value.isoformat()
+    if isinstance(found.value, str):
+        return _plain(found.value, 80, "") or None
+    return found.value
+
+
+def _document_table(
+    facts: SetFacts, extra: Sequence[FactField], *, total: bool
+) -> Block:
+    columns = [("Date", "date"), ("Document", "text")]
+    columns += [(_label(f.name), f.kind) for f in extra]
+    rows: list[tuple[list[object], list[int], bool]] = []
+    for row in facts.rows[:_MAX_ROWS]:
+        day = _row_date(row, facts.date_field)
+        cells: list[object] = [day.isoformat() if day else None, _title(row)]
+        cells += [
+            _amount(row, f) if f is facts.measure else _cell_of(row, f) for f in extra
+        ]
+        rows.append((cells, [row.id], False))
+    return _table(_cut_title(len(rows), len(facts.rows)), columns, rows, total=total)
+
+
+def _group_table(facts: SetFacts, heading: str) -> Block | None:
+    if len(facts.totals) != 1 or facts.measure is None or not facts.groups:
+        return None
+    currency = facts.totals[0].currency
+    rows: list[tuple[list[object], list[int], bool]] = [
+        (
+            [
+                _plain(g.label, 80, "Not shown"),
+                Decimal(g.count),
+                (g.totals.get(currency, Decimal(0)), currency),
+            ],
+            list(g.document_ids[:_MAX_CITES]),
+            True,
+        )
+        for g in facts.groups
+    ]
+    columns = [
+        (heading, "text"),
+        ("Documents", "number"),
+        (_label(facts.measure.name), facts.measure.kind),
+    ]
+    return _table(_cut_title(min(len(rows), _MAX_ROWS), len(rows)), columns, rows)
+
+
+def _chart(facts: SetFacts, kind: Literal["bar", "line"]) -> Block | None:
+    """A chart of the groups' sums, when there is one currency and 3 to 24 of them."""
+    if len(facts.totals) != 1:
+        return None
+    currency = facts.totals[0].currency
+    groups = [g for g in facts.groups if g.label != _UNDATED]
+    if not 3 <= len(groups) <= _MAX_POINTS:
+        return None
+    sums = [g.totals.get(currency, Decimal(0)) for g in groups]
+    if kind == "bar" and any(s < 0 for s in sums):
+        return None
+    return {
+        "type": "chart",
+        "kind": kind,
+        "currency": currency or None,
+        "points": [
+            {
+                "label": _plain(g.label, 12, "Not shown"),
+                "value": float(s),
+                "cite": list(g.document_ids[:_MAX_CITES]),
+            }
+            for g, s in zip(groups, sums, strict=True)
+        ],
+    }
+
+
+def _total_figure(facts: SetFacts) -> Block | None:
+    if len(facts.totals) != 1 or facts.measure is None:
+        return None
+    one = facts.totals[0]
+    measure = facts.measure
+    amounts = [(found[0], r.id) for r in facts.rows if (found := _amount(r, measure))]
+    largest = sorted(amounts, key=lambda pair: (-pair[0], pair[1]))
+    return {
+        "type": "figure",
+        "aggregate": True,
+        "value": format_amount(one.total, one.currency, facts.measure.kind),
+        "label": f"Total of {_documents(one.count)}",
+        "cite": [i for _, i in largest[:_MAX_CITES]],
+    }
+
+
+def _trend_figure(facts: SetFacts) -> Block | None:
+    periods = [g for g in facts.groups if g.label != _UNDATED]
+    if facts.change is None or facts.measure is None:
+        return None
+    currency = facts.totals[0].currency
+    kind = facts.measure.kind
+    last = periods[-1]
+    shown = format_amount(abs(facts.change), currency, kind)
+    sign = "+" if facts.change > 0 else "-" if facts.change < 0 else ""
+    return {
+        "type": "figure",
+        "aggregate": True,
+        "value": format_amount(last.totals.get(currency, Decimal(0)), currency, kind),
+        "label": _plain(
+            f"{_label(facts.measure.name)} in {last.label}", 120, "Latest period"
+        ),
+        "cite": list(last.document_ids[:_MAX_CITES]),
+        "delta": {
+            "text": _plain(f"{sign}{shown} since {periods[0].label}", 60, "Change"),
+            "tone": "up"
+            if facts.change > 0
+            else "down"
+            if facts.change < 0
+            else "flat",
+        },
+    }
+
+
+_HEADINGS = {"month": "Month", "year": "Year", "sender": "Sender", "type": "Type"}
+
+
+def build_blocks(facts: SetFacts) -> list[Block]:
+    """The raw blocks for a set answer, built from the computed values.
+
+    Pass them through :func:`search.blocks.read_blocks`, with ``aggregates``
+    false unless the answer is complete, as any answer's blocks are. A sum
+    that is not complete gets only the table of the documents read. Latest
+    and earliest questions get none: their answer is the chosen document's.
+    """
+    if not facts.rows or facts.intent in ("lookup", "latest", "earliest"):
+        return []
+    measured = [facts.measure] if facts.measure else []
+    heading = _HEADINGS.get(facts.group_by) or _label(facts.group_by or "group")
+    blocks: list[Block | None]
+    if facts.intent == "count":
+        count_figure: Block = {
+            "type": "figure",
+            "aggregate": True,
+            "value": f"{len(facts.rows):,}",
+            "label": "Matching documents",
+            "cite": [r.id for r in facts.rows[:_MAX_CITES]],
+        }
+        blocks = [count_figure, _document_table(facts, [], total=False)]
+    elif facts.intent == "list":
+        extra = [f for f in facts.fields if f is not facts.date_field][:4]
+        blocks = [_document_table(facts, extra, total=False)]
+    elif not facts.complete:
+        # A sum per month or group over part of the set would read as that
+        # group's whole sum, even from one document; only the rows read stand.
+        blocks = [_document_table(facts, measured, total=False)]
+    elif facts.intent == "total":
+        if len(facts.rows) > _MAX_ROWS and len(facts.totals) == 1:
+            table = _group_table(facts, heading)
+        else:
+            table = _document_table(facts, measured, total=True)
+        bar = _chart(facts, "bar") if facts.group_by in _PERIODS else None
+        blocks = [_total_figure(facts), table, bar]
+    elif facts.intent == "compare":
+        blocks = [
+            _total_figure(facts),
+            _chart(facts, "bar"),
+            _group_table(facts, heading),
+        ]
+    else:
+        blocks = [
+            _trend_figure(facts),
+            _chart(facts, "line"),
+            _group_table(facts, heading),
+        ]
+    return [b for b in blocks if b is not None]
