@@ -1000,3 +1000,24 @@ def test_the_total_cap_stops_a_set_question_reading_and_it_answers_partial(
     assert client.fact_reader_calls == 0
     assert result.answer_status == "partial"
     assert result.continuation is not None and result.continuation.reason == "time"
+
+
+def test_a_set_answer_is_written_within_the_request_s_deadline(
+    reader: StoreReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from search.synthesizer import Synthesizer
+
+    seen: list[float | None] = []
+    real = Synthesizer.write_set_answer
+
+    def spy(self: Any, *args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs.get("deadline"))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Synthesizer, "write_set_answer", spy)
+
+    _ask(reader, _Client(_plan()), total_deadline_s=300)
+    _ask(reader, _Client(_plan()))
+
+    assert seen[0] is not None and seen[0] > time.monotonic() + 200
+    assert seen[1] is None

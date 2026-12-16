@@ -27,6 +27,7 @@ from search.deps import get_current_user, require_role
 from search.offload import LazySemaphore
 from search.routes import _search_stream, build_api_router
 from search.setup import SetupState
+from search.wire.search import SYNC_TOTAL_DEADLINE_S
 from search.wire import SearchRequest
 from store import SchemaNotReadyError
 from tests.helpers.factories import (
@@ -422,6 +423,7 @@ def test_search_with_a_key_may_spend_only_what_is_left_of_its_quota(
     # A synchronous caller is answered from what was read well before it
     # would give up waiting.
     assert kwargs["deadline_s"] == 45
+    assert kwargs["total_deadline_s"] == SYNC_TOTAL_DEADLINE_S
 
 
 @pytest.mark.anyio
