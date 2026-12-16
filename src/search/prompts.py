@@ -836,7 +836,9 @@ def _coverage_line(coverage: Coverage | None) -> str:
             f"\n\nYou are reading {coverage.read} documents. How many documents "
             "match in all is not known."
         )
-    what = "the filters" if coverage.basis == "filters" else "the search terms"
+    what = {"filters": "the filters", "keywords": "the search terms"}.get(
+        str(coverage.basis), "the search"
+    )
     return (
         f"\n\nDocuments matching {what}: {coverage.matched}. "
         f"You are reading {min(coverage.read, coverage.matched)} of them."
