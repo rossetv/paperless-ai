@@ -114,7 +114,7 @@ test('a finger on the handle drags the row and leaves the page where it was', as
   await context.close();
 });
 
-test('a backup’s own model id typed key by key stays in its box until Enter, then joins the list', async ({ page }) => {
+test('a backup’s own model id typed key by key becomes a backup at once, its box keeping the typing', async ({ page }) => {
   const target = stage('populated');
   await signIn(page, target, user(target, 'admin'));
   await page.goto(`${target.url}/settings/ai`);
@@ -124,13 +124,10 @@ test('a backup’s own model id typed key by key stays in its box until Enter, t
 
   await page.getByRole('button', { name: 'Add a backup' }).click();
   await page.getByRole('combobox', { name: 'Reading scans new backup' }).selectOption('__other__');
-  const box = page.getByRole('textbox', { name: 'Reading scans new backup, model ID' });
-  await box.pressSequentially('my-own-model');
-  await expect(box).toHaveValue('my-own-model');
-  await expect(box).toBeFocused();
-  await expect(list.getByRole('listitem')).toHaveCount(2);
-
-  await box.press('Enter');
+  await page.getByRole('textbox', { name: 'Reading scans new backup, model ID' }).pressSequentially('gpt-6-luna-2');
   await expect(list.getByRole('listitem')).toHaveCount(3);
-  await expect(page.getByRole('textbox', { name: 'Reading scans backup 2, model ID' })).toHaveValue('my-own-model');
+  const box = page.getByRole('textbox', { name: 'Reading scans backup 2, model ID' });
+  await expect(box).toHaveValue('gpt-6-luna-2');
+  await expect(box).toBeFocused();
+  await expect(page.getByText('1 unsaved change')).toBeVisible();
 });

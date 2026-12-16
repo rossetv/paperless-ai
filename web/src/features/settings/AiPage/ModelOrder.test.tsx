@@ -7,14 +7,14 @@ import { CATALOGUE } from './__fixtures__/catalogue';
 
 const START = ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-3-old'];
 
-function Controlled({ onChange }: { onChange: (next: string[]) => void }) {
-  const [models, setModels] = React.useState<string[]>(START);
+function Controlled({ onChange, start = START, listed = true }: { onChange: (next: string[]) => void; start?: string[]; listed?: boolean }) {
+  const [models, setModels] = React.useState<string[]>(start);
   return (
     <ModelOrder
       label="Reading scans"
       idBase="setting-OCR_MODELS"
       models={models}
-      options={modelOptions(CATALOGUE, 'anthropic', 'claude-sonnet-5-5')}
+      options={listed ? modelOptions(CATALOGUE, 'anthropic', 'claude-sonnet-5-5') : []}
       placeholder="claude-…"
       catalogue={CATALOGUE}
       onChange={(next) => {
@@ -25,9 +25,9 @@ function Controlled({ onChange }: { onChange: (next: string[]) => void }) {
   );
 }
 
-function setup() {
+function setup(start = START, listed = true) {
   const onChange = vi.fn<(next: string[]) => void>();
-  render(<Controlled onChange={onChange} />);
+  render(<Controlled onChange={onChange} start={start} listed={listed} />);
   return { onChange, last: () => onChange.mock.calls.at(-1)?.[0] };
 }
 
@@ -102,38 +102,40 @@ describe('ModelOrder', () => {
     expect(screen.getByRole('button', { name: 'Remove Claude Opus 5.5' })).toHaveFocus();
   });
 
-  it('types a new backup’s id letter by letter, adding it only once it is done', async () => {
-    const { onChange, last } = setup();
+  it('with no models listed, a new backup typed letter by letter becomes a row and keeps the focus', async () => {
+    const { last } = setup(START, false);
     await userEvent.click(screen.getByRole('button', { name: 'Add a backup' }));
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Reading scans new backup' }), '__other__');
-    const box = screen.getByRole('textbox', { name: 'Reading scans new backup, model ID' });
-    await userEvent.type(box, 'claude-own');
-    expect(onChange).not.toHaveBeenCalled();
+    await userEvent.type(screen.getByRole('textbox', { name: 'Reading scans new backup' }), 'my-model');
+    expect(last()).toEqual([...START, 'my-model']);
+    const box = screen.getByRole('textbox', { name: 'Reading scans backup 3' });
     expect(box).toHaveFocus();
-    expect(box).toHaveValue('claude-own');
-    await userEvent.keyboard('{Enter}');
-    expect(last()).toEqual([...START, 'claude-own']);
+    expect(box).toHaveValue('my-model');
   });
 
-  it('keeps a model while its typed id is cleared and retyped, and saves it when the box is left', async () => {
-    const { onChange, last } = setup();
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Reading scans backup 1' }), '__other__');
+  it('types a new backup’s id whole, even past a listed id on the way', async () => {
+    const { last } = setup();
+    await userEvent.click(screen.getByRole('button', { name: 'Add a backup' }));
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Reading scans new backup' }), '__other__');
+    await userEvent.type(screen.getByRole('textbox', { name: 'Reading scans new backup, model ID' }), 'claude-3-old-2');
+    expect(last()).toEqual([...START, 'claude-3-old-2']);
+    expect(screen.getByRole('textbox', { name: 'Reading scans backup 3, model ID' })).toHaveFocus();
+  });
+
+  it('keeps the typed box while an own id is retyped until it matches a listed one', async () => {
+    const { last } = setup(['claude-sonnet-5-5', 'my-own']);
     const box = screen.getByRole('textbox', { name: 'Reading scans backup 1, model ID' });
     await userEvent.clear(box);
-    await userEvent.type(box, 'claude-own');
-    expect(onChange).not.toHaveBeenCalled();
-    expect(box).toHaveFocus();
-    await userEvent.tab();
-    expect(last()).toEqual(['claude-sonnet-5-5', 'claude-own', 'claude-3-old']);
+    await userEvent.type(box, 'claude-opus-5-5');
+    expect(last()).toEqual(['claude-sonnet-5-5', 'claude-opus-5-5']);
+    expect(screen.getByRole('textbox', { name: 'Reading scans backup 1, model ID' })).toHaveFocus();
   });
 
-  it('waits for Enter even when the id typed so far is a listed model', async () => {
-    const { onChange, last } = setup();
-    await userEvent.click(screen.getByRole('button', { name: 'Add a backup' }));
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Reading scans new backup' }), '__other__');
-    await userEvent.type(screen.getByRole('textbox', { name: 'Reading scans new backup, model ID' }), 'claude-3-old-2{Enter}');
-    expect(onChange).toHaveBeenCalledTimes(1);
-    expect(last()).toEqual([...START, 'claude-3-old-2']);
+  it('keeps a cleared id as an empty model, and asks for one', async () => {
+    const { last } = setup(['claude-sonnet-5-5', 'my-own']);
+    await userEvent.clear(screen.getByRole('textbox', { name: 'Reading scans backup 1, model ID' }));
+    expect(last()).toEqual(['claude-sonnet-5-5', '']);
+    expect(screen.getByText('Enter a model id, or remove this backup.')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Reading scans backup 1, model ID' })).toHaveFocus();
   });
 
   it('after a removal with a new backup’s picker open, the focus goes to that picker', async () => {

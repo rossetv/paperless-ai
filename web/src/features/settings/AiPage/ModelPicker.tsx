@@ -76,12 +76,26 @@ export interface ModelPickerProps {
 /**
  * The one model picker for every job and provider: the catalogue's models, and "Other model…" to
  * type any id it does not list. With nothing listed (an Ollama that cannot say what it has, or a
- * catalogue still loading) the id is typed.
+ * catalogue still loading) the id is typed. Once the box for a typed id is open it stays open
+ * while the id is edited, even empty or matching a listed model, until a model is picked from
+ * the list or the value is changed from elsewhere.
  */
 export function ModelPicker({ id, label, value, options, placeholder, onChange, onType }: ModelPickerProps): React.ReactElement {
   const [otherChosen, setOtherChosen] = React.useState(false);
+  // The last id typed here, so a value that comes back from it is not taken for one from elsewhere.
+  const typed = React.useRef<string | null>(null);
+  const [seen, setSeen] = React.useState(value);
+  if (value !== seen) {
+    setSeen(value);
+    if (value !== typed.current) setOtherChosen(false);
+  }
+  const type = (next: string): void => {
+    typed.current = next;
+    setOtherChosen(true);
+    (onType ?? onChange)(next);
+  };
   if (options.length === 0) {
-    return <TextField id={id} label={label} mono placeholder={placeholder} value={value} onChange={onChange} />;
+    return <TextField id={id} label={label} mono placeholder={placeholder} value={value} onChange={type} />;
   }
   const custom = otherChosen || (value !== '' && !options.some((option) => option.id === value));
   return (
@@ -97,7 +111,10 @@ export function ModelPicker({ id, label, value, options, placeholder, onChange, 
         ]}
         onChange={(next) => {
           setOtherChosen(next === OTHER);
-          if (next !== OTHER) onChange(next);
+          if (next !== OTHER) {
+            typed.current = null;
+            onChange(next);
+          }
         }}
       />
       {custom && (
@@ -107,7 +124,7 @@ export function ModelPicker({ id, label, value, options, placeholder, onChange, 
           mono
           placeholder={placeholder}
           value={value}
-          onChange={onType ?? onChange}
+          onChange={type}
         />
       )}
     </div>

@@ -1050,6 +1050,23 @@ describe('SettingsScreen', () => {
       await waitFor(() => expect(savedChanges()['OCR_MODELS']).toMatch(/^gpt-5\.4-mini, ?my-model$/));
     });
 
+    it('a backup whose id is cleared blocks Save, saying so, and Discard leaves nothing unsaved', async () => {
+      await renderApi();
+      const ocr = await openJob('Reading scans');
+      await userEvent.selectOptions(within(ocr).getByRole('combobox', { name: 'Reading scans backup 1' }), '__other__');
+      await userEvent.clear(within(ocr).getByRole('textbox', { name: 'Reading scans backup 1, model ID' }));
+      expect(within(ocr).getByText('Enter a model id, or remove this backup.')).toBeInTheDocument();
+      expect(await screen.findByText('Model id missing')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Fix model' })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
+      expect(within(ocr).queryByText('Enter a model id, or remove this backup.')).toBeNull();
+      // The bar may still be on its way out; it no longer counts anything.
+      const left = screen.queryByText(/unsaved change|Model id missing/);
+      if (left !== null) expect(left.closest('[inert]')).not.toBeNull();
+      expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
+    });
+
     it('never locks Ollama: choosing it with no address opens the address and holds the save', async () => {
       await renderApi({ ...SETTINGS, OLLAMA_BASE_URL: '' });
       const ocr = await openJob('Reading scans');
