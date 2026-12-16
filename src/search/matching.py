@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 #: How far below a semantic search's closest document another may be and
 #: still count as similar. Relative, because absolute closeness differs a lot
 #: between embedding models.
-MARGIN = 0.10
+MARGIN = 0.08
 
 
 @dataclass(frozen=True, slots=True)
