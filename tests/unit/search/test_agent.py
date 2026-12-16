@@ -221,10 +221,10 @@ def test_each_ceiling_still_ends_in_the_last_text(tools, monkeypatch, ceiling) -
     # Two turns once the limit is reached, then the loop stops; a result cut
     # at the character limit already reaches it.
     refused = [s for s in result.steps if "limit reached" in s.summary]
-    assert len(refused) == (1 if "SEARCH_AGENT_MAX_TOOL_CHARS" in ceiling else 2)
+    assert len(refused) == (2 if "SEARCH_AGENT_MAX_TOOL_CHARS" in ceiling else 3)
     tool_steps = [s for s in result.steps if s.kind == "tool"]
     assert [s for s in tool_steps if s.detail.get("not_run") is True] == refused
-    assert len(model.requests) == len(tool_steps) + 1
+    assert len(model.requests) == len(tool_steps)
     # Every tool call in the saved conversation has its result.
     calls = [
         c["id"]
@@ -721,15 +721,31 @@ def test_one_turn_reads_no_more_than_the_character_limit(monkeypatch) -> None:
     assert result.budget_reached is True
 
 
-def test_the_last_turn_after_a_limit_can_only_answer(tools, monkeypatch) -> None:
+def test_the_last_turn_after_a_limit_is_told_to_answer_and_runs_no_tool(
+    tools, monkeypatch
+) -> None:
+    emitted: list[AgentStep] = []
     model = FakeModel(
         _turn("Let me check one more year.", [_call("list_filters", "l")])
     )
-    result = _run(model, monkeypatch, settings=_settings(SEARCH_AGENT_MAX_STEPS=1))
+    result = _run(
+        model,
+        monkeypatch,
+        settings=_settings(SEARCH_AGENT_MAX_STEPS=1),
+        emitted=emitted,
+    )
 
+    # Every turn is offered the same tools, so the cached prompt holds.
     offered = [[t.name for t in r["tools"]] for r in model.requests]
-    assert offered[-1] == ["final_answer"]
-    assert all("list_filters" in names for names in offered[:-1])
+    assert all(names == offered[0] for names in offered)
+    assert "list_filters" in offered[0]
+    # Only the turn before the last is told that only final_answer will run.
+    told = ["final_answer" in r["items"][-1]["content"] for r in model.requests[1:]]
+    assert told == [False] * (len(told) - 1) + [True]
+    assert tools["list_filters"] == [{}]
+    last = [s for s in emitted if s.finished is not None and s.kind == "tool"][-1]
+    assert last.detail["not_run"] is True
+    assert result.items[-1]["content"].startswith(LIMIT_TEXT)
     assert result.budget_reached is True
 
 
