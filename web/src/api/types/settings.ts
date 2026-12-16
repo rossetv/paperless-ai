@@ -99,7 +99,8 @@ export interface ProviderCatalogueEntry {
     ocr: ListStepDefaults;
     classify: ListStepDefaults;
     planner: SingleStepDefaults;
-    judge: SingleStepDefaults;
+    /** Noting each candidate document: a model only, as it has no thinking setting. */
+    notes: { model: string };
     /** Reading every document of a set question: a model only, as it has no thinking setting. */
     reader: { model: string };
     answer: SingleStepDefaults;

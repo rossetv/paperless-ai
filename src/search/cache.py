@@ -47,7 +47,7 @@ _MAX_ENTRIES = 512
 
 # Bump when code that finds or writes answers changes outside
 # _ANSWER_MODULES (whose source is hashed); stored answers then stop matching.
-ANSWER_PIPELINE_VERSION = 2
+ANSWER_PIPELINE_VERSION = 4
 
 # Modules whose source shapes an answer; an edit to any of them changes the
 # fingerprint. One not present in this build is skipped.
@@ -59,7 +59,10 @@ _ANSWER_MODULES = (
     "search.blocks",
     "search.refinement",
     "search.retriever",
-    "search.judge",
+    "search.lookup_path",
+    "search.note_reader",
+    "search.note_prompts",
+    "search.scan",
     "search.matching",
     "search.set_path",
     "search.facts",
@@ -84,6 +87,13 @@ _FINGERPRINT_EXCLUDED = frozenset(
         "SEARCH_KEY_DAILY_TOKEN_QUOTA",
         "SEARCH_CACHE_TTL_SECONDS",
         "EMBEDDING_MAX_CONCURRENT",
+        # Accepted and ignored: nothing reads them any more.
+        "SEARCH_GATE_JUDGE",
+        "SEARCH_GATE_RELEVANCE",
+        "SEARCH_JUDGE_PROVIDER",
+        "SEARCH_JUDGE_MODEL",
+        "SEARCH_JUDGE_REASONING_EFFORT",
+        "SEARCH_JUDGE_RATIONALES",
     }
 )
 _FINGERPRINT_EXTRA = frozenset(

@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
   await signIn(page, populated, user(populated, 'admin'));
   await page.goto(`${populated.url}/library`);
   await expect(page.getByRole('heading', { name: 'Library', level: 1 })).toBeVisible();
-  await expect(page.getByText('2,421 documents')).toBeVisible();
+  await expect(page.getByText('2,424 documents')).toBeVisible();
 });
 
 const rows = (page: import('@playwright/test').Page) => page.getByRole('link', { name: /./ }).filter({ has: page.locator('time') });
@@ -27,7 +27,7 @@ test('a tag filter narrows the library and Clear all brings it back', async ({ p
   await capture(page, testInfo, 'filtered');
 
   await page.getByRole('button', { name: 'Clear all' }).click();
-  await expect(page.getByText('2,421 documents')).toBeVisible();
+  await expect(page.getByText('2,424 documents')).toBeVisible();
   await expect(page).not.toHaveURL(/tag=/);
 });
 
@@ -40,7 +40,7 @@ test('the kind menu and the search box narrow the library', async ({ page }, tes
 
     await page.getByRole('button', { name: 'Contract' }).click();
     await page.getByRole('menuitemradio', { name: /^All kinds/ }).click();
-    await expect(page.getByText('2,421 documents')).toBeVisible();
+    await expect(page.getByText('2,424 documents')).toBeVisible();
   }
   await page.getByRole('searchbox', { name: 'Search the library' }).fill('boiler');
   await page.keyboard.press('Enter');
@@ -81,7 +81,7 @@ for (const [key, label] of [
 
     await page.goto(`${new URL(page.url()).origin}/library?sort=${key}`);
     await expect(page.getByRole('button', { name: `Sort: ${label} A to Z` })).toBeVisible();
-    await expect(page.getByText('2,421 documents')).toBeVisible();
+    await expect(page.getByText('2,424 documents')).toBeVisible();
     const ascending = await firstGroup();
     await expectNoSidewaysScroll(page);
     await capture(page, testInfo, `${key} A to Z`);
@@ -172,7 +172,7 @@ test('in the grid each month starts a row of its own under its own heading', asy
 
 test('in the grid each sender starts a row of its own under a heading as wide as the column', async ({ page }, testInfo) => {
   await page.goto(`${stage('populated').url}/library?view=grid&sort=sender`);
-  await expect(page.getByText('2,421 documents')).toBeVisible();
+  await expect(page.getByText('2,424 documents')).toBeVisible();
   const headings = page.getByRole('heading', { level: 2 });
   await expect(headings.first()).toBeVisible();
   expect(await headings.count()).toBeGreaterThan(1);
@@ -357,7 +357,7 @@ test('Back from a document lands where the list was left', async ({ page }) => {
 
   await page.goBack();
   await expect(page).toHaveURL(/\/library(\?|$)/);
-  await expect(page.getByText('2,421 documents')).toBeVisible();
+  await expect(page.getByText('2,424 documents')).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(before);
 });
 
@@ -381,7 +381,7 @@ test('Back from a document opened in the grid lands where the grid was left', as
 
   await page.goBack();
   await expect(page).toHaveURL(/\/library\?.*view=grid/);
-  await expect(page.getByText('2,421 documents')).toBeVisible();
+  await expect(page.getByText('2,424 documents')).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(before);
 });
 
@@ -396,6 +396,6 @@ test('a search that matches nothing says so and can be cleared', async ({ page }
   await capture(page, testInfo, 'empty');
 
   await page.getByRole('button', { name: 'Clear filters' }).click();
-  await expect(page.getByText('2,421 documents')).toBeVisible();
+  await expect(page.getByText('2,424 documents')).toBeVisible();
   await expect(page.getByText('No documents match.')).toBeHidden();
 });

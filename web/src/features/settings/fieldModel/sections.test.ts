@@ -14,7 +14,7 @@ const HOMES: Record<string, string[]> = {
     'OCR_PROVIDER', 'OCR_MODELS', 'OCR_REASONING_EFFORT',
     'CLASSIFY_PROVIDER', 'CLASSIFY_MODELS', 'CLASSIFY_REASONING_EFFORT',
     'SEARCH_PLANNER_PROVIDER', 'SEARCH_PLANNER_MODEL', 'SEARCH_PLANNER_REASONING_EFFORT',
-    'SEARCH_JUDGE_PROVIDER', 'SEARCH_JUDGE_MODEL', 'SEARCH_JUDGE_REASONING_EFFORT',
+    'SEARCH_NOTES_PROVIDER', 'SEARCH_NOTES_MODEL',
     'SEARCH_READER_PROVIDER', 'SEARCH_READER_MODEL',
     'SEARCH_ANSWER_PROVIDER', 'SEARCH_ANSWER_MODEL', 'SEARCH_ANSWER_REASONING_EFFORT',
     'EMBEDDING_PROVIDER', 'EMBEDDING_MODEL', 'EMBEDDING_DIMENSIONS',
@@ -30,8 +30,8 @@ const HOMES: Record<string, string[]> = {
   ],
   search: [
     'SEARCH_TOP_K', 'SEARCH_RELEVANCE_MIN_SIMILARITY', 'SEARCH_RELEVANCE_TIER_STRONG',
-    'SEARCH_GATE_JUDGE', 'SEARCH_IDENTITY_AWARE', 'SEARCH_MAX_REFINEMENTS', 'SEARCH_RELEVANCE_TIER_GOOD',
-    'SEARCH_RELEVANCE_TIER_PARTIAL', 'SEARCH_JUDGE_RATIONALES',
+    'SEARCH_IDENTITY_AWARE', 'SEARCH_MAX_REFINEMENTS', 'SEARCH_RELEVANCE_TIER_GOOD',
+    'SEARCH_RELEVANCE_TIER_PARTIAL', 'SEARCH_LOOKUP_CANDIDATES', 'SEARCH_LOOKUP_READ_TOKENS',
     'CHUNK_SIZE', 'CHUNK_OVERLAP', 'RECONCILE_INTERVAL', 'DELETION_SWEEP_INTERVAL', 'EMBEDDING_MAX_CONCURRENT',
   ],
   system: [
@@ -42,12 +42,12 @@ const HOMES: Record<string, string[]> = {
 };
 
 describe('settings pages', () => {
-  it('give each of the 81 keys exactly the page it belongs on', () => {
+  it('give each of the 80 keys exactly the page it belongs on', () => {
     expect(SETTINGS_PAGES.map((page) => page.id)).toEqual(Object.keys(HOMES));
     for (const page of SETTINGS_PAGES) {
       expect([...pageKeys(page)].sort()).toEqual([...(HOMES[page.id] ?? [])].sort());
     }
-    expect(SETTINGS_PAGES.flatMap(pageKeys)).toHaveLength(81);
+    expect(SETTINGS_PAGES.flatMap(pageKeys)).toHaveLength(80);
   });
 
   it('keep every provider, model and thinking choice on the AI page', () => {

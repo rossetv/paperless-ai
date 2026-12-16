@@ -102,9 +102,9 @@ _JOB_MODEL_KEYS = (
     "OCR_MODELS",
     "CLASSIFY_MODELS",
     "SEARCH_PLANNER_MODEL",
-    "SEARCH_JUDGE_MODEL",
     "SEARCH_ANSWER_MODEL",
     "SEARCH_READER_MODEL",
+    "SEARCH_NOTES_MODEL",
 )
 
 # Cheapest first, as the Settings screen has always offered them.
@@ -658,6 +658,7 @@ def _provider_defaults(
         planner=StepModelResponse(model=models.planner_model, effort=efforts.planner),
         judge=StepModelResponse(model=models.judge_model, effort=efforts.judge),
         reader=ReaderStepResponse(model=models.reader_model),
+        notes=ReaderStepResponse(model=models.notes_model),
         answer=StepModelResponse(model=models.answer_model, effort=efforts.answer),
     )
 
@@ -772,8 +773,8 @@ def _providers(app_db: sqlite3.Connection) -> ProvidersResponse:
         *defaults.ocr_models,
         *defaults.classify_models,
         defaults.planner_model,
-        defaults.judge_model,
         defaults.reader_model,
+        defaults.notes_model,
         defaults.answer_model,
     }
     # A model a saved job already runs on keeps its name, listed or not.

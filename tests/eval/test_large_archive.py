@@ -22,19 +22,25 @@ from store.writer import StoreWriter
 from tests.eval.archive import DIMENSIONS, FakeEmbeddingClient, RecordingLLM
 from tests.eval.large_archive import GAS_PAGES, UTILITIES, bill_id, seed_large_archive
 from tests.helpers.factories import make_search_settings
-from tests.helpers.llm import _make_spec, judge_response_json, planner_response_json
+from tests.helpers.llm import _make_spec, planner_response_json
 from tests.helpers.search import build_search_core
 
 ELECTRIC, GAS, WATER = UTILITIES
-# Small enough that a year of bills cannot all reach the answer step.
 TOP_K = 4
+READ_TOKENS = 48_000
+# Small enough that a year of bills cannot all be read whole: a bill is about
+# 22 tokens, and a small set is read within twice this.
+TIGHT = 100
 
 
 @pytest.fixture(scope="module")
 def archive(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Any, Any]]:
     path: Path = tmp_path_factory.mktemp("large") / "index.db"
     settings = make_search_settings(
-        INDEX_DB_PATH=str(path), EMBEDDING_DIMENSIONS=DIMENSIONS, SEARCH_TOP_K=TOP_K
+        INDEX_DB_PATH=str(path),
+        EMBEDDING_DIMENSIONS=DIMENSIONS,
+        SEARCH_TOP_K=TOP_K,
+        SEARCH_LOOKUP_READ_TOKENS=READ_TOKENS,
     )
     writer = StoreWriter(settings)
     try:
@@ -53,7 +59,6 @@ def _ask(
     synth: dict[str, object],
     order: str | None = None,
     set_question: bool | None = None,
-    judge: str | None = None,
     replies: list[dict[str, object]] | None = None,
     replan: list[dict[str, object]] | None = None,
     recorder: list[RecordingLLM] | None = None,
@@ -75,7 +80,6 @@ def _ask(
     llm = RecordingLLM(
         json.dumps(plan),
         [json.dumps(reply) for reply in [*(replies or []), synth]],
-        judge_response=judge,
         replan_response=(
             json.dumps({**plan, "specs": replan}) if replan is not None else None
         ),
@@ -84,9 +88,13 @@ def _ask(
         recorder.append(llm)
     if overrides:
         settings = make_search_settings(
-            INDEX_DB_PATH=settings.INDEX_DB_PATH,
-            EMBEDDING_DIMENSIONS=DIMENSIONS,
-            **overrides,
+            **{
+                "INDEX_DB_PATH": settings.INDEX_DB_PATH,
+                "EMBEDDING_DIMENSIONS": DIMENSIONS,
+                "SEARCH_TOP_K": TOP_K,
+                "SEARCH_LOOKUP_READ_TOKENS": READ_TOKENS,
+                **overrides,
+            }
         )
     core = build_search_core(
         settings=settings,
@@ -99,7 +107,22 @@ def _ask(
 
 
 def _read_ids(prompt: str) -> set[int]:
-    return {int(n) for n in re.findall(r"^\[(\d+)\]", prompt, re.MULTILINE)}
+    """The documents the answer step read, not those it has only notes on."""
+    data = prompt.split("<<<NOTES ")[0]
+    return {int(n) for n in re.findall(r"^\[(\d+)\]", data, re.MULTILINE)}
+
+
+def _whole_ids(prompt: str) -> set[int]:
+    """The documents the answer step read whole."""
+    data = prompt.split("<<<NOTES ")[0]
+    in_part = {int(n) for n in re.findall(r"^\[(\d+)\].*\(read in part\)", data, re.M)}
+    return _read_ids(prompt) - in_part
+
+
+def _noted_ids(prompt: str) -> set[int]:
+    """The documents the answer step was given only a note on."""
+    _, _, notes = prompt.partition("<<<NOTES ")
+    return {int(n) for n in re.findall(r"^\[(\d+)\]", notes, re.MULTILINE)}
 
 
 def _year_spec(utility: Any, year: int, **dates: str) -> dict[str, object]:
@@ -152,12 +175,13 @@ def test_a_yearly_total_reports_the_whole_year_and_drops_the_sum(
             _make_spec(mode="keyword", keywords=["electricity"], semantic=None),
         ],
         _total_reply(year_ids),
+        SEARCH_LOOKUP_READ_TOKENS=TIGHT,
     )
 
     assert result.coverage is not None
     assert result.coverage.matched == 12
     assert result.coverage.basis == "filters"
-    read = len(_read_ids(prompt) & set(year_ids))
+    read = len(_whole_ids(prompt) & set(year_ids))
     assert result.coverage.read == read < 12
     assert "Documents matching the filters: 12." in prompt
     assert f"You are reading {read} of them." in prompt
@@ -226,6 +250,7 @@ def test_a_list_of_every_bill_reports_its_coverage_on_the_wire(
         "List every bill from Rillwater Water in 2024",
         [_year_spec(WATER, 2024)],
         {"outcome": "answered", "answer": "These bills [x].", "citations": year_ids},
+        SEARCH_LOOKUP_READ_TOKENS=TIGHT,
     )
 
     coverage = to_search_response(result).model_dump()["coverage"]
@@ -282,6 +307,7 @@ def test_a_lookup_keeps_its_total_however_many_documents_match(
         _total_reply([newest]),
         order="newest",
         set_question=False,
+        SEARCH_LOOKUP_READ_TOKENS=TIGHT,
     )
 
     assert result.coverage is not None
@@ -304,11 +330,12 @@ def test_two_kinds_count_as_one_set(archive: tuple[Any, Any]) -> None:
         ],
         _total_reply(quarter),
         set_question=True,
+        SEARCH_LOOKUP_READ_TOKENS=TIGHT,
     )
 
     assert result.coverage is not None
     assert result.coverage.matched == 6
-    assert result.coverage.read == len(_read_ids(prompt) & set(quarter)) < 6
+    assert result.coverage.read == len(_whole_ids(prompt) & set(quarter)) < 6
     table = next(block for block in result.blocks if block["type"] == "table")
     assert table["total"] is None
 
@@ -355,6 +382,7 @@ def test_more_than_fifty_documents_read_can_cover_the_whole_set(
         set_question=True,
         SEARCH_TOP_K=100,
         SEARCH_PER_SPEC_K=100,
+        SEARCH_LOOKUP_CANDIDATES=100,
     )
 
     assert result.coverage is not None
@@ -373,6 +401,7 @@ def test_one_slot_goes_to_the_best_match_not_the_newest(
         {"outcome": "answered", "answer": "In March 2024.", "citations": [march]},
         order="newest",
         SEARCH_TOP_K=1,
+        SEARCH_LOOKUP_CANDIDATES=1,
     )
 
     assert _read_ids(prompt) == {march}
@@ -567,6 +596,9 @@ def test_a_broad_search_that_reads_an_out_of_year_bill_widens_the_count(
         set_question=True,
         SEARCH_TOP_K=20,
         SEARCH_PER_SPEC_K=20,
+        # Past the year's twelve bills, short of everything the broad search
+        # brings in.
+        SEARCH_LOOKUP_READ_TOKENS=200,
     )
 
     assert _read_ids(prompt) - set(year_ids), "an out-of-year document was read"
@@ -610,70 +642,65 @@ def test_a_lookup_keeps_what_the_recall_copy_brings(archive: tuple[Any, Any]) ->
     assert outside, "documents outside the year still reach the writer"
 
 
-def _judged_away(
+def _with_water_brought_in(
     archive: tuple[Any, Any],
     bills: list[int],
     spec: dict[str, object],
     **overrides: Any,
-) -> tuple[SearchResult, str, set[int]]:
-    """Ask for the bills' total while the judge drops every one of them it sees.
-
-    Returns the result, the answer step's prompt and the bills the judge saw.
-    """
+) -> tuple[SearchResult, str, list[RecordingLLM]]:
+    """Ask for the bills' total with a broad search that brings in water
+    bills, which are outside the set. Returns the result, the answer step's
+    prompt and the scripted model."""
     recorder: list[RecordingLLM] = []
     result, prompt = _ask(
         archive,
         "What did my electricity bills come to?",
-        # The broad search brings in water bills, which the judge keeps.
         [spec, _make_spec(semantic="water bill")],
         _total_reply(bills),
         set_question=True,
-        judge=judge_response_json(dropped_document_ids=bills),
         recorder=recorder,
-        SEARCH_GATE_JUDGE=True,
         **overrides,
     )
-    seen = _read_ids("\n".join(recorder[0].judge_prompts)) & set(bills)
-    return result, prompt, seen
+    return result, prompt, recorder
 
 
 YEAR_2025 = [bill_id(ELECTRIC, 2025, m) for m in range(1, 13)]
+WATER_BILLS = {bill_id(WATER, y, m) for y in (2023, 2024, 2025) for m in range(1, 13)}
 
 
-def test_the_fill_never_reads_a_document_the_judge_dropped(
+def test_a_set_question_reads_and_lists_only_its_set_whatever_else_is_found(
     archive: tuple[Any, Any],
 ) -> None:
     every = [bill_id(ELECTRIC, y, m) for y in (2023, 2024, 2025) for m in range(1, 13)]
-    result, prompt, rejected = _judged_away(
+    result, prompt, recorder = _with_water_brought_in(
         archive,
         every,
         _make_spec(semantic="electricity bill", correspondent=ELECTRIC.name),
-        SEARCH_TOP_K=10,
-        SEARCH_PER_SPEC_K=2,
+        SEARCH_LOOKUP_READ_TOKENS=TIGHT,
     )
 
+    retrieve = next(p for p in result.stats.trace.phases if p.phase == "retrieve")
+    found = {chunk["document_id"] for chunk in retrieve.detail["chunks"]}  # type: ignore[union-attr]
+    assert found & WATER_BILLS, "the broad search found water bills"
     read = _read_ids(prompt)
-    assert rejected, "the judge saw some of the bills"
-    assert read and read <= set(every) - rejected
+    assert read and read <= set(every)
+    assert _noted_ids(prompt) <= set(every)
     assert result.coverage is not None and result.coverage.matched == 36
 
 
-def test_with_every_set_document_judged_away_the_answer_is_partial(
+def test_no_document_of_the_set_is_left_out_so_the_total_stands(
     archive: tuple[Any, Any],
 ) -> None:
-    result, prompt, rejected = _judged_away(
-        archive,
-        YEAR_2025,
-        _year_spec(ELECTRIC, 2025),
-        SEARCH_TOP_K=20,
-        SEARCH_PER_SPEC_K=20,
+    result, prompt, _recorder = _with_water_brought_in(
+        archive, YEAR_2025, _year_spec(ELECTRIC, 2025)
     )
 
-    assert rejected == set(YEAR_2025)
-    assert not _read_ids(prompt) & rejected
-    assert result.coverage is not None and result.coverage.matched is None
-    assert result.answer_status == "partial"
-    assert all(block.get("total") is None for block in result.blocks)
+    assert _read_ids(prompt) == set(YEAR_2025)
+    assert result.coverage is not None
+    assert (result.coverage.matched, result.coverage.read) == (12, 12)
+    assert result.answer_status == "direct"
+    table = next(block for block in result.blocks if block["type"] == "table")
+    assert table["total"] == {"label": "Total"}
 
 
 def test_a_refinement_reads_nothing_from_outside_the_set(
@@ -698,29 +725,30 @@ def test_a_refinement_reads_nothing_from_outside_the_set(
     assert (result.coverage.matched, result.coverage.read) == (12, 12)
 
 
-def test_a_document_kept_earlier_is_read_once_the_set_takes_it_in(
+def test_a_document_found_earlier_is_read_once_the_set_takes_it_in(
     archive: tuple[Any, Any],
 ) -> None:
     water_2024 = {bill_id(WATER, 2024, m) for m in range(1, 13)}
     recorder: list[RecordingLLM] = []
-    _result, prompt = _ask(
+    result, prompt = _ask(
         archive,
         "What did electricity in 2025 and water in 2024 cost me?",
         [_year_spec(ELECTRIC, 2025), _make_spec(semantic="water bill 2024")],
         _total_reply(YEAR_2025),
         set_question=True,
-        judge=judge_response_json(relevant_document_ids=[]),
         replies=[{"outcome": "needs_more", "adjustment": "the water bills"}],
         replan=[_year_spec(ELECTRIC, 2025), _year_spec(WATER, 2024)],
         recorder=recorder,
-        SEARCH_GATE_JUDGE=True,
         SEARCH_TOP_K=20,
         SEARCH_PER_SPEC_K=20,
     )
 
-    first_judged = _read_ids(recorder[0].judge_prompts[0]) & water_2024
-    assert first_judged, "the first pass's judge kept some of 2024's water bills"
-    assert first_judged <= _read_ids(prompt)
+    retrieve = next(p for p in result.stats.trace.phases if p.phase == "retrieve")
+    found = {chunk["document_id"] for chunk in retrieve.detail["chunks"]}  # type: ignore[union-attr]
+    first_found = found & water_2024
+    assert first_found, "the first pass found some of 2024's water bills"
+    assert not first_found & _read_ids(recorder[0].synthesiser_prompts[0])
+    assert first_found <= _read_ids(prompt)
 
 
 def test_a_store_error_in_the_fill_keeps_the_reading_and_claims_no_total(
@@ -729,17 +757,22 @@ def test_a_store_error_in_the_fill_keeps_the_reading_and_claims_no_total(
     def broken(*_args: object, **_kwargs: object) -> object:
         raise StoreError("newest_document_chunks query failed")
 
+    gas = frozenset(
+        bill_id(GAS, y, m) for y in (2023, 2024, 2025) for m in range(1, 13)
+    )
+    # The set counted is the gas bills, none of which the search finds, so
+    # its newest are to be read, and reading them fails.
     monkeypatch.setattr(archive[1], "newest_document_chunks", broken)
+    monkeypatch.setattr(archive[1], "matching_document_ids", lambda _filters: gas)
     every = [bill_id(ELECTRIC, y, m) for y in (2023, 2024, 2025) for m in range(1, 13)]
-    result, prompt, _rejected = _judged_away(
+    result, prompt, _recorder = _with_water_brought_in(
         archive,
         every,
         _make_spec(semantic="electricity bill", correspondent=ELECTRIC.name),
-        SEARCH_TOP_K=10,
-        SEARCH_PER_SPEC_K=2,
     )
 
-    assert _read_ids(prompt), "the judged reading still reaches the writer"
+    assert _read_ids(prompt), "the reading still reaches the writer"
+    assert not _read_ids(prompt) & gas
     assert result.coverage is not None and result.coverage.matched is None
     assert result.answer_status == "partial"
 
@@ -802,46 +835,37 @@ def test_a_set_dropped_by_a_store_error_stays_dropped_after_a_re_plan(
     assert all(block.get("total") is None for block in result.blocks)
 
 
-def _refined_into_a_judged_set(
+def _refined_into_a_set(
     archive: tuple[Any, Any],
-) -> tuple[SearchResult, str, set[int]]:
-    """A set question whose re-plan names a set the judge mostly rejects.
-
-    The first pass finds no set; the re-plan's searches bring in electricity
-    bills, which the judge drops, so the reading is filled from the rest.
-    """
+) -> tuple[SearchResult, str]:
+    """A set question whose first pass finds no set and whose re-plan names
+    the electricity bills."""
     every = [bill_id(ELECTRIC, y, m) for y in (2023, 2024, 2025) for m in range(1, 13)]
-    recorder: list[RecordingLLM] = []
-    result, prompt = _ask(
+    return _ask(
         archive,
         "What did all my electricity bills come to?",
         [_make_spec(semantic="water bill")],
         _total_reply(every),
         set_question=True,
-        judge=judge_response_json(dropped_document_ids=every),
         replies=[{"outcome": "needs_more", "adjustment": "the electricity bills"}],
         replan=[_make_spec(semantic="electricity bill", correspondent=ELECTRIC.name)],
-        recorder=recorder,
-        SEARCH_GATE_JUDGE=True,
-        SEARCH_TOP_K=10,
-        SEARCH_PER_SPEC_K=2,
+        SEARCH_LOOKUP_READ_TOKENS=TIGHT,
     )
-    rejected = _read_ids("\n".join(recorder[0].judge_prompts)) & set(every)
-    return result, prompt, rejected
 
 
-def test_the_refinement_s_fill_never_reads_a_rejected_document(
+def test_the_refinement_s_fill_reads_only_the_set_it_named(
     archive: tuple[Any, Any],
 ) -> None:
-    result, prompt, rejected = _refined_into_a_judged_set(archive)
+    result, prompt = _refined_into_a_set(archive)
 
     every = {bill_id(ELECTRIC, y, m) for y in (2023, 2024, 2025) for m in range(1, 13)}
-    assert result.stats.refined and rejected
-    assert _read_ids(prompt) and _read_ids(prompt) <= every - rejected
+    assert result.stats.refined
+    assert _read_ids(prompt) and _read_ids(prompt) <= every
+    assert not (_read_ids(prompt) | _noted_ids(prompt)) & WATER_BILLS
 
 
 def test_the_refinement_s_sources_are_what_it_read(archive: tuple[Any, Any]) -> None:
-    result, prompt, _rejected = _refined_into_a_judged_set(archive)
+    result, prompt = _refined_into_a_set(archive)
 
     assert result.sources
     assert {source.document_id for source in result.sources} <= _read_ids(prompt)
@@ -972,6 +996,7 @@ def test_the_word_list_overrules_a_planner_that_calls_a_total_a_lookup(
         [_year_spec(WATER, 2024)],
         _total_reply(water_2024),
         set_question=False,
+        SEARCH_LOOKUP_READ_TOKENS=TIGHT,
     )
 
     _partial_with_no_total(result)
@@ -986,6 +1011,7 @@ def test_how_much_did_i_pay_is_a_set_question_without_the_planner_s_flag(
         "How much did I pay for water in 2024?",
         [_year_spec(WATER, 2024)],
         _total_reply(water_2024),
+        SEARCH_LOOKUP_READ_TOKENS=TIGHT,
     )
 
     _partial_with_no_total(result)
@@ -1001,6 +1027,7 @@ def test_a_total_over_several_documents_makes_it_a_set_question(
         [_year_spec(WATER, 2024)],
         _total_reply(water_2024),
         set_question=False,
+        SEARCH_LOOKUP_READ_TOKENS=TIGHT,
     )
 
     _partial_with_no_total(result)
@@ -1089,10 +1116,34 @@ def test_a_set_of_long_documents_that_fits_is_read_whole(
         set_question=True,
     )
 
-    # Every page of all three bills fits in what the answer step reads.
-    assert prompt.count("meter readings, page") == 3 * (GAS_PAGES - 1)
+    # Every page of all three bills fits in what the answer step reads; the
+    # other gas bills, listed by their notes after it, are not counted.
+    read = re.search(r"<<<DATA (\S+)>>>(.*?)<<<END DATA \1>>>", prompt, re.S)
+    assert read is not None
+    assert read.group(2).count("meter readings, page") == 3 * (GAS_PAGES - 1)
     assert result.coverage is not None
     assert (result.coverage.matched, result.coverage.read) == (3, 3)
     table = next(block for block in result.blocks if block["type"] == "table")
     assert table["total"] == {"label": "Total"}
     assert result.answer_status == "direct"
+
+
+def test_a_total_the_answer_calls_partial_is_not_shown_though_the_set_was_read(
+    archive: tuple[Any, Any],
+) -> None:
+    quarter = [bill_id(GAS, 2024, m) for m in (1, 2, 3)]
+    reply = {**_total_reply(quarter[:2]), "answer_status": "partial"}
+
+    result, _prompt = _ask(
+        archive,
+        "What did the gas bills come to in the first quarter of 2024?",
+        [_year_spec(GAS, 2024, date_to="2024-03-31")],
+        reply,
+    )
+
+    assert result.coverage is not None
+    assert (result.coverage.matched, result.coverage.read) == (3, 3)
+    wire = to_search_response(result)
+    _partial_with_no_total(result)
+    assert not any(block.get("aggregate") for block in wire.blocks)
+    assert wire.status_reason == "only 2 of 3 matching documents counted"

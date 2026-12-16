@@ -37,7 +37,7 @@ Each step can use its own provider: `openai`, `anthropic` or `ollama`. A step's 
 | `LLM_PROVIDER` | `openai` | `openai`, `anthropic` or `ollama`. In **Settings → AI**, the **Provider** switch sets this and every job's provider at once, with that provider's recommended models and thinking; the search index stays where it is. Nothing changes until saved. |
 | `OCR_PROVIDER`, `CLASSIFY_PROVIDER` | `LLM_PROVIDER` | Override the provider for one daemon. |
 | `SEARCH_PLANNER_PROVIDER`, `SEARCH_ANSWER_PROVIDER` | `LLM_PROVIDER` | Override the provider for one search stage. |
-| `SEARCH_JUDGE_PROVIDER` | `SEARCH_PLANNER_PROVIDER` | |
+| `SEARCH_NOTES_PROVIDER` | `SEARCH_ANSWER_PROVIDER` | Writes a one-line note on each candidate of a lookup ("what is the last payment on my car insurance"), so the answer model sees every candidate, not just the ones it reads in full. |
 | `SEARCH_READER_PROVIDER` | `SEARCH_ANSWER_PROVIDER` | Reads every document a question about a whole set covers ("how much did I spend on gas in 2025"). |
 | `OPENAI_API_KEY` | | Required while any step, or embeddings, uses OpenAI. Until the provider's key is set, here or in the first-run setup, the daemons wait. |
 | `ANTHROPIC_API_KEY` | | Required while any step uses Anthropic. Create one in the Claude Console, under *API keys*. Seeds the setting on first start only; after that, paste or change it in **Settings → AI**, under *Keys and addresses*. Stored like `OPENAI_API_KEY`. |
@@ -46,13 +46,12 @@ Each step can use its own provider: `openai`, `anthropic` or `ollama`. A step's 
 | `OCR_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain, tried in order. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b,gemma3:12b`. |
 | `CLASSIFY_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b,gemma3:12b`. |
 | `SEARCH_PLANNER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:12b`. |
-| `SEARCH_JUDGE_MODEL` | `gpt-6-luna` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:12b`. |
+| `SEARCH_NOTES_MODEL` | `gpt-6-luna` | Anthropic: `claude-haiku-5-5`. Ollama: the answer model. It only describes documents; it never removes one. |
 | `SEARCH_READER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b`. It only describes each document; the answer model decides which ones count. |
 | `SEARCH_ANSWER_MODEL` | `gpt-6.1-terra` | Anthropic: `claude-opus-5-5`. Ollama: `gemma3:27b`. |
 | `OCR_REASONING_EFFORT` | `none` | Each effort is one of `none`, `low`, `medium`, `high`, `xhigh`, or `max` (Anthropic only). Models that don't take the parameter ignore it. On Claude, `none` means low effort with thinking off. |
 | `CLASSIFY_REASONING_EFFORT` | `low` | |
 | `SEARCH_PLANNER_REASONING_EFFORT` | `medium` | |
-| `SEARCH_JUDGE_REASONING_EFFORT` | `none` | |
 | `SEARCH_ANSWER_REASONING_EFFORT` | `medium` | |
 
 Any Claude model id can be entered in a model field; the Anthropic entries above are the defaults.
@@ -131,7 +130,7 @@ Changing the embedding provider or model, or the chunk size or overlap, needs a 
 | `SEARCH_TLS_KEY_FILE` | unset | Environment only. The unencrypted PEM private key for `SEARCH_TLS_CERT_FILE`. The server will not start if only one of the two is set, or if either file cannot be read. |
 | `SEARCH_SESSION_TTL` | `604800` | Seconds a "keep me signed in" session lasts. Other sessions last 8 hours. |
 | `SEARCH_MAX_CONCURRENT` | `4` | Searches answered at once. |
-| `SEARCH_KEY_DAILY_TOKEN_QUOTA` | `1000000` | LLM tokens one API key may spend per UTC day on answered searches (`/api/search` and the MCP `deep_search` tool). An answer is estimated to cost 15,000 to 35,000 tokens at the default search settings, so the default allows a few dozen a day. A question about a whole set (a total, a count, every bill of a kind) reads each matching document, up to 300 at a time: about 800 tokens a document, so about 250,000 for 300, a quarter of the default. When reading would pass what the key has left today, it stops and answers from what it read. `0` for no limit. Signed-in users are never limited. |
+| `SEARCH_KEY_DAILY_TOKEN_QUOTA` | `0` | LLM tokens one API key may spend per UTC day on answered searches (`/api/search` and the MCP `deep_search` tool). `0`, the default, is no limit: a lookup notes up to 50 documents, so any fixed default would cut a key off mid-day. A key that never had a value set is now unlimited; one set by hand keeps its value. A question about a whole set reads up to 300 documents at about 800 tokens each, so about 250,000 tokens. When reading would pass what the key has left today, it stops and answers from what it read. Signed-in users are never limited. |
 | `SEARCH_CACHE_TTL_SECONDS` | `14400` | How long answers stay in memory; `0` turns answer caching off. Answers are also saved, so a repeat question is answered after a restart, until the index or an answer setting changes (or 30 days pass). |
 | `SEARCH_TOP_K` | `10` | Documents the answer is written from. |
 | `SEARCH_MAX_REFINEMENTS` | `1` | Extra retrieve-and-answer rounds when the first answer falls short. Each round costs several LLM calls. |
@@ -139,10 +138,11 @@ Changing the embedding provider or model, or the chunk size or overlap, needs a 
 | `SEARCH_MIN_QUERY_CHARS` | `2` | Shorter queries are rejected before any LLM call. |
 | `SEARCH_SKIP_PLANNER_FOR_TRIVIAL` | `false` | Skip the planner for short plain keyword queries. |
 | `SEARCH_GATE_ADEQUACY` | `true` | Let the planner ask for a clearer question. |
-| `SEARCH_GATE_RELEVANCE` | `true` | Answer "no matches", without writing an answer, when nothing retrieved is close. |
 | `SEARCH_RELEVANCE_MIN_SIMILARITY` | `0.60` | Similarity below which, with no keyword hit, nothing counts as close. |
-| `SEARCH_GATE_JUDGE` | `true` | A cheap model drops irrelevant documents before the answer is written. |
-| `SEARCH_JUDGE_RATIONALES` | `true` | The judge gives a one-line reason per document, shown in the trace. |
+| `SEARCH_LOOKUP_CANDIDATES` | `50` | Candidates a lookup gathers and notes, from 10 to 200. |
+| `SEARCH_LOOKUP_READ_TOKENS` | `48000` | Tokens of full text a lookup reads before answering, from 8,000 to 100,000. What does not fit is listed by its note, and the answer can ask for more. |
+| `SEARCH_LOOKUP_SCAN` | `off` | Internal, not in Settings. `on` orders a lookup's candidates by a question-aware scan instead of retrieval order. |
+| `SEARCH_JUDGE_*`, `SEARCH_GATE_JUDGE`, `SEARCH_GATE_RELEVANCE` | | No longer used and not shown in Settings. A value still set is accepted and ignored: no cheap step removes a document, and a weak match never ends a search by itself. |
 | `SEARCH_RELEVANCE_TIER_STRONG` | `0.70` | Similarity for a "Strong match" badge. |
 | `SEARCH_RELEVANCE_TIER_GOOD` | `0.66` | Similarity for "Good match". |
 | `SEARCH_RELEVANCE_TIER_PARTIAL` | `0.60` | Similarity for "Partial match"; below it, "Weak match". |

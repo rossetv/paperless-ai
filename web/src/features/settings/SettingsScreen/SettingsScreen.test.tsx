@@ -16,7 +16,7 @@ const SETTINGS = {
   OCR_PROVIDER: 'openai',
   CLASSIFY_PROVIDER: 'openai',
   SEARCH_PLANNER_PROVIDER: 'openai',
-  SEARCH_JUDGE_PROVIDER: 'openai',
+  SEARCH_NOTES_PROVIDER: 'openai',
   SEARCH_READER_PROVIDER: 'openai',
   SEARCH_ANSWER_PROVIDER: 'openai',
   OPENAI_API_KEY: '********',
@@ -27,20 +27,19 @@ const SETTINGS = {
   CLASSIFY_REASONING_EFFORT: 'low',
   SEARCH_TOP_K: 10,
   SEARCH_MAX_REFINEMENTS: 1,
+  SEARCH_LOOKUP_CANDIDATES: 50,
+  SEARCH_LOOKUP_READ_TOKENS: 48_000,
   SEARCH_PLANNER_MODEL: 'gpt-5.4-mini',
   SEARCH_PLANNER_REASONING_EFFORT: 'low',
   SEARCH_ANSWER_MODEL: 'gpt-5.4',
   SEARCH_ANSWER_REASONING_EFFORT: 'medium',
-  SEARCH_JUDGE_MODEL: 'gpt-5.4-mini',
-  SEARCH_JUDGE_REASONING_EFFORT: 'low',
+  SEARCH_NOTES_MODEL: 'gpt-6-luna',
   SEARCH_READER_MODEL: 'gpt-5.4',
   SEARCH_MAX_CONCURRENT: 4,
   SEARCH_SESSION_TTL: 604800,
   SEARCH_SERVER_HOST: '0.0.0.0',
   SEARCH_SERVER_PORT: 8080,
-  SEARCH_GATE_JUDGE: true,
   SEARCH_IDENTITY_AWARE: true,
-  SEARCH_JUDGE_RATIONALES: false,
   SEARCH_RELEVANCE_MIN_SIMILARITY: 0.6,
   SEARCH_RELEVANCE_TIER_STRONG: 0.7,
   SEARCH_RELEVANCE_TIER_GOOD: 0.66,
@@ -974,7 +973,7 @@ describe('SettingsScreen', () => {
       'OCR_PROVIDER',
       'CLASSIFY_PROVIDER',
       'SEARCH_PLANNER_PROVIDER',
-      'SEARCH_JUDGE_PROVIDER',
+      'SEARCH_NOTES_PROVIDER',
       'SEARCH_READER_PROVIDER',
       'SEARCH_ANSWER_PROVIDER',
     ];
@@ -1110,6 +1109,7 @@ describe('SettingsScreen', () => {
       expect(optionTexts(select)).toEqual([
         'Opus 5.5 · $4 / $20 · recommended',
         'Sonnet 5.5 · $2 / $10',
+        'Haiku 5.5 · $1 / $5',
         'Claude 3 Old',
         'Other model…',
       ]);
@@ -1145,8 +1145,8 @@ describe('SettingsScreen', () => {
         SEARCH_ANSWER_PROVIDER: 'anthropic',
         SEARCH_ANSWER_MODEL: 'claude-sonnet-5-5',
         SEARCH_ANSWER_REASONING_EFFORT: 'medium',
-        SEARCH_JUDGE_PROVIDER: 'ollama',
-        SEARCH_JUDGE_MODEL: 'gemma3:12b',
+        SEARCH_NOTES_PROVIDER: 'ollama',
+        SEARCH_NOTES_MODEL: 'gemma3:12b',
       });
       // A dropdown, so six levels fit a phone as well as a wide screen.
       const claude = within(await openJob('Writing answers')).getByRole('combobox', { name: 'Writing answers thinking' });
@@ -1154,7 +1154,7 @@ describe('SettingsScreen', () => {
       expect(claude).toHaveValue('medium');
       const openai = within(await openJob('Understanding questions')).getByRole('combobox', { name: 'Understanding questions thinking' });
       expect(within(openai).getAllByRole('option').map((o) => o.textContent)).toEqual(['Off', 'Low', 'Medium', 'High', 'Extra high']);
-      expect(within(await openJob('Checking documents')).queryByRole('combobox', { name: /thinking/ })).toBeNull();
+      expect(within(await openJob('Noting documents')).queryByRole('combobox', { name: /thinking/ })).toBeNull();
     });
 
     it('shows the saved search index width, and says when the model makes another', async () => {
@@ -1197,7 +1197,7 @@ describe('SettingsScreen', () => {
     it('names each question job a provider runs when they are split', async () => {
       await renderApi({ ...SETTINGS, SEARCH_ANSWER_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' });
       expect(within(screen.getByRole('region', { name: 'OpenAI' })).getByText(/^Used for:/)).toHaveTextContent(
-        'Used for: reading scans, sorting, understanding questions, checking documents, reading documents, search index',
+        'Used for: reading scans, sorting, understanding questions, noting documents, reading documents, search index',
       );
       expect(within(screen.getByRole('region', { name: 'Anthropic' })).getByText(/^Used for:/)).toHaveTextContent('Used for: writing answers');
     });
@@ -1241,8 +1241,8 @@ describe('SettingsScreen', () => {
         SEARCH_PLANNER_PROVIDER: 'anthropic',
         SEARCH_PLANNER_MODEL: 'claude-sonnet-5-5',
         SEARCH_PLANNER_REASONING_EFFORT: 'medium',
-        SEARCH_JUDGE_PROVIDER: 'anthropic',
-        SEARCH_JUDGE_MODEL: 'claude-sonnet-5-5',
+        SEARCH_NOTES_PROVIDER: 'anthropic',
+        SEARCH_NOTES_MODEL: 'claude-haiku-5-5',
         SEARCH_READER_PROVIDER: 'anthropic',
         SEARCH_READER_MODEL: 'claude-sonnet-5-5',
         SEARCH_ANSWER_PROVIDER: 'anthropic',
@@ -1263,18 +1263,17 @@ describe('SettingsScreen', () => {
       expect(screen.getByText('Mixed: each job is set below.')).toBeInTheDocument();
     });
 
-    it('keeps an unset judge where it is shown when only the question job moves', async () => {
-      const judgeKeys = ['SEARCH_JUDGE_PROVIDER', 'SEARCH_JUDGE_MODEL', 'SEARCH_JUDGE_REASONING_EFFORT'];
-      await renderApi({ ...SETTINGS, SEARCH_JUDGE_MODEL: 'gpt-6-luna', SEARCH_JUDGE_REASONING_EFFORT: 'none' }, { defaultKeys: new Set(judgeKeys) });
-      expect(within(await openJob('Checking documents')).getByText(/Follows Understanding questions/)).toBeInTheDocument();
-      await userEvent.click(within(await openJob('Understanding questions')).getByRole('radio', { name: 'Anthropic' }));
+    it('keeps an unset note writer where it is shown when only the answer job moves', async () => {
+      const notesKeys = ['SEARCH_NOTES_PROVIDER', 'SEARCH_NOTES_MODEL'];
+      await renderApi(SETTINGS, { defaultKeys: new Set(notesKeys) });
+      expect(within(await openJob('Noting documents')).getByText(/Follows Writing answers/)).toBeInTheDocument();
+      await userEvent.click(within(await openJob('Writing answers')).getByRole('radio', { name: 'Anthropic' }));
       await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
       await waitFor(() =>
         expect(savedChanges()).toMatchObject({
-          SEARCH_PLANNER_PROVIDER: 'anthropic',
-          SEARCH_JUDGE_PROVIDER: 'openai',
-          SEARCH_JUDGE_MODEL: 'gpt-6-luna',
-          SEARCH_JUDGE_REASONING_EFFORT: 'none',
+          SEARCH_ANSWER_PROVIDER: 'anthropic',
+          SEARCH_NOTES_PROVIDER: 'openai',
+          SEARCH_NOTES_MODEL: 'gpt-6-luna',
         }),
       );
     });
@@ -1294,11 +1293,23 @@ describe('SettingsScreen', () => {
       );
     });
 
-    it('leaves a judge saved on its own provider out of a question-job-only save', async () => {
-      await renderApi({ ...SETTINGS, SEARCH_JUDGE_MODEL: 'gpt-6-luna', SEARCH_JUDGE_REASONING_EFFORT: 'none' });
-      await userEvent.click(within(await openJob('Understanding questions')).getByRole('radio', { name: 'Anthropic' }));
+    it('leaves a note writer saved on its own provider out of an answer-job-only save', async () => {
+      await renderApi(SETTINGS);
+      await userEvent.click(within(await openJob('Writing answers')).getByRole('radio', { name: 'Anthropic' }));
       await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
-      await waitFor(() => expect(savedChanges()).not.toHaveProperty('SEARCH_JUDGE_PROVIDER'));
+      await waitFor(() => expect(savedChanges()).not.toHaveProperty('SEARCH_NOTES_PROVIDER'));
+    });
+
+    it('moves the note writer with the whole-screen switch and leaves no judge row on the page', async () => {
+      await renderApi();
+      expect(screen.queryByRole('group', { name: 'Checking documents' })).toBeNull();
+      expect(screen.queryByText('Checking documents')).toBeNull();
+      await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Provider for every job' })).getByRole('radio', { name: 'Anthropic' }));
+      await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
+      await waitFor(() =>
+        expect(savedChanges()).toMatchObject({ SEARCH_NOTES_PROVIDER: 'anthropic', SEARCH_NOTES_MODEL: 'claude-haiku-5-5' }),
+      );
+      expect(savedChanges()).not.toHaveProperty('SEARCH_JUDGE_PROVIDER');
     });
 
     it('never offers Anthropic for the search index, and the switch leaves the index alone', async () => {
@@ -1517,7 +1528,7 @@ describe('SettingsScreen', () => {
     });
   });
 
-  it('renders each of the 81 keys on exactly one page, and every AI choice on the AI page alone', async () => {
+  it('renders each of the 80 keys on exactly one page, and every AI choice on the AI page alone', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     const router = renderScreen('/settings');
     await screen.findByRole('heading', { level: 1, name: 'Overview' });
@@ -1532,7 +1543,7 @@ describe('SettingsScreen', () => {
       expect([...shown].sort()).toEqual([...pageKeys(page)].sort());
       for (const key of shown) homes.set(key, [...(homes.get(key) ?? []), page.id]);
     }
-    expect(homes.size).toBe(81);
+    expect(homes.size).toBe(80);
     for (const [key, pages] of homes) {
       expect(pages, key).toHaveLength(1);
       if (/^(OCR|CLASSIFY|SEARCH_[A-Z]+|EMBEDDING)_(PROVIDER|MODELS?|REASONING_EFFORT)$/.test(key)) expect(pages).toEqual(['ai']);

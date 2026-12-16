@@ -306,7 +306,7 @@ describe('SetupWizard: connections', () => {
   it('shows the provider every job already runs on', async () => {
     const saved = [
       ...FRESH_SETTINGS,
-      ...['OCR_PROVIDER', 'CLASSIFY_PROVIDER', 'SEARCH_PLANNER_PROVIDER', 'SEARCH_JUDGE_PROVIDER', 'SEARCH_ANSWER_PROVIDER'].map((key) =>
+      ...['OCR_PROVIDER', 'CLASSIFY_PROVIDER', 'SEARCH_PLANNER_PROVIDER', 'SEARCH_NOTES_PROVIDER', 'SEARCH_ANSWER_PROVIDER'].map((key) =>
         setting(key, 'anthropic'),
       ),
     ];
@@ -334,7 +334,7 @@ describe('SetupWizard: connections', () => {
       },
     });
     expect(bodiesOf(calls, 'PUT /api/settings')[0]).toMatchObject({
-      changes: { OCR_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5', SEARCH_JUDGE_PROVIDER: 'anthropic' },
+      changes: { OCR_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5', SEARCH_NOTES_PROVIDER: 'anthropic' },
     });
   });
 

@@ -249,7 +249,8 @@ function setSteps(
 
 /**
  * The few plain steps a search shows while it runs, from the pipeline's
- * phases: searching, reading what was found, looking further, writing.
+ * phases: searching, noting or reading what was found, ordering it,
+ * looking further, writing.
  */
 export function progressSteps(
   records: readonly PhaseRecord[],
@@ -284,7 +285,26 @@ export function progressSteps(
   });
 
   const writing = ran('synthesise');
-  if (ran('gate') || ran('judge') || writing) {
+  if (ran('note') || progress?.phase === 'note') {
+    const note = lastRecord(records, 'note');
+    if (note !== undefined) {
+      steps.push({ key: 'note', label: `Noted ${plural(count(note, 'total') ?? count(note, 'done') ?? 0, 'document')}`, done: true });
+    } else {
+      steps.push({
+        key: 'note',
+        label:
+          progress?.phase === 'note' && progress.total > 0
+            ? `Noting ${inTens(progress.done, progress.total).toLocaleString('en-GB')} of ${plural(progress.total, 'document')}`
+            : 'Noting the documents found',
+        done: false,
+      });
+    }
+    // Only the question-aware scan is worth a step; keeping the search's order takes no time.
+    const order = lastRecord(records, 'order');
+    if (order !== undefined ? order.detail['scanned'] === true : active === 'order') {
+      steps.push({ key: 'order', label: order !== undefined ? 'Ordered them by the question' : 'Ordering them by the question', done: order !== undefined });
+    }
+  } else if (ran('gate') || ran('judge') || writing) {
     const judge = lastRecord(records, 'judge');
     const verdicts = judge?.detail['verdicts'];
     const kept = Array.isArray(verdicts)

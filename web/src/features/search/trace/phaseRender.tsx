@@ -28,6 +28,8 @@ const PHASE_LABELS: Record<SearchPhase, string> = {
   retrieve: 'Retrieving documents',
   gate: 'Relevance gate',
   judge: 'Judging relevance',
+  note: 'Noting documents',
+  order: 'Ordering documents',
   synthesise: 'Synthesising the answer',
   replan: 'Re-planning',
   refine: 'Refining the answer',
@@ -410,6 +412,23 @@ export function phaseSummary(record: PhaseRecord): React.ReactNode {
         </>
       );
     }
+    case 'note': {
+      const done = num(d, 'done') ?? 0;
+      const total = num(d, 'total') ?? done;
+      const fromCache = num(d, 'from_cache') ?? 0;
+      return (
+        <>
+          <span className={styles['accent']}>
+            {done < total
+              ? `${done.toLocaleString('en-GB')} of ${plural(total, 'document')} noted`
+              : `${plural(total, 'document')} noted`}
+          </span>
+          {fromCache > 0 ? ` · ${fromCache.toLocaleString('en-GB')} from earlier` : ''}
+        </>
+      );
+    }
+    case 'order':
+      return bool(d, 'scanned') ? 'Ordered by how well each fits the question' : 'Kept in search order';
     case 'judge': {
       const node = phaseDetailNode(record);
       return typeof node === 'string' ? (

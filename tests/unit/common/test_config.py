@@ -483,9 +483,9 @@ class TestClassifyClamping:
 
 
 class TestSearchKeyDailyTokenQuota:
-    def test_defaults_to_a_cap_of_a_million_tokens(self, mocker):
+    def test_defaults_to_no_cap(self, mocker):
         s = _build(mocker, dict(_MINIMAL_ENV))
-        assert s.SEARCH_KEY_DAILY_TOKEN_QUOTA == 1_000_000
+        assert s.SEARCH_KEY_DAILY_TOKEN_QUOTA == 0
 
     def test_zero_is_kept_as_no_cap(self, mocker):
         s = _build(mocker, {**_MINIMAL_ENV, "SEARCH_KEY_DAILY_TOKEN_QUOTA": "0"})
@@ -792,10 +792,10 @@ def test_identity_aware_is_config_only() -> None:
     assert "SEARCH_IDENTITY_AWARE" not in REINDEX_KEYS
 
 
-def test_config_keys_has_ninety_seven_entries() -> None:
+def test_config_keys_has_one_hundred_and_two_entries() -> None:
     from common.config import CONFIG_KEYS
 
-    assert len(CONFIG_KEYS) == 97
+    assert len(CONFIG_KEYS) == 102
     assert "ALLOW_INSECURE_HTTP" in CONFIG_KEYS
     assert "OPENAI_FLEX_TIER" in CONFIG_KEYS
     assert "PRICING_REFRESH_URL" in CONFIG_KEYS

@@ -28,7 +28,9 @@ _FENCE_LABEL = "DATA"
 class FactDocument:
     """One document as the reader sees it: its index fields and its text.
 
-    A long document is read in parts: ``part`` (from 1) of ``parts``.
+    A long document is read in parts: ``part`` (from 1) of ``parts``. *focus*
+    holds the character offsets in *text* of what retrieval found, best first;
+    a read that keeps only some parts keeps the ones holding these.
     """
 
     document_id: int
@@ -39,6 +41,7 @@ class FactDocument:
     document_type: str | None = None
     part: int = 1
     parts: int = 1
+    focus: tuple[int, ...] = ()
 
 
 _STRING = {"type": "string"}

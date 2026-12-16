@@ -38,15 +38,37 @@ def admin_client(tmp_path):
         app_db.close()
 
 
-def test_get_settings_returns_every_config_key(admin_client) -> None:
-    """GET /api/settings lists one item per config key."""
-    from common.config import CONFIG_KEYS
+def test_get_settings_returns_every_offered_config_key(admin_client) -> None:
+    """GET /api/settings lists one item per config key, but not the hidden ones."""
+    from common.config import CONFIG_KEYS, HIDDEN_KEYS
 
     client, _ = admin_client
     response = client.get("/api/settings")
     assert response.status_code == 200
     keys = {item["key"] for item in response.json()["settings"]}
-    assert keys == set(CONFIG_KEYS)
+    assert keys == set(CONFIG_KEYS) - set(HIDDEN_KEYS)
+    assert not keys & {"SEARCH_JUDGE_MODEL", "SEARCH_GATE_JUDGE", "SEARCH_LOOKUP_SCAN"}
+
+
+def test_put_settings_still_accepts_a_hidden_key_without_listing_it(
+    admin_client,
+) -> None:
+    """A retired or internal key is saved when sent, and stays out of the list."""
+    client, app_db = admin_client
+    response = client.put(
+        "/api/settings",
+        json={
+            "changes": {"SEARCH_JUDGE_MODEL": "gpt-6-luna", "SEARCH_LOOKUP_SCAN": "on"}
+        },
+    )
+    assert response.status_code == 200
+    assert not {i["key"] for i in response.json()["settings"]} & {
+        "SEARCH_JUDGE_MODEL",
+        "SEARCH_LOOKUP_SCAN",
+    }
+    stored = config_store.get_all(app_db)
+    assert stored["SEARCH_JUDGE_MODEL"] == "gpt-6-luna"
+    assert stored["SEARCH_LOOKUP_SCAN"] == "on"
 
 
 def test_get_settings_masks_secret_values(admin_client) -> None:
@@ -92,9 +114,11 @@ def test_put_settings_returns_the_full_reread_list(admin_client) -> None:
     client, _ = admin_client
     response = client.put("/api/settings", json={"changes": {"OCR_DPI": "200"}})
     body = response.json()
-    from common.config import CONFIG_KEYS
+    from common.config import CONFIG_KEYS, HIDDEN_KEYS
 
-    assert {item["key"] for item in body["settings"]} == set(CONFIG_KEYS)
+    assert {item["key"] for item in body["settings"]} == set(CONFIG_KEYS) - set(
+        HIDDEN_KEYS
+    )
     ocr_dpi = next(i for i in body["settings"] if i["key"] == "OCR_DPI")
     assert ocr_dpi["value"] == "200"
     assert ocr_dpi["source"] == "database"
@@ -283,9 +307,11 @@ def test_put_settings_with_no_changes_is_a_clean_noop(admin_client) -> None:
     before = config_store.get_config_version(app_db)
     response = client.put("/api/settings", json={"changes": {}})
     assert response.status_code == 200
-    from common.config import CONFIG_KEYS
+    from common.config import CONFIG_KEYS, HIDDEN_KEYS
 
-    assert {i["key"] for i in response.json()["settings"]} == set(CONFIG_KEYS)
+    assert {i["key"] for i in response.json()["settings"]} == set(CONFIG_KEYS) - set(
+        HIDDEN_KEYS
+    )
     assert config_store.get_config_version(app_db) == before
 
 
