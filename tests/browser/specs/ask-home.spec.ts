@@ -118,14 +118,14 @@ test('under reduced motion the home and the bar change at once', async ({ page }
   });
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Ask your documents' })).toBeVisible();
-  // What the Ask screen starts coming home; the light behind every screen is the shell's, not the screen's.
+  // Everything that starts moving coming home, the light behind the screen included.
   const started = await page.evaluate(() => {
     const before = (window as unknown as { before: Set<Animation> }).before;
     return document
       .getAnimations()
       .filter((a) => !before.has(a) && a.effect?.getTiming().iterations !== Infinity)
       .map((a) => (a.effect instanceof KeyframeEffect ? a.effect.target : null))
-      .filter((target) => target !== null && target.closest('[data-testid="background"]') === null)
+      .filter((target) => target !== null)
       .map((target) => `${target?.tagName.toLowerCase()}.${String(target?.className)}`);
   });
   expect(started, 'coming home, nothing on the Ask screen moves').toEqual([]);
