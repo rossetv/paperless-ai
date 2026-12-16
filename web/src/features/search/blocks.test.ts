@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SourceDocument } from '../../api/types';
-import { axisTicks, readBlocks, type ChartBlock, type FactsBlock, type TableBlock } from './blocks';
+import { axisTicks, chartNotes, readBlocks, type ChartBlock, type FactsBlock, type TableBlock } from './blocks';
 
 const source = (id: number): SourceDocument => ({
   document_id: id,
@@ -134,5 +134,53 @@ describe('axisTicks', () => {
   it('steps from zero past the largest value in round numbers', () => {
     expect(axisTicks(182.75)).toEqual([0, 100, 200]);
     expect(axisTicks(0)).toEqual([0]);
+  });
+
+  it('reads partial and gap points, leaves a gap out of the average and refuses a gap with a value', () => {
+    const points = [
+      { label: '2026-01', value: 10, cite: [40] },
+      { label: '2026-02', value: null, gap: true },
+      { label: '2026-03', value: 20, partial: true, cite: [41] },
+    ];
+    const [chart] = readBlocks([{ type: 'chart', kind: 'bar', average: true, points }], sources) as [ChartBlock];
+    expect(chart.points.map((p) => [p.gap, p.partial])).toEqual([
+      [false, false],
+      [true, false],
+      [false, true],
+    ]);
+    expect(chart.average).toBe(15);
+    const bad = [{ label: 'x', value: 3, gap: true }, ...points.slice(0, 2), points[2]];
+    expect(readBlocks([{ type: 'chart', kind: 'bar', points: bad }], sources)).toEqual([]);
+  });
+
+  it('words empty stretches and unconfirmed periods, across a year end too', () => {
+    const point = (label: string, extra: object = {}): object => ({ label, value: 1, cite: [40], ...extra });
+    const gap = (label: string): object => ({ label, value: null, gap: true });
+    const [chart] = readBlocks(
+      [{ type: 'chart', kind: 'line', points: [point('2025-11'), gap('2025-12'), gap('2026-01'), point('2026-02')] }],
+      sources,
+    ) as [ChartBlock];
+    expect(chartNotes(chart)).toEqual(['No documents found for Dec 2025–Jan 2026']);
+    const [all] = readBlocks(
+      [{ type: 'chart', kind: 'bar', points: ['2023', '2024', '2025'].map((l) => point(l, { partial: true })) }],
+      sources,
+    ) as [ChartBlock];
+    expect(chartNotes(all)).toEqual(['Some amounts in every period are not confirmed']);
+  });
+});
+
+describe('svg blocks', () => {
+  const good = { type: 'svg', svg: '<svg viewBox="0 0 1 1"></svg>', title: 'Spend', caption: 'By month' };
+
+  it('keeps a well formed figure, tagged by type or by kind', () => {
+    expect(readBlocks([good], sources)).toEqual([{ type: 'svg', svg: good.svg, title: 'Spend', caption: 'By month' }]);
+    expect(readBlocks([{ kind: 'svg', svg: good.svg, title: good.title }], sources)).toHaveLength(1);
+  });
+
+  it('leaves out text that is not an svg, is too large, or has no title', () => {
+    expect(readBlocks([{ ...good, svg: '<div></div>' }], sources)).toEqual([]);
+    expect(readBlocks([{ ...good, svg: `<svg>${'a'.repeat(200_000)}</svg>` }], sources)).toEqual([]);
+    expect(readBlocks([{ ...good, title: '' }], sources)).toEqual([]);
+    expect(readBlocks([{ ...good, svg: 5 }], sources)).toEqual([]);
   });
 });
