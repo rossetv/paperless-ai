@@ -298,7 +298,7 @@ test('on a phone the show-password eye takes a 44px touch', async ({ page }, tes
 test("an answer's action row scrolled under the top edge is faded out with the rest, not drawn over the fade", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: page.viewportSize()?.width ?? 393, height: 260 });
   await page.goto(askUrl(ASK.insurance));
-  const copy = page.getByRole('article').getByRole('button', { name: 'Copy' });
+  const copy = page.getByRole('article').getByRole('button', { name: 'Copy', exact: true });
   await expect(copy).toBeVisible();
   await expect.poll(() => page.getByRole('article').evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length)).toBe(0);
   // The row's button is brought up under the fade.

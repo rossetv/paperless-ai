@@ -39,6 +39,8 @@ def _store_reader() -> MagicMock:
     store_reader.get_stats.return_value = make_index_stats(
         document_count=3, chunk_count=10
     )
+    store_reader.matching_document_ids.return_value = frozenset({1})
+    store_reader.keyword_document_ids.return_value = frozenset({1})
     return store_reader
 
 
@@ -495,3 +497,54 @@ def _core_with(llm_client, store_reader, **overrides):  # type: ignore[no-untype
         store_reader=store_reader,
         embedding_client=_embedding_client(),
     )
+
+
+def test_more_read_than_matched_is_never_a_complete_set() -> None:
+    from search.core import _aggregates_allowed
+    from search.models import Coverage
+
+    assert not _aggregates_allowed(Coverage(matched=3, read=5, basis="filters"), True)
+    assert _aggregates_allowed(Coverage(matched=3, read=3, basis="filters"), True)
+
+
+def test_a_document_counts_as_read_only_when_every_chunk_of_it_was() -> None:
+    from search.core import _MatchSet
+    from search.models import RetrievedChunk
+
+    store_reader = _store_reader()
+    # Document 1 has two chunks, document 2 one.
+    store_reader.chunk_counts.return_value = {1: 2, 2: 1}
+    core = _core(ScriptedLLMClient(planner_response_json(), []))
+    core._store_reader = store_reader
+    chunks = [
+        RetrievedChunk(
+            chunk_id=10, document_id=1, text="", page_hint=None, rrf_score=0.0
+        ),
+        RetrievedChunk(
+            chunk_id=20, document_id=2, text="", page_hint=None, rrf_score=0.0
+        ),
+    ]
+
+    coverage = core._coverage(_MatchSet(frozenset({1, 2}), "filters"), chunks)
+
+    assert (coverage.matched, coverage.read) == (2, 1)
+
+
+def test_an_unreadable_chunk_count_counts_nothing_as_read() -> None:
+    from search.core import _MatchSet
+    from search.models import RetrievedChunk
+    from store import StoreError
+
+    store_reader = _store_reader()
+    store_reader.chunk_counts.side_effect = StoreError("chunk_counts query failed")
+    core = _core(ScriptedLLMClient(planner_response_json(), []))
+    core._store_reader = store_reader
+    chunks = [
+        RetrievedChunk(
+            chunk_id=10, document_id=1, text="", page_hint=None, rrf_score=0.0
+        )
+    ]
+
+    coverage = core._coverage(_MatchSet(frozenset({1}), "filters"), chunks)
+
+    assert (coverage.matched, coverage.read) == (1, 0)

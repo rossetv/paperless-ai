@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
@@ -270,6 +270,23 @@ class CostSummaryResponse(BaseModel):
     cache_saved_usd: float | None = None
 
 
+class CoverageResponse(BaseModel):
+    """How much of the matching set the answer was written from.
+
+    ``matched`` counts every document in the index matching the searches'
+    filters, keywords or both (``basis`` ``"filters"``, ``"keywords"`` or
+    ``"filters_and_keywords"``), or is ``None`` with a ``None`` basis when
+    nothing could be counted. ``read`` is
+    how many of those documents the answer read (every document read when
+    ``matched`` is ``None``); ``read < matched`` means the answer covers only
+    part of the set.
+    """
+
+    matched: int | None
+    read: int
+    basis: Literal["filters", "keywords", "filters_and_keywords"] | None
+
+
 class SearchResponse(BaseModel):
     """Response body for POST /api/search."""
 
@@ -306,6 +323,13 @@ class SearchResponse(BaseModel):
     ``"empty_retrieval"``, otherwise the distinct-document count over the
     retrieved chunks.
     """
+    blocks: list[dict[str, Any]] = Field(default_factory=list)
+    """Typed parts of the answer beside its prose (figure, table, chart, timeline,
+    facts), each citing document ids among the sources; the answer reads whole
+    without them."""
+    coverage: CoverageResponse | None = None
+    """How many documents matched and how many the answer read; ``None`` when
+    no answer was written."""
 
 
 def to_search_filters(filters: FilterRequest | None) -> SearchFilters | None:
@@ -428,4 +452,14 @@ def to_search_response(result: SearchResult) -> SearchResponse:
         answer_status=result.answer_status,
         standalone_query=result.plan.standalone_query,
         candidate_count=result.candidate_count,
+        blocks=list(result.blocks),
+        coverage=(
+            CoverageResponse(
+                matched=result.coverage.matched,
+                read=result.coverage.read,
+                basis=result.coverage.basis,
+            )
+            if result.coverage is not None
+            else None
+        ),
     )

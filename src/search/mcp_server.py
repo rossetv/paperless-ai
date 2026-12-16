@@ -241,10 +241,12 @@ def _serialise_result(result: SearchResult) -> str:
     """Serialise a SearchResult to JSON, dropping the SPA-only reasoning trace.
 
     The ids of the documents the synthesiser was given are dropped too: they
-    are for the log (see :func:`_logged_document_ids`).
+    are for the log (see :func:`_logged_document_ids`). So are the answer's
+    blocks, which the web app draws.
     """
     payload = dataclasses.asdict(result)
     payload.pop("synthesised_document_ids", None)
+    payload.pop("blocks", None)
     stats = payload.get("stats")
     if isinstance(stats, dict):
         stats.pop("trace", None)
