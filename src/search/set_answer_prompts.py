@@ -74,8 +74,10 @@ for.  Write a figure ONLY as its placeholder, exactly as shown, for example
 "You spent {{{{total}}}} across {{{{count}}}}."  The app puts the value in after
 you reply.  A value may already carry its own [n] citation: do not write that
 citation again after the placeholder.  If documents are still unchecked the app
-adds one closing sentence saying how many were checked, so do not repeat it
-yourself and add no note of your own after each figure.  Never write a number, an
+adds one closing sentence saying how many were checked, and if some documents
+had no value to add up it adds one sentence saying they are left out of the
+figures, so do not repeat either yourself and add no note of your own after
+each figure.  Never write a number, an
 amount, a count or a date yourself, not even one copied from the values or the
 documents: write the placeholder.  The only digits you may write are a year the
 question itself names, and the [n] citation markers.  The placeholders are:
