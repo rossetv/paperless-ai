@@ -108,11 +108,16 @@ test('on the narrowest phone each control in the bar takes a fingertip', async (
   expect(small).toEqual([]);
 });
 
-for (const [title, scrolled] of [
-  ['Eye test results', 0],
-  ['Tenancy agreement with full schedules', 1500],
+for (const [title, scrolled, narrower] of [
+  ['Eye test results', 0, 0],
+  ['Tenancy agreement with full schedules', 1500, 0],
+  ['Eye test results', 0, 320],
 ] as const) {
-  test(`when copying is refused the button says so, and nothing covers the title (${title}, scrolled ${scrolled}px)`, async ({ page }, testInfo) => {
+  test(`when copying is refused the button says so, and nothing covers the title (${title}, scrolled ${scrolled}px, ${narrower || 'project'} wide)`, async ({ page }, testInfo) => {
+    if (narrower > 0) {
+      test.skip(!isPhone(testInfo), 'Only phones come this narrow.');
+      await page.setViewportSize({ width: narrower, height: page.viewportSize()?.height ?? 852 });
+    }
     await page.addInitScript(() => {
       Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
       document.execCommand = () => false;
@@ -129,8 +134,13 @@ for (const [title, scrolled] of [
       return el.contains(document.elementFromPoint(r.x + 4, r.y + r.height / 2));
     }) : false;
     await copy.click();
-    const failed = page.getByRole('button', { name: "Couldn't copy" });
+    const failed = page.getByRole('button', { name: /^Couldn't copy/ });
     await expect(failed).toBeVisible();
+    // In words anyone can read, with what to do instead, even where Copy is otherwise an icon alone.
+    await expect(failed.getByText("Couldn't copy", { exact: true })).toBeVisible();
+    await expect(failed.getByText('Select the text', { exact: true })).toBeVisible();
+    // In the colour of a fault, once its colour has eased in.
+    await expect(failed.getByText("Couldn't copy", { exact: true })).toHaveCSS('color', 'rgb(255, 129, 112)');
     await expect(page.getByRole('status').filter({ hasText: 'select the text instead' })).toBeAttached();
     await capture(page, testInfo, 'copy refused');
     // No notice floats over the page: the title is still what a tap on it reaches.
@@ -289,7 +299,9 @@ for (const narrower of [0, 360, 320]) {
       document.execCommand = () => false;
     });
     await page.getByRole('button', { name: /^Cop(y|ied)$/ }).click();
-    await expect(page.getByRole('button', { name: "Couldn't copy" })).toBeVisible();
+    const failed = page.getByRole('button', { name: /^Couldn't copy/ });
+    await expect(failed.getByText("Couldn't copy", { exact: true })).toBeVisible();
+    await expect(failed.getByText('Select the text', { exact: true })).toBeVisible();
     await capture(page, testInfo, 'cited bar, copy refused');
     await fits();
     await expectNoSidewaysScroll(page);

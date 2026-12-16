@@ -124,7 +124,14 @@ function CopyTextButton({ text }: { text: string }): React.ReactElement {
         }}
       >
         <span className={styles['copy-label']}>
-          <span>{COPY_LABEL[state]}</span>
+          {state === 'failed' ? (
+            <span className={styles['copy-failed-text']}>
+              <span>{COPY_LABEL.failed}</span>
+              <span className={styles['copy-hint']}>Select the text</span>
+            </span>
+          ) : (
+            <span>{COPY_LABEL[state]}</span>
+          )}
           {/* The longer word sets the width, so the steps beside it do not move between Copy and Copied. */}
           <span aria-hidden="true" className={styles['copy-sizer']}>
             Copied
