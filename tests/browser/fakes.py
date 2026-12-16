@@ -591,7 +591,7 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
     if kind == "search_query_plan":
         if key in CLARIFY_QUESTIONS:
             return {"specs": [], "clarify": {"reason": CLARIFY_QUESTIONS[key]}}
-        no_filter: dict[str, Any] = {
+        guess: dict[str, Any] = {
             "correspondent": None,
             "document_type": None,
             "tags": [],
@@ -600,24 +600,27 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
         }
         if asked_month:
             last = calendar.monthrange(asked_month.year, asked_month.month)[1]
-            no_filter["date_from"] = asked_month.strftime("%Y-%m-01")
-            no_filter["date_to"] = asked_month.strftime(f"%Y-%m-{last}")
+            guess["date_from"] = asked_month.strftime("%Y-%m-01")
+            guess["date_to"] = asked_month.strftime(f"%Y-%m-{last}")
             # The month is carried by the filter, so the search text drops it.
             question = _MONTH.sub("", question).strip()
+        known = KNOWN_ANSWERS.get(key)
+        if known:
+            guess["tags"] = list(known.tags)
         return {
             "specs": [
                 {
                     "mode": "semantic",
                     "semantic": question[:200],
                     "keywords": [],
-                    "filter_guess": no_filter,
+                    "filter_guess": guess,
                     "rationale": "Look up the question.",
                 },
                 {
                     "mode": "keyword",
                     "semantic": None,
                     "keywords": _words(question)[:6],
-                    "filter_guess": no_filter,
+                    "filter_guess": guess,
                     "rationale": "Match the question's words.",
                 },
             ],
@@ -676,7 +679,14 @@ def _answer(
     by_title = {t: i for i, t in titles.items()}
     if known and all(t in by_title for t in known.titles):
         cited = [by_title[t] for t in known.titles]
-        text = known.text.format(*cited)
+        return {
+            "outcome": "answered",
+            "answer": known.text.format(*cited),
+            "citations": cited,
+            "adjustment": "",
+            "answer_status": known.status,
+            "blocks": [_cite_ids(block, cited) for block in known.blocks],
+        }
     elif ids and month:
         # A question about a month is a listing: name each document and its day.
         cited = sorted(ids, key=lambda i: dates.get(i, "9999-12-31"))
@@ -701,6 +711,18 @@ def _answer(
         cited = []
         text = "Nothing in your documents answers that."
     return {"outcome": "answered", "answer": text, "citations": cited, "adjustment": ""}
+
+
+def _cite_ids(value: Any, cited: list[int]) -> Any:
+    """*value* with each ``cite`` list of title indexes turned into document ids."""
+    if isinstance(value, dict):
+        return {
+            k: [cited[n] for n in v] if k == "cite" else _cite_ids(v, cited)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_cite_ids(v, cited) for v in value]
+    return value
 
 
 _PNG_CACHE: list[bytes] = []

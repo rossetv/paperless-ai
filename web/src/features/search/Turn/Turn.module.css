@@ -135,6 +135,28 @@
   color: var(--colour-accent);
 }
 
+/* Sits under the status line's words, past its 16px icon, as a footnote to it. */
+.coverage {
+  margin: calc(-1 * var(--space-14)) 0 var(--space-20);
+  padding-left: calc(var(--space-16) + var(--space-10));
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
+  animation: step-fade var(--duration-standard) var(--easing-out) both;
+}
+
+/* The figure leads a new answer in, before its words. */
+.rise {
+  animation:
+    step-fade var(--duration-standard) var(--easing-out) both,
+    step-rise var(--duration-standard) var(--easing-spring) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise {
+    animation: step-fade var(--duration-standard) var(--easing-out) both;
+  }
+}
+
 .note {
   margin: 0;
   font-size: var(--font-size-title-3);

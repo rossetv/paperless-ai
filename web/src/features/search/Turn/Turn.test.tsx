@@ -112,6 +112,64 @@ describe('Turn', () => {
     expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
 
+  it('leads with the headline figure, then the prose, then the other blocks', () => {
+    renderTurn({
+      state: done({
+        blocks: [
+          { type: 'facts', title: 'Lease terms', items: [{ label: 'Term', value: '12 months', cite: [7] }] },
+          { type: 'figure', label: 'Deposit', value: '900 EUR', cite: [9], delta: null },
+        ],
+      }),
+    });
+    const figure = screen.getByText('900 EUR', { selector: 'p' });
+    const prose = screen.getByText('deposit', { selector: 'strong' });
+    const facts = screen.getByRole('region', { name: 'Lease terms' });
+    expect(figure.compareDocumentPosition(prose) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(prose.compareDocumentPosition(facts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows markup in a block as text, never as elements', () => {
+    renderTurn({
+      state: done({
+        blocks: [
+          {
+            type: 'facts',
+            title: 'Notes',
+            items: [{ label: 'Reference', value: '<img src=x onerror=alert(1)><b>bold</b>', cite: [7] }],
+          },
+        ],
+      }),
+    });
+    const notes = screen.getByRole('region', { name: 'Notes' });
+    expect(within(notes).getByText('<img src=x onerror=alert(1)><b>bold</b>')).toBeInTheDocument();
+    expect(notes.querySelector('img, b')).toBeNull();
+  });
+
+  it('copies only the prose of an answer that has blocks', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+    renderTurn({
+      state: done({ blocks: [{ type: 'figure', label: 'Deposit', value: '900 EUR', cite: [9], delta: null }] }),
+    });
+    await user.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(writeText).toHaveBeenCalledWith('The deposit is 900 EUR [2] and the lease runs a year [1].');
+  });
+
+  it('says how much of the matching set a partial answer read', () => {
+    renderTurn({
+      state: done({ answer_status: 'partial', coverage: { matched: 36, read: 10, basis: 'filters' } }),
+    });
+    expect(screen.getByText('Read 10 of 36 matching documents')).toBeInTheDocument();
+  });
+
+  it('says nothing of coverage when the answer read every match, or the matches could not be counted', () => {
+    renderTurn({ state: done({ answer_status: 'direct', coverage: { matched: 2, read: 2, basis: 'filters' } }) });
+    expect(screen.queryByText(/matching document/)).toBeNull();
+    cleanup();
+    renderTurn({ state: done({ answer_status: 'partial', coverage: { matched: null, read: 4, basis: null } }) });
+    expect(screen.queryByText(/matching document/)).toBeNull();
+  });
+
   it('says plainly when the answer could not be copied, and never that it was', async () => {
     vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
     renderTurn();
