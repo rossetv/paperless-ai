@@ -1,8 +1,11 @@
 // A question over a whole set of documents: reading progress, a partial answer, and reading the rest.
+import { mkdirSync, rmSync } from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import { capture } from '../support/capture';
 import { expect, expectNoSidewaysScroll, signIn, test } from '../support/app';
-import { stage, user } from '../support/stage';
+import { stage, user, type StageState } from '../support/stage';
 
 // The stage reads every Receipt for these (480 in the bulk), 300 at a time.
 const PHRASINGS = [
@@ -17,8 +20,8 @@ const PHRASINGS = [
 ];
 
 /**
- * A phrasing no other project or repeat of this run has used: each is read afresh only
- * the first time, because the stage keeps what it read. The question mark makes a second set.
+ * A phrasing no other project or repeat of this run has used, so no answer stored for an
+ * earlier ask is served. The question mark makes a second set.
  */
 function freshQuestion(testInfo: TestInfo): string {
   const project = testInfo.config.projects.findIndex((p) => p.name === testInfo.project.name);
@@ -53,13 +56,50 @@ async function pastTurnedAway(page: Page, reading: Locator, beforeAskingAgain?: 
   }
 }
 
+// The app keeps each document's reading for every later question, so a second ask would be
+// answered from those readings at once, with no reading to see. Each test takes this lock
+// for its whole run, so no other project reads the receipts meanwhile, and starts with none kept.
+const lock = path.join(path.dirname(process.env['STAGE_FILE'] ?? ''), 'ask-set.lock');
+let held = false;
+
+async function takeLock(): Promise<void> {
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      held = true;
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+}
+
+function forgetReadings(state: StageState): void {
+  const db = new DatabaseSync(path.join(state.logs, 'app.db'));
+  try {
+    db.exec('PRAGMA busy_timeout = 5000; DELETE FROM document_facts; DELETE FROM set_plans;');
+  } finally {
+    db.close();
+  }
+}
+
 test.beforeEach(async ({ page }) => {
+  // Long enough to wait for the other projects' turns at the lock as well as its own.
+  test.setTimeout(600_000);
   const populated = stage('populated');
+  await takeLock();
+  forgetReadings(populated);
   await signIn(page, populated, user(populated, 'admin'));
 });
 
+test.afterEach(() => {
+  // Only the lock this test took: one that timed out waiting leaves the holder's alone.
+  if (held) rmSync(lock, { recursive: true, force: true });
+  held = false;
+});
+
 test('a set question shows its reading, answers in part, stops and resumes, then reads the rest without the page moving', async ({ page }, testInfo) => {
-  test.setTimeout(300_000);
   const turn = answers(page);
   await field(page).fill(freshQuestion(testInfo));
   await page.keyboard.press('Enter');

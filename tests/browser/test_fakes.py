@@ -532,7 +532,10 @@ def test_the_membership_judge_counts_receipts_by_their_total() -> None:
     )
 
     assert reply["excluded"] == [12]
-    assert reply["amounts"] == [{"kind": "receipt", "labels": ["total"]}]
+    assert reply["amounts"] == [
+        {"field": "amount", "kind": "receipt", "labels": ["total"]}
+    ]
+    assert reply["dates"] == []
 
 
 def test_the_fact_reader_is_found_by_its_prompt_when_no_schema_is_named(
