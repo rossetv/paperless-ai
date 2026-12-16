@@ -24,7 +24,7 @@ test('a short page and a long one share their content edges when scrollbars take
     return measure();
   };
 
-  const short = await edges('/settings/users', false, 'the short page must not scroll');
+  const short = await edges('/settings', false, 'the settings front page lists nothing other specs add, so it must not scroll');
   const long = await edges('/settings/paperless', true, 'the long page must scroll for this to prove anything');
   expect(short.left).toBeCloseTo(long.left, 1);
 });
