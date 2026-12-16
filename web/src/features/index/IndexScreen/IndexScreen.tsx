@@ -11,8 +11,8 @@ import { Toast } from '../../../components/patterns/Toast/Toast';
 import { Button } from '../../../components/primitives/Button/Button';
 import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader';
 import { useAuth } from '../../../hooks/useAuth';
-import { indexProblem } from '../../shell/IndexNotice/IndexNotice';
 import { SettingsFrame } from '../../shell/SettingsFrame/SettingsFrame';
+import { cycleOk, cycleTitle } from '../format';
 import { FailedDocuments } from '../FailedDocuments/FailedDocuments';
 import { IndexOverview } from '../IndexOverview/IndexOverview';
 import { RebuildControl } from '../RebuildControl/RebuildControl';
@@ -25,13 +25,15 @@ type Notice = { variant: 'info' | 'error'; message: string };
 /** How long an asked-for rebuild holds the button when no poll ever sees it run. */
 const REBUILD_WAIT_MS = 2 * 60_000;
 
-/** How long "Check Paperless now" shows it is working: the indexer looks for the request every 5 s. */
-const CHECK_WAIT_MS = 8_000;
+/** How long "Check Paperless now" waits for the indexer's next cycle before it stops saying so. */
+const CHECK_LIMIT_MS = 60_000;
+/** How often the history is read while a check is waiting, so a short cycle is not missed. */
+const CHECK_POLL_MS = 3_000;
 
-/** What a finished check found, from the status as it stands. */
-function checkResult(problem: string | null): string {
-  if (problem === null) return 'Paperless is answering.';
-  return problem === 'Waiting for Paperless' ? 'Paperless is still not answering.' : `${problem}.`;
+/** What the cycle a check brought about found. */
+function checkResult(cycle: ReconcileCycle): string {
+  const ok = cycleOk(cycle);
+  return `${cycleTitle(cycle)}.${!ok && cycle.detail ? ` ${cycle.detail}` : ''}`;
 }
 
 /** The newest rebuild in the sync history; the indexer records one as a sync with `rebuilt` in its summary. */
@@ -59,7 +61,9 @@ export function IndexScreen(): React.ReactElement {
   // null when the history had not loaded, so an older rebuild cannot pass for this one.
   const [rebuildAsked, setRebuildAsked] = useState<{ after: number | null } | null>(null);
   const rebuildRequested = rebuildAsked !== null;
-  const [checking, setChecking] = useState(false);
+  // Set while a check waits for the indexer's next cycle; `after` is the newest cycle then.
+  const [checkAsked, setCheckAsked] = useState<{ after: number } | null>(null);
+  const checking = checkAsked !== null;
   const status = useIndexLive(rebuildRequested || checking);
   const activity = useIndexActivity();
   const failed = useFailedDocuments();
@@ -93,18 +97,29 @@ export function IndexScreen(): React.ReactElement {
     wasWorking.current = working;
   }, [working, refetchStats]);
 
-  // The request only asks the indexer to look: the result is said once it has had time to.
-  const problemNow = indexProblem(status);
-  const problemRef = useRef(problemNow);
-  problemRef.current = problemNow;
+  // The request only asks the indexer to look, so the result is the cycle that follows it.
+  const { refetch: refetchActivity } = activity;
+  const checkCycle =
+    checkAsked === null
+      ? undefined
+      : (activity.data?.cycles ?? []).filter((cycle) => cycle.id > checkAsked.after).sort((a, b) => b.id - a.id)[0];
+  useEffect(() => {
+    if (checkCycle === undefined) return;
+    setCheckAsked(null);
+    setNotice({ variant: 'info', message: checkResult(checkCycle) });
+  }, [checkCycle]);
   useEffect(() => {
     if (!checking) return undefined;
-    const timer = setTimeout(() => {
-      setChecking(false);
-      setNotice({ variant: 'info', message: checkResult(problemRef.current) });
-    }, CHECK_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, [checking]);
+    const poll = setInterval(() => void refetchActivity(), CHECK_POLL_MS);
+    const limit = setTimeout(() => {
+      setCheckAsked(null);
+      setNotice({ variant: 'info', message: 'Paperless is still being checked. The result will show in the history.' });
+    }, CHECK_LIMIT_MS);
+    return () => {
+      clearInterval(poll);
+      clearTimeout(limit);
+    };
+  }, [checking, refetchActivity]);
 
   const rebuilding = status.data?.rebuilding != null;
   const newestRebuild = lastRebuildId(activity.data?.cycles);
@@ -139,7 +154,8 @@ export function IndexScreen(): React.ReactElement {
     reconcile.mutate(undefined, {
       onSuccess: () => {
         setNotice(null);
-        setChecking(true);
+        // Without the history there is no telling an older cycle from this one's: only the limit ends it.
+        setCheckAsked({ after: activity.data === undefined ? Number.POSITIVE_INFINITY : Math.max(0, ...activity.data.cycles.map((cycle) => cycle.id)) });
       },
       onError: (error) =>
         setNotice({
