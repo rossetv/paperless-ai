@@ -19,7 +19,6 @@ from tests.helpers.llm import (
     ScriptedLLMClient,
     _make_spec,
     answered_response_json,
-    judge_response_json,
     planner_response_json,
 )
 from tests.helpers.search import build_search_core
@@ -201,16 +200,12 @@ class TestFullPipelineAprilSalary:
                             rationale="secondary date-scoped income spec",
                         ),
                         # One broad spec without date — recall floor;
-                        # may surface a decoy, which the judge handles.
+                        # may surface a decoy, which only the citations keep out.
                         _make_spec(
                             semantic="my 2025 employment income",
                             rationale="broad recall spec",
                         ),
                     ]
-                ),
-                judge_response=judge_response_json(
-                    relevant_document_ids=[_DOC_APRIL],
-                    dropped_document_ids=[_DOC_FEB, _DOC_JAN],
                 ),
                 synthesiser_responses=[
                     answered_response_json(
