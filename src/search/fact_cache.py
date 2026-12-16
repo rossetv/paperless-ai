@@ -141,6 +141,11 @@ class FactCache:
     def __init__(self, app_db_path: str | None) -> None:
         self._app_db_path = app_db_path
 
+    @property
+    def on(self) -> bool:
+        """Whether readings are kept at all."""
+        return bool(self._app_db_path)
+
     def get_many(self, keys: Mapping[int, str]) -> dict[int, DocumentReading]:
         """Return ``{document_id: reading}`` for the ``{document_id: key}`` stored."""
         if not self._app_db_path or not keys:

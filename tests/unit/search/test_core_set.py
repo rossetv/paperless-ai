@@ -726,10 +726,9 @@ def test_a_count_question_reads_nothing_a_second_time(reader: StoreReader) -> No
 def test_at_most_the_cap_is_read_a_second_time_and_the_rest_is_said(
     reader: StoreReader, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from search import core, set_path
+    from search import set_path
 
     monkeypatch.setattr(set_path, "MAX_READ_AGAIN", 2)
-    monkeypatch.setattr(core, "MAX_READ_AGAIN", 2)
     client = _CheapMissesTheTotal(_plan(), frozenset({1, 2, 3, 4, 5}))
 
     result = _ask(reader, client, settings=_ANSWER_MODEL)
@@ -737,6 +736,40 @@ def test_at_most_the_cap_is_read_a_second_time_and_the_rest_is_said(
     assert client.second_reads == 1  # one pack of the two
     assert result.answer_status == "partial"
     assert "3 documents whose amount the first read missed" in result.answer
+
+
+def test_a_capped_second_read_is_not_kept_so_asking_again_reads_the_next(
+    reader: StoreReader, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from search import set_path
+
+    monkeypatch.setattr(set_path, "MAX_READ_AGAIN", 2)
+    configure_answer_store(_app_db(tmp_path), "fingerprint")
+    cache_on = {**_ANSWER_MODEL, "SEARCH_CACHE_TTL_SECONDS": 3600}
+    missed = frozenset({1, 2, 3, 4, 5})
+    first = _CheapMissesTheTotal(_plan(), missed)
+
+    capped = _ask(reader, first, settings=cache_on)
+    again = _CheapMissesTheTotal(_plan(), missed)
+    _ask(reader, again, settings=cache_on)
+
+    assert "asking again reads more of them" in capped.answer
+    assert first.second_reads == 1 and again.second_reads == 1
+    assert again.membership_calls == 1  # answered afresh, not from the cache
+
+
+def test_with_nothing_kept_a_capped_second_read_does_not_promise_more(
+    reader: StoreReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from search import set_path
+
+    monkeypatch.setattr(set_path, "MAX_READ_AGAIN", 2)
+    client = _CheapMissesTheTotal(_plan(), frozenset({1, 2, 3, 4, 5}))
+
+    result = _ask(reader, client, settings=_ANSWER_MODEL)
+
+    assert "3 documents whose amount the first read missed" in result.answer
+    assert "asking again" not in result.answer
 
 
 def test_when_one_batch_cannot_be_decided_no_part_of_the_set_is_counted(

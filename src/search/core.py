@@ -112,7 +112,6 @@ from search.dates import named_period
 from search.relevance import RelevanceThresholds
 from search.set_path import (
     DEADLINE_S,
-    MAX_READ_AGAIN,
     ReadBounds,
     SetRead,
     SetReader,
@@ -1001,7 +1000,8 @@ class SearchCore:
                     )
                 )
                 cancelled = gone is not None and gone()
-            not_again = max(0, len(again) - MAX_READ_AGAIN)
+            # Past the cap, or stopped by its bounds: the rest wait for a re-ask.
+            not_again = sum(1 for i in again if not outcome.facts[i].escalated)
         set_facts = aggregate(
             order,
             [
@@ -1116,7 +1116,9 @@ class SearchCore:
         if candidates.outside:
             answer = f"{answer} {_outside_note(candidates.outside)}"
         if not_again and not cancelled:
-            answer = f"{answer} {_not_again_note(not_again)}"
+            answer = f"{answer} {_not_again_note(not_again, again=fact_cache.on)}"
+            # Kept as final, a re-ask would be answered from it and read none.
+            request.written = False
 
         raw_blocks = build_blocks(set_facts)
         rows = {row.id: row for row in set_facts.rows}
@@ -2575,14 +2577,15 @@ def _measure_missing(
     ]
 
 
-def _not_again_note(count: int) -> str:
-    """Those left unconfirmed when the second read reached its cap."""
+def _not_again_note(count: int, *, again: bool) -> str:
+    """Those left unconfirmed when the second read stopped short; asking
+    again reads more of them only where what was read is kept (*again*)."""
     documents = "1 document" if count == 1 else f"{count:,} documents"
-    return (
+    said = (
         f"{documents} whose amount the first read missed "
-        f"{'was' if count == 1 else 'were'} not read a second time; asking "
-        "again reads more of them."
+        f"{'was' if count == 1 else 'were'} not read a second time"
     )
+    return f"{said}; asking again reads more of them." if again else f"{said}."
 
 
 def _outside_note(outside: int) -> str:
