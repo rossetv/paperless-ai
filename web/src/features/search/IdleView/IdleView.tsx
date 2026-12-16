@@ -59,6 +59,11 @@ function archiveLine(
   return when !== '' ? `${plural(documents, 'document')} · indexed ${when}` : plural(documents, 'document');
 }
 
+/** Where a row falls in the entrance, for its stagger. */
+function enterAt(index: number): React.CSSProperties {
+  return { '--enter-index': index } as React.CSSProperties;
+}
+
 /**
  * The quiet start of Ask: one heading, the field, and questions drawn from
  * the archive itself, with the person's recent ones below.
@@ -74,6 +79,9 @@ export function IdleView({ onAsk, lastQuestion, onOpenLast, slotRef, scopeCount 
 
   const scoped = scopeCount > 0;
   const ideas = scoped ? scopedIdeas(scopeCount) : archiveIdeas(suggestions);
+  // Rows come in one after another, top to bottom, across both lists.
+  let order = 0;
+  const next = (): number => order++;
 
   return (
     <div className={styles['idle']}>
@@ -88,7 +96,7 @@ export function IdleView({ onAsk, lastQuestion, onOpenLast, slotRef, scopeCount 
         )}
 
         {lastQuestion !== null && (
-          <button type="button" className={styles['last']} onClick={onOpenLast}>
+          <button type="button" className={styles['last']} onClick={onOpenLast} style={enterAt(next())}>
             <Icon name="ask" size="small" />
             <span className={styles['last-question']}>{lastQuestion}</span>
             <span className={styles['last-label']}>Last answer</span>
@@ -103,10 +111,11 @@ export function IdleView({ onAsk, lastQuestion, onOpenLast, slotRef, scopeCount 
             </h2>
             <ul className={styles['list']}>
               {ideas.map((idea) => (
-                <li key={idea.question}>
+                <li key={idea.question} style={enterAt(next())}>
                   <button type="button" className={styles['row']} onClick={() => onAsk(idea.question)}>
                     <span className={styles['row-text']}>{idea.question}</span>
                     {idea.note !== null && <span className={styles['row-note']}>{idea.note}</span>}
+                    <Icon name="arrow-up" size="small" className={styles['row-arrow']} />
                   </button>
                 </li>
               ))}
@@ -121,10 +130,11 @@ export function IdleView({ onAsk, lastQuestion, onOpenLast, slotRef, scopeCount 
             </h2>
             <ul className={styles['list']}>
               {recent.map((search) => (
-                <li key={`${search.query}-${search.created_at}`}>
+                <li key={`${search.query}-${search.created_at}`} style={enterAt(next())}>
                   <button type="button" className={styles['row']} onClick={() => onAsk(search.query)}>
                     <span className={styles['row-text']}>{search.query}</span>
                     <span className={styles['row-note']}>{relativeTime(search.created_at)}</span>
+                    <Icon name="arrow-up" size="small" className={styles['row-arrow']} />
                   </button>
                 </li>
               ))}
