@@ -124,17 +124,17 @@ Changing the embedding provider or model, or the chunk size or overlap, needs a 
 | `SEARCH_TLS_KEY_FILE` | unset | Environment only. The unencrypted PEM private key for `SEARCH_TLS_CERT_FILE`. The server will not start if only one of the two is set, or if either file cannot be read. |
 | `SEARCH_SESSION_TTL` | `604800` | Seconds a "keep me signed in" session lasts. Other sessions last 8 hours. |
 | `SEARCH_MAX_CONCURRENT` | `4` | Searches answered at once. |
-| `SEARCH_KEY_DAILY_TOKEN_QUOTA` | `0` | LLM tokens one API key may spend per UTC day on answered searches (`/api/search` and the MCP `deep_search` tool). `0`, the default, is no limit: a lookup notes up to 50 documents, so any fixed default would cut a key off mid-day. A key that never had a value set is now unlimited; one set by hand keeps its value. A question about a whole set reads up to 300 documents at about 800 tokens each, so about 250,000 tokens. When reading would pass what the key has left today, it stops and answers from what it read. Signed-in users are never limited. |
+| `SEARCH_KEY_DAILY_TOKEN_QUOTA` | `0` | LLM tokens one API key may spend per UTC day on answered searches (`/api/search` and the MCP `deep_search` tool). `0`, the default, is no limit. A key that never had a value set is unlimited; one set by hand keeps its value. The agent checks the allowance after each turn; once spent, it stops searching and writes its answer, so one answer can run a little past the quota. Signed-in users are never limited. |
 | `SEARCH_CACHE_TTL_SECONDS` | `14400` | How long answers stay in memory; `0` turns answer caching off. Answers are also saved, so a repeat question is answered after a restart, until the index or an answer setting changes (or 30 days pass). |
-| `SEARCH_TOP_K` | `10` | Documents the answer is written from. |
+| `SEARCH_TOP_K` | `10` | Most documents one search call (`semantic_search` or `keyword_search`) returns to the agent. It is not a cap on the documents an answer uses. |
 | `SEARCH_IDENTITY_AWARE` | `true` | Tell the models who is asking, so "my passport" means yours. |
 | `SEARCH_MIN_QUERY_CHARS` | `2` | Shorter queries are rejected before any LLM call. |
-| `SEARCH_RELEVANCE_MIN_SIMILARITY` | `0.60` | Similarity below which, with no keyword hit, nothing counts as close. |
+| `SEARCH_RELEVANCE_MIN_SIMILARITY` | `0.60` | Unused by answering; still accepted. |
 | `SEARCH_JUDGE_*`, `SEARCH_GATE_JUDGE`, `SEARCH_GATE_RELEVANCE`, `SEARCH_PLANNER_*`, `SEARCH_READER_*`, `SEARCH_NOTES_*`, `SEARCH_LOOKUP_*`, `SEARCH_MAX_REFINEMENTS`, `SEARCH_SKIP_PLANNER_FOR_TRIVIAL`, `SEARCH_GATE_ADEQUACY` | | No longer used and not shown in Settings. A value still set is accepted and ignored: one agent answers every question, no cheap step removes a document, and a weak match never ends a search by itself. |
-| `SEARCH_RELEVANCE_TIER_STRONG` | `0.70` | Similarity for a "Strong match" badge. |
-| `SEARCH_RELEVANCE_TIER_GOOD` | `0.66` | Similarity for "Good match". |
-| `SEARCH_RELEVANCE_TIER_PARTIAL` | `0.60` | Similarity for "Partial match"; below it, "Weak match". |
-| `SEARCH_PER_SPEC_K` | `SEARCH_TOP_K` | Chunks retrieved per sub-query. |
+| `SEARCH_RELEVANCE_TIER_STRONG` | `0.70` | Unused by answering (no match badge is shown); still accepted. |
+| `SEARCH_RELEVANCE_TIER_GOOD` | `0.66` | Unused by answering; still accepted. |
+| `SEARCH_RELEVANCE_TIER_PARTIAL` | `0.60` | Unused by answering; still accepted. |
+| `SEARCH_PER_SPEC_K` | `SEARCH_TOP_K` | Chunks one search call reads per search, never fewer than it returns. |
 | `SEARCH_MAX_CHUNKS_PER_DOC` | `3` | Most chunks one document may contribute to an answer. |
 | `SEARCH_AGENT_MAX_STEPS` | `30` | Most tool calls the agent makes for one question. Past it, it answers from what it found. |
 | `SEARCH_AGENT_MAX_TOOL_CHARS` | `600000` | Most characters of tool results the agent reads for one question. Past it, it answers from what it found. |
