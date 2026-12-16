@@ -3,9 +3,12 @@ import { createPortal } from 'react-dom';
 import { Icon } from '../../primitives/Icon/Icon';
 import { IconButton } from '../../primitives/IconButton/IconButton';
 import { cn } from '../../../lib/cn';
-import { canAnimate, isPhoneViewport, playExit } from '../../../lib/motion';
+import { canAnimate, matchesMedia, playExit } from '../../../lib/motion';
 import glass from '../../../styles/glass.module.css';
 import styles from './Toast.module.css';
+
+/** Below this width the toast rises at the foot of the window (see Toast.module.css). */
+const AT_FOOT_QUERY = '(width < 1240px)';
 
 /** 'info' is polite (role="status"); 'error' is assertive (role="alert"). */
 export type ToastVariant = 'info' | 'error';
@@ -24,9 +27,9 @@ export interface ToastProps {
 }
 
 /**
- * A transient notice on glass, fixed at the top right under the top bar (centred
- * at the foot on a phone, above the nav or a page's bar), so it never covers the
- * nav, the wordmark, the account button or a bar at the bottom.
+ * A transient notice on glass, fixed at the top right under the top bar on a wide
+ * window (centred at the foot below that, above the nav or a page's bar), so it never
+ * covers the nav, the wordmark, the account button, a page's title or a bar at the bottom.
  * Auto-dismisses after `dismissAfterMs` when both that and `onDismiss` are
  * provided; the countdown pauses while hovered or focused. A dismissal plays
  * a short exit, then calls `onDismiss`.
@@ -53,8 +56,8 @@ export function Toast({
     setLeaving(true);
     void playExit(rootRef.current, [
       { opacity: 1, transform: 'none' },
-      // It leaves the way it came: up under the top bar, down at a phone's foot.
-      { opacity: 0, transform: `translateY(${isPhoneViewport() ? 8 : -8}px)` },
+      // It leaves the way it came: up under the top bar, down at the window's foot.
+      { opacity: 0, transform: `translateY(${matchesMedia(AT_FOOT_QUERY) ? 8 : -8}px)` },
     ]).then(() => onDismissRef.current?.());
   }, []);
 

@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError, getDocumentText } from '../../../api/client';
 import type { DocumentText } from '../../../api/types';
@@ -175,8 +175,25 @@ describe('DocumentView', () => {
     renderView({ cited: false, passages: [] });
     fireEvent.click(screen.getByRole('radio', { name: 'Text' }));
     fireEvent.click(await screen.findByRole('button', { name: /copy/i }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t copy/i);
+    expect(await screen.findByRole('status')).toHaveTextContent(/couldn.t copy/i);
     expect(screen.queryByRole('button', { name: /copied/i })).toBeNull();
+  });
+
+  it('shows a failed copy on the button itself, with no notice floating over the page, then offers Copy again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
+    renderView({ cited: false, passages: [] });
+    fireEvent.click(screen.getByRole('radio', { name: 'Text' }));
+    fireEvent.click(await screen.findByRole('button', { name: /copy/i }));
+    const failed = await screen.findByRole('button', { name: /couldn.t copy/i });
+    expect(failed).toHaveTextContent(/couldn.t copy/i);
+    expect(screen.queryByRole('alert')).toBeNull();
+    // Nothing is portalled out over the page: the only notice is the one inside the document's bar.
+    expect(document.body.children).toHaveLength(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(screen.getByRole('button', { name: /^copy$/i })).toBeInTheDocument();
+    vi.useRealTimers();
   });
 
   it('offers the text when the page cannot be shown', async () => {
