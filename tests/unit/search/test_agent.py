@@ -741,6 +741,7 @@ def test_a_cut_off_turn_past_the_token_allowance_is_not_asked_again(
     assert len(model.requests) == 1
     assert result.answer == "Cut off mid"
     assert result.budget_reached is True
+    assert result.cut_off is False
 
 
 def test_no_token_allowance_sets_no_token_ceiling(tools, monkeypatch) -> None:
