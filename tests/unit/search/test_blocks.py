@@ -16,6 +16,7 @@ from search.blocks import (
     aggregate_citations,
     read_blocks,
     states_aggregate,
+    validate_agent_blocks,
 )
 from search.models import SearchResult
 from search.prompts import SYNTHESISER_JSON_SCHEMA
@@ -694,3 +695,157 @@ def test_a_part_named_a_total_from_one_document_is_that_document_s_own(
     block: object,
 ) -> None:
     assert not states_aggregate([block])
+
+
+def _gappy(**overrides: object) -> dict[str, object]:
+    points = [
+        {"label": "2026-01", "value": 10, "cite": [11, 12], "partial": False},
+        {"label": "2026-02", "value": None, "cite": [], "gap": True},
+        {"label": "2026-03", "value": 7, "cite": [11, 12], "partial": True},
+    ]
+    return _chart(kind="line", average=False, **{"points": points, **overrides})
+
+
+def test_a_chart_keeps_its_partial_and_gap_points_in_a_part_read_answer():
+    (chart,) = read_blocks([_gappy()], SOURCES, aggregates=False)
+
+    assert [p["label"] for p in chart["points"]] == ["2026-01", "2026-02", "2026-03"]
+    assert chart["points"][1] == {
+        "label": "2026-02",
+        "value": None,
+        "cite": [],
+        "gap": True,
+    }
+    assert [p.get("partial") for p in chart["points"]] == [False, None, True]
+
+
+def test_a_gap_with_a_value_or_a_chart_of_only_gaps_is_refused():
+    gap = {"label": "2026-02", "value": 5, "cite": [], "gap": True}
+    empty = {"label": "2026-02", "value": None, "cite": [], "gap": True}
+
+    assert read_blocks([_gappy(points=[gap] * 3)], SOURCES) == ()
+    assert read_blocks([_gappy(points=[empty] * 3)], SOURCES) == ()
+
+
+def test_a_multi_document_point_without_a_partial_flag_is_still_dropped_when_part_read():
+    points = [
+        {"label": "Jan", "value": 1, "cite": [11, 12]},
+        {"label": "Feb", "value": 2, "cite": [11]},
+        {"label": "Mar", "value": 3, "cite": [12]},
+    ]
+
+    assert read_blocks([_chart(points=points)], SOURCES, aggregates=False) == ()
+
+
+_DRAWING = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+    '<rect width="4" height="9" onclick="evil()"/><script>evil()</script></svg>'
+)
+
+
+def _svg_block(**overrides: object) -> dict[str, object]:
+    return {
+        "type": "svg",
+        "svg": _DRAWING,
+        "title": "Where the money went",
+        "caption": "Heating is the largest share",
+        **overrides,
+    }
+
+
+def test_the_agent_s_blocks_of_every_kind_come_through_cleaned() -> None:
+    blocks = validate_agent_blocks(
+        [_figure(), _table(), _chart(), _timeline(), _facts(), _svg_block()]
+    )
+
+    assert [b["type"] for b in blocks] == [
+        "figure",
+        "table",
+        "chart",
+        "timeline",
+        "facts",
+        "svg",
+    ]
+    svg = blocks[-1]
+    assert svg["title"] == "Where the money went"
+    assert svg["caption"] == "Heating is the largest share"
+    assert "<rect" in str(svg["svg"])
+    assert "evil" not in str(svg["svg"])
+
+
+def test_an_agent_block_needs_no_known_source_but_keeps_only_plain_ids() -> None:
+    (facts,) = validate_agent_blocks(
+        [
+            _facts(
+                items=[
+                    {
+                        "label": "Policy",
+                        "value": "NWM-4471",
+                        "cite": [7, "x", True, 0, 7],
+                    }
+                ]
+            )
+        ]
+    )
+
+    assert facts["items"] == [{"label": "Policy", "value": "NWM-4471", "cite": [7]}]
+
+
+def test_an_svg_block_named_by_kind_reads_as_its_type() -> None:
+    block = _svg_block()
+    del block["type"]
+
+    (svg,) = validate_agent_blocks([{**block, "kind": "svg"}])
+
+    assert svg["type"] == "svg"
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        pytest.param(_svg_block(svg="<script>evil()</script>"), id="nothing safe left"),
+        pytest.param(_svg_block(svg=42), id="not text"),
+        pytest.param(_svg_block(title=""), id="no title"),
+        pytest.param(_svg_block(title="<b>x</b>"), id="markup in title"),
+        pytest.param(
+            _svg_block(caption="see https://evil.example"), id="link in caption"
+        ),
+        pytest.param(_chart(points=[]), id="chart without points"),
+        pytest.param({"type": "html", "html": "<p>x</p>"}, id="unknown kind"),
+    ],
+)
+def test_an_invalid_agent_block_is_dropped_and_the_rest_kept(block: object) -> None:
+    blocks = validate_agent_blocks([block, _facts()])
+
+    assert [b["type"] for b in blocks] == ["facts"]
+
+
+def test_agent_blocks_that_are_not_a_list_give_none() -> None:
+    assert validate_agent_blocks({"type": "facts"}) == []
+
+
+def test_an_agent_chart_reads_a_null_value_as_a_gap() -> None:
+    points = [
+        {"label": "Jan", "value": 4, "cite": [3]},
+        {"label": "Feb", "value": None},
+        {"label": "Mar", "value": 5, "cite": [3], "partial": True},
+    ]
+
+    (chart,) = validate_agent_blocks([_chart(kind="line", points=points)])
+
+    assert chart["points"][1] == {
+        "label": "Feb",
+        "value": None,
+        "cite": [],
+        "gap": True,
+    }
+    assert chart["points"][2]["partial"] is True
+
+
+def test_an_agent_chart_with_a_valued_gap_or_only_gaps_is_dropped() -> None:
+    point = {"label": "Jan", "value": 4, "cite": [3]}
+    valued_gap = {"label": "Feb", "value": 5, "gap": True}
+    empty = {"label": "Feb", "value": None}
+
+    assert validate_agent_blocks([_chart(points=[point, valued_gap, point])]) == []
+    assert validate_agent_blocks([_chart(points=[empty] * 3)]) == []
