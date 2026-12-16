@@ -22,7 +22,7 @@ import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
 import { AskBar } from '../AskBar/AskBar';
 import { IdleView } from '../IdleView/IdleView';
 import { LeavesInPlace } from './LeavesInPlace';
-import { Turn, type IndexWork, type TurnState } from '../Turn/Turn';
+import { documentsAnsweredFrom, Turn, type IndexWork, type TurnState } from '../Turn/Turn';
 import { datesLabel, hasActiveFilters } from '../filters';
 import type { AskResponse, AskSource } from '../../../api/ask';
 import type { DocumentLinkState } from '../../document/citation';
@@ -53,9 +53,12 @@ function indexWorkOf(result: AskResponse, now: IndexWork | null): IndexWork {
 
 /** The turns to show: the finished ones, then the current one when it belongs to this question. */
 function threadOf(state: StreamingSearchState, query: string, filters: FilterRequest, documentIds: number[]): ThreadTurn[] {
+  // A follow-up starts its run a render before the URL takes its question, and the thread must
+  // not drop to one turn meanwhile: the page would lose its height and its scroll.
+  const followsUrl = state.earlier[state.earlier.length - 1]?.question === query;
   // Until the run for a new question starts, the state still holds the last
   // one; it stands in as a search starting, never as a stale answer.
-  if (state.query !== query || state.status === 'idle') {
+  if ((state.query !== query && !followsUrl) || state.status === 'idle' || state.query === null) {
     return [{ question: query, documentIds, filters, state: { status: 'streaming', phaseRecords: [], activePhase: null } }];
   }
   const current: TurnState =
@@ -73,7 +76,7 @@ function threadOf(state: StreamingSearchState, query: string, filters: FilterReq
       filters: turn.filters,
       state: { status: 'done', result: turn.result } as TurnState,
     })),
-    { question: query, documentIds: state.documentIds, filters: state.filters ?? filters, state: current },
+    { question: state.query, documentIds: state.documentIds, filters: state.filters ?? filters, state: current },
   ];
 }
 
@@ -351,6 +354,7 @@ export function AskScreen(): React.ReactElement {
             return result.no_match_reason === 'index_building' ? 'Not searchable yet' : 'Not found in your documents';
           }
           if (outcome === 'clarify') return 'The question needs more detail';
+          if (outcome === 'direct' && documentsAnsweredFrom(result) === 0) return 'Reply ready, no documents cited';
           return `Answer ready, ${plural(shownSources(result).length, 'source')}`;
         })()
       : '';

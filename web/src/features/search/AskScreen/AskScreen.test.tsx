@@ -340,6 +340,23 @@ describe('AskScreen', () => {
     expect(screen.getByTestId('url')).toHaveTextContent('?q=How+was+it+paid%3F');
   });
 
+  it('never takes an earlier answer off the screen while a follow-up starts, so the page keeps its place', async () => {
+    answers(answer(), answer({ answer: 'It was paid by direct debit [7].' }));
+    const { container } = renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    const gone: string[] = [];
+    const watch = new MutationObserver((records) => {
+      for (const record of records) record.removedNodes.forEach((node) => gone.push(node.textContent ?? ''));
+    });
+    watch.observe(container, { childList: true, subtree: true });
+    await ask('How was it paid?', 'Ask a follow-up');
+    await screen.findByRole('heading', { name: 'How was it paid?' });
+    watch.takeRecords().forEach((record) => record.removedNodes.forEach((node) => gone.push(node.textContent ?? '')));
+    watch.disconnect();
+    expect(gone.filter((text) => text.includes('120.00'))).toEqual([]);
+  });
+
   it('asks the current question again as a new turn', async () => {
     answers(answer(), answer({ answer: 'Still 120.00 EUR [7].' }));
     renderAsk();
@@ -539,6 +556,13 @@ describe('AskScreen', () => {
     await screen.findByText(/still being read|being rebuilt/);
     const live = container.querySelector('p[aria-live="polite"]');
     expect(live).toHaveTextContent('Not searchable yet');
+  });
+
+  it('announces a reply that cites no document as the screen shows it, not as an answer with sources', async () => {
+    answers(answer({ answer: 'That is too broad to search for.', sources: [] }));
+    const { container } = renderAsk();
+    await ask('stuff');
+    await waitFor(() => expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Reply ready, no documents cited'));
   });
 
   it('asks a recent question again from the start', async () => {
