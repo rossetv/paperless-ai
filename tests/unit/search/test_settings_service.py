@@ -159,9 +159,9 @@ def test_validate_rejects_selecting_ollama_without_a_base_url() -> None:
 
 
 def test_validate_names_the_offending_step_in_the_ollama_message() -> None:
-    with pytest.raises(ValueError, match="using Ollama for: Checking documents"):
+    with pytest.raises(ValueError, match="using Ollama for: Noting documents"):
         validate_change_set(
-            changes={"SEARCH_JUDGE_PROVIDER": "ollama"},
+            changes={"SEARCH_NOTES_PROVIDER": "ollama"},
             config_table={},
             environ={"PAPERLESS_TOKEN": "t", "OPENAI_API_KEY": "k"},
         )
@@ -366,6 +366,26 @@ def test_validate_refuses_anthropic_without_a_key_and_names_the_steps() -> None:
         "before using Anthropic for: Reading scans, Writing answers, "
         "Reading documents, Noting documents."
     )
+
+
+def test_a_judge_pinned_to_anthropic_does_not_block_leaving_anthropic() -> None:
+    """The judge is hidden, so it must not hold the Anthropic key in place."""
+    every_step = (
+        "OCR_PROVIDER",
+        "CLASSIFY_PROVIDER",
+        "SEARCH_PLANNER_PROVIDER",
+        "SEARCH_ANSWER_PROVIDER",
+        "SEARCH_READER_PROVIDER",
+        "SEARCH_NOTES_PROVIDER",
+    )
+    saved = {key: "anthropic" for key in every_step}
+    saved.update(SEARCH_JUDGE_PROVIDER="anthropic", ANTHROPIC_API_KEY="sk-ant-x")
+    changes = {key: "openai" for key in every_step}
+    changes["ANTHROPIC_API_KEY"] = ""
+
+    changed = validate_change_set(changes=changes, config_table=saved, environ=_SECRETS)
+
+    assert "ANTHROPIC_API_KEY" in changed
 
 
 def test_validate_accepts_anthropic_with_a_key_in_the_same_save() -> None:

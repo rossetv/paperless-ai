@@ -207,7 +207,6 @@ def collect_readiness(
         settings.OCR_PROVIDER,
         settings.CLASSIFY_PROVIDER,
         settings.SEARCH_PLANNER_PROVIDER,
-        settings.SEARCH_JUDGE_PROVIDER,
         settings.SEARCH_ANSWER_PROVIDER,
         settings.SEARCH_READER_PROVIDER,
         settings.SEARCH_NOTES_PROVIDER,

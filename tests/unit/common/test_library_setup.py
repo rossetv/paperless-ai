@@ -296,6 +296,18 @@ class TestAnthropicProvider:
 
     @patch("common.library_setup.build_anthropic_client")
     @patch("common.library_setup.atexit.register")
+    def test_a_hidden_judge_on_anthropic_builds_no_client(
+        self, mock_register, mock_build
+    ):
+        settings = self._settings(step_provider="openai")
+        settings.SEARCH_JUDGE_PROVIDER = "anthropic"
+
+        setup_libraries(settings)
+
+        mock_build.assert_not_called()
+
+    @patch("common.library_setup.build_anthropic_client")
+    @patch("common.library_setup.atexit.register")
     def test_no_step_on_anthropic_builds_no_client_even_with_a_key(
         self, mock_register, mock_build
     ):
