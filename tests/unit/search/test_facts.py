@@ -333,8 +333,11 @@ def test_a_partial_total_says_so_in_its_own_words():
 
     text = fill_placeholders("You spent {{total}} over {{count}}.", facts)
 
-    assert "£1,284.50 (leaving out 1 document" in text
-    assert "could not be confirmed" in text
+    assert "£1,284.50" in text and "(leaving out" not in text
+    assert (
+        "1 document whose amount could not be confirmed is left out of the total."
+        in text
+    )
     assert text.count("checked so far") == 1
     assert text.endswith(
         " Only 2 of 3 documents that could match have been checked so far, so these figures are partial."
@@ -398,7 +401,8 @@ def test_an_unknown_placeholder_is_removed_and_ids_are_cited():
 
     text = fill_placeholders("{{secret}}{{highest}} {{lowest}} {{missing}}", facts)
 
-    assert text.startswith("£10.00 [1] (leaving out 1 document")
+    assert text.startswith("£10.00 [1] ")
+    assert "(leaving out" not in text
     assert "£3.00 [2]" in text
     assert "[5]" in text and "secret" not in text
 
@@ -779,3 +783,55 @@ def test_a_fallback_with_nothing_read_does_not_claim_there_is_no_match():
         "None of the 3 documents that could match have been checked yet, "
         "so I can't answer yet."
     )
+
+
+def test_documents_left_out_are_said_once_however_many_figures_are_stated():
+    facts = _total([_bill(1, "10.00"), _bill(2, "3.00"), _bill(5, None)])
+
+    text = fill_placeholders(
+        "{{total}} over {{count}}, the largest {{highest}}, the smallest "
+        "{{lowest}}, averaging {{average}}.",
+        facts,
+    )
+
+    assert text.count("could not be confirmed") == 1
+    assert text.count("left out") == 1
+
+
+def test_the_fallback_says_the_documents_are_left_out_once():
+    facts = _total([_bill(1, "10.00"), _bill(5, None)], order=[1, 5, 7])
+
+    text = fallback_answer(facts)
+
+    assert text.count("left out") == 1
+    assert "[5]" in text and "checked so far" in text
+
+
+def test_one_figure_with_a_count_is_left_out_of_that_figure_not_these_figures():
+    facts = _total([_bill(1, "10.00"), _bill(2, "3.00"), _bill(5, None)])
+
+    total = fill_placeholders("{{total}} over {{count}}.", facts)
+    highest = fill_placeholders("The largest is {{highest}} of {{count}}.", facts)
+
+    assert "left out of the total." in total
+    assert "left out of this figure." in highest
+    assert "these figures" not in total + highest
+
+
+def test_a_missing_placeholder_with_a_figure_names_the_document_once():
+    facts = _total([_bill(1, "10.00"), _bill(5, None)])
+
+    text = fill_placeholders("You spent {{total}}. {{missing}}.", facts)
+
+    assert text.count("[5]") == 1
+    assert text.count("could not be confirmed") == 0
+    assert "so it is left out of the total." in text
+
+
+def test_the_fallback_never_uses_the_per_figure_qualifier():
+    facts = _total([_bill(1, "10.00"), _bill(5, None)], order=[1, 5, 7])
+
+    text = fallback_answer(facts)
+
+    assert "(leaving out" not in text
+    assert text.count("[5]") == 1
