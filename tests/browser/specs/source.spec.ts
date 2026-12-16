@@ -17,7 +17,7 @@ test('a source opens its document with the cited passage marked, and Back return
     if (request.url().includes('/api/search/stream')) searches += 1;
   });
   await page.goto(askUrl(ASK.boiler));
-  await page.getByRole('button', { name: /^Source 1:/ }).click();
+  await page.locator('p', { hasText: 'parts and labour warranty' }).getByRole('button', { name: /^Source 1:/ }).click();
 
   await expect(page).toHaveURL(/\/document\/\d+\?.*cite=1/);
   const mark = page.locator('article mark');

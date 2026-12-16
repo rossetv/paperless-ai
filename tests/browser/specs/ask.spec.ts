@@ -41,12 +41,12 @@ test('an answer names its sources and each one can be read', async ({ page }, te
 
   const turn = answers(page);
   await expect(turn.getByText('Answered from 2 documents')).toBeVisible();
-  await expect(turn.getByRole('button', { name: 'Source 1: Home insurance policy renewal' })).toBeVisible();
-  await expect(turn.getByRole('button', { name: 'Source 2: Car insurance certificate' })).toBeVisible();
+  await expect(turn.getByRole('button', { name: 'Source 1: Home insurance policy renewal' }).first()).toBeVisible();
+  await expect(turn.getByRole('button', { name: 'Source 2: Car insurance certificate' }).first()).toBeVisible();
   const sources = turn.getByRole('region', { name: 'Sources' });
   await expect(sources).toContainText('Excess 250 EUR');
   await expect(sources).toContainText('Excess 400 EUR');
-  await expect(turn.getByRole('button', { name: 'Copy' })).toBeVisible();
+  await expect(turn.getByRole('button', { name: 'Copy', exact: true })).toBeVisible();
   await expect(turn.getByRole('button', { name: 'Ask about these' })).toBeVisible();
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'answer');
@@ -59,12 +59,13 @@ test('a refused Copy is told in words beside the button, wholly on screen, and n
   });
   await page.goto(askUrl(ASK.insurance));
   const turn = answers(page);
-  const copy = turn.getByRole('button', { name: 'Copy' });
+  const copy = turn.getByRole('button', { name: 'Copy', exact: true });
   await expect(copy).toBeVisible();
   const boxes = () => turn.getByRole('button').evaluateAll((els) =>
     els.map((el) => {
       const r = el.getBoundingClientRect();
-      return [el.textContent, Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)];
+      // On the page, not the screen: clicking Copy may scroll it into view first.
+      return [el.textContent, Math.round(r.x), Math.round(r.y + window.scrollY), Math.round(r.width), Math.round(r.height)];
     }),
   );
   // Once the answer has finished settling in.
@@ -106,7 +107,7 @@ test('a refused Copy is told in words beside the button, wholly on screen, and n
 async function calloutAgainstChrome(page: Page, offset: number): Promise<{ callout: Box; chrome: Record<string, Box>; foot: number }> {
   await page.goto(askUrl(ASK.insurance));
   const turn = answers(page);
-  const copy = turn.getByRole('button', { name: 'Copy' });
+  const copy = turn.getByRole('button', { name: 'Copy', exact: true });
   await expect(copy).toBeVisible();
   await expect.poll(() => turn.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length)).toBe(0);
   const bar = page.getByRole('textbox', { name: /^Ask a follow-up$/ });
@@ -173,7 +174,7 @@ test('on the narrowest phone a refused Copy stays on screen and the idle actions
   await page.setViewportSize({ width: 320, height: page.viewportSize()?.height ?? 852 });
   await page.goto(askUrl(ASK.insurance));
   const turn = answers(page);
-  const copy = turn.getByRole('button', { name: 'Copy' });
+  const copy = turn.getByRole('button', { name: 'Copy', exact: true });
   const rows = await turn.getByRole('button').evaluateAll((els) =>
     new Set(els.filter((el) => /^(Copy|Ask about these|New question)$/.test(el.textContent ?? '')).map((el) => Math.round(el.getBoundingClientRect().top))).size,
   );
@@ -213,7 +214,7 @@ test('on the narrowest phone the scope chip and the hint beside it read whole', 
 test('on a touch screen a citation can be tapped a finger wide around it', async ({ page }) => {
   test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'a mouse needs no wider target');
   await page.goto(askUrl(ASK.electricity));
-  const cite = answers(page).getByRole('button', { name: /^Source 1:/ });
+  const cite = answers(page).locator('p', { hasText: 'bill from Acme Energy' }).getByRole('button', { name: /^Source 1:/ });
   await expect(cite).toBeVisible();
   const box = await cite.boundingBox();
   if (box === null) throw new Error('the citation has no box');
@@ -345,4 +346,48 @@ test('a link with a question asks it, and a reload asks it again', async ({ page
   await expect(answers(page)).toHaveCount(1);
   await expect(answers(page).getByRole('heading', { level: 2 })).toHaveText(ASK.boiler);
   await expect(answers(page).getByText('Answered from 1 document')).toBeVisible();
+});
+
+const PARTIAL = 'What did the electricity and water bills come to?';
+
+async function top(locator: Locator): Promise<number> {
+  return (await locator.boundingBox())?.y ?? Number.NaN;
+}
+
+test('an answer leads with its figure, then the prose, then its other blocks', async ({ page }, testInfo) => {
+  await page.goto(askUrl(ASK.boiler));
+  const turn = answers(page);
+  const figure = turn.getByText('12 Oct 2026', { exact: true }).first();
+  const prose = turn.getByText(/parts and labour warranty/);
+  const timeline = turn.getByRole('region', { name: 'The boiler' });
+  await expect(figure).toBeVisible();
+  await expect(timeline).toContainText('Annual service');
+  expect(await top(figure)).toBeLessThan(await top(prose));
+  expect(await top(prose)).toBeLessThan(await top(timeline));
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'blocks');
+});
+
+test('text in a block is shown as written, its markup never drawn', async ({ page }, testInfo) => {
+  await page.goto(askUrl(ASK.insurance));
+  const turn = answers(page);
+  await expect(turn.getByRole('region', { name: 'Your policies' })).toContainText('Car');
+  const numbers = turn.getByRole('region', { name: 'Policy numbers' });
+  await expect(numbers.getByText('**HX-77310** &amp; co', { exact: true })).toBeVisible();
+  await expect(numbers.locator('strong, b')).toHaveCount(0);
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'table-and-facts');
+});
+
+test('an answer from part of a set says how much it read and shows no total', async ({ page }, testInfo) => {
+  await page.goto(askUrl(PARTIAL));
+  const turn = answers(page);
+  await expect(turn.getByText(/^Partly answered from 3 documents/)).toBeVisible();
+  await expect(turn.getByText(/^Read 3 of \d+ matching documents$/)).toBeVisible();
+  const table = turn.getByRole('region', { name: 'Bills read' });
+  await expect(table).toContainText('Water');
+  await expect(table).not.toContainText('Total');
+  await expect(turn).not.toContainText('€279.60');
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'partial');
 });

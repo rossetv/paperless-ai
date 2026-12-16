@@ -13,6 +13,7 @@ import anthropic
 import openai
 import pytest
 
+from search.blocks import read_blocks
 from search.models import JudgeCandidate
 from search.prompts import (
     JUDGE_SYSTEM_PROMPT,
@@ -179,6 +180,28 @@ def test_a_known_question_is_answered_citing_its_document(ai: FakeAI) -> None:
 
     assert reply["citations"] == [1]
     assert "120.00 EUR" in reply["answer"]
+
+
+@pytest.mark.parametrize(
+    "question", [q for q, known in KNOWN_ANSWERS.items() if known.blocks]
+)
+def test_a_known_answers_blocks_pass_the_servers_checks_citing_its_documents(
+    ai: FakeAI, question: str
+) -> None:
+    titles = KNOWN_ANSWERS[question].titles
+    ids = list(range(40, 40 + len(titles)))
+    user = build_synthesiser_user_message(
+        question,
+        [(i, "Text.") for i in ids],
+        documents_by_id={
+            i: (t, "2026-01-01") for i, t in zip(ids, titles, strict=True)
+        },
+    )
+
+    reply = _chat(_openai(ai), SYNTHESISER_SYSTEM_PROMPT, user)
+
+    assert len(read_blocks(reply["blocks"], ids)) == len(reply["blocks"])
+    assert reply["answer_status"] == KNOWN_ANSWERS[question].status
 
 
 def test_a_known_question_is_answered_when_the_header_names_sender_and_type(
