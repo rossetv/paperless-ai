@@ -205,6 +205,8 @@ test('on a 320 px phone the save bar says a number is out of range in full besid
   }));
   expect(fit).toEqual({ wide: false, tall: false, cut: false });
   const bar = page.locator('[data-save-bar="shown"]');
+  // Measured mid-rise, a box reads a fraction of a pixel off its real size.
+  await expect(bar).toHaveCSS('transform', 'none');
   const text = await message.boundingBox();
   for (const name of ['Discard', 'Fix number']) {
     const button = await bar.getByRole('button', { name }).boundingBox();
@@ -329,8 +331,11 @@ test('a save that finds a connection down says so in the page, with no toast ove
 });
 
 /** Where the save bar's top edge is, in the window. */
+/** Where the save bar's top rests, once it has finished rising. */
 async function barTop(page: Page): Promise<number> {
-  const bar = await page.locator('[data-save-bar="shown"]').boundingBox();
+  const shown = page.locator('[data-save-bar="shown"]');
+  await expect(shown).toHaveCSS('transform', 'none');
+  const bar = await shown.boundingBox();
   if (bar === null) throw new Error('the save bar is not up');
   return bar.y;
 }
