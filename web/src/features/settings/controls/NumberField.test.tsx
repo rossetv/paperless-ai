@@ -38,13 +38,13 @@ describe('NumberField', () => {
 });
 
 describe('NumberField with a value stored out of its range', () => {
-  it('says the range beside it, without refusing it', () => {
+  it('says plainly that it is kept and what new values must be, without marking it wrong', () => {
     const onReject = vi.fn();
     render(<NumberField label="Limit" value={9999} min={1} max={100} rejected={undefined} onReject={onReject} onChange={vi.fn()} />);
     const box = screen.getByRole('spinbutton', { name: 'Limit' });
     expect(box).toHaveValue(9999);
-    expect(box).toHaveAttribute('aria-invalid', 'true');
-    expect(box).toHaveAccessibleDescription('Enter a number from 1 to 100.');
+    expect(box).not.toHaveAttribute('aria-invalid');
+    expect(box).toHaveAccessibleDescription('9,999 is kept. New values must be 1 to 100.');
     expect(onReject).not.toHaveBeenCalled();
   });
 });
@@ -72,13 +72,14 @@ describe('NumberField typing the stored out-of-range value back', () => {
     await userEvent.clear(box);
     await userEvent.type(box, '9999');
     expect(box).toHaveValue(9999);
-    expect(box).toHaveAttribute('aria-invalid', 'true');
-    expect(box).toHaveAccessibleDescription('Enter a number from 1 to 100.');
+    expect(box).not.toHaveAttribute('aria-invalid');
+    expect(box).toHaveAccessibleDescription('9,999 is kept. New values must be 1 to 100.');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
     await userEvent.clear(box);
     await userEvent.type(box, '5000');
-    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a number from 1 to 100.');
+    expect(box).toHaveAttribute('aria-invalid', 'true');
     expect(box).toHaveValue(5000);
   });
 });

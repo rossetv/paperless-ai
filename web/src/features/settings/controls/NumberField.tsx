@@ -27,8 +27,8 @@ export interface NumberFieldProps {
  * with the range beside it, and goes to `onReject`; the value goes back to what it was before
  * the typing began, so no prefix of it ("1" of "1.5") stays behind. An emptied box stays empty
  * while the person types, and shows that value again once they leave it. A value stored out of
- * range, from before the range or from the environment, is shown with the range beside it but
- * still saves.
+ * range, from before the range or from the environment, still saves: a calm note beside it says
+ * it is kept and what new values must be.
  */
 export function NumberField({
   id,
@@ -58,9 +58,14 @@ export function NumberField({
 
   const errorId = React.useId();
   const outOfRange = rejected !== undefined;
-  const invalid = outOfRange || value < min || value > max;
+  // A value stored out of range is not wrong: it saves as it is, so it is told calmly.
+  const storedOutside = !outOfRange && (value < min || value > max);
+  const noted = outOfRange || storedOutside;
   const text = rejected ?? draft;
-  const range = `Enter a number from ${min.toLocaleString('en')} to ${max.toLocaleString('en')}.`;
+  const span = `${min.toLocaleString('en')} to ${max.toLocaleString('en')}`;
+  const note = storedOutside
+    ? `${value.toLocaleString('en')} is kept. New values must be ${span}.`
+    : `Enter a number from ${span}.`;
 
   const handleType = (raw: string): void => {
     if (raw === '') {
@@ -109,8 +114,8 @@ export function NumberField({
             type="number"
             inputMode={decimals > 0 ? 'decimal' : 'numeric'}
             aria-label={label}
-            aria-invalid={invalid ? 'true' : undefined}
-            aria-describedby={invalid ? errorId : undefined}
+            aria-invalid={outOfRange ? 'true' : undefined}
+            aria-describedby={noted ? errorId : undefined}
             value={text}
             min={min}
             max={max}
@@ -140,9 +145,13 @@ export function NumberField({
           <span aria-hidden="true">+</span>
         </button>
       </span>
-      {invalid && (
-        <span id={errorId} role={outOfRange ? 'alert' : undefined} className={styles['number-error']}>
-          {range}
+      {noted && (
+        <span
+          id={errorId}
+          role={outOfRange ? 'alert' : undefined}
+          className={styles[outOfRange ? 'number-error' : 'number-note']}
+        >
+          {note}
         </span>
       )}
     </span>
