@@ -333,9 +333,37 @@ def test_a_partial_total_says_so_in_its_own_words():
 
     text = fill_placeholders("You spent {{total}} over {{count}}.", facts)
 
-    assert "£1,284.50 (from the 2 documents checked so far" in text
+    assert "£1,284.50 (leaving out 1 document" in text
     assert "could not be confirmed" in text
-    assert "over 2 documents (so far)." in text  # the count's own note
+    assert text.count("checked so far") == 1
+    assert text.endswith(
+        " Only 2 of 3 documents that could match have been checked so far, so these figures are partial."
+    )
+
+
+def test_a_partly_read_answer_says_once_how_much_was_checked_and_cites_each_figure_once():
+    read = [_bill(1, "10.00", "2025-06-18"), _bill(2, "20.00", "2025-12-09")]
+    facts = _total(read, order=[1, 2, 3, 4])
+
+    text = fill_placeholders(
+        "Bills come to {{total}} across {{count}}, from {{earliest}} [1] to "
+        "{{latest}} [2], highest {{highest}} [2].",
+        facts,
+    )
+
+    assert text == (
+        "Bills come to £30.00 across 2 documents, from 18 June 2025 [1] to "
+        "9 December 2025 [2], highest £20.00 [2]. Only 2 of 4 documents that "
+        "could match have been checked so far, so these figures are partial."
+    )
+
+
+def test_a_text_that_gives_the_checked_numbers_itself_gets_no_second_sentence():
+    facts = _total([_bill(1, "10.00")], order=[1, 2])
+
+    text = fill_placeholders("{{total}}; {{checked}} of {{matched}} read.", facts)
+
+    assert text == "£10.00; 1 of 2 read."
 
 
 def test_a_complete_total_carries_no_qualifier():
@@ -380,7 +408,7 @@ def test_the_fallback_answer_states_the_total_and_what_was_checked():
 
     text = fallback_answer(facts)
 
-    assert "£10.00 (from the 1 document checked so far)" in text
+    assert "together they come to £10.00." in text
     assert "Checked 1 of 2" in text
     assert "{{" not in text
 
@@ -490,16 +518,16 @@ def test_a_compare_groups_by_sender_largest_first():
     ]
 
 
-def test_a_certain_latest_states_its_document_but_qualifies_figures_over_the_set():
+def test_a_certain_latest_states_its_document_and_the_rest_says_once_it_is_partial():
     read = [_bill(4, None, "2025-04-01", matches=False), _bill(3, None, "2025-03-01")]
 
     facts = aggregate([4, 3, 2, 1], read, intent="latest", fields=())
     text = fill_placeholders("{{latest}}|{{count}}|{{earliest}}", facts)
 
     assert answer_status(facts) == "direct"
-    latest, count, earliest = text.split("|")
-    assert latest == "1 March 2025 [3]"
-    assert "checked so far" in count and "checked so far" in earliest
+    assert text.startswith("1 March 2025 [3]|1 document|")
+    assert text.count("checked so far") == 1
+    assert text.endswith("so these figures are partial.")
 
 
 def test_the_average_of_a_plain_number_is_rounded():
@@ -697,4 +725,4 @@ def test_a_partial_count_of_every_document_checked_does_not_repeat_its_number():
 
     facts = _total(read, order=[1, 2, 3, 4, 5], intent="count")
 
-    assert fill_placeholders("{{count}}", facts) == "3 documents (so far)"
+    assert fill_placeholders("{{count}}", facts).startswith("3 documents. Only 3 of 5")
