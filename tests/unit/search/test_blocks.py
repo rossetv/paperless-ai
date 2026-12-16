@@ -385,3 +385,102 @@ def test_an_svg_with_a_lone_surrogate_is_dropped_and_the_others_kept() -> None:
 
     assert [b["type"] for b in kept] == ["svg"]
     assert [b["type"] for b in blocks] == ["figure", "facts"]
+
+
+def _readable(known: set[int]):  # type: ignore[no-untyped-def]
+    return lambda ids: {i for i in ids if i in known}
+
+
+def test_a_doc_marker_in_a_table_cell_becomes_a_cite_of_its_row() -> None:
+    table = _table(
+        rows=[
+            {"cells": ["Premium [doc 12]", 10.0], "cite": [11]},
+            {"cells": ["Levy", 5.0], "cite": [11]},
+        ]
+    )
+    [block] = validate_agent_blocks([table], _readable({11, 12}))
+    rows = block["rows"]  # type: ignore[index]
+    assert rows[0] == {"cells": ["Premium", 10.0], "cite": [11, 12]}
+    assert rows[1]["cite"] == [11]
+
+
+def test_a_doc_marker_in_a_fact_value_and_a_timeline_line_is_cited_and_removed() -> (
+    None
+):
+    [facts] = validate_agent_blocks(
+        [_facts(items=[{"label": "Policy", "value": "NWM-4471 [doc 12]", "cite": []}])],
+        _readable({12}),
+    )
+    assert facts["items"] == [  # type: ignore[index]
+        {"label": "Policy", "value": "NWM-4471", "cite": [12]}
+    ]
+    timeline = _timeline()
+    timeline["events"][0]["detail"] = "Refund agreed [Doc 12]."  # type: ignore[index]
+    [block] = validate_agent_blocks([timeline], _readable({11, 12}))
+    assert block["events"][0]["detail"] == "Refund agreed."  # type: ignore[index]
+    assert block["events"][0]["cite"] == [11, 12]  # type: ignore[index]
+
+
+def test_a_marker_in_a_figure_label_cites_the_figure() -> None:
+    [block] = validate_agent_blocks(
+        [_figure(label="Paid in August [doc 12]", cite=[])], _readable({12})
+    )
+    assert block["label"] == "Paid in August"
+    assert block["cite"] == [12]
+
+
+def test_a_marker_in_a_title_cites_every_row_and_one_in_a_caption_is_just_removed() -> (
+    None
+):
+    [table] = validate_agent_blocks([_table(title="Costs [doc 12]")], _readable({12}))
+    assert table["title"] == "Costs"
+    assert [r["cite"] for r in table["rows"]] == [[11, 12], [12]]  # type: ignore[index]
+    [svg] = validate_agent_blocks(
+        [_svg_block(caption="Heating is largest [doc 12]")], _readable({12})
+    )
+    assert svg["caption"] == "Heating is largest"
+
+
+def test_a_list_of_markers_cites_each_and_an_unread_id_is_dropped_from_text_and_cite() -> (
+    None
+):
+    [facts] = validate_agent_blocks(
+        [_facts(items=[{"label": "A", "value": "5 [doc 7, doc 9] today", "cite": []}])],
+        _readable({7}),
+    )
+    assert facts["items"] == [{"label": "A", "value": "5 today", "cite": [7]}]  # type: ignore[index]
+
+
+def test_a_text_cell_that_is_only_a_marker_is_left_empty_not_dropped_with_its_table() -> (
+    None
+):
+    table = _table(
+        rows=[{"cells": ["[doc 12]", 10.0], "cite": [11]}],
+        total=None,
+    )
+    [block] = validate_agent_blocks([table], _readable({12}))
+    assert block["rows"][0] == {"cells": [None, 10.0], "cite": [11, 12]}  # type: ignore[index]
+
+
+def test_a_year_in_brackets_is_not_a_citation() -> None:
+    table = _table(rows=[{"cells": ["Policy [2024]", 1.0], "cite": [11]}], total=None)
+    [block] = validate_agent_blocks([table], _readable({2024}))
+    assert block["rows"][0] == {"cells": ["Policy [2024]", 1.0], "cite": [11]}  # type: ignore[index]
+
+
+def test_a_marker_between_words_leaves_a_space_and_none_before_punctuation() -> None:
+    [facts] = validate_agent_blocks(
+        [
+            _facts(
+                items=[
+                    {
+                        "label": "A",
+                        "value": "Premium[doc 5]paid [doc 5]. ok",
+                        "cite": [],
+                    }
+                ]
+            )
+        ],
+        _readable({5}),
+    )
+    assert facts["items"][0]["value"] == "Premium paid. ok"  # type: ignore[index]

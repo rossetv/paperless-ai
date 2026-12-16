@@ -10,7 +10,9 @@ plain string or number; the app draws the blocks itself as text. A drawing is
 kept only as :func:`search.svg.sanitize_svg` cleans it.
 
 Each block may cite document ids in ``cite`` lists; only plain positive ids
-are kept.
+are kept. A ``[doc N]`` marker the model writes inside a text field is taken
+out of it and its id joins the cite list of the row, item or point it sat in
+(or of every one, when it sat in a title), so the app shows it as a source.
 """
 
 from __future__ import annotations
@@ -44,6 +46,11 @@ _UNSAFE = re.compile(
     r"|\]\(",
     re.IGNORECASE,
 )
+# Only the ``doc`` forms: a bare ``[2024]`` in a cell is a year, not a source.
+_MARKER = re.compile(
+    r"\s*\[\s*doc\s*(\d+(?:\s*,\s*(?:doc\s*)?\d+)*)\s*\]", re.IGNORECASE
+)
+_PART_LISTS = ("rows", "items", "events", "points")
 _COLUMN_KINDS = ("text", "date", "money", "number")
 _TONES = ("up", "down", "flat")
 
@@ -350,6 +357,61 @@ def _has_total(raw: Mapping[str, object]) -> bool:
     return isinstance(label, str) and bool(label.strip())
 
 
+def _strip_markers(text: str) -> tuple[str, list[int]]:
+    """*text* without its ``[doc N]`` markers, and the ids they named."""
+    ids = [int(n) for m in _MARKER.finditer(text) for n in re.findall(r"\d+", m[1])]
+    clean = " ".join(_MARKER.sub(" ", text).split())
+    clean = re.sub(r"\s+([,.;:!?)])", r"\1", clean)
+    return clean, ids
+
+
+def _lift_markers(
+    raw: dict[str, object], readable: Callable[[list[int]], set[int]] | None
+) -> dict[str, object]:
+    """*raw* with its text fields cleaned of ``[doc N]`` markers, their ids cited.
+
+    Ids go to the cite list of the figure, row, item, event or point holding
+    the text; text outside those (a title, a caption) cites them on every part.
+    An id the answer did not read is dropped with its marker.
+    """
+    pool: list[int] = []
+    holders: list[tuple[dict[str, object], list[int]]] = []
+
+    def walk(node: object, held: list[int] | None, key: str) -> object:
+        if isinstance(node, str):
+            if key == "svg":
+                return node
+            clean, ids = _strip_markers(node)
+            (pool if held is None else held).extend(ids)
+            return clean or None if ids else node
+        if isinstance(node, list):
+            return [walk(n, held, key) for n in node]
+        if not isinstance(node, dict):
+            return node
+        copy: dict[str, object] = {}
+        if (node is raw and raw.get("type") == "figure") or key in _PART_LISTS:
+            held = []
+            existing = node.get("cite")
+            copy["cite"] = list(existing) if isinstance(existing, list) else []
+            holders.append((copy, held))
+        for name, value in node.items():
+            if name != "cite":
+                copy[name] = walk(value, held, name)
+        return copy
+
+    out = walk(raw, None, "")
+    assert isinstance(out, dict)
+    for _, added in holders:
+        added.extend(pool)
+    wanted = {i for _, added in holders for i in added}
+    ok = wanted if readable is None else readable(sorted(wanted))
+    for copy, added in holders:
+        cited = copy["cite"]
+        assert isinstance(cited, list)
+        cited.extend(i for i in added if i in ok)
+    return out
+
+
 def _cite_any(value: object) -> list[int]:
     """The distinct positive document ids of a ``cite`` list, capped."""
     if not isinstance(value, list):
@@ -362,13 +424,17 @@ def _cite_any(value: object) -> list[int]:
     return list(dict.fromkeys(ids))
 
 
-def validate_agent_blocks(raw: object) -> list[Block]:
+def validate_agent_blocks(
+    raw: object, readable: Callable[[list[int]], set[int]] | None = None
+) -> list[Block]:
     """Return the well-formed blocks the answering agent sent, in order.
 
     Each block of a known type (``svg`` may also be named by ``kind``) is kept
     when it is whole and well formed and dropped when it is not; anything that
     is not a list gives none. No block needs a citation, and a chart may hold
     gaps (a null value). At most :data:`MAX_BLOCKS`, with at most one figure.
+    A ``[doc N]`` marker in a block's text is taken out and its id cited;
+    *readable* names which of the ids the answer may cite (all, when absent).
     """
     if not isinstance(raw, list):
         return []
@@ -379,6 +445,7 @@ def validate_agent_blocks(raw: object) -> list[Block]:
         kind = item.get("type")
         if kind is None and item.get("kind") == "svg":
             kind = "svg"
+        item = _lift_markers(item, readable)
         if kind == "table" and _has_total(item):
             # The app adds the rows up itself; a row that already sums them
             # would be counted twice.
