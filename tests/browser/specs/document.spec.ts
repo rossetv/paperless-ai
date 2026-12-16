@@ -138,7 +138,8 @@ for (const [title, scrolled, narrower] of [
     await expect(failed).toBeVisible();
     // In words anyone can read, with what to do instead, even where Copy is otherwise an icon alone.
     await expect(failed.getByText("Couldn't copy", { exact: true })).toBeVisible();
-    await expect(failed.getByText('Select the text', { exact: true })).toBeVisible();
+    // A phone's bar has room for the words alone; the status below still says what to do instead.
+    await expect(failed.getByText('Select the text', { exact: true })).toBeVisible({ visible: !isPhone(testInfo) });
     // In the colour of a fault, once its colour has eased in.
     await expect(failed.getByText("Couldn't copy", { exact: true })).toHaveCSS('color', 'rgb(255, 129, 112)');
     await expect(page.getByRole('status').filter({ hasText: 'select the text instead' })).toBeAttached();
@@ -285,6 +286,7 @@ for (const narrower of [0, 360, 320]) {
     await capture(page, testInfo, 'cited bar');
     await fits();
     await expectNoSidewaysScroll(page);
+    const steps = await box(page.getByRole('button', { name: 'Previous passage' }));
 
     if (testInfo.project.name.startsWith('chromium')) {
       await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -301,9 +303,18 @@ for (const narrower of [0, 360, 320]) {
     await page.getByRole('button', { name: /^Cop(y|ied)$/ }).click();
     const failed = page.getByRole('button', { name: /^Couldn't copy/ });
     await expect(failed.getByText("Couldn't copy", { exact: true })).toBeVisible();
-    await expect(failed.getByText('Select the text', { exact: true })).toBeVisible();
+    // On a phone the passage steps stay where the finger left them: the button keeps its width,
+    // and what to do instead is left to the status a screen reader hears.
+    const phone = (page.viewportSize()?.width ?? 0) < 440;
+    await expect(failed.getByText('Select the text', { exact: true })).toBeVisible({ visible: !phone });
+    await expect(page.getByRole('status').filter({ hasText: /select the text/i })).toHaveCount(1);
     await capture(page, testInfo, 'cited bar, copy refused');
     await fits();
     await expectNoSidewaysScroll(page);
+    if (phone) {
+      const now = await box(page.getByRole('button', { name: 'Previous passage' }));
+      expect(Math.abs(now.x - steps.x)).toBeLessThan(1);
+      expect(Math.abs(now.y - steps.y)).toBeLessThan(1);
+    }
   });
 }
