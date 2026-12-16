@@ -1,0 +1,186 @@
+.order {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-8);
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One line on a wide card: handle, place, picker, then the buttons that move or remove it. */
+.row {
+  position: relative;
+  display: grid;
+  grid-template-areas: 'handle place picker actions';
+  grid-template-columns: var(--size-touch) calc(var(--space-64) + var(--space-8)) minmax(0, 1fr) auto;
+  align-items: start;
+  border-radius: var(--radius-field);
+}
+
+.making-room {
+  transition: transform var(--duration-standard) var(--easing-out);
+}
+
+.dragged {
+  z-index: var(--z-content);
+  background-color: var(--glass-tint-solid);
+  box-shadow: var(--elevation-float);
+}
+
+.handle {
+  display: grid;
+  grid-area: handle;
+  place-items: center;
+  min-height: var(--size-touch);
+  margin-top: calc((var(--size-control) - var(--size-touch)) / 2);
+  border-radius: var(--radius-field);
+  color: var(--colour-text-tertiary);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  transition: color var(--duration-quick) var(--easing-out);
+}
+
+.handle:hover,
+.dragged .handle {
+  color: var(--colour-text-primary);
+}
+
+.dragged .handle {
+  cursor: grabbing;
+}
+
+.handle-idle {
+  visibility: hidden;
+}
+
+.grip {
+  width: var(--space-20);
+  height: var(--space-20);
+  fill: currentcolor;
+}
+
+.place {
+  display: flex;
+  grid-area: place;
+  align-items: center;
+  min-height: var(--size-control);
+  font-size: var(--font-size-footnote);
+  color: var(--colour-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.place-main {
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-primary);
+}
+
+.picker {
+  display: flex;
+  grid-area: picker;
+  min-width: 0;
+}
+
+.actions {
+  display: flex;
+  grid-area: actions;
+  margin-top: calc((var(--size-control) - var(--size-touch)) / 2);
+}
+
+.action {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--size-touch);
+  height: var(--size-touch);
+  border-radius: var(--radius-field);
+  color: var(--colour-text-secondary);
+  transition:
+    background-color var(--duration-quick) var(--easing-out),
+    color var(--duration-quick) var(--easing-out);
+}
+
+.action:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+.action:hover:not([aria-disabled='true']) {
+  background-color: var(--colour-fill-hover);
+  color: var(--colour-text-primary);
+}
+
+.action[aria-disabled='true'] {
+  cursor: default;
+  opacity: var(--opacity-disabled);
+}
+
+/* A narrow card: the place and the buttons on one line, the picker the full width under them. */
+@container (width < 520px) {
+  .row {
+    grid-template-areas:
+      'handle place actions'
+      'picker picker picker';
+    grid-template-columns: var(--size-touch) minmax(0, 1fr) auto;
+    row-gap: var(--space-2);
+  }
+
+  .place {
+    min-height: var(--size-touch);
+  }
+
+  .handle,
+  .actions {
+    margin-top: 0;
+  }
+}
+
+.new {
+  display: flex;
+  padding-left: calc(var(--size-touch) + var(--space-64) + var(--space-8));
+}
+
+@container (width < 520px) {
+  .new {
+    padding-left: var(--size-touch);
+  }
+}
+
+.add {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: var(--space-6);
+  min-height: var(--size-touch);
+  padding: 0 var(--space-12);
+  border-radius: var(--radius-field);
+  font-size: var(--font-size-callout);
+  color: var(--colour-accent);
+}
+
+.add:hover {
+  background-color: var(--colour-fill-hover);
+}
+
+.add:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .making-room,
+  .handle,
+  .action {
+    transition: none;
+  }
+}

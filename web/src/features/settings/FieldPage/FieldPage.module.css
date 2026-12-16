@@ -13,7 +13,7 @@
   content: '';
   position: absolute;
   top: 0;
-  right: 0;
+  right: var(--space-16);
   left: var(--space-16);
   border-top: var(--space-1) solid var(--colour-line);
 }
@@ -53,13 +53,6 @@
   line-height: var(--line-height-snug);
 }
 
-.job-summary {
-  font-size: var(--font-size-footnote);
-  line-height: var(--line-height-body);
-  color: var(--colour-text-secondary);
-  overflow-wrap: anywhere;
-}
-
 .change {
   display: inline-flex;
   flex: none;
@@ -79,7 +72,7 @@
   content: '';
   position: absolute;
   top: 0;
-  right: 0;
+  right: var(--space-16);
   left: var(--space-16);
   border-top: var(--space-1) solid var(--colour-line);
 }
@@ -112,7 +105,7 @@
   content: '';
   position: absolute;
   top: 0;
-  right: 0;
+  right: var(--space-16);
   left: var(--space-16);
   border-top: var(--space-1) solid var(--colour-line);
 }

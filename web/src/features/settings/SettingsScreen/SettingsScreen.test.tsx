@@ -995,7 +995,7 @@ describe('SettingsScreen', () => {
     it('names the model a page runs on, and its Change opens that job on the AI page', async () => {
       const router = await renderApi(SETTINGS, {}, '/settings/reading');
       const change = screen.getByRole('link', { name: /^AI model/ });
-      expect(change).toHaveTextContent('OpenAI · gpt-5.4-mini, then gpt-5.4 · thinking low');
+      expect(change).toHaveTextContent('AI model OpenAI gpt-5.4-mini 1 backup · Thinking low');
       await userEvent.click(change);
       expect(router.state.location.pathname).toBe('/settings/ai');
       expect(await screen.findByRole('button', { name: /^Reading scans/ })).toHaveAttribute('aria-expanded', 'true');
@@ -1033,7 +1033,7 @@ describe('SettingsScreen', () => {
       expect(within(ocr).getByRole('combobox', { name: 'Reading scans model' })).toHaveValue('claude-sonnet-5-5');
       expect(within(ocr).queryByRole('combobox', { name: /backup/ })).toBeNull();
       expect(within(ocr).getByRole('combobox', { name: 'Reading scans thinking' })).toHaveValue('low');
-      expect(screen.getByRole('button', { name: /^Reading scans/ })).toHaveTextContent('Anthropic · Claude Sonnet 5.5 · thinking low');
+      expect(screen.getByRole('button', { name: /^Reading scans/ })).toHaveTextContent('Reading scans Anthropic Claude Sonnet 5.5 · Thinking low');
     });
 
     it('never locks Ollama: choosing it with no address opens the address and holds the save', async () => {
