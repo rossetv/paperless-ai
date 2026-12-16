@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock
 
 from search.core import SearchCore
 from search.fact_reader import FactReader
@@ -16,18 +15,6 @@ from search.synthesizer import Synthesizer
 
 if TYPE_CHECKING:
     from tests.helpers.llm import ScriptedLLMClient
-
-#: The lookup's settings, for a mocked settings object that was not given
-#: them: a MagicMock answers an unset key with a mock, which cannot be
-#: counted or compared.
-_LOOKUP_DEFAULTS: dict[str, Any] = {
-    "SEARCH_LOOKUP_CANDIDATES": 50,
-    "SEARCH_LOOKUP_READ_TOKENS": 48_000,
-    "SEARCH_LOOKUP_SCAN": False,
-    "SEARCH_NOTES_PROVIDER": "openai",
-    "SEARCH_NOTES_MODEL": "gpt-5.4-notes",
-    "LLM_MAX_CONCURRENT": 4,
-}
 
 
 def build_search_core(
@@ -42,9 +29,6 @@ def build_search_core(
     Every LLM stage's ``_create_completion`` is routed to *llm_client*; the
     store reader and embedding client may be mocks or real objects.
     """
-    for key, value in _LOOKUP_DEFAULTS.items():
-        if isinstance(getattr(settings, key, None), MagicMock):
-            setattr(settings, key, value)
     planner = QueryPlanner(settings)
     planner._create_completion = llm_client.route  # type: ignore[method-assign]
     retriever = Retriever(settings, store_reader, embedding_client)

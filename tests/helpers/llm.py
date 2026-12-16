@@ -106,40 +106,6 @@ def needs_more_response_json(adjustment: str) -> str:
     return json.dumps({"outcome": "needs_more", "adjustment": adjustment})
 
 
-def judge_response_json(
-    relevant_document_ids: list[int] | None = None,
-    dropped_document_ids: list[int] | None = None,
-    *,
-    verdicts: list[dict[str, object]] | None = None,
-    kept_score: float = 0.9,
-    dropped_score: float = 0.1,
-) -> str:
-    """Return a well-formed relevance-judge JSON response.
-
-    Pass *verdicts* to emit verdict dicts verbatim (omit ``score`` to exercise
-    the judge's missing-score default). Otherwise each id in
-    *relevant_document_ids* becomes a kept verdict scored *kept_score* and each
-    id in *dropped_document_ids* an explicit drop scored *dropped_score*.
-    """
-    if verdicts is not None:
-        return json.dumps({"verdicts": verdicts})
-    built = [
-        {"document_id": doc_id, "keep": True, "reason": "", "score": kept_score}
-        for doc_id in (relevant_document_ids or [])
-    ]
-    if dropped_document_ids:
-        built += [
-            {
-                "document_id": doc_id,
-                "keep": False,
-                "reason": "not relevant",
-                "score": dropped_score,
-            }
-            for doc_id in dropped_document_ids
-        ]
-    return json.dumps({"verdicts": built})
-
-
 def fact_reader_response_json(documents: list[dict[str, Any]]) -> str:
     """Return a fact-reader reply over *documents*.
 
@@ -287,7 +253,6 @@ class ScriptedLLMClient:
         self,
         planner_response: str,
         synthesiser_responses: list[str],
-        judge_response: str | None = None,
         replan_response: str | None = None,
         fact_reader_response: str | Callable[[str], str] | None = None,
         set_answer_response: str | None = None,
@@ -297,12 +262,10 @@ class ScriptedLLMClient:
     ) -> None:
         self._planner_response = planner_response
         self._synthesiser_responses = synthesiser_responses
-        self._judge_response = judge_response
         self._replan_response = replan_response
         self.planner_calls = 0
         self.replan_calls = 0
         self.synthesiser_calls = 0
-        self.judge_calls = 0
         self._fact_reader_response = fact_reader_response
         self._set_answer_response = set_answer_response
         self.fact_reader_calls = 0
@@ -321,7 +284,6 @@ class ScriptedLLMClient:
         return (
             self.planner_calls
             + self.replan_calls
-            + self.judge_calls
             + self.synthesiser_calls
             + self.fact_reader_calls
             + self.set_answer_calls
@@ -347,14 +309,6 @@ class ScriptedLLMClient:
                 )
             self.planner_calls += 1
             return make_chat_completion(self._planner_response)
-
-        if "document-relevance judge" in system:
-            self.judge_calls += 1
-            if self._judge_response is None:
-                raise AssertionError(
-                    "judge call made but no judge_response was scripted"
-                )
-            return make_chat_completion(self._judge_response)
 
         if "You are a document fact reader" in system:
             self.fact_reader_calls += 1

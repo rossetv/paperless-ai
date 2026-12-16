@@ -60,7 +60,7 @@ from store.reader import StoreReader
 from store.writer import StoreWriter
 from tests.eval import live_set_eval
 from tests.eval import set_archive as sa
-from tests.eval.archive import DIMENSIONS, FakeEmbeddingClient
+from tests.eval.archive import DIMENSIONS, FakeEmbeddingClient, RecordingLLM
 from tests.eval.set_questions import (
     FIELDS,
     LOOKUP_QUESTIONS,
@@ -70,7 +70,6 @@ from tests.eval.set_questions import (
 )
 from tests.helpers.factories import make_search_settings
 from tests.helpers.llm import (
-    ScriptedLLMClient,
     _make_spec,
     answered_response_json,
     fact_reader_response_json,
@@ -83,6 +82,8 @@ ARCHIVE = sa.build_archive()
 BY_NAME = {q.name: q for q in SET_QUESTIONS}
 MEASURED = ("total", "compare", "trend")
 FIRST_MATCH = ("latest", "earliest")
+# A document the answer step reads, whole or in part, in its DATA block.
+_ENTRY = re.compile(r"<<<ENTRY [^>]+>>>\n\[(\d+)\]")
 WRITER_TEXT = (
     "{{count}} documents; total {{total}}; matched {{matched}}; "
     "checked {{checked}}; {{duplicates}}; {{missing}}"
@@ -272,7 +273,7 @@ class FakeJudge:
 class Run:
     result: SearchResult
     reader: FakeFactReader
-    client: ScriptedLLMClient
+    client: RecordingLLM
     facts: SetFacts | None = None
     phases: dict[str, PhaseRecord] = field(default_factory=dict)
 
@@ -317,7 +318,7 @@ def ask(
     judge: FakeJudge | None = None,
     **answer: Any,
 ) -> Run:
-    client = ScriptedLLMClient(
+    client = RecordingLLM(
         planner_response=plan or scripted_plan(q),
         synthesiser_responses=[synthesiser or answered_response_json("None.", [])],
         fact_reader_response=reader,
@@ -488,7 +489,17 @@ def test_a_latest_or_earliest_question_answers_from_the_right_document(
     truth = _truth(q)
     expected = truth.earliest_id if q.intent == "earliest" else truth.latest_id
 
-    assert run.result.synthesised_document_ids == (expected,)
+    assert run.client.synthesiser_calls == 1
+    # The answer step is the last call; the recorder files the fact reader's and
+    # membership judge's prompts beside it.
+    prompt = run.client.synthesiser_prompts[-1]
+    read = list(dict.fromkeys(int(i) for i in _ENTRY.findall(prompt)))
+    # The chosen document comes first, then the rest in the asked direction.
+    assert read[0] == expected
+    dates = [ARCHIVE.by_id(i).created for i in read]
+    assert dates == sorted(dates, reverse=q.intent == "latest")
+    assert set(run.result.synthesised_document_ids) == set(read)
+    assert [s.document_id for s in run.result.sources] == [expected]
     assert run.result.answer_status == "direct"
     assert run.result.continuation is None
     assert run.client.set_answer_calls == 0

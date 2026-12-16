@@ -4,7 +4,7 @@
 and filters, thumbnails, PDFs, taxonomy, edits). :class:`FakeAI` serves the
 OpenAI API under ``/v1``, the Anthropic API at its root (told apart by the
 ``anthropic-version`` header) and an Ollama-style OpenAI-compatible API under
-``/ollama/v1``, answering the search pipeline's planner, judge and answer calls
+``/ollama/v1``, answering the search pipeline's planner, scanner, note and answer calls
 deterministically. Both are stdlib only and reach nothing beyond loopback.
 """
 
@@ -558,8 +558,6 @@ def _kind(system: str, schema: str | None) -> str:
         return "search_candidate_scan"
     if "search-query planning engine" in system:
         return "search_query_plan"
-    if "document-relevance judge" in system:
-        return "search_relevance_verdict"
     if "answer-synthesis engine" in system:
         return "search_answer_outcome"
     if "document fact reader" in system:
@@ -584,7 +582,7 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
             ids.append(int(found))
     titles: dict[int, str] = {}
     dates: dict[int, str] = {}
-    # A chunk header reads "[id] title (date) | from: ..", a judge candidate's
+    # A chunk header reads "[id] title (date) | from: ..", a note line's
     # "[id] title: .. | date: .. | from: ..".
     for i, t, d1, d2 in re.findall(
         r"^\[(\d+)\] (?:title: )?(.+?)(?: \((\d{4}-\d\d-\d\d)\))?"
@@ -662,33 +660,6 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
                 group_by="",
             )
         return plan
-    if kind == "search_relevance_verdict":
-        known = KNOWN_ANSWERS.get(key)
-        targets = {i for i, t in titles.items() if known and t in known.titles}
-        verdicts = []
-        in_month = asked_month.strftime("%Y-%m") if asked_month else None
-        # A month listing ranks earliest first (undated last), so the sources and
-        # the citation numbers follow the dates.
-        order = (
-            sorted(ids, key=lambda i: dates.get(i, "9999-12-31"))
-            if in_month and not targets
-            else ids
-        )
-        for i in ids:
-            n = order.index(i)
-            keep = key not in UNANSWERABLE_QUESTIONS and (not targets or i in targets)
-            if in_month and not targets:
-                keep = keep and dates.get(i, "").startswith(in_month)
-            score = 0.97 if i in targets else max(0.1, 0.9 - 0.04 * n)
-            verdicts.append(
-                {
-                    "document_id": i,
-                    "keep": keep,
-                    "score": round(score, 2),
-                    "reason": "Mentions what was asked." if keep else "Not about this.",
-                }
-            )
-        return {"verdicts": verdicts}
     if kind == "search_document_facts":
         time.sleep(READ_DELAY)
         return _read_facts(user)
@@ -702,9 +673,7 @@ def chat_reply(system: str, user: str, schema: str | None) -> dict:
     if kind == "search_set_members":
         return _members(user)
     if kind == "search_answer_outcome":
-        return _answer(
-            key, ids, titles, dates, f"{asked_month:%B %Y}" if asked_month else None
-        )
+        return _answer(key, ids, titles, dates, asked_month)
     return {}
 
 
@@ -843,9 +812,19 @@ def _answer(
     ids: list[int],
     titles: dict[int, str],
     dates: dict[int, str],
-    month: str | None,
+    month: datetime | None,
 ) -> dict:
     known = KNOWN_ANSWERS.get(key)
+    if key in UNANSWERABLE_QUESTIONS:
+        return {
+            "outcome": "answered",
+            "answer": "Nothing in your documents answers that.",
+            "citations": [],
+            "adjustment": "",
+            "answer_status": "not_found",
+            "request_ids": [],
+            "partial_reason": "",
+        }
     by_title = {t: i for i, t in titles.items()}
     if known and all(t in by_title for t in known.titles):
         cited = [by_title[t] for t in known.titles]
@@ -859,9 +838,12 @@ def _answer(
             "request_ids": [],
             "partial_reason": known.partial_reason,
         }
-    elif ids and month:
-        # A question about a month is a listing: name each document and its day.
-        cited = sorted(ids, key=lambda i: dates.get(i, "9999-12-31"))
+    elif month and (
+        in_month := [i for i in ids if dates.get(i, "").startswith(f"{month:%Y-%m}")]
+    ):
+        # A question about a month is a listing: name each document dated in it
+        # and its day, earliest first.
+        cited = sorted(in_month, key=lambda i: dates[i])
         items = [
             f"**{titles.get(i, 'a document')}** [{i}]"
             + (f" on {_long_date(dates[i])}" if i in dates else "")
@@ -871,7 +853,7 @@ def _answer(
             items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
         )
         count = f"{len(items)} document{'s' if len(items) > 1 else ''}"
-        text = f"You have {count} dated {month}: {listed}."
+        text = f"You have {count} dated {month:%B %Y}: {listed}."
     elif ids:
         cited = ids[:2]
         names = " and ".join(f"**{titles.get(i, 'a document')}** [{i}]" for i in cited)

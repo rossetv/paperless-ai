@@ -337,7 +337,7 @@ KNOWN_ANSWERS: dict[str, KnownAnswer] = {
 FOLLOW_UPS: dict[str, str] = {
     "and on the car": "What is the excess on the car insurance?",
 }
-# The judge keeps nothing for these, so the search ends with no answer.
+# The answer step finds nothing for these, so the search ends with no answer.
 UNANSWERABLE_QUESTIONS = frozenset({"what is the wifi password at the beach house"})
 # The planner asks the person to say more instead of searching.
 CLARIFY_QUESTIONS: dict[str, str] = {
