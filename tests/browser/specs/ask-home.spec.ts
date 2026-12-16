@@ -198,16 +198,18 @@ test('asking hands the bar over to its docked place, and going back brings it ho
 test('the home leaves as it was on screen, with rows still coming in caught where they were', async ({ page }, testInfo) => {
   test.skip(reduced(testInfo), 'reduced motion has no entrance and nothing fading');
   await page.reload();
-  // Hold the entrance once the first row is coming in and the lowest have not started, and note how each row looks.
+  await expect(rows(page).first()).toBeVisible();
+  // The suggestions and the recent questions arrive separately: hold the entrance once both have.
+  await page.waitForLoadState('networkidle');
+  // Hold the entrance 150 ms in, where the first row is coming in and the lowest have not started. The clock is set, not
+  // waited for: a slow frame cannot carry the entrance past it.
   const shown = await page.evaluate(async () => {
-    const first = (): Element | null => document.querySelector('section li');
-    for (;;) {
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-      const row = first();
-      const entrance = row?.getAnimations()[0];
-      if (entrance !== undefined && Number(entrance.currentTime) >= 150) break;
+    const entering = (): Animation[] => Array.from(document.querySelectorAll('section li'), (li) => li.getAnimations()).flat();
+    while (entering().length === 0) await new Promise((resolve) => requestAnimationFrame(resolve));
+    for (const animation of entering()) {
+      animation.pause();
+      animation.currentTime = 150;
     }
-    for (const animation of document.getAnimations()) animation.pause();
     return Array.from(document.querySelectorAll('section li'), (li) => Number(getComputedStyle(li).opacity));
   });
   expect(Math.min(...shown), 'the lowest rows are still coming in').toBeLessThan(0.5);
