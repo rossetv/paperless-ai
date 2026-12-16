@@ -1,0 +1,158 @@
+"""Finding every candidate of a set question, and the order they are read in."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from unittest.mock import MagicMock
+
+from search.matching import Candidates, find_candidates, reading_order
+from search.models import RetrievalSpec
+from search.retriever import _EMPTY_FILTERS
+
+GAS = replace(_EMPTY_FILTERS, correspondent_id=7)
+YEAR = replace(_EMPTY_FILTERS, date_from="2025-01-01", date_to="2025-12-31")
+
+
+def _spec(
+    mode: str = "semantic",
+    *,
+    semantic: str | None = "gas bill",
+    keywords: tuple[str, ...] = (),
+    filters=_EMPTY_FILTERS,
+) -> RetrievalSpec:
+    return RetrievalSpec(
+        mode=mode,  # type: ignore[arg-type]
+        semantic=semantic,
+        keywords=keywords,
+        filters=filters,
+        rationale="",
+    )
+
+
+def _store(
+    *,
+    listing: frozenset[int] = frozenset(),
+    keywords: dict[object, frozenset[int]] | None = None,
+    similar: dict[object, dict[int, float]] | None = None,
+) -> MagicMock:
+    """A store whose keyword and closeness answers depend on the filters asked with."""
+    store = MagicMock()
+    store.matching_document_ids.return_value = listing
+    store.keyword_document_ids.side_effect = lambda terms, filters: (
+        keywords or {}
+    ).get(filters, frozenset())
+    store.similar_document_scores.side_effect = lambda embedding, filters: dict(
+        (similar or {}).get(filters, {})
+    )
+    return store
+
+
+def _store_similarity(retriever_similarity: float) -> float:
+    """The store's ``1 - distance`` for a closeness on the retriever's scale."""
+    return 1.0 - (1.0 / retriever_similarity - 1.0)
+
+
+def test_the_set_is_the_listing_the_filtered_keyword_hits_and_the_similar_documents() -> (
+    None
+):
+    store = _store(
+        listing=frozenset({1, 2}),
+        keywords={YEAR: frozenset({3}), _EMPTY_FILTERS: frozenset({90, 91})},
+        similar={_EMPTY_FILTERS: {4: _store_similarity(0.9)}},
+    )
+    specs = [
+        _spec(filters=GAS),
+        _spec("keyword", semantic=None, keywords=("gas",), filters=YEAR),
+        _spec("keyword", semantic=None, keywords=("gas",)),
+        _spec(),
+    ]
+
+    found = find_candidates(store, specs, {"gas bill": [1.0]}, floor=0.0)
+
+    assert found is not None
+    # The unfiltered keyword search's hits (90, 91) stay out.
+    assert found.ids == {1, 2, 3, 4}
+    assert (found.filters, found.keywords, found.similar) == (2, 1, 1)
+
+
+def test_a_document_joins_by_closeness_only_within_the_margin_and_over_the_floor() -> (
+    None
+):
+    scores = {
+        1: _store_similarity(0.90),
+        2: _store_similarity(0.85),  # within 0.10 of the best
+        3: _store_similarity(0.75),  # past the margin
+    }
+    store = _store(similar={_EMPTY_FILTERS: scores})
+
+    within = find_candidates(store, [_spec()], {"gas bill": [1.0]}, floor=0.0)
+    floored = find_candidates(store, [_spec()], {"gas bill": [1.0]}, floor=0.88)
+
+    assert within is not None and within.ids == {1, 2}
+    assert floored is not None and floored.ids == {1}
+    assert within.basis == "similarity"
+
+
+def test_a_semantic_search_with_no_vector_adds_nothing_and_an_empty_set_is_none() -> (
+    None
+):
+    store = _store(similar={_EMPTY_FILTERS: {1: 0.9}})
+
+    assert find_candidates(store, [_spec()], {}, floor=0.0) is None
+
+
+def test_the_basis_says_how_the_set_was_found() -> None:
+    by_filters = _store(listing=frozenset({1}))
+    mixed = _store(
+        listing=frozenset({1}), similar={_EMPTY_FILTERS: {2: _store_similarity(0.9)}}
+    )
+    both = _store(listing=frozenset({1}), keywords={YEAR: frozenset({2})})
+    keyword_spec = _spec("keyword", semantic=None, keywords=("gas",), filters=YEAR)
+
+    def basis(store: MagicMock, specs: list[RetrievalSpec]) -> str:
+        found = find_candidates(store, specs, {"gas bill": [1.0]}, floor=0.0)
+        assert found is not None
+        return found.basis
+
+    assert basis(by_filters, [_spec(semantic=None, filters=GAS)]) == "filters"
+    assert basis(mixed, [_spec(filters=GAS), _spec()]) == "mixed"
+    assert basis(both, [_spec(semantic=None, filters=GAS), keyword_spec]) == (
+        "filters_and_keywords"
+    )
+
+
+def _candidates(tier: dict[int, int]) -> Candidates:
+    return Candidates(
+        ids=frozenset(tier),
+        tier=tier,
+        similarity={},
+        basis="mixed",
+        filters=0,
+        keywords=0,
+        similar=0,
+    )
+
+
+CREATED = {
+    1: "2025-03-01",
+    2: "2025-06-01",
+    3: None,
+    4: "2025-09-01",
+    5: "2025-01-01",
+    6: "2025-06-01",
+}
+
+
+def test_a_set_is_read_by_tier_then_newest_first_with_undated_documents_last() -> None:
+    # 1, 2, 3 in the listing and found another way; 4 and 6 in the listing
+    # only; 5 found by closeness only.
+    candidates = _candidates({1: 0, 2: 0, 3: 0, 4: 1, 6: 1, 5: 3})
+
+    assert reading_order(candidates, CREATED, intent="total") == [2, 1, 3, 4, 6, 5]
+
+
+def test_latest_and_earliest_are_read_by_date_alone() -> None:
+    candidates = _candidates({1: 0, 2: 0, 3: 0, 4: 1, 6: 1, 5: 3})
+
+    assert reading_order(candidates, CREATED, intent="latest") == [4, 6, 2, 1, 5, 3]
+    assert reading_order(candidates, CREATED, intent="earliest") == [5, 1, 2, 6, 4, 3]

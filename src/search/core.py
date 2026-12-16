@@ -29,6 +29,7 @@ if a logic regression ever tries an extra call.
 from __future__ import annotations
 
 import re
+import threading
 import time
 from dataclasses import dataclass, replace
 from datetime import date
@@ -39,13 +40,27 @@ import structlog
 from common.llm import CALL_OUT_OF_CREDIT
 from search.blocks import aggregate_citations, read_blocks, states_aggregate
 from search.cache import (
+    answer_store,
     build_cache_key,
     cache_generation,
     get_search_result_cache,
     is_cacheable,
+    plan_key_hash,
 )
 from search.errors import LlmBudgetExceededError, ProviderOutOfCreditError
+from search.fact_cache import FactCache
+from search.fact_reader import FactReader
+from search.facts import (
+    SET_INTENTS,
+    ReadDocument,
+    SetFacts,
+    aggregate,
+    build_blocks,
+    fallback_answer,
+)
+from search.facts import answer_status as facts_answer_status
 from search.judge import RelevanceJudge
+from search.matching import MARGIN, Candidates, find_candidates, reading_order
 from search.models import (
     Answered,
     AnswerStatus,
@@ -84,6 +99,16 @@ from search.retriever import (
     resolve_specs,
 )
 from search.relevance import RelevanceThresholds
+from search.set_path import (
+    DEADLINE_S,
+    ReadBounds,
+    SetRead,
+    SetReader,
+    continuation,
+    keep_plan,
+    kept_plan,
+    read_limit_of,
+)
 from search.sources import _paperless_url, assemble_sources, snippet_for
 from search.text import (
     is_trivial_query,
@@ -105,7 +130,7 @@ if TYPE_CHECKING:
     from search.planner import QueryPlanner
     from search.retriever import Retriever
     from search.synthesizer import Synthesizer
-    from store.models import FacetSet, FilterCatalog, IndexedDocument
+    from store.models import DocumentStamp, FacetSet, FilterCatalog, IndexedDocument
     from store.reader import StoreReader
 
 log = structlog.get_logger(__name__)
@@ -256,6 +281,22 @@ class _MatchSet:
 _DROPPED = _MatchSet(frozenset(), "filters", dropped=True)
 
 
+@dataclass(slots=True)
+class _SetRequest:
+    """What bounds one request's set reading, and whether its answer was
+    written by the model (an answer built by code alone is not cached)."""
+
+    bounds: ReadBounds
+    written: bool = True
+
+
+#: Most sources a set answer lists.
+_MAX_SET_SOURCES = 60
+#: Most documents the ``read`` phase's trace lists.
+_TRACE_READ_DOCUMENTS = 300
+_INLINE_CITATION = re.compile(r"\[(\d+)\]")
+
+
 class SearchCore:
     """Orchestrates the bounded agentic search pipeline.
 
@@ -272,6 +313,7 @@ class SearchCore:
         retriever: Retriever,
         synthesizer: Synthesizer,
         judge: RelevanceJudge,
+        fact_reader: FactReader | None = None,
     ) -> None:
         self._settings = settings
         self._store_reader = store_reader
@@ -279,6 +321,9 @@ class SearchCore:
         self._retriever = retriever
         self._synthesizer = synthesizer
         self._judge = judge
+        self._set_reader = SetReader(
+            settings, store_reader, fact_reader or FactReader(settings)
+        )
         # A search queued under this core can finish after a settings save has
         # replaced it; its answer must not land in the cache built since.
         self._cache_generation = cache_generation()
@@ -314,6 +359,10 @@ class SearchCore:
         on_cache_hit: Callable[[], None] | None = None,
         on_usage: Callable[[LlmCallUsage], None] | None = None,
         history: tuple[tuple[str, str], ...] = (),
+        read_limit: int | None = None,
+        token_allowance: int | None = None,
+        should_stop: threading.Event | None = None,
+        deadline_s: float = DEADLINE_S,
     ) -> SearchResult:
         """Run the full pipeline and return a synthesised SearchResult.
 
@@ -342,7 +391,27 @@ class SearchCore:
             history: Earlier ``(question, answer)`` turns when *query* is a
                 follow-up. The planner rewrites it to a standalone question,
                 which the judge, the answer step and any re-plan then use.
+            read_limit: How many candidates a set question reads (1 to
+                2,000; 300 when not given). A larger one carries on where an
+                answer that read fewer stopped.
+            token_allowance: How many tokens a set question may spend; it
+                stops reading short of passing it. ``None`` for no limit.
+            should_stop: Set when the caller has gone; a set question then stops
+                reading, and its result is to be discarded.
+            deadline_s: Seconds a set question may take, waiting for a
+                reading slot included, before it stops reading and answers
+                from what it read.
+
+        A lookup ignores the last four.
         """
+        request = _SetRequest(
+            ReadBounds(
+                read_limit=read_limit_of(read_limit),
+                deadline=time.monotonic() + deadline_s,
+                token_allowance=token_allowance,
+                should_stop=should_stop.is_set if should_stop is not None else None,
+            )
+        )
         # A core retired by a settings save must not build the cache (it would
         # fix the old TTL into it) nor read or fill it.
         cache = None
@@ -354,7 +423,9 @@ class SearchCore:
             cache = get_search_result_cache(self._settings.SEARCH_CACHE_TTL_SECONDS)
             # Building the key costs a get_stats() round-trip, so only do it
             # when the cache is on.
-            cache_key = self._cache_key(query, ui_filters, asker, history)
+            cache_key = self._cache_key(
+                query, ui_filters, asker, history, read_limit=read_limit
+            )
         if cache is not None and cache_key is not None:
             cached = cache.get(cache_key)
             if cached is not None:
@@ -372,9 +443,14 @@ class SearchCore:
             on_event=on_event,
             on_usage=on_usage,
             history=history,
+            request=request,
         )
 
-        if cache is not None and cache_key is not None and is_cacheable(result):
+        if (
+            cache is not None
+            and cache_key is not None
+            and is_cacheable(result, written=request.written)
+        ):
             cache.put(cache_key, result)
         return result
 
@@ -409,6 +485,7 @@ class SearchCore:
         on_event: OnEvent | None = None,
         on_usage: Callable[[LlmCallUsage], None] | None = None,
         history: tuple[tuple[str, str], ...] = (),
+        request: _SetRequest | None = None,
     ) -> SearchResult:
         """Run the bounded pipeline once, ignoring the cache.
 
@@ -419,9 +496,23 @@ class SearchCore:
         """
         # The record is per thread, not per step, so any step's handle sees
         # the calls of all of them.
+        if request is None:
+            request = _SetRequest(
+                ReadBounds(
+                    read_limit=read_limit_of(None),
+                    deadline=time.monotonic() + DEADLINE_S,
+                )
+            )
         with self._planner.recorded_call_outcomes() as outcomes:
             result = self._run_pipeline(
-                query, ui_filters, asker, on_event, on_usage, history, outcomes
+                query,
+                ui_filters,
+                asker,
+                on_event,
+                on_usage,
+                history,
+                outcomes,
+                request,
             )
         _raise_if_out_of_credit(outcomes)
         return result
@@ -435,6 +526,7 @@ class SearchCore:
         on_usage: Callable[[LlmCallUsage], None] | None,
         history: tuple[tuple[str, str], ...],
         outcomes: list[str],
+        request: _SetRequest,
     ) -> SearchResult:
         """The pipeline behind :meth:`_answer_uncached`.
 
@@ -453,6 +545,9 @@ class SearchCore:
 
         A search scoped to chosen documents (``ui_filters.document_ids``) is
         never judged nor relevance-gated: the person picked those documents.
+
+        A question the planner says is about a whole set takes the set path
+        (:meth:`_set_answer`) instead, unless nothing could be matched.
         """
         started = time.monotonic()
         tele = _Telemetry(on_event)
@@ -465,8 +560,41 @@ class SearchCore:
         # Fetched once: the planner sees the real taxonomy names, and the same
         # facets are reused for filter resolution in the retrieve phase.
         facets = self._store_reader.list_facets()
-        plan_outcome = self._plan_phase(query, budget, asker, tele, facets, history)
-        _raise_if_out_of_credit(outcomes)
+        store = self._answer_store()
+        app_db_path = None if store is None else store[0]
+        plan_key = (
+            None
+            if store is None
+            else plan_key_hash(
+                build_cache_key(
+                    query=query,
+                    filters=ui_filters,
+                    index_version="",
+                    asker=asker,
+                    today=date.today().isoformat(),
+                    history=history,
+                ),
+                store[1],
+            )
+        )
+        kept = (
+            None
+            if app_db_path is None or plan_key is None
+            else kept_plan(app_db_path, plan_key)
+        )
+        if kept is not None:
+            plan_outcome: RetrievalPlan | ClarifyNeeded = kept
+            self._emit_kept_plan_phase(kept, query, tele)
+        else:
+            plan_outcome = self._plan_phase(query, budget, asker, tele, facets, history)
+            _raise_if_out_of_credit(outcomes)
+            if (
+                app_db_path is not None
+                and plan_key is not None
+                and isinstance(plan_outcome, RetrievalPlan)
+                and plan_outcome.intent in SET_INTENTS
+            ):
+                keep_plan(app_db_path, plan_key, asker, plan_outcome)
         if isinstance(plan_outcome, ClarifyNeeded):
             return self._clarify_result(plan_outcome.reason, budget, started, tele)
         plan = plan_outcome
@@ -476,6 +604,22 @@ class SearchCore:
             asked = plan.standalone_query or _joined_follow_up(history, query)
             if not plan.standalone_query:
                 plan = _with_semantic_query(plan, query, asked)
+        if plan.intent in SET_INTENTS:
+            answered = self._set_answer(
+                plan,
+                asked,
+                ui_filters,
+                asker=asker,
+                history=history,
+                tele=tele,
+                budget=budget,
+                started=started,
+                outcomes=outcomes,
+                facets=facets,
+                request=request,
+            )
+            if answered is not None:
+                return answered
         judge_on = self._settings.SEARCH_GATE_JUDGE and not _is_scoped(ui_filters)
 
         retrieved = self._retrieve_phase(
@@ -669,12 +813,383 @@ class SearchCore:
             coverage=coverage,
         )
 
+    def _set_answer(
+        self,
+        plan: RetrievalPlan,
+        asked: str,
+        ui_filters: SearchFilters | None,
+        *,
+        asker: str | None,
+        history: tuple[tuple[str, str], ...],
+        tele: _Telemetry,
+        budget: _LlmBudget,
+        started: float,
+        outcomes: list[str],
+        facets: FacetSet,
+        request: _SetRequest,
+    ) -> SearchResult | None:
+        """Answer a question about a whole set by reading every candidate.
+
+        Finds the candidates (:mod:`search.matching`), reads the first
+        ``read_limit`` of them for the plan's criteria and fields, works the
+        answer out in code and has the answer step write it around the
+        figures. A latest or earliest question reads in date order up to the
+        first match, and that document is answered as a lookup would be.
+
+        Returns ``None``, having emitted nothing, when nothing matched or the
+        store could not be read, so the question takes the lookup path.
+
+        Raises:
+            ProviderOutOfCreditError: The embedding, a read or the answer
+                step was refused for an empty account; facts read so far stay
+                cached.
+        """
+        today = date.today()
+        specs = resolve_specs(
+            plan,
+            facets,
+            ui_filters=ui_filters,
+            today=today,
+            query=asked,
+            max_specs=self._settings.SEARCH_PLANNER_MAX_SPECS,
+        )
+        match_started = time.monotonic()
+        found = self._candidates(specs, plan, request.bounds.read_limit)
+        if found is None:
+            return None
+        candidates, order, stamps, documents = found
+        reading = order[: request.bounds.read_limit]
+        self._emit_resolve_phase(plan, specs, facets, tele)
+        tele.start("match", "Finding every match")
+        tele.done(
+            "match",
+            "Finding every match",
+            {
+                "matched": len(order),
+                "filters": candidates.filters,
+                "keywords": candidates.keywords,
+                "similar": candidates.similar,
+                "margin": MARGIN,
+                "reading": len(reading),
+            },
+            usage_sink=[],
+            started=match_started,
+        )
+
+        tele.start("read", "Checking documents")
+        read_started = time.monotonic()
+        sink = budget.usage_sink()
+        # One call a pack at most, and a pack holds a document at least.
+        budget.max_calls += len(reading)
+        outcome = self._set_reader.read(
+            reading,
+            documents=documents,
+            stamps=stamps,
+            fact_cache=FactCache(store[0] if (store := self._answer_store()) else None),
+            question=asked,
+            criteria=plan.criteria or asked,
+            fields=plan.fields,
+            asker=asker,
+            today=today.isoformat(),
+            bounds=request.bounds,
+            first_match=plan.intent in ("latest", "earliest"),
+            record_call=budget.record,
+            usage_sink=sink,
+            outcomes=outcomes,
+            progress=tele.progress,
+            spent=lambda: tele.tokens_so_far() + sum(call.total for call in sink),
+        )
+        set_facts = aggregate(
+            order,
+            [
+                ReadDocument(
+                    facts=facts,
+                    title=documents[document_id].title,
+                    created=documents[document_id].created,
+                    correspondent=documents[document_id].correspondent,
+                    document_type=documents[document_id].document_type,
+                    content_hash=stamps[document_id].content_hash,
+                )
+                for document_id, facts in outcome.facts.items()
+            ],
+            intent=plan.intent,
+            fields=plan.fields,
+            measure=plan.measure,
+            group_by=plan.group_by,
+        )
+        tele.done(
+            "read",
+            "Checking documents",
+            _read_detail(outcome, set_facts, reading, documents),
+            usage_sink=sink,
+            started=read_started,
+        )
+        _raise_if_out_of_credit(outcomes)
+
+        coverage = Coverage(
+            matched=len(order), read=set_facts.checked, basis=candidates.basis
+        )
+        rest = continuation(
+            matched=len(order),
+            checked=set_facts.checked,
+            read_limit=request.bounds.read_limit,
+            stopped=outcome.stopped,
+            complete=set_facts.complete,
+        )
+        if (
+            outcome.stopped != "cancelled"
+            and plan.intent in ("latest", "earliest")
+            and set_facts.chosen is not None
+        ):
+            answered = self._chosen_answer(
+                set_facts.chosen,
+                set_facts,
+                asked,
+                plan,
+                asker=asker,
+                history=history,
+                tele=tele,
+                budget=budget,
+                started=started,
+                documents=documents,
+                coverage=coverage,
+            )
+            if answered is not None:
+                return replace(answered, continuation=rest)
+
+        if outcome.stopped == "cancelled":
+            # Nobody is waiting for the answer, so no call is made for it.
+            answer = fallback_answer(set_facts)
+            citations: tuple[int, ...] = ()
+            status = facts_answer_status(set_facts)
+            request.written = False
+        else:
+            tele.start("synthesise", "Synthesising the answer")
+            write_started = time.monotonic()
+            write_sink = budget.usage_sink()
+            budget.record()
+            written = self._synthesizer.write_set_answer(
+                asked,
+                set_facts,
+                asker=asker,
+                history=history,
+                usage_sink=write_sink,
+            )
+            tele.done(
+                "synthesise",
+                "Synthesising the answer",
+                {"mode": "set", "written": written.written},
+                usage_sink=write_sink,
+                started=write_started,
+            )
+            answer, citations = written.answer, written.citations
+            status = written.answer_status
+            request.written = written.written
+
+        raw_blocks = build_blocks(set_facts)
+        rows = {row.id: row for row in set_facts.rows}
+        cited = [
+            document_id
+            for document_id in dict.fromkeys(
+                [
+                    *(int(i) for i in _INLINE_CITATION.findall(answer)),
+                    *citations,
+                    *_block_cites(raw_blocks),
+                ]
+            )
+            if document_id in rows
+        ][:_MAX_SET_SOURCES]
+        sources = assemble_sources(
+            [
+                RetrievedChunk(
+                    chunk_id=0,
+                    document_id=document_id,
+                    text=_set_passage(rows[document_id], set_facts),
+                    page_hint=None,
+                    # Kept in the order they are cited.
+                    rrf_score=float(len(cited) - position),
+                    vector_similarity=candidates.similarity.get(document_id),
+                )
+                for position, document_id in enumerate(cited)
+            ],
+            self._store_reader,
+            self._settings.PAPERLESS_PUBLIC_URL,
+            self._relevance_thresholds(),
+            answer=answer,
+        )
+        answer_text, sources = _cited_sources(
+            sources, Answered(answer, tuple(cited), status)
+        )
+        blocks = read_blocks(
+            raw_blocks,
+            [source.document_id for source in sources],
+            aggregates=set_facts.complete,
+        )
+        result = self._build_result(
+            answer_text,
+            sources,
+            plan,
+            budget,
+            started,
+            tele,
+            refined=False,
+            synthesised_document_ids=tuple(sorted(outcome.facts)),
+            answer_status=status,
+            blocks=blocks,
+            coverage=coverage,
+        )
+        return replace(result, continuation=rest)
+
+    def _candidates(
+        self, specs: tuple[RetrievalSpec, ...], plan: RetrievalPlan, read_limit: int
+    ) -> (
+        tuple[
+            Candidates,
+            list[int],
+            dict[int, DocumentStamp],
+            dict[int, IndexedDocument],
+        ]
+        | None
+    ):
+        """The set's candidates, their reading order and stamps, and the
+        index rows of those to be read; ``None`` when nothing matched or the
+        store could not be read.
+
+        Raises:
+            ProviderOutOfCreditError: The question could not be embedded for
+                an empty account.
+        """
+        semantic = list(
+            dict.fromkeys(
+                spec.semantic
+                for spec in specs
+                if spec.mode == "semantic" and spec.semantic
+            )
+        )
+        vectors, out_of_credit = (
+            self._retriever.embed(semantic) if semantic else ([], False)
+        )
+        if out_of_credit:
+            raise ProviderOutOfCreditError
+        try:
+            candidates = find_candidates(
+                self._store_reader,
+                specs,
+                dict(zip(semantic, vectors)),
+                floor=self._settings.SEARCH_RELEVANCE_MIN_SIMILARITY,
+            )
+            if candidates is None:
+                return None
+            stamps = self._store_reader.document_stamps(candidates.ids)
+            order = reading_order(
+                candidates,
+                {i: stamp.created for i, stamp in stamps.items()},
+                intent=plan.intent,
+            )
+            documents = {
+                doc.id: doc
+                for doc in self._store_reader.get_documents(order[:read_limit])
+            }
+        except StoreError as exc:
+            log.warning("search.set_match_failed", error=type(exc).__name__)
+            return None
+        return candidates, order, stamps, documents
+
+    def _chosen_answer(
+        self,
+        chosen: int,
+        set_facts: SetFacts,
+        asked: str,
+        plan: RetrievalPlan,
+        *,
+        asker: str | None,
+        history: tuple[tuple[str, str], ...],
+        tele: _Telemetry,
+        budget: _LlmBudget,
+        started: float,
+        documents: dict[int, IndexedDocument],
+        coverage: Coverage,
+    ) -> SearchResult | None:
+        """Answer a latest or earliest question from the chosen document,
+        read whole, as a lookup is answered; ``None`` when its text cannot be
+        read. Not certain (an earlier document unread) means partial."""
+        try:
+            hits = self._store_reader.document_chunks([chosen])
+            chunks = self._whole(
+                [
+                    RetrievedChunk(
+                        chunk_id=hit.chunk_id,
+                        document_id=hit.document_id,
+                        text=hit.text,
+                        page_hint=hit.page_hint,
+                        rrf_score=1.0,
+                    )
+                    for hit in hits
+                ],
+                documents,
+            )
+        except StoreError as exc:
+            log.warning("search.set_match_failed", error=type(exc).__name__)
+            return None
+        if not chunks:
+            return None
+        synthesised_ids: set[int] = set()
+        outcome = self._synthesise(
+            asked,
+            chunks,
+            mode="final",
+            budget=budget,
+            asker=asker,
+            tele=tele,
+            documents_by_id=documents,
+            synthesised_ids=synthesised_ids,
+            history=history,
+        )
+        sources = assemble_sources(
+            chunks,
+            self._store_reader,
+            self._settings.PAPERLESS_PUBLIC_URL,
+            self._relevance_thresholds(),
+            answer=outcome.answer if isinstance(outcome, Answered) else "",
+        )
+        answer_text, sources = _cited_sources(sources, outcome)
+        certain = set_facts.complete
+        blocks = (
+            read_blocks(
+                list(outcome.blocks),
+                [source.document_id for source in sources],
+                aggregates=certain,
+            )
+            if isinstance(outcome, Answered)
+            else ()
+        )
+        status: AnswerStatus = (
+            outcome.answer_status if isinstance(outcome, Answered) else "direct"
+        )
+        if status == "direct" and not certain:
+            status = "partial"
+        return self._build_result(
+            answer_text,
+            sources,
+            plan,
+            budget,
+            started,
+            tele,
+            refined=False,
+            synthesised_document_ids=tuple(sorted(synthesised_ids)),
+            answer_status=status,
+            blocks=blocks,
+            coverage=coverage,
+        )
+
     def _cache_key(
         self,
         query: str,
         ui_filters: SearchFilters | None,
         asker: str | None = None,
         history: tuple[tuple[str, str], ...] = (),
+        *,
+        read_limit: int | None = None,
     ) -> _CacheKey | None:
         """Build the result-cache key, or None when the index version is unreadable.
 
@@ -691,7 +1206,19 @@ class SearchCore:
             asker=asker,
             today=date.today().isoformat(),
             history=history,
+            read_limit=read_limit,
         )
+
+    def _answer_store(self) -> tuple[str, str] | None:
+        """The ``app.db`` path set questions keep their facts and plans in,
+        and the settings fingerprint; None when caching is off, or this core
+        was retired by a settings save."""
+        if (
+            self._settings.SEARCH_CACHE_TTL_SECONDS <= 0
+            or self._cache_generation != cache_generation()
+        ):
+            return None
+        return answer_store()
 
     def _index_version(self) -> str | None:
         """Return ``document_count:chunk_count:latest_indexed_at`` as the cache version.
@@ -848,11 +1375,35 @@ class SearchCore:
                 "filters": _filter_detail(plan),
                 "specs": _spec_detail(plan),
                 "skipped_trivial": skipped_trivial,
+                "intent": plan.intent if plan is not None else "lookup",
             },
             usage_sink=sink,
             started=started,
         )
         return outcome
+
+    @staticmethod
+    def _emit_kept_plan_phase(
+        plan: RetrievalPlan, query: str, tele: _Telemetry
+    ) -> None:
+        """Emit the ``plan`` phase for a set question's plan kept from before;
+        no model was asked."""
+        tele.start("plan", "Planning the query")
+        started = time.monotonic()
+        tele.done(
+            "plan",
+            "Planning the query",
+            {
+                "rewritten_query": _rewritten_query(plan, query),
+                "filters": _filter_detail(plan),
+                "specs": _spec_detail(plan),
+                "skipped_trivial": False,
+                "intent": plan.intent,
+                "reused": True,
+            },
+            usage_sink=[],
+            started=started,
+        )
 
     def _plan(
         self,
@@ -1822,6 +2373,74 @@ class SearchCore:
             stats=stats,
             outcome_kind="clarify",
         )
+
+
+def _block_cites(raw: list[dict[str, object]]) -> list[int]:
+    """Every document the raw blocks of a set answer cite, in order."""
+    cites: list[object] = []
+    for block in raw:
+        cites += _list(block.get("cite"))
+        for part in _list(block.get("rows")) + _list(block.get("points")):
+            if isinstance(part, dict):
+                cites += _list(part.get("cite"))
+    return [i for i in cites if isinstance(i, int)]
+
+
+def _list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _set_passage(row: ReadDocument, set_facts: SetFacts) -> str:
+    """The words a set answer's source shows: the quote of the value added
+    up, else of any value, else why the document matched, else its title."""
+    values = row.facts.values
+    measured = values.get(set_facts.measure.name) if set_facts.measure else None
+    found = measured or next(iter(values.values()), None)
+    if found is not None:
+        return found.quote
+    return row.facts.reason or row.title or f"Document {row.id}"
+
+
+def _read_detail(
+    outcome: SetRead,
+    set_facts: SetFacts,
+    reading: list[int],
+    documents: dict[int, IndexedDocument],
+) -> dict[str, object]:
+    """The ``read`` phase's trace detail; documents listed in reading order."""
+    facts = outcome.facts
+    return {
+        "read": set_facts.checked,
+        "from_cache": outcome.from_cache,
+        "matching": sum(1 for f in facts.values() if f.matches),
+        "failed": outcome.failed,
+        "unconfirmed": sum(1 for f in facts.values() if f.unconfirmed),
+        "truncated": sum(1 for f in facts.values() if f.truncated),
+        "stopped": outcome.stopped,
+        "documents": [
+            {
+                "doc_id": document_id,
+                "title": _title_for(documents, document_id),
+                "matches": facts[document_id].matches,
+                "reason": facts[document_id].reason,
+                "values": {
+                    name: " ".join(
+                        part
+                        for part in (
+                            value.value.isoformat()
+                            if isinstance(value.value, date)
+                            else str(value.value),
+                            value.currency,
+                        )
+                        if part
+                    )
+                    for name, value in facts[document_id].values.items()
+                },
+            }
+            for document_id in reading
+            if document_id in facts
+        ][:_TRACE_READ_DOCUMENTS],
+    }
 
 
 def _rejected(

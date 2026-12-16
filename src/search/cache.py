@@ -34,7 +34,7 @@ from dataclasses import dataclass, replace
 import structlog
 from pydantic import TypeAdapter, ValidationError
 
-from appdb import answer_cache
+from appdb import answer_cache, set_reads
 from appdb.connection import connect
 from common.config import Settings
 from search.models import SearchResult
@@ -47,7 +47,7 @@ _MAX_ENTRIES = 512
 
 # Bump when code that finds or writes answers changes outside
 # _ANSWER_MODULES (whose source is hashed); stored answers then stop matching.
-ANSWER_PIPELINE_VERSION = 1
+ANSWER_PIPELINE_VERSION = 2
 
 # Modules whose source shapes an answer; an edit to any of them changes the
 # fingerprint. One not present in this build is skipped.
@@ -60,6 +60,12 @@ _ANSWER_MODULES = (
     "search.refinement",
     "search.retriever",
     "search.judge",
+    "search.matching",
+    "search.set_path",
+    "search.facts",
+    "search.fact_reader",
+    "search.fact_prompts",
+    "search.set_answer_prompts",
 )
 
 # Settings that cannot change an answer: the server's own plumbing, limits and
@@ -156,6 +162,7 @@ class _CacheKey:
     asker: str | None = None
     today: str | None = None
     history: tuple[tuple[str, str], ...] = ()
+    read_limit: int | None = None
 
 
 def build_cache_key(
@@ -166,12 +173,15 @@ def build_cache_key(
     asker: str | None = None,
     today: str | None = None,
     history: tuple[tuple[str, str], ...] = (),
+    read_limit: int | None = None,
 ) -> _CacheKey:
     """Build a :class:`_CacheKey`, collapsing whitespace and folding case.
 
     *today* keeps an answer from being served across midnight: the planner
     and the writer are told the date, so any answer may depend on it.
-    *history* keeps a follow-up apart from the same words asked fresh. Scoped
+    *history* keeps a follow-up apart from the same words asked fresh.
+    *read_limit* keeps a set question that read more apart from one that read
+    less. Scoped
     document ids are sorted, so the same documents chosen in another order
     share an entry.
     """
@@ -187,6 +197,7 @@ def build_cache_key(
         asker=asker,
         today=today,
         history=history,
+        read_limit=read_limit,
     )
 
 
@@ -197,6 +208,26 @@ def _key_hash(key: _CacheKey, fingerprint: str) -> str:
             key.normalised_query,
             filters,
             key.index_version,
+            key.asker,
+            key.today,
+            key.history,
+            fingerprint,
+            key.read_limit,
+        ],
+        sort_keys=True,
+    )
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def plan_key_hash(key: _CacheKey, fingerprint: str) -> str:
+    """The key a set question's plan is kept under: *key* less its index
+    version and read limit, so a re-ask after the index moved, and "Read the
+    rest", plan nothing new and read only what was not read before."""
+    filters = dataclasses.asdict(key.filters) if key.filters is not None else None
+    encoded = json.dumps(
+        [
+            key.normalised_query,
+            filters,
             key.asker,
             key.today,
             key.history,
@@ -212,20 +243,25 @@ def _result_adapter() -> TypeAdapter[SearchResult]:
     return TypeAdapter(SearchResult)
 
 
-def is_cacheable(result: SearchResult) -> bool:
+def is_cacheable(result: SearchResult, *, written: bool = True) -> bool:
     """Return whether *result* should be written to the cache.
 
     An answered result needs a real answer and a source, or a real answer
     saying it was not found (which carries no sources); the synthesiser's
     degraded answers (the fallback and the refusal) are never cached, so a
-    model recovery shows on the next query. Clarify and no-match results are
-    cached too: a no-match is dropped when indexing moves the index version,
-    except one from an index still being built, which is never kept.
+    model recovery shows on the next query, and neither is a set answer the
+    model did not write (*written* false). A set question that stopped
+    reading for time, failed reads or the allowance is not cached either: a
+    re-ask resumes it. Clarify and no-match results are cached too: a
+    no-match is dropped when indexing moves the index version, except one
+    from an index still being built, which is never kept.
     """
     # Local import: synthesizer imports this module.
     from search.synthesizer import _FALLBACK_FINAL_ANSWER, _REFUSED_FINAL_ANSWER
 
-    if result.answer in (_FALLBACK_FINAL_ANSWER, _REFUSED_FINAL_ANSWER):
+    if not written or result.answer in (_FALLBACK_FINAL_ANSWER, _REFUSED_FINAL_ANSWER):
+        return False
+    if result.continuation is not None and result.continuation.reason != "limit":
         return False
     if result.no_match_reason == "index_building":
         return False
@@ -397,6 +433,12 @@ def get_search_result_cache(ttl_seconds: int) -> SearchResultCache:
         return _search_result_cache
 
 
+def answer_store() -> tuple[str, str] | None:
+    """Return the ``app.db`` path answers persist in and the settings
+    fingerprint they are kept under, or None when they do not persist."""
+    return _answer_store
+
+
 def cache_generation() -> int:
     """Return the number of resets so far; it moves on every settings change."""
     return _cache_generation
@@ -419,20 +461,23 @@ def reset_search_result_cache() -> None:
 
 
 def tidy_answer_store(app_db_path: str, *, ttl_seconds: int, fingerprint: str) -> None:
-    """Delete stored answers that must not be served under these settings.
+    """Delete stored answers, and set questions' facts and plans, that must
+    not be served under these settings.
 
-    With caching off (*ttl_seconds* of 0) every stored answer goes, so turning
+    With caching off (*ttl_seconds* of 0) every stored row goes, so turning
     it back on cannot serve old ones; otherwise rows that can no longer match
-    go. Saves prune too, but nothing saves while caching is off. A database
-    failure is logged, never raised.
+    or are too old go. Saves prune too, but nothing saves while caching is
+    off. A database failure is logged, never raised.
     """
     try:
         conn = connect(app_db_path)
         try:
             if ttl_seconds == 0:
                 answer_cache.clear(conn)
+                set_reads.clear(conn)
             else:
                 answer_cache.prune(conn, fingerprint=fingerprint)
+                set_reads.prune(conn)
         finally:
             conn.close()
     except sqlite3.Error as exc:

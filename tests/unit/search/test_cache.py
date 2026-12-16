@@ -384,3 +384,43 @@ class TestNotFoundCacheable:
             make_search_result(answer="", sources=()), answer_status="not_found"
         )
         assert is_cacheable(result) is False
+
+
+def test_a_larger_read_limit_makes_a_different_key() -> None:
+    first = build_cache_key(
+        query="gas in 2025", filters=None, index_version="1:1", read_limit=None
+    )
+    rest = build_cache_key(
+        query="gas in 2025", filters=None, index_version="1:1", read_limit=812
+    )
+    assert first != rest
+
+
+class TestSetAnswerCacheable:
+    """A set question stopped by the moment is asked again, not served again."""
+
+    @staticmethod
+    def _partial(reason: str):
+        from search.models import Continuation
+
+        return replace(
+            make_search_result(
+                answer="You paid £10.00 so far [1].",
+                sources=(make_source_document(),),
+            ),
+            answer_status="partial",
+            continuation=Continuation(read_limit=300, remaining=5, reason=reason),  # type: ignore[arg-type]
+        )
+
+    def test_a_partial_stopped_by_time_errors_or_quota_is_not_cacheable(self) -> None:
+        for reason in ("time", "errors", "quota"):
+            assert is_cacheable(self._partial(reason)) is False, reason
+
+    def test_a_partial_stopped_at_the_read_limit_is_cacheable(self) -> None:
+        assert is_cacheable(self._partial("limit")) is True
+
+    def test_a_set_answer_the_model_did_not_write_is_not_cacheable(self) -> None:
+        result = make_search_result(
+            answer="12 documents match.", sources=(make_source_document(),)
+        )
+        assert is_cacheable(result, written=False) is False

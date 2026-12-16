@@ -2,7 +2,8 @@
 
 One ``_Telemetry`` per :meth:`SearchCore.answer` call emits a
 :class:`PhaseStart` + :class:`PhaseRecord` pair per phase to the optional
-``on_event`` sink and accumulates the whole-query :class:`CostSummary`.
+``on_event`` sink, and :class:`~search.models.PhaseProgress` for a long phase,
+and accumulates the whole-query :class:`CostSummary`.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from common.llm import LlmCallUsage
 from search.models import (
     Cost,
     CostSummary,
+    PhaseProgress,
     PhaseRecord,
     SearchTrace,
     TokenUsage,
@@ -31,8 +33,9 @@ class PhaseStart:
     label: str
 
 
-#: What the ``on_event`` callback receives: a start marker, then the done record.
-PhaseEvent = PhaseStart | PhaseRecord
+#: What the ``on_event`` callback receives: a start marker, then the done
+#: record, with progress between them for a phase that reports it.
+PhaseEvent = PhaseStart | PhaseRecord | PhaseProgress
 OnEvent = Callable[[PhaseEvent], None]
 
 
@@ -86,6 +89,15 @@ class _Telemetry:
         """Emit a :class:`PhaseStart` event for the given phase."""
         if self._on_event is not None:
             self._on_event(PhaseStart(phase=phase, label=label))
+
+    def progress(self, phase: str, done: int, total: int) -> None:
+        """Emit how far *phase* has got; never kept in the trace."""
+        if self._on_event is not None:
+            self._on_event(PhaseProgress(phase=phase, done=done, total=total))
+
+    def tokens_so_far(self) -> int:
+        """The tokens of every phase recorded so far."""
+        return self._tokens_total.total
 
     def done(
         self,
