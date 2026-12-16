@@ -15,6 +15,7 @@ from search.cache import (
     get_search_result_cache,
     reset_search_result_cache,
     settings_fingerprint,
+    tidy_answer_store,
 )
 from tests.helpers.factories import (
     make_chunk_hit,
@@ -109,6 +110,29 @@ class TestRestart:
             _key(), make_search_result()
         )
         assert _rows(app_db) == 0
+
+
+class TestTidy:
+    def test_turning_caching_off_deletes_every_stored_answer(self, app_db) -> None:
+        _cache(app_db).put(_key(), make_search_result())
+        tidy_answer_store(app_db, ttl_seconds=0, fingerprint="f1")
+        assert _rows(app_db) == 0
+
+    def test_with_caching_on_answers_under_other_settings_are_pruned(
+        self, app_db
+    ) -> None:
+        _cache(app_db, "f1").put(_key("old"), make_search_result())
+        _cache(app_db, "f2").put(_key("new"), make_search_result())
+        tidy_answer_store(app_db, ttl_seconds=14400, fingerprint="f3")
+        assert _rows(app_db) == 0
+
+    def test_with_caching_on_current_answers_stay(self, app_db) -> None:
+        _cache(app_db, "f1").put(_key(), make_search_result())
+        tidy_answer_store(app_db, ttl_seconds=14400, fingerprint="f1")
+        assert _cache(app_db, "f1").get(_key()) is not None
+
+    def test_a_missing_table_is_not_an_error(self, tmp_path) -> None:
+        tidy_answer_store(str(tmp_path / "bare.db"), ttl_seconds=0, fingerprint="f")
 
 
 class TestDay:

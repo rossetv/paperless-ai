@@ -498,6 +498,7 @@ def _resolve_search_core(app_db_path: str) -> SearchCore:
         configure_answer_store,
         reset_search_result_cache,
         settings_fingerprint,
+        tidy_answer_store,
     )
 
     conn = connect(app_db_path)
@@ -530,7 +531,13 @@ def _resolve_search_core(app_db_path: str) -> SearchCore:
         # a core stamps the cache generation it is built under and uses the
         # cache only while that generation holds.
         reset_search_result_cache()
-        configure_answer_store(app_db_path, settings_fingerprint(settings))
+        fingerprint = settings_fingerprint(settings)
+        configure_answer_store(app_db_path, fingerprint)
+        tidy_answer_store(
+            app_db_path,
+            ttl_seconds=settings.SEARCH_CACHE_TTL_SECONDS,
+            fingerprint=fingerprint,
+        )
         setup_libraries(settings)
         llm_limiter.init(settings.LLM_MAX_CONCURRENT)
         core, _store_reader = _resolve_components(settings, None, None)
@@ -550,9 +557,16 @@ def _seed_core_cache(app_db_path: str, core: SearchCore, settings: Settings) -> 
     from search.cache import (  # noqa: PLC0415
         configure_answer_store,
         settings_fingerprint,
+        tidy_answer_store,
     )
 
-    configure_answer_store(app_db_path, settings_fingerprint(settings))
+    fingerprint = settings_fingerprint(settings)
+    configure_answer_store(app_db_path, fingerprint)
+    tidy_answer_store(
+        app_db_path,
+        ttl_seconds=settings.SEARCH_CACHE_TTL_SECONDS,
+        fingerprint=fingerprint,
+    )
 
     conn = connect(app_db_path)
     try:

@@ -89,3 +89,33 @@ def test_each_asker_keeps_only_their_newest_rows(tmp_path) -> None:
     assert {f"a{cap}", "a1", "b0"} <= kept
     assert len(kept) == cap + 1
     conn.close()
+
+
+def test_clearing_empties_the_table(tmp_path) -> None:
+    conn = _db(tmp_path)
+    _save(conn, "a", asker="alice")
+    _save(conn, "b", asker="bob")
+    answer_cache.clear(conn)
+    assert _keys(conn) == set()
+    conn.close()
+
+
+def test_pruning_keeps_only_current_rows(tmp_path) -> None:
+    conn = _db(tmp_path)
+    _save(conn, "aged", now=_NOON - answer_cache.MAX_AGE - timedelta(seconds=1))
+    conn.execute("UPDATE answer_cache SET index_version = 'v-old'")
+    _save(conn, "old-settings", fp="f-old", now=_NOON)
+    conn.execute(
+        "INSERT INTO answer_cache VALUES ('old-index', 'a', 'v-old', 'f', '{}', ?)",
+        ((_NOON - timedelta(hours=1)).isoformat(),),
+    )
+    conn.execute(
+        "INSERT INTO answer_cache VALUES ('current', 'a', 'v', 'f', '{}', ?)",
+        (_NOON.isoformat(),),
+    )
+    conn.commit()
+
+    answer_cache.prune(conn, fingerprint="f", now=_NOON)
+
+    assert _keys(conn) == {"current"}
+    conn.close()
