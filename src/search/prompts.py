@@ -119,95 +119,64 @@ _STRING: dict[str, object] = {"type": "string"}
 _CITE: dict[str, object] = {"type": "array", "items": {"type": "integer"}}
 
 
-def _kind(name: str) -> dict[str, object]:
-    return {"type": "string", "enum": [name]}
+_FLAG: dict[str, object] = {"type": "boolean"}
 
-
-#: One answer block. Optional text is ``""`` rather than null, and only the
-#: kinds and table cells are unions: Claude caps union-typed parameters per
-#: request, and each one grows the compiled grammar.
-_BLOCK_SCHEMA: dict[str, object] = {
-    "anyOf": [
-        _object(
-            type=_kind("figure"),
-            value=_STRING,
+#: One answer block: a single flat object holding every kind's fields, which
+#: ``type`` picks from; the reader ignores the others. Claude rejects a union
+#: of per-kind objects as "compiled grammar is too large", and it caps
+#: union-typed parameters per request, so the table cell is the only union.
+_BLOCK_SCHEMA: dict[str, object] = _object(
+    type={"type": "string", "enum": ["figure", "table", "chart", "timeline", "facts"]},
+    title=_STRING,
+    # figure
+    value=_STRING,
+    label=_STRING,
+    aggregate=_FLAG,
+    cite=_CITE,
+    delta=_object(
+        text=_STRING,
+        tone={"type": "string", "enum": ["up", "down", "flat"]},
+    ),
+    # table
+    currency=_STRING,
+    columns={
+        "type": "array",
+        "items": _object(
             label=_STRING,
-            aggregate={"type": "boolean"},
+            kind={"type": "string", "enum": ["text", "date", "money", "number"]},
+        ),
+    },
+    rows={
+        "type": "array",
+        "items": _object(
+            cells={"type": "array", "items": {"type": ["string", "number", "null"]}},
+            aggregate=_FLAG,
             cite=_CITE,
-            delta=_object(
-                text=_STRING,
-                tone={"type": "string", "enum": ["up", "down", "flat"]},
-            ),
         ),
-        _object(
-            type=_kind("table"),
-            title=_STRING,
-            currency=_STRING,
-            columns={
-                "type": "array",
-                "items": _object(
-                    label=_STRING,
-                    kind={
-                        "type": "string",
-                        "enum": ["text", "date", "money", "number"],
-                    },
-                ),
-            },
-            rows={
-                "type": "array",
-                "items": _object(
-                    cells={
-                        "type": "array",
-                        "items": {"type": ["string", "number", "null"]},
-                    },
-                    aggregate={"type": "boolean"},
-                    cite=_CITE,
-                ),
-            },
-            total=_object(label=_STRING),
+    },
+    total=_object(label=_STRING),
+    # chart
+    kind={"type": "string", "enum": ["bar", "line"]},
+    unit=_STRING,
+    average=_FLAG,
+    highlight=_STRING,
+    points={
+        "type": "array",
+        "items": _object(label=_STRING, value={"type": "number"}, cite=_CITE),
+    },
+    # timeline
+    events={
+        "type": "array",
+        "items": _object(
+            date=_STRING, title=_STRING, detail=_STRING, aggregate=_FLAG, cite=_CITE
         ),
-        _object(
-            type=_kind("chart"),
-            kind={"type": "string", "enum": ["bar", "line"]},
-            title=_STRING,
-            currency=_STRING,
-            unit=_STRING,
-            average={"type": "boolean"},
-            highlight=_STRING,
-            points={
-                "type": "array",
-                "items": _object(label=_STRING, value={"type": "number"}, cite=_CITE),
-            },
-        ),
-        _object(
-            type=_kind("timeline"),
-            title=_STRING,
-            events={
-                "type": "array",
-                "items": _object(
-                    date=_STRING,
-                    title=_STRING,
-                    detail=_STRING,
-                    aggregate={"type": "boolean"},
-                    cite=_CITE,
-                ),
-            },
-        ),
-        _object(
-            type=_kind("facts"),
-            title=_STRING,
-            items={
-                "type": "array",
-                "items": _object(
-                    label=_STRING,
-                    value=_STRING,
-                    aggregate={"type": "boolean"},
-                    cite=_CITE,
-                ),
-            },
-        ),
-    ]
-}
+    },
+    # facts
+    items={
+        "type": "array",
+        "items": _object(label=_STRING, value=_STRING, aggregate=_FLAG, cite=_CITE),
+    },
+)
 
 #: Strict schema for the synthesiser's Answered | NeedsMore outcome. One object
 #: with every field required (not a oneOf): ``outcome`` discriminates and unused
@@ -783,6 +752,8 @@ its value is a sum, average or count over several documents (a "Total paid" or
 
 Every value must come from the chunks, and every "cite" lists the document ids
 it came from, as the answer's [n] markers do.  Leave optional text as "".
+When the output schema gives a block every kind's fields, fill those of its
+own kind as shown and leave the rest empty ("", false, [], "flat", "bar").
 Every field is plain text: never put HTML, Markdown, a link, a URL or an
 e-mail address in one.  A block that breaks these rules is not shown.
 
