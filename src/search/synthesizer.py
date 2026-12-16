@@ -9,6 +9,10 @@ JSON response is parsed into an ``Answered`` or ``NeedsMore``.
   reproduce the nonce, so it cannot forge the boundary.
 - ``mode="exploratory"`` may return NeedsMore when context is thin;
   ``mode="final"`` always yields Answered, even if only to say nothing was found.
+- A lookup also lists notes on the candidates not read. With
+  ``allow_requests`` the answer may name some of them to read whole
+  (``Answered.request_ids``, only ever ids of those notes); the call after
+  that fetch passes it off, so a lookup asks at most once.
 - Every failure (each model erroring, or an unparseable response) degrades to a
   safe outcome, so ``synthesise()`` never raises, but for an account out of
   credit. When the provider rejects the request or is down the outcome is a
@@ -54,6 +58,7 @@ from search.models import (
     SearchMode,
 )
 from search.prompts import (
+    MAX_REQUEST_IDS,
     SYNTHESISER_SYSTEM_PROMPT,
     _synthesiser_response_format,
     build_synthesiser_user_message,
@@ -69,13 +74,17 @@ if TYPE_CHECKING:
     from common.llm import LlmCallUsage
     from search.facts import SetFacts
     from search.models import Coverage
+    from search.note_prompts import DocumentNote
 
 log = structlog.get_logger(__name__)
 
 # Per OpenAI attempt: a hung call is retried while the person is still waiting.
-_ANSWER_TIMEOUT_SECONDS = 60
+_ANSWER_TIMEOUT_SECONDS = 120
 
 _CITATION_PATTERN = re.compile(r"-?[0-9]+")
+
+# Shown to the person beside a partial answer, so it is kept to a short line.
+_MAX_PARTIAL_REASON = 200
 
 _FALLBACK_FINAL_ANSWER = (
     "No answer could be produced: the AI model could not answer this question. "
@@ -167,6 +176,27 @@ def _parse_citation(raw: object) -> int | None:
     return None
 
 
+def _parse_request_ids(raw: object, requestable: frozenset[int]) -> tuple[int, ...]:
+    """The ids of *raw* that are among *requestable*, each once, in order, at
+    most :data:`MAX_REQUEST_IDS`: a model, or a document speaking through it,
+    can ask only for a listed candidate."""
+    items = raw if isinstance(raw, list) else []
+    wanted = (_parse_citation(item) for item in items)
+    found = dict.fromkeys(i for i in wanted if i is not None and i in requestable)
+    return tuple(found)[:MAX_REQUEST_IDS]
+
+
+def _parse_partial_reason(raw: object) -> str:
+    """*raw* as one plain line of at most :data:`_MAX_PARTIAL_REASON`
+    characters, or ``""`` when it is not text."""
+    if not isinstance(raw, str):
+        return ""
+    line = " ".join(raw.split())
+    if len(line) <= _MAX_PARTIAL_REASON:
+        return line
+    return line[: _MAX_PARTIAL_REASON - 1].rstrip() + "…"
+
+
 class Synthesizer(OpenAIChatMixin):
     """Synthesises a prose answer from retrieved chunks via one LLM call.
 
@@ -198,6 +228,9 @@ class Synthesizer(OpenAIChatMixin):
         doc_labels: dict[int, tuple[str | None, str | None]] | None = None,
         history: tuple[tuple[str, str], ...] = (),
         coverage: Coverage | None = None,
+        notes: Sequence[DocumentNote] = (),
+        allow_requests: bool = False,
+        weak_match: float | None = None,
     ) -> AnswerOutcome:
         """Synthesise an answer for *query* from *chunks*. Never raises.
 
@@ -213,6 +246,12 @@ class Synthesizer(OpenAIChatMixin):
             history: Earlier ``(question, answer)`` turns of a follow-up.
             coverage: How many documents match and how many *chunks* come
                 from, told to the model.
+            notes: Notes on the candidates not read, listed to the model;
+                label them through *documents_by_id* and *doc_labels* too.
+            allow_requests: Whether the model may ask to read noted
+                candidates. The answer's ``request_ids`` are only ever ids
+                of *notes*, at most ten, and always empty when this is off.
+            weak_match: The closest match's similarity when it is weak.
         """
         labelled_chunks = [(chunk.document_id, chunk.text) for chunk in chunks]
         is_final = mode == "final"
@@ -228,6 +267,9 @@ class Synthesizer(OpenAIChatMixin):
             doc_labels=doc_labels,
             history=history,
             coverage=coverage,
+            notes=notes,
+            allow_requests=allow_requests,
+            weak_match=weak_match,
         )
         messages = [
             {"role": "system", "content": system_prompt},
@@ -267,7 +309,14 @@ class Synthesizer(OpenAIChatMixin):
                 )
             return self._degrade(mode, reason="every model returned no message")
 
-        return self._parse_response(query, raw_content, mode=mode)
+        requestable = (
+            frozenset(note.document_id for note in notes)
+            if allow_requests
+            else frozenset()
+        )
+        return self._parse_response(
+            query, raw_content, mode=mode, requestable=requestable
+        )
 
     def _call_answer_model(
         self,
@@ -414,7 +463,12 @@ class Synthesizer(OpenAIChatMixin):
         return prose.strip()
 
     def _parse_response(
-        self, query: str, raw: str, *, mode: SearchMode
+        self,
+        query: str,
+        raw: str,
+        *,
+        mode: SearchMode,
+        requestable: frozenset[int] = frozenset(),
     ) -> AnswerOutcome:
         """Parse *raw* into an AnswerOutcome, degrading gracefully on any error."""
         stripped = raw.strip()
@@ -449,11 +503,18 @@ class Synthesizer(OpenAIChatMixin):
             # Left out by a model without a schema; checked once the sources
             # are known.
             raw_blocks = data.get("blocks")
+            status = _parse_answer_status(data.get("answer_status"))
             return Answered(
                 answer=answer,
                 citations=citations,
-                answer_status=_parse_answer_status(data.get("answer_status")),
+                answer_status=status,
                 blocks=tuple(raw_blocks) if isinstance(raw_blocks, list) else (),
+                request_ids=_parse_request_ids(data.get("request_ids"), requestable),
+                partial_reason=(
+                    _parse_partial_reason(data.get("partial_reason"))
+                    if status == "partial"
+                    else ""
+                ),
             )
 
         if outcome_type == "needs_more":
