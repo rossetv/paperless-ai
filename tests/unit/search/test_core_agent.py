@@ -789,22 +789,85 @@ def test_a_model_account_out_of_credit_fails_the_ask_and_charges_what_was_spent(
     assert spent == [15]
 
 
-def test_any_other_model_error_is_not_called_out_of_credit(
-    core, app_db, monkeypatch
-) -> None:
+def _status_error(kind: type[Exception], status: int) -> Exception:
+    import httpx
+
+    response = httpx.Response(
+        status, request=httpx.Request("POST", "https://api.example/v1/messages")
+    )
+    return kind("upstream said no", response=response, body=None)  # type: ignore[call-arg]
+
+
+def _busy_errors() -> list[Exception]:
+    import anthropic
+    import httpx
     import openai
 
-    def fail(_core: Any, **kwargs: Any) -> AgentResult:
-        raise openai.RateLimitError(
+    return [
+        openai.RateLimitError(
             message="slow down",
             response=MagicMock(status_code=429, headers={}),
             body={"code": "rate_limit_exceeded"},
-        )
+        ),
+        _status_error(anthropic.OverloadedError, 529),
+        anthropic.APITimeoutError(
+            request=httpx.Request("POST", "https://api.example/v1/messages")
+        ),
+    ]
+
+
+def _failing_agent(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    def fail(_core: Any, **kwargs: Any) -> AgentResult:
+        raise error
 
     monkeypatch.setattr(agent, "run_agent", fail)
 
-    with pytest.raises(openai.RateLimitError):
+
+@pytest.mark.parametrize("which", [0, 1, 2], ids=["rate_limit", "overload", "timeout"])
+def test_a_busy_model_fails_the_ask_in_words_that_say_to_try_again(
+    core, app_db, monkeypatch, which
+) -> None:
+    from search.errors import ProviderOutOfCreditError, SearchError
+
+    _failing_agent(monkeypatch, _busy_errors()[which])
+
+    with pytest.raises(SearchError) as caught:
         _ask(core, app_db, "a query")
+
+    assert not isinstance(caught.value, ProviderOutOfCreditError)
+    assert "try again" in str(caught.value).lower()
+    assert "upstream" not in str(caught.value)
+
+
+def test_a_model_that_turns_the_request_down_fails_the_ask_in_plain_words(
+    core, app_db, monkeypatch
+) -> None:
+    import anthropic
+
+    from search.errors import SearchError
+
+    _failing_agent(monkeypatch, _status_error(anthropic.BadRequestError, 400))
+
+    with pytest.raises(SearchError) as caught:
+        _ask(core, app_db, "a query")
+
+    assert "AI settings" in str(caught.value)
+    assert "upstream" not in str(caught.value)
+
+
+def test_a_model_refusal_fails_the_ask_asking_for_other_words(
+    core, app_db, monkeypatch
+) -> None:
+    from common.anthropic_chat import ModelRefusal
+    from search.errors import SearchError
+
+    _failing_agent(monkeypatch, ModelRefusal("claude-test", "cyber"))
+
+    with pytest.raises(SearchError) as caught:
+        _ask(core, app_db, "a query")
+
+    assert "other words" in str(caught.value)
+    assert "claude-test" not in str(caught.value)
 
 
 def test_a_source_carries_the_passage_the_agent_saw(core, app_db, monkeypatch) -> None:
