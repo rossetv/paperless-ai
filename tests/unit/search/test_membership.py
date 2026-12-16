@@ -10,7 +10,14 @@ from decimal import Decimal
 import pytest
 
 from search import membership as membership_module
-from search.facts import DocumentReading, FactField, LabelledAmount
+from search.facts import (
+    DocumentReading,
+    FactField,
+    LabelledAmount,
+    ReadDocument,
+    aggregate,
+    facts_for,
+)
 from search.membership import Membership, MembershipJudge, compact_row
 from tests.helpers.factories import make_retrieval_plan, make_search_settings
 from tests.helpers.llm import make_chat_completion, membership_response_json
@@ -138,3 +145,33 @@ def test_a_kind_the_judge_gave_no_labels_falls_back_to_those_given_for_any_kind(
 
     assert chosen.labels_for("invoice") == {"amount": ("total due", "refund")}
     assert chosen.labels_for("bill") == {"amount": ("total due",)}
+
+
+def test_a_kind_given_no_labels_on_purpose_counts_no_amount_and_stays_unconfirmed() -> (
+    None
+):
+    chosen = Membership(
+        labels={("amount", "bill"): ("total due",), ("amount", "statement"): ()}
+    )
+    statement = DocumentReading(
+        9, kind="statement", amounts=(_amount("total due", "900"),)
+    )
+    amount = _PLAN.fields[0]
+
+    labels = chosen.labels_for("statement")
+    facts = aggregate(
+        [9],
+        [
+            ReadDocument(
+                facts=facts_for(
+                    statement, member=True, fields=(amount,), labels=labels, dates={}
+                )
+            )
+        ],
+        intent="total",
+        fields=(amount,),
+        measure="amount",
+    )
+
+    assert labels == {"amount": ()}
+    assert facts.missing == (9,) and not facts.complete

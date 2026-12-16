@@ -166,16 +166,16 @@ class Membership:
     failed: bool = False
 
     def labels_for(self, kind: str) -> dict[str, tuple[str, ...]]:
-        """The labels chosen for each field, for a document of *kind*; for a
-        field given none for that kind (a kind read differently, say by the
-        second read), every label chosen for it, in the order chosen."""
-        own = {f: ls for (f, k), ls in self.labels.items() if k == kind and ls}
+        """The labels chosen for each field, for a document of *kind*. A field
+        the judge gave nothing for this kind (an empty list means no amount of
+        it counts) keeps that; only a kind the judge never named for a field
+        (one read differently, say by the second read) takes every label
+        chosen for the field, in the order chosen."""
+        own = {f: ls for (f, k), ls in self.labels.items() if k == kind}
         anywhere: dict[str, tuple[str, ...]] = {}
         for (name, _), labels in self.labels.items():
             anywhere[name] = tuple(dict.fromkeys([*anywhere.get(name, ()), *labels]))
-        return {
-            name: own.get(name, labels) for name, labels in anywhere.items() if labels
-        }
+        return {name: own.get(name, labels) for name, labels in anywhere.items()}
 
 
 def settled_by_code(plan: RetrievalPlan) -> bool:
