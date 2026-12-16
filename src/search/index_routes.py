@@ -20,6 +20,7 @@ import structlog
 from fastapi import APIRouter, Depends
 
 from appdb import daemon_status, reconcile_activity
+from appdb.daemon_status import PAPERLESS_DOWN_DETAIL, PROVIDER_DOWN_DETAIL
 from search.api_keys import SCOPE_ADMIN
 from search.auth import authorise_role
 from search.deps import (
@@ -148,6 +149,10 @@ def _index_status(
     )
 
 
+# Fixed lines that carry no URL or upstream error, so everyone may read them.
+_OUTAGE_DETAILS = frozenset({PAPERLESS_DOWN_DETAIL, PROVIDER_DOWN_DETAIL})
+
+
 def _index_activity(
     app_db: sqlite3.Connection, *, show_errors: bool
 ) -> IndexActivityResponse:
@@ -162,7 +167,11 @@ def _index_activity(
                 finished_at=c.finished_at,
                 ok=c.ok,
                 summary=c.summary,
-                detail=c.detail if c.ok or show_errors else "Index cycle failed",
+                detail=(
+                    c.detail
+                    if c.ok or show_errors or c.detail in _OUTAGE_DETAILS
+                    else "Index cycle failed"
+                ),
             )
             for c in cycles
         ]

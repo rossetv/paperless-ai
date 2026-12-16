@@ -101,6 +101,15 @@ def _parse_summary(raw: str) -> dict[str, int]:
     return result
 
 
+def refresh_finished(conn: sqlite3.Connection, cycle_id: int, finished_at: str) -> None:
+    """Move a recorded cycle's finish time on, for a repeat of what it recorded."""
+    with conn:
+        conn.execute(
+            "UPDATE reconcile_activity SET finished_at = ? WHERE id = ?",
+            (finished_at, cycle_id),
+        )
+
+
 def read_recent(conn: sqlite3.Connection, *, limit: int) -> list[ReconcileCycle]:
     """Return up to *limit* recorded cycles, newest first."""
     rows = conn.execute(

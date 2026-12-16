@@ -454,7 +454,7 @@ describe('SetupWizard: tags', () => {
     await userEvent.click(skip);
     expect(await screen.findByRole('heading', { name: 'Couldn’t check your setup' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'A few things are left' })).not.toBeInTheDocument();
-    expect(screen.getByText(/Settings page/)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(/did not answer.*Settings page/);
     failing = false;
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('heading', { name: 'A few things are left' })).toBeInTheDocument();
