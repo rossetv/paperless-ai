@@ -121,55 +121,118 @@ for (const [title, scrolled] of [
   });
 }
 
-test('switching between Page and Text leaves the switch and the sheet where they were', async ({ page }) => {
-  await openFromLibrary(page, 'Eye test results');
-  const pill = page.getByRole('radiogroup');
-  // The sheet is the last thing after the bar the switch sits in.
-  const sheet = pill.locator('xpath=..').locator('xpath=following-sibling::*').last();
-  const measure = async () => {
-    const pillBox = await pill.boundingBox();
-    const sheetBox = await sheet.boundingBox();
-    expect(pillBox && sheetBox).toBeTruthy();
-    return { pillX: pillBox?.x ?? 0, pillY: pillBox?.y ?? 0, top: sheetBox?.y ?? 0, height: sheetBox?.height ?? 0 };
-  };
-  await expect(page.getByRole('radio', { name: 'Page' })).toHaveAttribute('aria-checked', 'true');
-  await page.waitForTimeout(600);
-  const onPage = await measure();
-  await page.getByRole('radio', { name: 'Text' }).click();
-  await expect(page.getByRole('button', { name: 'Copy' })).toBeVisible();
-  await page.waitForTimeout(600);
-  const onText = await measure();
-  expect(Math.abs(onText.pillX - onPage.pillX)).toBeLessThan(1);
-  expect(Math.abs(onText.pillY - onPage.pillY)).toBeLessThan(1);
-  expect(Math.abs(onText.top - onPage.top)).toBeLessThan(1);
-  expect(Math.abs(onText.height - onPage.height)).toBeLessThan(2);
-});
+const clause = (n: number): string =>
+  `Clause ${n}. The tenant shall keep the premises in good repair and return them at the end of the term ` +
+  `in the condition recorded in the inventory, fair wear and tear excepted. Schedule ${n} lists the fixtures covered by this clause.`;
 
-test('the switch stays put while a cited document’s text and passage steps arrive', async ({ page }) => {
+/** Opens the long tenancy agreement as an answer that cited three of its clauses would. */
+async function openCited(page: Page, slowText = false): Promise<void> {
   const populated = stage('populated');
   const found = await page.request.get(`${populated.url}/api/documents?query=${encodeURIComponent('Tenancy agreement')}`);
   const id = ((await found.json()) as { documents: { id: number }[] }).documents[0]?.id;
-  const clause = (n: number): string =>
-    `Clause ${n}. The tenant shall keep the premises in good repair and return them at the end of the term ` +
-    `in the condition recorded in the inventory, fair wear and tear excepted. Schedule ${n} lists the fixtures covered by this clause.`;
+  expect(id).toBeDefined();
   await page.goto(`${populated.url}/document/${id}?cite=1`);
   await expect(page.getByRole('heading', { name: /Tenancy agreement/ })).toBeVisible();
   await page.evaluate(
     (passages) => history.replaceState({ usr: { passages }, key: 'cited', idx: 0 }, ''),
     [{ text: clause(5) }, { text: clause(30) }, { text: clause(55) }],
   );
-  // Slow the text so the switch is measured before and after it arrives.
+  if (slowText) await slowDownText(page);
+  await page.reload();
+}
+
+async function slowDownText(page: Page): Promise<void> {
   await page.route(/\/api\/documents\/\d+\/text/, async (route) => {
     await new Promise((r) => setTimeout(r, 2000));
     await route.continue();
   });
-  await page.reload();
+}
+
+/** The glass bar the Page/Text switch sits in. */
+const barOf = (page: Page): Locator => page.getByRole('radiogroup').locator('xpath=..');
+
+async function box(of: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
+  const found = await of.boundingBox();
+  expect(found).toBeTruthy();
+  return found ?? { x: 0, y: 0, width: 0, height: 0 };
+}
+
+test('switching between Page and Text leaves the switch and the sheet where they were', async ({ page }) => {
+  await slowDownText(page);
+  await openFromLibrary(page, 'Eye test results');
+  const pill = page.getByRole('radiogroup');
+  // The sheet is the last thing after the bar the switch sits in.
+  const sheet = barOf(page).locator('xpath=following-sibling::*').last();
+  const measure = async () => {
+    const pillBox = await box(pill);
+    const sheetBox = await box(sheet);
+    return { pillX: pillBox.x, pillY: pillBox.y, top: sheetBox.y, height: sheetBox.height };
+  };
+  await expect(page.getByRole('radio', { name: 'Page' })).toHaveAttribute('aria-checked', 'true');
+  await page.waitForTimeout(600);
+  const onPage = await measure();
+  await page.getByRole('radio', { name: 'Text' }).click();
+  await expect(page.getByText('Loading the text')).toBeVisible();
+  const loading = await measure();
+  await expect(page.getByRole('button', { name: 'Copy' })).toBeVisible();
+  await page.waitForTimeout(600);
+  const onText = await measure();
+  for (const then of [loading, onText]) {
+    expect(Math.abs(then.pillX - onPage.pillX)).toBeLessThan(1);
+    expect(Math.abs(then.pillY - onPage.pillY)).toBeLessThan(1);
+    expect(Math.abs(then.top - onPage.top)).toBeLessThan(1);
+    expect(Math.abs(then.height - onPage.height)).toBeLessThan(2);
+  }
+});
+
+test('the switch stays put while a cited document’s text and passage steps arrive', async ({ page }) => {
+  await openCited(page, true);
   const pill = page.getByRole('radiogroup');
   await expect(pill).toBeVisible();
   await expect(page.getByText('Loading the text')).toBeVisible();
-  const before = await pill.boundingBox();
+  const before = await box(pill);
   await expect(page.getByText('1 of 3')).toBeVisible();
-  const after = await pill.boundingBox();
-  expect(before && after).toBeTruthy();
-  expect(Math.abs((after?.x ?? 0) - (before?.x ?? 0))).toBeLessThan(1);
+  const after = await box(pill);
+  expect(Math.abs(after.x - before.x)).toBeLessThan(1);
+});
+
+for (const cited of [false, true]) {
+  test(`on Page the switch's bar holds no empty room (${cited ? 'several passages cited' : 'nothing cited'})`, async ({ page }, testInfo) => {
+    if (cited) {
+      await openCited(page);
+      await expect(page.getByText('1 of 3')).toBeVisible();
+      await page.getByRole('radio', { name: 'Page' }).click();
+    } else {
+      await openFromLibrary(page, 'Eye test results');
+    }
+    await expect(page.getByRole('radio', { name: 'Page' })).toHaveAttribute('aria-checked', 'true');
+    const pill = await box(page.getByRole('radiogroup'));
+    const bar = await box(barOf(page));
+    await capture(page, testInfo, 'page view bar');
+    // The bar is the switch and its padding, nothing more.
+    expect(pill.x - bar.x).toBeLessThan(8);
+    expect(bar.x + bar.width - (pill.x + pill.width)).toBeLessThan(8);
+  });
+}
+
+test('with several passages cited the bar fits inside the document’s column, before and after copying', async ({ page, context }, testInfo) => {
+  await openCited(page);
+  await expect(page.getByText('1 of 3')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy' })).toBeVisible();
+  const fits = async (): Promise<void> => {
+    const bar = await box(barOf(page));
+    const column = await box(barOf(page).locator('xpath=..'));
+    expect(bar.x).toBeGreaterThanOrEqual(column.x - 0.5);
+    expect(bar.x + bar.width).toBeLessThanOrEqual(column.x + column.width + 0.5);
+  };
+  await capture(page, testInfo, 'cited bar');
+  await fits();
+  await expectNoSidewaysScroll(page);
+
+  if (testInfo.project.name.startsWith('chromium')) {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.getByRole('button', { name: 'Copy' }).click();
+    await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible();
+    await fits();
+  }
 });

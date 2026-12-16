@@ -354,6 +354,31 @@ test('Back from a document lands where the list was left', async ({ page }) => {
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(before);
 });
 
+test('Back from a document opened in the grid lands where the grid was left', async ({ page }) => {
+  await page.getByRole('radio', { name: 'Grid' }).click();
+  await expect(page).toHaveURL(/view=grid/);
+  await page.evaluate(() => window.scrollTo(0, 900));
+  const before = await page.evaluate(() => window.scrollY);
+  expect(before).toBeGreaterThan(300);
+  // The first card wholly on screen after the scroll, opened without scrolling to it.
+  const count = await rows(page).count();
+  let card = rows(page).first();
+  for (let i = 0; i < count; i += 1) {
+    if (await rows(page).nth(i).evaluate((el) => el.getBoundingClientRect().top > 120)) {
+      card = rows(page).nth(i);
+      break;
+    }
+  }
+  await expect(card).toBeInViewport({ ratio: 1 });
+  await card.click();
+  await expect(page).toHaveURL(/\/library\/document\/\d+/);
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/library\?.*view=grid/);
+  await expect(page.getByText('2,421 documents')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(before);
+});
+
 test('a search that matches nothing says so and can be cleared', async ({ page }, testInfo) => {
   await page.getByRole('searchbox', { name: 'Search the library' }).fill('zzzqqq');
   await page.keyboard.press('Enter');
