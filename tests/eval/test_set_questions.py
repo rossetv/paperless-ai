@@ -695,7 +695,7 @@ def test_a_reader_that_would_reject_the_bills_asked_about_cannot_leave_them_out(
     assert run.result.answer_status == "direct"
 
 
-def test_every_bill_the_judge_leaves_out_is_counted_in_the_answer(
+def test_every_bill_the_judge_leaves_out_is_counted_in_the_coverage_not_the_answer(
     store: StoreReader,
 ) -> None:
     q = BY_NAME["gas-total-2025"]
@@ -707,10 +707,7 @@ def test_every_bill_the_judge_leaves_out_is_counted_in_the_answer(
 
     assert run.result.coverage is not None and run.result.coverage.excluded
     assert run.result.coverage.excluded >= dropped
-    assert (
-        f"{run.result.coverage.excluded} documents were judged not to be gas total 2025"
-        in run.result.answer
-    )
+    assert "judged not to be" not in run.result.answer
     assert run.facts is not None
     assert [r.id for r in run.facts.rows] == [kept]
 

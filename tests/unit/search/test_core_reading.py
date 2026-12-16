@@ -3,14 +3,18 @@ the matching set the result says it covered."""
 
 from __future__ import annotations
 
+import json
 import re
+import time
 from unittest.mock import MagicMock
 
 from search.cache import reset_search_result_cache
+from search import core as core_module
 from search.core import _aggregates_allowed, _MatchSet
 from search.lookup_path import SMALL_SET, Candidate, Reading, fill
 from search.models import Coverage, RetrievedChunk
 from search.prompts import MAX_NOTE_LINES
+from search.synthesizer import Synthesizer
 from store import StoreError
 from tests.eval.archive import RecordingLLM
 from tests.helpers.factories import (
@@ -290,3 +294,113 @@ def test_a_candidate_setting_past_the_listing_s_limit_is_held_to_what_can_be_lis
     assert noted == listed
     assert result.coverage is not None
     assert result.coverage.noted == len(listed)
+
+
+def _lookup_that_needs_notes():  # type: ignore[no-untyped-def]
+    """A scripted model, and a store whose three long documents do not all fit."""
+    reset_search_result_cache()
+    llm_client = RecordingLLM(
+        planner_response_json(),
+        [answered_response_json("It is on the first [1].", citations=[1])],
+        note_writer_response=lambda user: note_writer_response_json(
+            [
+                {"document_id": int(i), "contents": "a note"}
+                for i in _ENTRY.findall(user)
+            ]
+        ),
+    )
+    store_reader = _store_reader()
+    store_reader.vector_search.return_value = [
+        make_chunk_hit(chunk_id=i, document_id=i, text=CHUNK) for i in range(1, 4)
+    ]
+    return llm_client, store_reader
+
+
+def test_a_lookup_over_its_total_time_answers_partial_and_says_time_ran_out() -> None:
+    llm_client, store_reader = _lookup_that_needs_notes()
+
+    result = _core(llm_client, store_reader, SEARCH_LOOKUP_READ_TOKENS=10).answer(
+        "boiler warranty?", total_deadline_s=0
+    )
+
+    assert result.answer
+    assert result.answer_status == "partial"
+    assert result.status_reason == "time ran out before every document could be checked"
+
+
+def test_a_lookup_with_time_to_spare_notes_its_documents_and_stays_direct() -> None:
+    llm_client, store_reader = _lookup_that_needs_notes()
+
+    result = _core(llm_client, store_reader, SEARCH_LOOKUP_READ_TOKENS=10).answer(
+        "boiler warranty?", total_deadline_s=600
+    )
+
+    assert llm_client.note_prompts
+    assert result.answer_status == "direct"
+
+
+def test_a_lookup_hands_its_answer_call_the_request_s_deadline(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    llm_client, store_reader = _lookup_that_needs_notes()
+    seen: list[float | None] = []
+    real = Synthesizer.synthesise
+
+    def spy(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        seen.append(kwargs.get("deadline"))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Synthesizer, "synthesise", spy)
+    core = _core(llm_client, store_reader, SEARCH_LOOKUP_READ_TOKENS=10)
+    core.answer("boiler warranty?", total_deadline_s=300)
+    reset_search_result_cache()
+    core.answer("boiler warranty?")
+
+    assert seen[0] is not None and seen[0] > time.monotonic() + 200
+    assert seen[1] is None
+
+
+def test_candidates_cut_past_the_listing_are_said_in_a_partial_reason(
+    monkeypatch,  # type: ignore[no-untyped-def]
+) -> None:
+    reset_search_result_cache()
+    llm_client = RecordingLLM(
+        planner_response_json(),
+        [
+            json.dumps(
+                {
+                    "outcome": "answered",
+                    "answer": "Some of them [1].",
+                    "citations": [1],
+                    "answer_status": "partial",
+                    "partial_reason": "",
+                }
+            )
+        ],
+        note_writer_response=lambda user: note_writer_response_json(
+            [
+                {"document_id": int(i), "contents": "a note"}
+                for i in _ENTRY.findall(user)
+            ]
+        ),
+    )
+    store_reader = _store_reader()
+    store_reader.vector_search.return_value = [
+        make_chunk_hit(chunk_id=i, document_id=i, text=CHUNK) for i in range(1, 31)
+    ]
+    real_take_in = core_module.SearchCore._take_in
+
+    def take_in_then_shrink_the_listing(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        taken = real_take_in(self, *args, **kwargs)
+        monkeypatch.setattr(core_module, "MAX_NOTE_LINES", 5)
+        return taken
+
+    monkeypatch.setattr(
+        core_module.SearchCore, "_take_in", take_in_then_shrink_the_listing
+    )
+
+    result = _core(llm_client, store_reader, SEARCH_LOOKUP_READ_TOKENS=10).answer(
+        "boiler warranty?"
+    )
+
+    assert result.answer_status == "partial"
+    assert result.status_reason is not None
+    assert "more matching documents were not looked at" in result.status_reason

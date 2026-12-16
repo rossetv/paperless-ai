@@ -59,6 +59,7 @@ from search.wire.search import (
     FILTER_ID_MIN,
     STREAM_READ_DEADLINE_S,
     SYNC_READ_DEADLINE_S,
+    SYNC_TOTAL_DEADLINE_S,
     FilterId,
     LibraryDate,
     date_range_is_reversed,
@@ -459,6 +460,7 @@ async def _search(
                     read_limit=body.read_limit,
                     token_allowance=allowance,
                     deadline_s=SYNC_READ_DEADLINE_S,
+                    total_deadline_s=SYNC_TOTAL_DEADLINE_S,
                 )
             )
         except Exception as exc:

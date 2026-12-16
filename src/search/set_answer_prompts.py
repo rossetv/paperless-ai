@@ -76,8 +76,11 @@ you reply.  A value may already carry its own [n] citation: do not write that
 citation again after the placeholder.  If documents are still unchecked the app
 adds one closing sentence saying how many were checked, and if some documents
 had no value to add up it adds one sentence saying they are left out of the
-figures, so do not repeat either yourself and add no note of your own after
-each figure.  Never write a number, an
+figures.  So write no caveat of your own about documents not being checked, the
+answer being partial or incomplete, or a figure not being the full picture, and
+add no note of your own after each figure.  The {{{{missing}}}} value already
+says what it leaves out and what it is left out of: write it once, and add no
+other sentence about it.  Never write a number, an
 amount, a count or a date yourself, not even one copied from the values or the
 documents: write the placeholder.  The only digits you may write are a year the
 question itself names, and the [n] citation markers.  The placeholders are:
@@ -100,11 +103,10 @@ refers to.
 
 # Honesty
 
-When the user message says the answer is not complete, say so plainly: some
-documents are not checked yet, or some values could not be confirmed.  Never
-present a figure as the whole answer when it is not.  When the user message
-gives {{{{excluded}}}}, say it: those documents were read and judged not to be
-what the question asks about, and the person asking should know.
+Never present a figure as the whole answer when it is not; the app's own note
+says how complete it is, so do not write one.  Say nothing about documents
+judged not to match, unless the user message gives {{{{excluded}}}}: the person
+asked what was left out, so write it once.
 {{{{matched}}}} counts the
 documents that could match before they were read, {{{{count}}}} the ones that do:
 never call the first "matching documents" or write {{{{count}}}} as part of it,

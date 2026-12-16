@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
@@ -700,7 +701,7 @@ def test_which_documents_count_is_decided_by_the_answer_model_over_one_line_each
     assert "99.99" not in result.answer
 
 
-def test_every_document_left_out_is_counted_in_the_answer_and_its_coverage(
+def test_every_document_left_out_is_counted_in_the_coverage_not_the_answer(
     reader: StoreReader,
 ) -> None:
     client = _Client(
@@ -713,7 +714,7 @@ def test_every_document_left_out_is_counted_in_the_answer_and_its_coverage(
     letters = result.coverage.read - len(AMOUNTS)
     assert result.coverage.excluded == letters + 2
     assert result.coverage.relevant == len(AMOUNTS) - 2
-    assert f"{letters + 2} documents were judged not to be gas bills" in result.answer
+    assert "judged not to be" not in result.answer
 
 
 def test_a_document_left_out_once_is_looked_at_again_on_the_next_ask(
@@ -971,3 +972,52 @@ def test_a_certain_latest_written_while_a_note_was_missing_is_not_kept(
     reset_search_result_cache()
 
     assert client.synthesiser_calls == (2 if notes_fail else 1)
+
+
+def test_planning_time_does_not_shorten_the_reading_time(reader: StoreReader) -> None:
+    class SlowPlanner(_Client):
+        def route(self, **kw: Any) -> Any:
+            if "search-query planning engine" in str(kw["messages"][0]["content"]):
+                time.sleep(0.7)
+            return super().route(**kw)
+
+    client = SlowPlanner(_plan())
+
+    # The reading window is shorter than the planning took.
+    result = _ask(reader, client, deadline_s=0.6)
+
+    assert client.fact_reader_calls > 0
+    assert result.coverage is not None and result.coverage.read > 0
+
+
+def test_the_total_cap_stops_a_set_question_reading_and_it_answers_partial(
+    reader: StoreReader,
+) -> None:
+    client = _Client(_plan())
+
+    result = _ask(reader, client, deadline_s=600, total_deadline_s=0)
+
+    assert client.fact_reader_calls == 0
+    assert result.answer_status == "partial"
+    assert result.continuation is not None and result.continuation.reason == "time"
+
+
+def test_a_set_answer_is_written_within_the_request_s_deadline(
+    reader: StoreReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from search.synthesizer import Synthesizer
+
+    seen: list[float | None] = []
+    real = Synthesizer.write_set_answer
+
+    def spy(self: Any, *args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs.get("deadline"))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Synthesizer, "write_set_answer", spy)
+
+    _ask(reader, _Client(_plan()), total_deadline_s=300)
+    _ask(reader, _Client(_plan()))
+
+    assert seen[0] is not None and seen[0] > time.monotonic() + 200
+    assert seen[1] is None

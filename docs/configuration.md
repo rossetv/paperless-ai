@@ -140,7 +140,7 @@ Changing the embedding provider or model, or the chunk size or overlap, needs a 
 | `SEARCH_GATE_ADEQUACY` | `true` | Let the planner ask for a clearer question. |
 | `SEARCH_RELEVANCE_MIN_SIMILARITY` | `0.60` | Similarity below which, with no keyword hit, nothing counts as close. |
 | `SEARCH_LOOKUP_CANDIDATES` | `50` | Candidates a lookup gathers and notes, from 10 to 200. |
-| `SEARCH_LOOKUP_READ_TOKENS` | `48000` | Tokens of full text a lookup reads before answering, from 8,000 to 200,000. What does not fit is listed by its note, and the answer can ask for more. |
+| `SEARCH_LOOKUP_READ_TOKENS` | `48000` | Tokens of full text a lookup reads before answering, from 8,000 to 100,000. What does not fit is listed by its note, and the answer can ask for more. |
 | `SEARCH_LOOKUP_SCAN` | `off` | Internal, not in Settings. `on` orders a lookup's candidates by a question-aware scan instead of retrieval order. |
 | `SEARCH_JUDGE_*`, `SEARCH_GATE_JUDGE`, `SEARCH_GATE_RELEVANCE` | | No longer used and not shown in Settings. A value still set is accepted and ignored: no cheap step removes a document, and a weak match never ends a search by itself. |
 | `SEARCH_RELEVANCE_TIER_STRONG` | `0.70` | Similarity for a "Strong match" badge. |

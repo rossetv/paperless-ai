@@ -10,6 +10,7 @@ import pytest
 
 from search.blocks import read_blocks
 from search.facts import (
+    asks_about_excluded,
     DocumentFacts,
     DocumentReading,
     LabelledAmount,
@@ -425,7 +426,7 @@ def test_nothing_matching_is_not_found_except_for_a_count():
     assert answer_status(_total(read)) == "not_found"
     assert answer_status(aggregate([1], read, intent="count", fields=())) == "direct"
     assert fallback_answer(_total(read)) == (
-        "No documents match. 1 document was judged not to be what the question "
+        "No documents match. 1 document was read and judged not to be what the question "
         "asks about."
     )
 
@@ -709,13 +710,60 @@ def test_a_currency_field_that_is_not_an_iso_code_counts_as_not_shown():
     assert found is not None and found.currency == ""
 
 
-def test_documents_read_and_left_out_are_counted_and_named_in_the_answer():
+def test_documents_read_and_left_out_are_counted_but_named_only_when_asked():
     kept, out = _bill(1, "10.00"), _bill(2, "20.00", matches=False)
 
-    facts = _total([kept, out], subject="gas bills")
+    plain = _total([kept, out], subject="gas bills")
+    asked = _total([kept, out], subject="gas bills", asked_excluded=True)
 
-    assert facts.complete and facts.excluded == 1
-    assert "1 document was judged not to be gas bills" in fallback_answer(facts)
+    assert plain.complete and plain.excluded == 1
+    assert "judged not to be" not in fallback_answer(plain)
+    assert (
+        "1 document was read and judged not to be what the question asks about"
+        in fallback_answer(asked)
+    )
+    assert "gas bills" not in fallback_answer(asked)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Which documents did you exclude?",
+        "What was left out of the total?",
+        "which bills were not included",
+        "Which payments weren't counted?",
+    ],
+)
+def test_a_question_about_what_was_left_out_is_recognised(question):
+    assert asks_about_excluded(question)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How much did I spend on gas in 2025?",
+        "How much did I pay Skipton Building Society in 2024?",
+        "Ignition coil repair costs",
+        "how many claims were rejected",
+    ],
+)
+def test_an_ordinary_question_is_not_taken_for_one_about_what_was_left_out(question):
+    assert not asks_about_excluded(question)
+
+
+def test_the_writers_own_partial_caveats_give_way_to_the_apps_one_note():
+    facts = _total([_bill(1, "10.00"), _bill(2, "20.00")], order=[1, 2, 3, 4])
+    text = (
+        "From the documents checked so far, you spent {{total}} [1]. "
+        "This total is not the full picture, as many documents have not been "
+        "checked yet."
+    )
+
+    filled = fill_placeholders(text, facts)
+
+    assert filled.startswith("You spent £30.00")
+    assert "full picture" not in filled and "From the documents" not in filled
+    assert filled.count("partial") == 1 and "Only 2 of 4" in filled
 
 
 def test_a_set_whose_members_could_not_be_decided_is_never_complete():
@@ -835,3 +883,14 @@ def test_the_fallback_never_uses_the_per_figure_qualifier():
 
     assert "(leaving out" not in text
     assert text.count("[5]") == 1
+
+
+def test_a_supplier_s_word_about_a_bill_is_not_taken_for_the_writers_caveat():
+    facts = _total([_bill(1, "10.00"), _bill(2, "20.00")], order=[1, 2, 3, 4])
+
+    filled = fill_placeholders(
+        "You spent {{total}} [1]. One bill was marked incomplete by the supplier.",
+        facts,
+    )
+
+    assert "One bill was marked incomplete by the supplier." in filled
