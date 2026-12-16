@@ -16,6 +16,7 @@ import pytest
 from appdb import conversations
 from appdb.connection import connect
 from appdb.schema import ensure_schema
+from common.tool_chat import AssistantTurn, ToolCall, Usage
 from search import agent
 from search.agent import AgentResult, AgentStep
 from search.agent_tools import KEYWORD_SEARCH, ToolContext
@@ -274,8 +275,31 @@ def test_a_cached_answer_in_a_new_conversation_is_kept_for_its_follow_ups(
     assert fresh.conversation_id != first.conversation_id
     assert len(fake.calls) == 2
     sent = fake.calls[1]["items"]
-    assert sent[-1]["text"] == "Once."
-    assert "Where is the lease?" in sent[-2]["text"]
+    assert sent[-2]["tool_calls"][0]["arguments"]["answer"] == "Once."
+    assert "Where is the lease?" in sent[-3]["text"]
+
+
+def test_a_follow_up_to_a_cached_answer_can_cite_its_sources(
+    core, app_db, monkeypatch
+) -> None:
+    run_agent = agent.run_agent
+    _fake(monkeypatch, "In the drawer [doc 7].")
+    _ask(core, app_db, "Where is the lease?")
+    fresh = _ask(core, app_db, "Where is the lease?")
+
+    monkeypatch.setattr(agent, "run_agent", run_agent)
+    answer = ToolCall(
+        "f", "final_answer", {"answer": "Signed [doc 7].", "sources": [7]}
+    )
+    monkeypatch.setattr(
+        agent, "run_turn", lambda **_: AssistantTurn("", [answer], "tool", Usage())
+    )
+    follow_up = _ask(
+        core, app_db, "Who signed it?", conversation_id=fresh.conversation_id
+    )
+
+    assert [s.document_id for s in follow_up.sources] == [7]
+    assert follow_up.sources[0].snippet == "Excess 250 EUR"
 
 
 def test_a_changed_conversation_or_archive_misses_the_cache(
