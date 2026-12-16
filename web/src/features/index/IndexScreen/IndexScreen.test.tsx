@@ -402,6 +402,25 @@ describe('IndexScreen', () => {
     }
   });
 
+  it('shows the check is working, then says what it found', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const daemon = (name: string): DaemonStatus => ({ name, state: 'running', detail: 'retrying after error: Paperless is not answering', processed_count: 1, last_heartbeat: NOW, waiting: 'retrying' });
+      load({ status: { health: 'degraded', daemons: [daemon('ocr'), daemon('classifier'), daemon('indexer')] } });
+      mocks.reconcile.mockImplementation((_arg: unknown, options: { onSuccess: () => void }) => options.onSuccess());
+      view();
+      fireEvent.click(screen.getByRole('button', { name: 'Check Paperless now' }));
+      expect(screen.getByRole('button', { name: 'Checking…' })).toBeDisabled();
+      expect(mocks.pollingBusy).toBe(true);
+      expect(screen.queryByText('Paperless is still not answering.')).not.toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(9_000));
+      expect(screen.getByRole('button', { name: 'Check Paperless now' })).toBeEnabled();
+      expect(screen.getByText('Paperless is still not answering.')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('says in words that a worker is retrying or paused, and keeps the server\'s detail line', () => {
     load({
       status: {

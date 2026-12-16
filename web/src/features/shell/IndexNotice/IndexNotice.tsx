@@ -47,14 +47,16 @@ export function IndexNotice({ className }: { className?: string | undefined }): 
       {problem !== null ? (
         <Link to="/index" className={pill}>
           <span className={cn(styles['dot'], waiting && styles['busy'])} aria-hidden="true" />
-          {problem}
+          <span className={styles['text']}>{problem}</span>
         </Link>
       ) : (
         rebuild !== undefined && (
           <Link to="/index" className={pill}>
             <span className={cn(styles['dot'], styles['busy'])} aria-hidden="true" />
-            Rebuilding index{rebuild !== null && ' '}
-            {rebuild !== null && <span className={styles['quiet']}>{rebuild}</span>}
+            <span className={styles['text']}>
+              Rebuilding index{rebuild !== null && ' '}
+              {rebuild !== null && <span className={styles['quiet']}>{rebuild}</span>}
+            </span>
           </Link>
         )
       )}

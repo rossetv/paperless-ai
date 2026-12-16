@@ -182,6 +182,8 @@ export function DoneStep({
   const setUp = data !== undefined && todo.length === 0;
   const reading = data !== undefined && data.items.some((item) => INDEX_ITEMS.has(item.key) && !item.ok);
   const ready = setUp && !reading;
+  // A check that failed says so; an empty list must not pass for "nothing is left".
+  const unchecked = data === undefined && readiness.isError;
   // Once the read was on view it stays, to say when it is over.
   const [readSeen, setReadSeen] = React.useState(false);
   if (reading && !readSeen) setReadSeen(true);
@@ -193,7 +195,9 @@ export function DoneStep({
       <h1 className={entry['title']} tabIndex={-1}>
         {readiness.isPending
           ? 'Checking your setup'
-          : ready
+          : unchecked
+            ? 'Couldn’t check your setup'
+            : ready
             ? 'Paperless AI is ready'
             : setUp
               ? 'Setup is done'
@@ -202,7 +206,9 @@ export function DoneStep({
       <p className={entry['lede']}>
         {readiness.isPending
           ? 'This takes a moment.'
-          : ready
+          : unchecked
+            ? 'You can start now. What is still to do is on the Settings page.'
+            : ready
           ? 'Everything is connected and your documents can be searched.'
           : setUp
             ? 'Your documents are being read now. Search finds more of them as the reading goes on.'
@@ -210,6 +216,13 @@ export function DoneStep({
       </p>
       <div className={entry['form']}>
         {readiness.isPending && <LoadingState label="Checking each connection" layout="inline" />}
+        {unchecked && (
+          <div role="alert">
+            <Button variant="secondary" onClick={recheck} disabled={readiness.isFetching}>
+              {readiness.isFetching ? 'Checking…' : 'Try again'}
+            </Button>
+          </div>
+        )}
         <CheckList label="Still to do" checks={todo} ok={false} />
         {reading && <Reading onWatch={() => onFinish('/index')} onIdle={recheck} />}
         {readSeen && !reading && <ReadingDone />}
