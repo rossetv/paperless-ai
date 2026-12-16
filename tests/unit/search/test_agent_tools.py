@@ -318,3 +318,42 @@ async def test_the_mcp_semantic_search_runs_in_strict_mode() -> None:
         await client.call_tool("semantic_search", {"query": "invoice 2024"})
 
     assert core.retrieve.call_args.kwargs["strict"] is True
+
+
+def _scoped_fetching_core(in_filter: set[int]) -> MagicMock:
+    core = _fetching_core("text")
+    reader = MagicMock()
+    reader.matching_document_ids.side_effect = lambda sets: frozenset(
+        i for i in sets[0].document_ids if i in in_filter
+    )
+    core._store_reader = reader
+    return core
+
+
+def test_fetch_documents_withholds_ids_outside_the_user_filters() -> None:
+    core = _scoped_fetching_core({2})
+    ctx = ToolContext(
+        paperless_factory=lambda _s: _Client("text"),
+        ui_filters=_filters(correspondent_id=7),
+    )
+
+    out = TOOLS["fetch_documents"].run(core, {"document_ids": [1, 2]}, ctx)
+    docs = json.loads(out)["documents"]
+
+    assert docs[0] == {"id": 1, "error": "outside the filters you set"}
+    assert docs[1]["document_id"] == 2 and docs[1]["content"] == "text"
+    assert core.fetch_documents.call_args.args[0] == [2]
+
+
+def test_fetch_documents_outside_the_users_document_scope_is_withheld() -> None:
+    core = _scoped_fetching_core({1, 2})
+    ctx = ToolContext(
+        paperless_factory=lambda _s: _Client("text"),
+        ui_filters=_filters(document_ids=(2,)),
+    )
+
+    docs = json.loads(
+        TOOLS["fetch_documents"].run(core, {"document_ids": [1, 2]}, ctx)
+    )["documents"]
+
+    assert docs[0]["error"] and docs[1]["document_id"] == 2

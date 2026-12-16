@@ -395,24 +395,52 @@ def fetch_params(args: dict[str, Any]) -> tuple[list[int], int, int | None]:
     return ids, offset, max_chars
 
 
+def _within_ui_filters(core: SearchCore, ids: list[int], ui: SearchFilters) -> set[int]:
+    """The requested ids the user's filters allow, by the index's stored metadata."""
+    scope = [i for i in ids if not ui.document_ids or i in ui.document_ids]
+    if not scope:
+        return set()
+    return set(
+        core._store_reader.matching_document_ids(
+            [dataclasses.replace(ui, document_ids=tuple(scope))]
+        )
+    )
+
+
 def _fetch(core: SearchCore, args: dict[str, Any], ctx: ToolContext) -> ToolOutput:
     ids, offset, max_chars = fetch_params(args)
-    client = ctx.paperless_factory(core.settings)
-    try:
-        if offset == 0 and max_chars is None:
-            docs = core.fetch_documents(ids, client)
-        else:
-            docs = core.fetch_documents(
-                ids, client, offset=offset, max_chars=max_chars or FETCH_MAX_CHARS
-            )
-    finally:
-        client.close()
-    documents = []
+    allowed = (
+        set(ids)
+        if ctx.ui_filters is None
+        else _within_ui_filters(core, ids, ctx.ui_filters)
+    )
+    allowed_ids = [i for i in ids if i in allowed]
+    docs = []
+    if allowed_ids:
+        client = ctx.paperless_factory(core.settings)
+        try:
+            if offset == 0 and max_chars is None:
+                docs = core.fetch_documents(allowed_ids, client)
+            else:
+                docs = core.fetch_documents(
+                    allowed_ids,
+                    client,
+                    offset=offset,
+                    max_chars=max_chars or FETCH_MAX_CHARS,
+                )
+        finally:
+            client.close()
+    by_id = {}
     for doc in docs:
         entry = dataclasses.asdict(doc)
         if doc.truncated:
             entry["next_offset"] = offset + doc.returned_chars
-        documents.append(entry)
+        by_id[doc.document_id] = entry
+    documents = [
+        by_id[i] if i in allowed else {"id": i, "error": "outside the filters you set"}
+        for i in ids
+        if i in by_id or i not in allowed
+    ]
     # An id that came back as a per-id error returned no text.
     fetched = tuple(doc.document_id for doc in docs if doc.error is None)
     return ToolOutput(
