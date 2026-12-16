@@ -768,3 +768,79 @@ def test_keyword_sets_joined_by_a_broad_keyword_search_stay_keywords(
     assert result.coverage is not None
     assert result.coverage.matched is not None and result.coverage.matched > 15
     assert result.coverage.basis == "keywords"
+
+
+def test_a_set_dropped_by_a_store_error_stays_dropped_after_a_re_plan(
+    archive: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: object, **_kwargs: object) -> object:
+        raise StoreError("keyword_document_ids query failed")
+
+    # The broad "water" search reads outside the set, and checking it fails.
+    monkeypatch.setattr(archive[1], "keyword_document_ids", broken)
+    result, prompt = _ask(
+        archive,
+        "What did all my electricity bills from 2023 to 2025 come to?",
+        [
+            _make_spec(semantic="electricity bill", correspondent=ELECTRIC.name),
+            _make_spec(mode="keyword", semantic=None, keywords=["water"]),
+        ],
+        _total_reply(YEAR_2025),
+        set_question=True,
+        replies=[{"outcome": "needs_more", "adjustment": "the 2025 bills"}],
+        # Narrower than the question: every one of its bills can be read.
+        replan=[_year_spec(ELECTRIC, 2025)],
+        # Room for all 36 bills and the water documents beside them.
+        SEARCH_TOP_K=50,
+        SEARCH_PER_SPEC_K=50,
+    )
+
+    assert result.stats.refined
+    assert result.coverage is not None and result.coverage.matched is None
+    assert result.answer_status == "partial"
+    assert all(block.get("total") is None for block in result.blocks)
+
+
+def _refined_into_a_judged_set(
+    archive: tuple[Any, Any],
+) -> tuple[SearchResult, str, set[int]]:
+    """A set question whose re-plan names a set the judge mostly rejects.
+
+    The first pass finds no set; the re-plan's searches bring in electricity
+    bills, which the judge drops, so the reading is filled from the rest.
+    """
+    every = [bill_id(ELECTRIC, y, m) for y in (2023, 2024, 2025) for m in range(1, 13)]
+    recorder: list[RecordingLLM] = []
+    result, prompt = _ask(
+        archive,
+        "What did all my electricity bills come to?",
+        [_make_spec(semantic="water bill")],
+        _total_reply(every),
+        set_question=True,
+        judge=judge_response_json(dropped_document_ids=every),
+        replies=[{"outcome": "needs_more", "adjustment": "the electricity bills"}],
+        replan=[_make_spec(semantic="electricity bill", correspondent=ELECTRIC.name)],
+        recorder=recorder,
+        SEARCH_GATE_JUDGE=True,
+        SEARCH_TOP_K=10,
+        SEARCH_PER_SPEC_K=2,
+    )
+    rejected = _read_ids("\n".join(recorder[0].judge_prompts)) & set(every)
+    return result, prompt, rejected
+
+
+def test_the_refinement_s_fill_never_reads_a_rejected_document(
+    archive: tuple[Any, Any],
+) -> None:
+    result, prompt, rejected = _refined_into_a_judged_set(archive)
+
+    every = {bill_id(ELECTRIC, y, m) for y in (2023, 2024, 2025) for m in range(1, 13)}
+    assert result.stats.refined and rejected
+    assert _read_ids(prompt) and _read_ids(prompt) <= every - rejected
+
+
+def test_the_refinement_s_sources_are_what_it_read(archive: tuple[Any, Any]) -> None:
+    result, prompt, _rejected = _refined_into_a_judged_set(archive)
+
+    assert result.sources
+    assert {source.document_id for source in result.sources} <= _read_ids(prompt)

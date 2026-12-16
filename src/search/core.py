@@ -242,12 +242,18 @@ class _MatchSet:
 
     ``broad`` holds the terms of the unfiltered keyword searches left out of
     ``ids``: they join it only once they bring a document outside it into
-    what the answer reads.
+    what the answer reads. A ``dropped`` set could not be checked against what
+    was read: it counts nothing for the rest of the query, so no later, narrower
+    set can claim the answer whole.
     """
 
     ids: frozenset[int]
     basis: CoverageBasis
     broad: tuple[tuple[str, ...], ...] = ()
+    dropped: bool = False
+
+
+_DROPPED = _MatchSet(frozenset(), "filters", dropped=True)
 
 
 class SearchCore:
@@ -1226,7 +1232,7 @@ class SearchCore:
         order: DateOrder | None = None,
         match_set: _MatchSet | None = None,
         set_question: bool = False,
-        judged: list[RetrievedChunk] | None = None,
+        judged: list[RetrievedChunk],
     ) -> tuple[
         Answered | NeedsMore,
         list[RetrievedChunk],
@@ -1251,11 +1257,8 @@ class SearchCore:
             specs now in effect (*prior_specs* on a no-op or clarify), so the
             next pass re-plans against what was actually tried, the
             matching set counted so far, and every chunk the judge has kept
-            (*judged*, or *previous_chunks* when not given), which can hold
-            documents the reading left out.
+            (*judged*), which can hold documents the reading left out.
         """
-        if judged is None:
-            judged = previous_chunks
         log.info(
             "search.refined",
             query_length=len(query),
@@ -1332,7 +1335,7 @@ class SearchCore:
         unjudged = [c for c in merged if c.document_id not in judge_scores]
         newly_kept: set[int] = set()
         if unjudged:
-            judged = self._judge_and_filter(
+            judged_now = self._judge_and_filter(
                 query,
                 unjudged,
                 budget,
@@ -1345,7 +1348,7 @@ class SearchCore:
             )
             # A bail here drops only the new documents: the evidence already
             # kept still answers, so never downgrade to no_match.
-            newly_kept = {c.document_id for c in judged or []}
+            newly_kept = {c.document_id for c in judged_now or []}
         kept = [c for c in merged if c.document_id in kept_before | newly_kept]
         reading, match_set = self._reading(
             kept,
@@ -1459,8 +1462,8 @@ class SearchCore:
         did not reject (*rejected*); with none of those either, the reading
         stays as it was and the set is dropped, so no total is claimed.
         """
-        if match_set is None:
-            return chunks, None
+        if match_set is None or match_set.dropped:
+            return chunks, match_set
         read_ids = {chunk.document_id for chunk in chunks}
         ids, basis = match_set.ids, match_set.basis
         for terms in match_set.broad:
@@ -1471,7 +1474,7 @@ class SearchCore:
                 found = self._store_reader.keyword_document_ids(terms, _EMPTY_FILTERS)
             except StoreError as exc:
                 log.warning("search.match_count_failed", error=type(exc).__name__)
-                return chunks, None
+                return chunks, _DROPPED
             if found & outside:
                 ids = ids | found
                 if basis != "keywords":
@@ -1486,8 +1489,8 @@ class SearchCore:
             newest = self._newest_of(ids - rejected, documents_by_id)
         except StoreError as exc:
             log.warning("search.match_count_failed", error=type(exc).__name__)
-            return chunks, None
-        return (newest, match_set) if newest else (chunks, None)
+            return chunks, _DROPPED
+        return (newest, match_set) if newest else (chunks, _DROPPED)
 
     def _newest_of(
         self, ids: frozenset[int], documents_by_id: dict[int, IndexedDocument]
@@ -1521,7 +1524,7 @@ class SearchCore:
     ) -> Coverage:
         """How many documents matched, and how many of them *chunks* come from."""
         read_ids = {chunk.document_id for chunk in chunks}
-        if match_set is None:
+        if match_set is None or match_set.dropped:
             return Coverage(matched=None, read=len(read_ids), basis=None)
         return Coverage(
             matched=len(match_set.ids),
@@ -1749,9 +1752,11 @@ def _rejected(
 
 
 def _union(left: _MatchSet | None, right: _MatchSet | None) -> _MatchSet | None:
-    """Both matching sets as one, found the ways either was."""
+    """Both matching sets as one, found the ways either was; dropped if either was."""
     if left is None or right is None:
         return left or right
+    if left.dropped or right.dropped:
+        return _DROPPED
     basis = left.basis if left.basis == right.basis else "filters_and_keywords"
     broad = tuple(dict.fromkeys(left.broad + right.broad))
     return _MatchSet(left.ids | right.ids, basis, broad)
