@@ -68,9 +68,19 @@
  * so the bar with the steps still fits beside the switch.
  */
 @container (width < 360px) {
+  /* Room for each control's tap area to reach out sideways without covering its neighbour's. */
+  .view .bar {
+    gap: var(--space-10);
+  }
+
   .view .copy {
     width: var(--size-control);
     padding: 0;
+  }
+
+  /* Icon-only, it is narrower than a fingertip, so its tap area grows sideways as well. */
+  .view .copy::after {
+    inset: min(0%, calc((100% - var(--size-touch)) / 2));
   }
 
   .copy-label,
@@ -84,7 +94,7 @@
   }
 
   .view .count {
-    min-width: var(--space-32);
+    min-width: var(--space-28);
   }
 
   .count-short {
