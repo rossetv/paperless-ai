@@ -254,6 +254,41 @@ def _total_error(facts: SetFacts | None, truth: sa.Truth) -> str:
     )
 
 
+def _details(result: SearchResult, watch: _Watch, truth: sa.Truth) -> str:
+    """What the plan searched for and what reading made of the set: enough to
+    tell an inflated set, a wrong reading and a missing amount apart."""
+    specs = " ".join(
+        f"[{spec.mode} {spec.semantic or ' '.join(spec.keywords)!r}"
+        f" from={spec.filter_guess.correspondent} type={spec.filter_guess.document_type}"
+        f" {spec.filter_guess.date_from}..{spec.filter_guess.date_to}]"
+        for spec in result.plan.specs
+    )
+    found = watch.candidates
+    sources = (
+        f"F={found.filters} K={found.keywords} S={found.similar}" if found else "-"
+    )
+    facts = watch.facts
+    if facts is None:
+        return f"    {result.plan.intent} {specs} {sources}"
+    rows = {row.id for row in facts.rows}
+    by_currency: dict[str, int] = {}
+    for row in facts.rows:
+        if facts.measure is not None and (
+            value := row.facts.values.get(facts.measure.name)
+        ):
+            by_currency[value.currency or "none"] = (
+                by_currency.get(value.currency or "none", 0) + 1
+            )
+    return (
+        f"    {result.plan.intent} {specs} {sources} rows={len(rows)}"
+        f" missing={len(facts.missing)}"
+        f" truncated={sum(1 for row in facts.rows if row.facts.truncated)}"
+        f" currencies={by_currency}"
+        f" members_not_matched={len(set(truth.distinct_ids) - rows)}"
+        f" criteria={result.plan.criteria!r}"
+    )
+
+
 def _cost(result: SearchResult) -> tuple[int, float | None]:
     cost = result.stats.cost
     return cost.tokens.total, cost.usd
@@ -300,6 +335,7 @@ def full_run(
                 f"{_total_error(watch.facts, truth):>16} {status:>9} {spent:>9} "
                 f"{dollars if dollars is not None else float('nan'):8.4f}"
             )
+            print(_details(result, watch, truth))
         for lookup in lookups:
             wanted = next(d.id for d in archive.docs if lookup.select(d))
             try:

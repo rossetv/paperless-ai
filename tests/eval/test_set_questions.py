@@ -65,6 +65,7 @@ from tests.eval.set_questions import (
 from tests.helpers.factories import make_search_settings
 from tests.helpers.llm import (
     ScriptedLLMClient,
+    _make_spec,
     answered_response_json,
     fact_reader_response_json,
     set_answer_response_json,
@@ -208,10 +209,11 @@ def ask(
     *,
     synthesiser: str | None = None,
     settings: dict[str, Any] | None = None,
+    plan: str | None = None,
     **answer: Any,
 ) -> Run:
     client = ScriptedLLMClient(
-        planner_response=scripted_plan(q),
+        planner_response=plan or scripted_plan(q),
         synthesiser_responses=[synthesiser or answered_response_json("None.", [])],
         fact_reader_response=reader,
         set_answer_response=set_answer_response_json(WRITER_TEXT),
@@ -513,6 +515,55 @@ def test_a_lookup_still_takes_the_lookup_path(
     assert run.client.fact_reader_calls == 0
     assert run.client.set_answer_calls == 0
     assert wanted in run.result.synthesised_document_ids
+
+
+# --------------------------------------------------------------------------
+# Plans shaped as a real planner writes them
+
+
+def planner_like_plan(q: SetQuestion) -> str:
+    """*q*'s plan with the searches a real planner adds around the filtered one:
+    the question's period on a broad search, a short topic search with no
+    filters at all, and a bare keyword. Each one, taken as it stands, pulls
+    in documents of other kinds or other years."""
+    plan = json.loads(scripted_plan(q))
+    period = {"date_from": q.date_from, "date_to": q.date_to}
+    topic = q.semantic.split()[-3:-1]
+    plan["specs"] = [
+        plan["specs"][0],
+        _make_spec(semantic=q.semantic, **period),
+        _make_spec(semantic=" ".join(topic)),
+        _make_spec(mode="keyword", semantic=None, keywords=[topic[-1].lower()]),
+        *plan["specs"][2:],
+    ]
+    return json.dumps(plan)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "gas-total-2025",
+        "electricity-total-2023",
+        "water-total-2021",
+        "council-tax-total-2023",
+    ],
+)
+def test_a_planner_like_plan_keeps_the_set_to_what_can_match(
+    name: str, store: StoreReader
+) -> None:
+    q = BY_NAME[name]
+    truth = _truth(q)
+
+    run = _ask_set(q, store, plan=planner_like_plan(q))
+
+    matched = run.phases["match"].detail["matched"]
+    assert isinstance(matched, int)
+    # Small enough to read whole in one round, and nothing that matches left out.
+    assert matched <= READ_LIMIT
+    assert run.result.continuation is None
+    assert run.facts is not None
+    assert {row.id for row in run.facts.rows} >= set(truth.distinct_ids)
+    assert _totals(run.facts) == truth.totals or _late_ids(q)
 
 
 # --------------------------------------------------------------------------

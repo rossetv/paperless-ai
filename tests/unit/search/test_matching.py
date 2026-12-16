@@ -166,3 +166,77 @@ def test_the_floor_is_on_the_scale_of_the_relevance_gate() -> None:
     found = find_candidates(store, [_spec()], {"gas bill": [1.0]}, floor=0.6, margin=1)
 
     assert found is not None and found.ids == {1}
+
+
+THE_YEAR = ("2025-01-01", "2025-12-31")
+
+
+def test_the_period_the_question_names_bounds_every_search_of_the_set() -> None:
+    store = _store(
+        keywords={
+            replace(YEAR, date_from=THE_YEAR[0], date_to=THE_YEAR[1]): frozenset()
+        },
+        similar={
+            _EMPTY_FILTERS: {1: 0.9, 2: 0.9},  # gas bills of every year
+            YEAR: {1: 0.9},  # this year's only
+        },
+    )
+    store.matching_document_ids.return_value = frozenset({1})
+
+    found = find_candidates(
+        store,
+        [_spec(filters=GAS), _spec()],
+        {"gas bill": [1.0]},
+        floor=0.0,
+        period=THE_YEAR,
+    )
+
+    assert found is not None and found.ids == {1}
+    listed = store.matching_document_ids.call_args.args[0]
+    assert listed == [replace(GAS, date_from=THE_YEAR[0], date_to=THE_YEAR[1])]
+
+
+def test_a_period_alone_lists_its_documents_only_when_no_search_names_a_kind() -> None:
+    store = _store(listing=frozenset({1, 2, 3}))
+
+    find_candidates(store, [_spec(filters=GAS), _spec(filters=YEAR)], {}, floor=0.0)
+    with_kind = store.matching_document_ids.call_args.args[0]
+    find_candidates(store, [_spec(filters=YEAR)], {}, floor=0.0)
+    alone = store.matching_document_ids.call_args.args[0]
+
+    assert with_kind == [GAS]
+    assert alone == [YEAR]
+
+
+def test_an_unfiltered_keyword_search_stays_out_when_the_period_bounds_it() -> None:
+    bounded = replace(_EMPTY_FILTERS, date_from=THE_YEAR[0], date_to=THE_YEAR[1])
+    store = _store(listing=frozenset({1}), keywords={bounded: frozenset({90})})
+
+    found = find_candidates(
+        store,
+        [
+            _spec(semantic=None, filters=GAS),
+            _spec("keyword", semantic=None, keywords=("gas",)),
+        ],
+        {},
+        floor=0.0,
+        period=THE_YEAR,
+    )
+
+    assert found is not None and found.ids == {1}
+
+
+def test_a_filtered_keyword_search_is_held_to_the_period_too() -> None:
+    years = replace(_EMPTY_FILTERS, date_from="2020-01-01", date_to="2025-12-31")
+    bounded = replace(years, date_from=THE_YEAR[0], date_to=THE_YEAR[1])
+    store = _store(keywords={years: frozenset({1, 2}), bounded: frozenset({1})})
+
+    found = find_candidates(
+        store,
+        [_spec("keyword", semantic=None, keywords=("gas",), filters=years)],
+        {},
+        floor=0.0,
+        period=THE_YEAR,
+    )
+
+    assert found is not None and found.ids == {1}

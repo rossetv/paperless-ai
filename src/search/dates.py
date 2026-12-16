@@ -174,3 +174,24 @@ def extract_date_range(
         return f"{today.year:04d}-01-01", f"{today.year:04d}-12-31"
 
     return None, None
+
+
+# Words that make a period open-ended or one of several: "since 2020",
+# "before 2024", "between 2021 and 2023".
+_RE_OPEN_PERIOD = re.compile(
+    r"\b(?:since|after|before|until|till|between|onwards|through|prior\s+to|up\s+to)\b",
+    re.IGNORECASE,
+)
+
+
+def named_period(text: str, today: datetime.date) -> tuple[str | None, str | None]:
+    """The one closed period *text* names, as :func:`extract_date_range` reads
+    it, or ``(None, None)`` when it names an open or spanning one.
+
+    Strict where :func:`extract_date_range` is generous: a question about
+    "receipts since 2020" or "my 2023 and 2024 bills" names no single period,
+    so nothing may be held to one.
+    """
+    if _RE_OPEN_PERIOD.search(text) or len(set(_RE_YEAR.findall(text))) > 1:
+        return None, None
+    return extract_date_range(text, today)

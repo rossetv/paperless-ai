@@ -5,8 +5,8 @@ every candidate, so the candidates are found in the whole store, with no
 top-k. They are the union of three sources:
 
 - **F**, the filtered listing: every document matching a search whose filters
-  name a sender, type, tag or chosen documents, or a semantic search's date
-  range;
+  name a sender, type, tag or chosen documents; a semantic search's date range
+  alone lists its documents only when no search names a kind of document;
 - **K**, the filtered keyword hits: every document holding a filtered keyword
   search's terms within its filters;
 - **S**, the similar documents: for each semantic search, every document within
@@ -15,15 +15,19 @@ top-k. They are the union of three sources:
 
 An unfiltered keyword search never adds to the set: "gas" matches every letter
 that mentions gas.
+
+When the question names a period ("in 2025"), every search is held to it, the
+recall copies without the planner's filters included: a gas bill filed with
+no sender is still found, but one from another year is not.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from search.retriever import _EMPTY_FILTERS, defines_set
+from search.retriever import _EMPTY_FILTERS, _earlier_iso, _later_iso, defines_set
 
 if TYPE_CHECKING:
     from search.facts import Intent
@@ -64,19 +68,31 @@ def _similarity(store_similarity: float) -> float:
 
 
 def _filter_sets(specs: Sequence[RetrievalSpec]) -> list[SearchFilters]:
+    kinds = [spec.filters for spec in specs if defines_set(spec.filters)]
+    if kinds:
+        # "Gas bills in 2025" is not every document of 2025.
+        return list(dict.fromkeys(kinds))
     return list(
         dict.fromkeys(
             spec.filters
             for spec in specs
-            if defines_set(spec.filters)
-            or (
-                (spec.mode != "keyword" or not spec.keywords)
-                and (
-                    spec.filters.date_from is not None
-                    or spec.filters.date_to is not None
-                )
-            )
+            if (spec.mode != "keyword" or not spec.keywords)
+            and (spec.filters.date_from is not None or spec.filters.date_to is not None)
         )
+    )
+
+
+def _within(
+    filters: SearchFilters, period: tuple[str | None, str | None]
+) -> SearchFilters:
+    """*filters* held to *period*, as well as to any dates of their own."""
+    date_from, date_to = period
+    if date_from is None and date_to is None:
+        return filters
+    return replace(
+        filters,
+        date_from=_later_iso(filters.date_from, date_from),
+        date_to=_earlier_iso(filters.date_to, date_to),
     )
 
 
@@ -103,24 +119,27 @@ def find_candidates(
     *,
     floor: float,
     margin: float = MARGIN,
+    period: tuple[str | None, str | None] = (None, None),
 ) -> Candidates | None:
     """Find every candidate of *specs* in the store, or ``None`` when none.
 
     *embeddings* maps each semantic search's text to its vector; a search
     with none adds no similar documents. A document is similar to a semantic
     search when its closeness is at least ``max(floor, best - margin)``,
-    *best* being the search's closest document.
+    *best* being the search's closest document. *period* is the
+    ``(date_from, date_to)`` the question names, which every search is held
+    to; which searches count is decided by their own filters first.
 
     Raises:
         StoreError: The store could not be read.
     """
-    filter_sets = _filter_sets(specs)
+    filter_sets = list(dict.fromkeys(_within(f, period) for f in _filter_sets(specs)))
     found_f = (
         store_reader.matching_document_ids(filter_sets) if filter_sets else frozenset()
     )
     found_k: frozenset[int] = frozenset().union(
         *(
-            store_reader.keyword_document_ids(terms, filters)
+            store_reader.keyword_document_ids(terms, _within(filters, period))
             for terms, filters in _keyword_specs(specs)
         )
     )
@@ -128,7 +147,7 @@ def find_candidates(
     semantic: dict[tuple[str, SearchFilters], None] = {}
     for spec in specs:
         if spec.mode == "semantic" and spec.semantic and spec.semantic in embeddings:
-            semantic[(spec.semantic, spec.filters)] = None
+            semantic[(spec.semantic, _within(spec.filters, period))] = None
     for text, filters in semantic:
         scores = {
             document_id: _similarity(score)
