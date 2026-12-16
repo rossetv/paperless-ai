@@ -127,6 +127,24 @@ describe('ModelOrder', () => {
     expect(last()).toEqual(['claude-sonnet-5-5', 'claude-own', 'claude-3-old']);
   });
 
+  it('waits for Enter even when the id typed so far is a listed model', async () => {
+    const { onChange, last } = setup();
+    await userEvent.click(screen.getByRole('button', { name: 'Add a backup' }));
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Reading scans new backup' }), '__other__');
+    await userEvent.type(screen.getByRole('textbox', { name: 'Reading scans new backup, model ID' }), 'claude-3-old-2{Enter}');
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(last()).toEqual([...START, 'claude-3-old-2']);
+  });
+
+  it('after a removal with a new backup’s picker open, the focus goes to that picker', async () => {
+    setup();
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Claude Opus 5.5' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add a backup' }));
+    screen.getByRole('button', { name: 'Remove Claude 3 Old' }).focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('combobox', { name: 'Reading scans new backup' })).toHaveFocus();
+  });
+
   it('adds a backup at the end', async () => {
     const { last } = setup();
     await userEvent.click(screen.getByRole('button', { name: 'Add a backup' }));

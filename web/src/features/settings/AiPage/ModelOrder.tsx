@@ -18,6 +18,8 @@ export interface ModelOrderProps {
   placeholder: string;
   catalogue: ProviderCatalogue | undefined;
   onChange: (next: string[]) => void;
+  /** A picker started or stopped holding a typed id not yet in the list, by the picker's id. */
+  onHold?: ((pickerId: string, held: boolean) => void) | undefined;
 }
 
 function moved<T>(list: readonly T[], from: number, to: number): T[] {
@@ -40,16 +42,29 @@ interface Drag {
 
 /**
  * A model picker whose typed id is held until it is done, on Enter or when the focus leaves it,
- * so a half-typed id is never saved, and a cleared one never drops the row. A listed model is
- * taken at once.
+ * so a half-typed id is never saved and a cleared one never drops the row. A pick from the list
+ * is taken at once. While it holds an id it says so, so the screen counts it as unsaved.
  */
 function HeldPicker({
   className,
   value,
   onCommit,
+  onHold,
   ...picker
-}: Omit<ModelPickerProps, 'onChange'> & { className: string | undefined; onCommit: (id: string) => void }): React.ReactElement {
+}: Omit<ModelPickerProps, 'onChange' | 'onType'> & {
+  className: string | undefined;
+  onCommit: (id: string) => void;
+  onHold: ((held: boolean) => void) | undefined;
+}): React.ReactElement {
   const [typed, setTyped] = React.useState<string | null>(null);
+  const holding = typed !== null;
+  const hold = React.useRef(onHold);
+  hold.current = onHold;
+  React.useEffect(() => {
+    if (!holding) return undefined;
+    hold.current?.(true);
+    return () => hold.current?.(false);
+  }, [holding]);
   const commit = (): void => {
     if (typed === null) return;
     setTyped(null);
@@ -73,11 +88,10 @@ function HeldPicker({
         {...picker}
         value={typed ?? value}
         onChange={(next) => {
-          if (picker.options.some((option) => option.id === next)) {
-            setTyped(null);
-            onCommit(next);
-          } else setTyped(next);
+          setTyped(null);
+          onCommit(next);
         }}
+        onType={setTyped}
       />
     </span>
   );
@@ -96,7 +110,7 @@ function GripIcon(): React.ReactElement {
  * A row moves by its handle (mouse or touch) or by its up and down buttons; each move is said
  * aloud, and the rows slide to their new places.
  */
-export function ModelOrder({ label, idBase, models: saved, options, placeholder, catalogue, onChange }: ModelOrderProps): React.ReactElement {
+export function ModelOrder({ label, idBase, models: saved, options, placeholder, catalogue, onChange, onHold }: ModelOrderProps): React.ReactElement {
   // With no model at all, the main model's picker still shows, empty.
   const models = saved.length === 0 ? [''] : saved;
   // Each row keeps its key while its model is edited or moved, so a typed id keeps its focus.
@@ -135,15 +149,19 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
   };
 
   // Where the focus goes once a removed row is gone: the Remove that took its place, or adding one.
-  const focusAfter = React.useRef<{ key: string | undefined } | null>(null);
+  const focusAfter = React.useRef<{ key: string } | null>(null);
   const addRef = React.useRef<HTMLButtonElement>(null);
   React.useLayoutEffect(() => {
     const after = focusAfter.current;
     focusAfter.current = null;
     if (after === null) return;
-    const row = after.key === undefined ? undefined : rows.current.get(after.key);
-    const remove = row?.querySelector<HTMLElement>('[data-action="remove"]');
-    (remove ?? addRef.current)?.focus();
+    const row = rows.current.get(after.key);
+    const target =
+      row?.querySelector<HTMLElement>('[data-action="remove"]') ??
+      addRef.current ??
+      document.getElementById(`${idBase}-new`) ??
+      row?.querySelector<HTMLElement>('select, input, button');
+    target?.focus();
   });
 
   React.useLayoutEffect(() => {
@@ -250,6 +268,7 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
                 options={options}
                 placeholder={placeholder}
                 onCommit={(next) => change(models.map((m, at) => (at === i ? next : m)), keys)}
+                onHold={onHold === undefined ? undefined : (held) => onHold(first ? idBase : `${idBase}-${i}`, held)}
               />
               <span className={styles['actions']}>
                 <button
@@ -280,7 +299,7 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
                     onClick={() => {
                       snapshot();
                       const left = keys.filter((_, at) => at !== i);
-                      focusAfter.current = { key: left.length > 1 ? (left[i] ?? left[i - 1]) : undefined };
+                      focusAfter.current = { key: left[i] ?? left[i - 1] ?? '' };
                       setSaid(`${name(model)} removed.`);
                       change(
                         models.filter((_, at) => at !== i),
@@ -308,6 +327,7 @@ export function ModelOrder({ label, idBase, models: saved, options, placeholder,
             setAdding(false);
             change([...saved, next], [...(saved.length === 0 ? [] : keys), newKey()]);
           }}
+          onHold={onHold === undefined ? undefined : (held) => onHold(`${idBase}-new`, held)}
         />
       ) : (
         <button ref={addRef} type="button" className={styles['add']} onClick={() => setAdding(true)}>

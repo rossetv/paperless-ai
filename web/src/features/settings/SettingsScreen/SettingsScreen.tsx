@@ -108,7 +108,10 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
   // leaving asks, and Save waits until each is put right.
   const [rejected, setRejected] = React.useState<Readonly<Record<string, string>>>({});
   const rejectedKeys = Object.keys(rejected);
-  const isDirty = draftDirty || rejectedKeys.length > 0;
+  // Model ids still being typed, by their box's id, each for its setting: not yet in the draft,
+  // yet unsaved work. Save and Discard take them in first.
+  const [held, setHeld] = React.useState<Readonly<Record<string, string>>>({});
+  const isDirty = draftDirty || rejectedKeys.length > 0 || Object.keys(held).length > 0;
   const defaultKeys = React.useMemo(() => defaultKeySet(items, draft, baseline), [items, draft, baseline]);
   const catalogueQuery = useProviderCatalogue();
   const save = useUpdateSettings();
@@ -251,12 +254,45 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
     navigate(`${home.path}#setting-${key}`, { replace: location.pathname === home.path });
   };
 
+  const handleHold = (id: string, key: string, holding: boolean): void => {
+    setHeld(({ [id]: _, ...rest }) => (holding ? { ...rest, [id]: key } : rest));
+  };
+
+  /**
+   * Hands a model id still being typed to the draft, as leaving its box does; a phone's browser
+   * may leave the focus in the box when Save is tapped. True when there was one.
+   */
+  const releaseHeld = (): boolean => {
+    const active = document.activeElement;
+    if (Object.keys(held).length === 0 || !(active instanceof HTMLElement) || screenRef.current?.contains(active) !== true) {
+      return false;
+    }
+    active.blur();
+    return true;
+  };
+
   const handleDiscard = (): void => {
+    releaseHeld();
     discard();
     setRejected({});
   };
 
+  // A save asked for while an id was being typed goes out once the draft has it, from the
+  // render that has it.
+  const [saveQueued, setSaveQueued] = React.useState(false);
+  const saveLatest = React.useRef<() => void>(() => undefined);
+  React.useEffect(() => {
+    if (!saveQueued) return;
+    setSaveQueued(false);
+    saveLatest.current();
+  }, [saveQueued]);
+
   const handleSave = (): void => {
+    if (releaseHeld()) setSaveQueued(true);
+    else saveDraft();
+  };
+
+  const saveDraft = (): void => {
     if (!isDirty) return;
     // A number out of range is not in the draft: saving now would quietly drop it.
     if (rejectedKeys.length > 0) {
@@ -323,6 +359,8 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
     );
   };
 
+  saveLatest.current = saveDraft;
+
   const pageProps: PageProps = {
     values: draft,
     saved: baseline,
@@ -330,6 +368,7 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
     onChangeMany: handleChangeMany,
     rejected,
     onReject: handleReject,
+    onHold: handleHold,
     reindexKeys,
     defaultKeys,
     unsetKeys,
@@ -377,7 +416,11 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
       </SettingsFrame>
       <div ref={barRef} className={styles['bar-slot']}>
         <SaveBar
-          dirtyCount={(shownChanges.length > 0 ? shownChanges.length : changedKeys.length) + rejectedKeys.length}
+          dirtyCount={
+            (shownChanges.length > 0 ? shownChanges.length : changedKeys.length) +
+            rejectedKeys.length +
+            new Set(Object.values(held).filter((key) => !changedKeys.includes(key))).size
+          }
           changedKeys={changedKeys}
           isPending={save.isPending}
           onDiscard={handleDiscard}

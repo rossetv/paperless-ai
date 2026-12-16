@@ -25,6 +25,11 @@ export interface PageProps {
   catalogue: ProviderCatalogue | undefined;
   catalogueFailed: boolean;
   connections: ConnectionStatus;
+  /**
+   * A box started or stopped holding a model id still being typed, by the box's id, for the
+   * setting `key`: unsaved work not yet in `values`.
+   */
+  onHold?: ((id: string, key: string, held: boolean) => void) | undefined;
   /** A problem to show under the page title, until it is dismissed or the next save. */
   alert?: React.ReactNode;
 }
