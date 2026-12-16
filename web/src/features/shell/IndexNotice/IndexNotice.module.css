@@ -51,6 +51,11 @@
     justify-content: center;
   }
 
+  /* The dot-only pill is as wide as it is tall: its target grows each way to 44px. */
+  .notice::after {
+    inset: calc((var(--size-touch) - var(--size-control)) / -2);
+  }
+
   .text {
     position: absolute;
     width: var(--space-1);
