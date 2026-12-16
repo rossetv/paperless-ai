@@ -196,6 +196,19 @@ describe('DocumentView', () => {
     vi.useRealTimers();
   });
 
+  it('says Paperless is slow once the text has loaded a while, and not before', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mockGetText.mockReturnValue(new Promise(() => undefined));
+    renderView({ cited: false, passages: [] });
+    fireEvent.click(screen.getByRole('radio', { name: 'Text' }));
+    expect(await screen.findByText('Loading the text')).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(screen.queryByText(/slow to answer/)).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(screen.getByText(/Paperless is slow to answer/)).toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
   it('offers the text when the page cannot be shown', async () => {
     pdfAnswers(502, 'application/json');
     renderView({ cited: false, passages: [] });

@@ -1,7 +1,7 @@
 /* A failed copy is told on the button itself, for a few seconds, in the colour of a fault, with
-   what to do instead under it: two small lines that fit the button's height. */
+   what to do instead under it: two small lines that fit the button's height. The button's width
+   is that of its widest state, so nothing beside it moves. */
 .copy.failed {
-  padding: 0 var(--space-12) 0 var(--space-10);
   color: var(--colour-bad);
 }
 
@@ -32,12 +32,34 @@
   visibility: hidden;
 }
 
+/* The words are drawn here and not in the page, so they are never read or found as a second copy. */
+.sizer-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-tight);
+}
+
+.sizer-failed::before {
+  content: "Couldn't copy";
+}
+
+.sizer-failed::after {
+  content: 'Select the text';
+  font-size: var(--font-size-caption);
+}
+
 /*
  * In a narrow container (a phone's document bar) a failure keeps the button's width, so nothing
  * beside it moves: "Couldn't copy" wraps into the space "Copied" holds, and the hint is left to
  * the status a screen reader hears.
  */
 @container (width < 440px) {
+  .sizer-failed {
+    display: none;
+  }
+
   .copy,
   .copy.failed {
     padding: 0 var(--space-12);
