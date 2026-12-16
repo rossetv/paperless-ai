@@ -55,6 +55,9 @@ _MIN_REFERENCE_SIGNS = 3
 _UNSAFE_CHARS = re.compile(
     "[<>\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]"
 )
+#: Opens the line of a note written from only some parts of a long document,
+#: so the answer step knows to ask for the rest.
+PARTIAL_NOTE = "(Noted from only part of this long document; fetch it to read all.)"
 _NOT_SIGN = re.compile(r"\W|_")
 
 
@@ -94,7 +97,8 @@ class NoteReader(OpenAIChatMixin):
         of a reply that is not the expected JSON, gets an empty note with
         ``noted`` off. A pack of the parts of one long document notes each part
         in a call of its own; the document's note merges the parts noted, and
-        is ``noted`` only when every part was.
+        is ``noted`` when every part given was. A pack that holds only some of
+        the document's parts says so in the note's line.
         """
         if not pack:
             return {}
@@ -104,9 +108,12 @@ class NoteReader(OpenAIChatMixin):
             noted = [p[document_id] for p in parts if document_id in p]
             if not noted:
                 return {document_id: DocumentNote(document_id, noted=False)}
-            return {
-                document_id: replace(merge_notes(noted), noted=len(noted) == len(pack))
-            }
+            merged = merge_notes(noted)
+            if len(pack) < pack[0].parts:
+                merged = replace(
+                    merged, contents=_line(f"{PARTIAL_NOTE} {merged.contents}")
+                )
+            return {document_id: replace(merged, noted=len(noted) == len(pack))}
         found = self._note_one_call(pack, usage_sink)
         return {
             d.document_id: found.get(d.document_id)
