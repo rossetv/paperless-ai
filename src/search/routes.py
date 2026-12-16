@@ -469,7 +469,7 @@ async def _search(
             return False
 
     async with semaphore.acquire():
-        await _remaining_tokens_or_429(
+        allowance = await _remaining_tokens_or_429(
             api_key_id=api_key_id, quota=quota, app_db_path=app_db_path
         )
         try:
@@ -487,6 +487,7 @@ async def _search(
                     should_stop=caller_gone,
                     max_seconds=_PLAIN_SEARCH_SECONDS,
                     answer_seconds=_PLAIN_SEARCH_ANSWER_SECONDS,
+                    token_allowance=allowance,
                 )
             )
         except Exception as exc:
@@ -570,6 +571,8 @@ async def _search_stream(
     queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
     sentinel = object()
     client_gone = threading.Event()
+    # What is left of the key's quota, read once the slot is held.
+    allowance: int | None = None
 
     def on_event(event: object) -> None:
         """Forward one live phase event from the worker thread to the queue."""
@@ -593,6 +596,7 @@ async def _search_stream(
                 owner=_owner(user),
                 app_db_path=app_db_path,
                 should_stop=client_gone.is_set,
+                token_allowance=allowance,
             )
             answered = True
             loop.call_soon_threadsafe(queue.put_nowait, ("result", result))
@@ -641,11 +645,12 @@ async def _search_stream(
 
     async def frames() -> AsyncIterator[str]:
         """Drain the queue into ordered NDJSON lines until the sentinel."""
+        nonlocal allowance
         slot = semaphore.acquire()
         await slot.__aenter__()
         try:
             if app_db_path is not None:
-                await remaining_tokens(
+                allowance = await remaining_tokens(
                     api_key_id=api_key_id, quota=quota, app_db_path=app_db_path
                 )
             worker = loop.run_in_executor(None, run)

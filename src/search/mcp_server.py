@@ -554,7 +554,7 @@ def _register_search_tools(
             "deep_search",
             query=question,
             filters=filters,
-            core_call=lambda core, text, ui_filters, asker, hit, spent, _allowance: (
+            core_call=lambda core, text, ui_filters, asker, hit, spent, allowance: (
                 _for_mcp_caller(
                     core.answer(
                         query=text,
@@ -564,6 +564,7 @@ def _register_search_tools(
                         on_usage=spent,
                         max_seconds=_DEEP_SEARCH_SECONDS,
                         answer_seconds=_DEEP_SEARCH_ANSWER_SECONDS,
+                        token_allowance=allowance,
                     )
                 )
             ),

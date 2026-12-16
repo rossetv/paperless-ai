@@ -456,20 +456,29 @@ def test_a_partial_not_found_answer_stays_partial(core, app_db, monkeypatch) -> 
     assert _ask(core, app_db, "The boat papers?").answer_status == "partial"
 
 
-def test_the_stop_signal_and_time_ceiling_reach_the_agent(
+def test_the_stop_signal_and_the_ceilings_reach_the_agent(
     core, app_db, monkeypatch
 ) -> None:
     fake = _fake(monkeypatch, "Done.")
     gone = lambda: False  # noqa: E731
 
-    _ask(core, app_db, "Anything?", should_stop=gone, max_seconds=90, answer_seconds=25)
+    _ask(
+        core,
+        app_db,
+        "Anything?",
+        should_stop=gone,
+        max_seconds=90,
+        answer_seconds=25,
+        token_allowance=700,
+    )
 
     call = fake.calls[0]
-    assert (call["should_stop"], call["max_seconds"], call["answer_seconds"]) == (
-        gone,
-        90,
-        25,
-    )
+    assert (
+        call["should_stop"],
+        call["max_seconds"],
+        call["answer_seconds"],
+        call["token_allowance"],
+    ) == (gone, 90, 25, 700)
 
 
 def test_a_cited_document_the_store_no_longer_has_is_still_listed(

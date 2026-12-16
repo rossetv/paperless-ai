@@ -298,3 +298,45 @@ async def test_tokens_spent_before_a_failed_stream_count_against_the_key(
 
     assert (lines[-1]["type"], lines[-1]["kind"]) == ("error", "internal")
     assert _tokens_used(path, key_id) == _SPENT_TOKENS
+
+
+@pytest.mark.anyio
+async def test_a_plain_search_may_spend_only_what_is_left_of_the_quota(
+    tmp_path: Path,
+) -> None:
+    path, _raw_key, key_id = _app_db_with_key(tmp_path)
+    _spend(path, key_id, 30)
+    core = _fresh_core()
+
+    await routes._search(
+        SearchRequest(query="gas bill"),
+        core,
+        LazySemaphore(1),
+        asker=None,
+        app_db_path=path,
+        api_key_id=key_id,
+        quota=_QUOTA,
+    )
+
+    assert core.answer.call_args.kwargs["token_allowance"] == _QUOTA - 30
+
+
+@pytest.mark.anyio
+async def test_a_streamed_search_may_spend_only_what_is_left_of_the_quota(
+    tmp_path: Path,
+) -> None:
+    path, _raw_key, key_id = _app_db_with_key(tmp_path)
+    _spend(path, key_id, 30)
+    core = _fresh_core()
+
+    resp = await _search_stream(
+        SearchRequest(query="gas bill"),
+        core,
+        LazySemaphore(1),
+        app_db_path=path,
+        api_key_id=key_id,
+        quota=_QUOTA,
+    )
+    await _lines(resp)
+
+    assert core.answer.call_args.kwargs["token_allowance"] == _QUOTA - 30
