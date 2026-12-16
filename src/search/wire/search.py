@@ -37,10 +37,16 @@ FilterId = Annotated[int, Field(ge=FILTER_ID_MIN, le=FILTER_ID_MAX)]
 MAX_READ_LIMIT = 2000
 
 # Seconds a set question may spend reading before it answers from what it has.
-# A synchronous call gets less than the stream, since MCP clients give up
-# sooner; what was read is cached, so asking again carries on.
+# The clock starts once planning has finished. A synchronous call gets less
+# than the stream, since MCP clients give up sooner; what was read is cached,
+# so asking again carries on.
 STREAM_READ_DEADLINE_S = 600.0
 SYNC_READ_DEADLINE_S = 45.0
+# Seconds a whole synchronous request may take, planning and writing included,
+# before it answers from what it has: a call must not hang, and most MCP
+# clients give up at about two minutes. It covers a lookup too, which has no
+# reading clock. Writing the answer may run a little past it.
+SYNC_TOTAL_DEADLINE_S = 100.0
 
 # A turn is context for the planner, not a transcript; bounds the prompt size.
 MAX_HISTORY_QUESTION_LENGTH = MAX_QUERY_LENGTH

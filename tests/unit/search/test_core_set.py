@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
@@ -971,3 +972,31 @@ def test_a_certain_latest_written_while_a_note_was_missing_is_not_kept(
     reset_search_result_cache()
 
     assert client.synthesiser_calls == (2 if notes_fail else 1)
+
+
+def test_planning_time_does_not_shorten_the_reading_time(reader: StoreReader) -> None:
+    class SlowPlanner(_Client):
+        def route(self, **kw: Any) -> Any:
+            if "search-query planning engine" in str(kw["messages"][0]["content"]):
+                time.sleep(0.7)
+            return super().route(**kw)
+
+    client = SlowPlanner(_plan())
+
+    # The reading window is shorter than the planning took.
+    result = _ask(reader, client, deadline_s=0.6)
+
+    assert client.fact_reader_calls > 0
+    assert result.coverage is not None and result.coverage.read > 0
+
+
+def test_the_total_cap_stops_a_set_question_reading_and_it_answers_partial(
+    reader: StoreReader,
+) -> None:
+    client = _Client(_plan())
+
+    result = _ask(reader, client, deadline_s=600, total_deadline_s=0)
+
+    assert client.fact_reader_calls == 0
+    assert result.answer_status == "partial"
+    assert result.continuation is not None and result.continuation.reason == "time"

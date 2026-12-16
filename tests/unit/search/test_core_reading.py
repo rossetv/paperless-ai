@@ -290,3 +290,46 @@ def test_a_candidate_setting_past_the_listing_s_limit_is_held_to_what_can_be_lis
     assert noted == listed
     assert result.coverage is not None
     assert result.coverage.noted == len(listed)
+
+
+def _lookup_that_needs_notes():  # type: ignore[no-untyped-def]
+    """A scripted model, and a store whose three long documents do not all fit."""
+    reset_search_result_cache()
+    llm_client = RecordingLLM(
+        planner_response_json(),
+        [answered_response_json("It is on the first [1].", citations=[1])],
+        note_writer_response=lambda user: note_writer_response_json(
+            [
+                {"document_id": int(i), "contents": "a note"}
+                for i in _ENTRY.findall(user)
+            ]
+        ),
+    )
+    store_reader = _store_reader()
+    store_reader.vector_search.return_value = [
+        make_chunk_hit(chunk_id=i, document_id=i, text=CHUNK) for i in range(1, 4)
+    ]
+    return llm_client, store_reader
+
+
+def test_a_lookup_over_its_total_time_answers_partial_and_says_time_ran_out() -> None:
+    llm_client, store_reader = _lookup_that_needs_notes()
+
+    result = _core(llm_client, store_reader, SEARCH_LOOKUP_READ_TOKENS=10).answer(
+        "boiler warranty?", total_deadline_s=0
+    )
+
+    assert result.answer
+    assert result.answer_status == "partial"
+    assert result.status_reason == "time ran out before every document could be checked"
+
+
+def test_a_lookup_with_time_to_spare_notes_its_documents_and_stays_direct() -> None:
+    llm_client, store_reader = _lookup_that_needs_notes()
+
+    result = _core(llm_client, store_reader, SEARCH_LOOKUP_READ_TOKENS=10).answer(
+        "boiler warranty?", total_deadline_s=600
+    )
+
+    assert llm_client.note_prompts
+    assert result.answer_status == "direct"

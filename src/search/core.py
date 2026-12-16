@@ -319,6 +319,12 @@ class _SetRequest:
     bounds: ReadBounds
     written: bool = True
     streamed: bool = False
+    #: Seconds of reading allowed once planning has finished; ``None`` keeps
+    #: the bounds' deadline as it was set.
+    read_window_s: float | None = None
+    #: A :func:`time.monotonic` time past which nothing new is started and the
+    #: answer is written from what was gathered; ``None`` for no cap.
+    cap: float | None = None
 
 
 @dataclass(slots=True)
@@ -348,6 +354,8 @@ class _Lookup:
     listed: list[DocumentNote] = field(default_factory=list)
     complete: bool = True
     lists_others: bool = False
+    #: The request's overall cap (:attr:`_SetRequest.cap`).
+    cap: float | None = None
 
 
 #: A set question that could not start reading because others were.
@@ -455,6 +463,7 @@ class SearchCore:
         token_allowance: int | None = None,
         should_stop: threading.Event | None = None,
         deadline_s: float = DEADLINE_S,
+        total_deadline_s: float | None = None,
     ) -> SearchResult:
         """Run the full pipeline and return a synthesised SearchResult.
 
@@ -492,20 +501,29 @@ class SearchCore:
                 stops reading short of passing it. ``None`` for no limit.
             should_stop: Set when the caller has gone; a set question then stops
                 reading, and its result is to be discarded.
-            deadline_s: Seconds a set question may take, waiting for a
+            deadline_s: Seconds a set question may read, waiting for a
                 reading slot included, before it stops reading and answers
-                from what it read.
+                from what it read. The clock starts once planning has
+                finished, so planning never shortens the reading.
+            total_deadline_s: Seconds the whole request may take, for a caller
+                that cannot wait longer: past it a set question stops reading
+                and a lookup starts nothing new, and each answers from what it
+                has, as a partial answer saying time ran out. ``None`` for no
+                cap.
 
-        A lookup ignores the last four.
+        A lookup ignores all of these but *total_deadline_s*.
         """
+        now = time.monotonic()
         request = _SetRequest(
             ReadBounds(
                 read_limit=read_limit_of(read_limit),
-                deadline=time.monotonic() + deadline_s,
+                deadline=now + deadline_s,
                 token_allowance=token_allowance,
                 should_stop=should_stop.is_set if should_stop is not None else None,
             ),
             streamed=on_event is not None,
+            read_window_s=deadline_s,
+            cap=None if total_deadline_s is None else now + total_deadline_s,
         )
         # A core retired by a settings save must not build the cache (it would
         # fix the old TTL into it) nor read or fill it.
@@ -699,6 +717,7 @@ class SearchCore:
         if isinstance(plan_outcome, ClarifyNeeded):
             return self._clarify_result(plan_outcome.reason, budget, started, tele)
         plan = plan_outcome
+        request.bounds = _reading_from_now(request)
         asked = query
         if history:
             # A follow-up's rewrite stands on its own; the raw words may not.
@@ -769,6 +788,7 @@ class SearchCore:
             weak=weak,
             can_ask=request.streamed,
             lists_others=_picks_one(plan, current_specs),
+            cap=request.cap,
         )
         match_set = self._take_in(
             lookup,
@@ -803,7 +823,8 @@ class SearchCore:
         # the loop always ends with an Answered outcome.
         refinements = 0
         while isinstance(outcome, NeedsMore) and refinements < max_refinements:
-            is_last = refinements + 1 >= max_refinements
+            # Past the cap no further round is started: this one must answer.
+            is_last = refinements + 1 >= max_refinements or _past(request.cap)
             outcome, current_specs, match_set = self._refine(
                 outcome,
                 lookup,
@@ -885,6 +906,10 @@ class SearchCore:
             blocks=blocks,
             coverage=coverage,
         )
+        if not lookup.complete and _past(request.cap):
+            answer_status = "partial"
+            result = replace(result, answer_status="partial")
+            return replace(result, status_reason=_TIMED_OUT_REASON)
         if answer_status != "partial":
             return result
         return replace(
@@ -1328,7 +1353,11 @@ class SearchCore:
         ]
         documents_by_id = dict(documents)
         lookup = _Lookup(
-            asked, weak=None, can_ask=request.streamed, readings=dict(readings)
+            asked,
+            weak=None,
+            can_ask=request.streamed,
+            readings=dict(readings),
+            cap=request.cap,
         )
         try:
             self._merge_document_ids(documents_by_id, candidates)
@@ -1956,7 +1985,7 @@ class SearchCore:
             stamps=stamps,
             reader=self._note_reader,
             cache=NoteCache(store[0] if store else None),
-            run=self._pack_run(budget, sink, outcomes),
+            run=self._pack_run(lookup, budget, sink, outcomes),
             progress=lambda done, total: tele.progress("note", done, total),
         )
         readings = {
@@ -1981,13 +2010,19 @@ class SearchCore:
         _raise_if_out_of_credit(outcomes)
 
     def _pack_run(
-        self, budget: _LlmBudget, sink: list[LlmCallUsage], outcomes: list[str]
+        self,
+        lookup: _Lookup,
+        budget: _LlmBudget,
+        sink: list[LlmCallUsage],
+        outcomes: list[str],
     ) -> lookup_path.PackRun:
         """How a lookup's notes or scan run: on the notes model, within the
-        notes deadline, each call recorded beyond the call budget."""
+        notes deadline and the request's cap, each call recorded beyond the
+        call budget."""
+        deadline = time.monotonic() + lookup_path.NOTE_DEADLINE_S
         return lookup_path.PackRun(
             workers=lookup_path.note_workers(self._settings),
-            deadline=time.monotonic() + lookup_path.NOTE_DEADLINE_S,
+            deadline=deadline if lookup.cap is None else min(deadline, lookup.cap),
             record_calls=budget.record_beyond,
             usage_sink=sink,
             outcomes=outcomes,
@@ -2024,7 +2059,7 @@ class SearchCore:
                 unscanned,
                 documents=documents_by_id,
                 scanner=self._scanner,
-                run=self._pack_run(budget, sink, outcomes),
+                run=self._pack_run(lookup, budget, sink, outcomes),
             )
             if {c.document_id for c in unscanned} - scored.keys():
                 # Failed or still out at the deadline: ordered without it.
@@ -2198,6 +2233,7 @@ class SearchCore:
             notes=lookup.listed,
             allow_requests=lookup.can_ask,
             weak_match=lookup.weak,
+            timeout_s=_answer_time_left(lookup.cap),
             in_part=frozenset(reading.in_part),
         )
 
@@ -2218,6 +2254,7 @@ class SearchCore:
         allow_requests: bool = False,
         weak_match: float | None = None,
         in_part: frozenset[int] = frozenset(),
+        timeout_s: float | None = None,
     ) -> AnswerOutcome:
         """Run one synthesiser LLM call, emit the ``synthesise`` phase, budget it.
 
@@ -2249,6 +2286,7 @@ class SearchCore:
             notes=notes,
             allow_requests=allow_requests,
             weak_match=weak_match,
+            timeout_s=timeout_s,
         )
         tele.done(
             "synthesise",
@@ -2929,6 +2967,35 @@ def _union(left: _MatchSet | None, right: _MatchSet | None) -> _MatchSet | None:
     basis = left.basis if left.basis == right.basis else "filters_and_keywords"
     broad = tuple(dict.fromkeys(left.broad + right.broad))
     return _MatchSet(left.ids | right.ids, basis, broad)
+
+
+#: Seconds an answer call may still take once the request's cap has passed.
+_ANSWER_FLOOR_S = 15.0
+_TIMED_OUT_REASON = "time ran out before every document could be checked"
+
+
+def _past(cap: float | None) -> bool:
+    return cap is not None and time.monotonic() >= cap
+
+
+def _answer_time_left(cap: float | None) -> float | None:
+    """How long the answer call may take under the request's *cap*: what is
+    left of it, never less than a floor, so the answer is still written from
+    what was gathered."""
+    if cap is None:
+        return None
+    return max(cap - time.monotonic(), _ANSWER_FLOOR_S)
+
+
+def _reading_from_now(request: _SetRequest) -> ReadBounds:
+    """The request's bounds with the reading clock started now (planning is
+    over), never later than its cap."""
+    if request.read_window_s is None:
+        return request.bounds
+    deadline = time.monotonic() + request.read_window_s
+    if request.cap is not None:
+        deadline = min(deadline, request.cap)
+    return replace(request.bounds, deadline=deadline)
 
 
 def _keepable(lookup: _Lookup, request: _SetRequest) -> bool:

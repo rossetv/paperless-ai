@@ -81,6 +81,14 @@ log = structlog.get_logger(__name__)
 # Per OpenAI attempt: a hung call is retried while the person is still waiting.
 _ANSWER_TIMEOUT_SECONDS = 120
 
+
+def _shorter(timeout: float | None, cap: float | None) -> float | None:
+    """*timeout* cut to *cap*; *cap* alone where there is no timeout."""
+    if cap is None:
+        return timeout
+    return cap if timeout is None else min(timeout, cap)
+
+
 _CITATION_PATTERN = re.compile(r"-?[0-9]+")
 
 # Shown to the person beside a partial answer, so it is kept to a short line.
@@ -231,6 +239,7 @@ class Synthesizer(OpenAIChatMixin):
         notes: Sequence[DocumentNote] = (),
         allow_requests: bool = False,
         weak_match: float | None = None,
+        timeout_s: float | None = None,
     ) -> AnswerOutcome:
         """Synthesise an answer for *query* from *chunks*. Never raises.
 
@@ -281,6 +290,7 @@ class Synthesizer(OpenAIChatMixin):
             response_format=_synthesiser_response_format(self.settings),
             usage_sink=usage_sink,
             cache_key="search-answer",
+            timeout_s=timeout_s,
         )
         if raw_content is None:
             if CALL_OUT_OF_CREDIT in outcomes:
@@ -325,6 +335,7 @@ class Synthesizer(OpenAIChatMixin):
         response_format: dict[str, object] | None,
         usage_sink: list[LlmCallUsage] | None,
         cache_key: str,
+        timeout_s: float | None = None,
     ) -> tuple[str | None, list[str]]:
         """One answer-step call; returns the raw reply (``None`` when every
         model failed) and the outcome of each attempt."""
@@ -359,12 +370,15 @@ class Synthesizer(OpenAIChatMixin):
                 ),
                 # Claude thinking over a large context and local models can
                 # legitimately need the full REQUEST_TIMEOUT.
-                timeout=(
-                    min(self.settings.REQUEST_TIMEOUT, _ANSWER_TIMEOUT_SECONDS)
-                    if self.settings.SEARCH_ANSWER_PROVIDER == "openai"
-                    else self.settings.REQUEST_TIMEOUT
-                    if self.settings.SEARCH_ANSWER_PROVIDER == "anthropic"
-                    else None
+                timeout=_shorter(
+                    (
+                        min(self.settings.REQUEST_TIMEOUT, _ANSWER_TIMEOUT_SECONDS)
+                        if self.settings.SEARCH_ANSWER_PROVIDER == "openai"
+                        else self.settings.REQUEST_TIMEOUT
+                        if self.settings.SEARCH_ANSWER_PROVIDER == "anthropic"
+                        else None
+                    ),
+                    timeout_s,
                 ),
                 usage_sink=usage_sink,
                 cache_key=cache_key,
