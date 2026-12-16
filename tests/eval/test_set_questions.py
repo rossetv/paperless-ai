@@ -36,6 +36,7 @@ closeness finds them unaided is for ``live_set_eval`` to measure.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 from collections.abc import Callable, Iterator
@@ -47,6 +48,7 @@ from typing import Any
 
 import jsonschema
 import pytest
+import structlog
 
 from appdb.connection import connect
 from appdb.schema import ensure_schema
@@ -746,6 +748,20 @@ def test_the_live_eval_calls_a_complete_total_that_is_short_wrong(
     assert live_set_eval._wrong(run.result, run.facts, short, 1.0)
 
 
+@pytest.fixture
+def logging_kept() -> Iterator[None]:
+    """Put back the logging the live eval quiets for good, so later tests in
+    the process still see info events."""
+    root = logging.getLogger()
+    level, handlers = root.level, list(root.handlers)
+    before = structlog.get_config()
+    yield
+    structlog.configure(**before)
+    root.handlers[:] = handlers
+    root.setLevel(level)
+
+
+@pytest.mark.usefixtures("logging_kept")
 def test_the_live_eval_prints_only_the_type_of_an_error_never_a_value(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
