@@ -84,6 +84,29 @@ def test_save_on_a_missing_or_foreign_conversation_returns_false_and_changes_not
     assert _ids(conn) == {cid}
 
 
+def test_save_expecting_fewer_turns_than_stored_returns_false_and_changes_nothing(
+    tmp_path,
+) -> None:
+    conn = _db(tmp_path)
+    cid = conversations.create(conn, "alice")
+    kept = [{"question": "q", "answer": "a"}]
+    conversations.save(conn, cid, "alice", ["first"], kept, expected_turns=0)
+
+    stale = conversations.save(
+        conn,
+        cid,
+        "alice",
+        ["other"],
+        [{"question": "x", "answer": "y"}],
+        expected_turns=0,
+    )
+
+    assert stale is False
+    loaded = conversations.load(conn, cid, "alice")
+    assert loaded is not None
+    assert loaded.items == ["first"] and loaded.turns == kept
+
+
 def test_unknown_id_and_another_askers_conversation_load_as_none(tmp_path) -> None:
     conn = _db(tmp_path)
     cid = conversations.create(conn, "alice")

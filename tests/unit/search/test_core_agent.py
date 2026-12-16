@@ -19,7 +19,11 @@ from appdb.schema import ensure_schema
 from search import agent
 from search.agent import AgentResult, AgentStep
 from search.agent_tools import KEYWORD_SEARCH, ToolContext
-from search.cache import configure_answer_store, reset_search_result_cache
+from search.cache import (
+    configure_answer_store,
+    reset_search_result_cache,
+    settings_fingerprint,
+)
 from search.core import SearchCore
 from search.models import CostSummary, PhaseRecord, TokenUsage
 from search.trace import PhaseStart
@@ -28,6 +32,7 @@ from tests.helpers.factories import (
     make_index_stats,
     make_indexed_document,
     make_search_settings,
+    make_settings,
 )
 from tests.helpers.store import open_reader, open_writer
 
@@ -38,15 +43,24 @@ class FakeAgent:
     """Stands in for run_agent: answers each question in turn, emitting a step."""
 
     def __init__(
-        self, *answers: str, budget_reached: bool = False, not_found: bool = False
+        self,
+        *answers: str,
+        budget_reached: bool = False,
+        not_found: bool = False,
+        tool_results: tuple[str, ...] = (),
+        during: Any = None,
     ) -> None:
         self.answers = list(answers)
         self.calls: list[dict[str, Any]] = []
         self.budget_reached = budget_reached
         self.not_found = not_found
+        self.tool_results = tool_results
+        self.during = during
 
     def __call__(self, core: Any, **kwargs: Any) -> AgentResult:
         self.calls.append(kwargs)
+        if self.during is not None:
+            self.during()
         answer = self.answers.pop(0)
         emit = kwargs["emit"]
         detail = {"query": "letters"}
@@ -66,9 +80,27 @@ class FakeAgent:
             "answer", "final_answer", "Wrote the answer", {"chars": 9}, 9, 1.5, 2.0
         )
         emit(written)
+        calls = [
+            {"id": f"c{n}", "name": "semantic_search", "arguments": {}}
+            for n in range(len(self.tool_results))
+        ]
         items = [
             *kwargs["items"],
             {"role": "user", "text": kwargs["question"]},
+            *(
+                [{"role": "assistant", "text": "", "tool_calls": calls, "raw": None}]
+                if calls
+                else []
+            ),
+            *(
+                {
+                    "role": "tool",
+                    "call_id": call["id"],
+                    "name": call["name"],
+                    "content": content,
+                }
+                for call, content in zip(calls, self.tool_results, strict=True)
+            ),
             {"role": "assistant", "text": answer, "tool_calls": [], "raw": None},
         ]
         return AgentResult(
@@ -258,6 +290,142 @@ def test_a_changed_conversation_or_archive_misses_the_cache(
     _ask(core, app_db, "Totals?")
 
     assert len(fake.calls) == 4
+
+
+def test_a_re_ask_over_a_moved_archive_replaces_the_turn_and_is_then_cached(
+    core, app_db, monkeypatch
+) -> None:
+    fake = _fake(monkeypatch, "Old.", "New.", "Unwanted.")
+    first = _ask(core, app_db, "Totals?")
+    core._store_reader.get_stats.return_value = make_index_stats(
+        document_count=4, chunk_count=9
+    )
+
+    again = _ask(core, app_db, "Totals?", conversation_id=first.conversation_id)
+    third = _ask(core, app_db, "Totals?", conversation_id=first.conversation_id)
+
+    assert len(fake.calls) == 2
+    assert third.answer == "New."
+    assert not any(i.get("role") == "user" for i in fake.calls[1]["items"])
+    stored = _stored(app_db, again.conversation_id)
+    assert stored.turns == [{"question": "Totals?", "answer": "New."}]
+    assert [i["text"] for i in stored.items if i["role"] == "user"] == ["Totals?"]
+
+
+def test_a_tab_saving_meanwhile_forks_the_conversation_and_keeps_both_turns(
+    core, app_db, monkeypatch
+) -> None:
+    first_fake = _fake(monkeypatch, "A.")
+    first = _ask(core, app_db, "Totals?")
+    assert len(first_fake.calls) == 1
+    cid = first.conversation_id
+
+    def other_tab_saves() -> None:
+        conn = connect(app_db)
+        try:
+            loaded = conversations.load(conn, cid, OWNER)
+            conversations.save(
+                conn,
+                cid,
+                OWNER,
+                loaded.items,
+                [*loaded.turns, {"question": "Per year?", "answer": "Y."}],
+            )
+        finally:
+            conn.close()
+
+    monkeypatch.setattr(
+        agent, "run_agent", FakeAgent("Per month answer.", during=other_tab_saves)
+    )
+    mine = _ask(core, app_db, "Per month?", conversation_id=cid)
+
+    assert mine.conversation_id not in (None, cid)
+    assert [t["question"] for t in _stored(app_db, cid).turns] == [
+        "Totals?",
+        "Per year?",
+    ]
+    assert [t["question"] for t in _stored(app_db, mine.conversation_id).turns] == [
+        "Totals?",
+        "Per month?",
+    ]
+
+
+def test_a_run_whose_every_tool_call_failed_is_not_cached(
+    core, app_db, monkeypatch
+) -> None:
+    failed = json.dumps({"error": "The index could not be read."})
+    fake = _fake(
+        monkeypatch, "Could not search.", "Found it.", tool_results=(failed, failed)
+    )
+
+    _ask(core, app_db, "Totals?")
+    _ask(core, app_db, "Totals?")
+
+    assert len(fake.calls) == 2
+
+
+def test_a_run_with_one_working_tool_call_is_cached(core, app_db, monkeypatch) -> None:
+    failed = json.dumps({"error": "No such document."})
+    worked = json.dumps({"sources": [{"document_id": 7}]})
+    fake = _fake(monkeypatch, "Found it.", tool_results=(failed, worked))
+
+    _ask(core, app_db, "Totals?")
+    _ask(core, app_db, "Totals?")
+
+    assert len(fake.calls) == 1
+
+
+def test_a_run_the_asker_left_is_neither_kept_nor_cached(
+    core, app_db, monkeypatch
+) -> None:
+    fake = _fake(monkeypatch, "A.", "Half.", "Again.")
+    first = _ask(core, app_db, "Totals?")
+
+    left = _ask(
+        core,
+        app_db,
+        "Per month?",
+        conversation_id=first.conversation_id,
+        should_stop=lambda: True,
+    )
+    _ask(core, app_db, "Per month?", conversation_id=first.conversation_id)
+
+    assert left.conversation_id == first.conversation_id
+    assert len(fake.calls) == 3
+    assert [t["answer"] for t in _stored(app_db, first.conversation_id).turns] == [
+        "A.",
+        "Again.",
+    ]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"SEARCH_ANSWER_MODEL": "another-model"},
+        {"SEARCH_ANSWER_PROVIDER": "ollama"},
+        {"SEARCH_AGENT_MAX_STEPS": "12"},
+        {"SEARCH_AGENT_MAX_TOOL_CHARS": "90000"},
+        {"SEARCH_AGENT_MAX_SECONDS": "30"},
+    ],
+)
+def test_an_answer_stored_before_an_answer_setting_changed_is_not_served(
+    app_db, monkeypatch, change
+) -> None:
+    def save_settings(fingerprint: str) -> SearchCore:
+        reset_search_result_cache()
+        configure_answer_store(app_db, fingerprint)
+        return _settings_core(app_db)
+
+    fake = _fake(monkeypatch, "Old.", "New.")
+    before = settings_fingerprint(make_settings())
+
+    _ask(save_settings(before), app_db, "a query")
+    changed = _ask(
+        save_settings(settings_fingerprint(make_settings(**change))), app_db, "a query"
+    )
+
+    assert len(fake.calls) == 2
+    assert changed.answer == "New."
 
 
 def test_a_reached_limit_gives_a_partial_answer_that_is_not_cached(
