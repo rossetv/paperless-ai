@@ -168,6 +168,13 @@ export function AskScreen(): React.ReactElement {
 
   const idle = query === '' || unauthenticated;
   const [forgetThread, setForgetThread] = React.useState(false);
+  // The home starts at its top when it takes the thread's place: the thread's scroll would carry over otherwise.
+  // The thread's copy has already been pinned where it was read, so it still fades from there.
+  const wasIdle = React.useRef(idle);
+  React.useLayoutEffect(() => {
+    if (idle && !wasIdle.current && window.scrollY !== 0) window.scrollTo({ top: 0, behavior: 'instant' });
+    wasIdle.current = idle;
+  }, [idle]);
   React.useEffect(() => {
     if (!idle || !forgetThread) return;
     reset();
