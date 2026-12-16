@@ -341,7 +341,7 @@ def _paraphrase(b: _Builder) -> None:
         "Tindall Heating invoice. Emergency callout in the freeze: boiler "
         "lockout, replaced ignition board, central heating system flushed and restarted. "
         f"Labour 2.0 hours. Total {fact}.",
-        "2025-01-22",
+        "2026-01-22",
         TINDALL,
         INVOICE,
         "paraphrase",
