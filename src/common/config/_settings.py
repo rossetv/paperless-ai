@@ -113,7 +113,7 @@ def default_models_for(
             ocr_models=["claude-sonnet-5-5"],
             classify_models=["claude-sonnet-5-5"],
             planner_model="claude-sonnet-5-5",
-            answer_model="claude-opus-5-5",
+            answer_model="claude-sonnet-5-5",
             judge_model="claude-sonnet-5-5",
             reader_model="claude-sonnet-5-5",
             notes_model="claude-haiku-5-5",
