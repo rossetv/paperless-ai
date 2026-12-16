@@ -33,15 +33,29 @@
   }
 }
 
-/* On a phone the nav and the save bar are at the bottom, and the top row is full: the wordmark,
-   the index's state and the account button. The toast drops in just under that row. */
+/* On a phone the top row is full (the wordmark, the index's state and the account button) and the
+   page's way back sits just under it, so the toast rises at the foot instead: just above the nav,
+   which a document's bar sits lower than, or above a bar whose top a page sets as --bar-top. */
 @media (width < 700px) {
   .toast {
-    top: calc(var(--safe-top) + var(--space-10) + var(--size-touch) + var(--space-8));
-    right: auto;
-    left: 50%;
+    inset: auto auto
+      calc(
+        var(--bar-top, var(--safe-bottom) + var(--space-10) + var(--size-touch) + var(--space-16)) +
+          var(--space-10)
+      )
+      50%;
     max-width: calc(100vw - var(--space-20) * 2);
     translate: -50% 0;
+    transition: bottom var(--duration-standard) var(--easing-spring);
+    animation:
+      toast-fade var(--duration-standard) var(--easing-out) both,
+      toast-rise var(--duration-standard) var(--easing-spring) both;
+  }
+}
+
+@media (width < 700px) and (prefers-reduced-motion: reduce) {
+  .toast {
+    transition: none;
   }
 }
 
@@ -81,5 +95,11 @@
 @keyframes toast-drop {
   from {
     transform: translateY(calc(var(--motion-rise) * -1));
+  }
+}
+
+@keyframes toast-rise {
+  from {
+    transform: translateY(var(--motion-rise));
   }
 }
