@@ -810,20 +810,16 @@ def _measure_name(facts: SetFacts) -> str:
 def _qualifier(facts: SetFacts, kind: Literal["count", "value", "date"]) -> str:
     """Why a figure is not the whole answer, or ``""`` when it is.
 
-    Documents not yet checked are said once for the whole answer
-    (``fill_placeholders``), never after each figure. A count is exact once every candidate is read, missing amounts or not; a
-    date likewise. A sum or average is not while any amount is missing. A
+    Documents not yet checked, and documents left out of the figures for a
+    missing amount, are each said once for the whole answer
+    (``fill_placeholders``), never after each figure. A count is exact once
+    every candidate is read, missing amounts or not; a date likewise. A
     certain latest or earliest document leaves the rest of the set unread, so
     what is said of the set is qualified even then.
     """
     parts = []
-    if kind == "value" and facts.missing:
-        parts.append(
-            f"leaving out {_documents(len(facts.missing))} whose "
-            f"{_measure_name(facts)} could not be confirmed"
-        )
     if (
-        not parts
+        not (kind == "value" and facts.missing)
         and not facts.complete
         and facts.checked >= facts.matched
         and (kind == "value" or not facts.missing)
@@ -933,6 +929,7 @@ def placeholder_values(facts: SetFacts) -> dict[str, str]:
     return values
 
 
+_FIGURES = frozenset({"total", "average", "highest", "lowest", "change"})
 _QUALIFIED = frozenset(
     {"count", "total", "average", "highest", "lowest", "change", "earliest", "latest"}
 )
@@ -966,6 +963,23 @@ def _partial_note(facts: SetFacts, figures: int) -> str:
     )
 
 
+def _left_out_of(facts: SetFacts, shown: set[str]) -> str:
+    """What the left-out documents are left out of, by the figures that leave
+    documents out (not the count or the dates)."""
+    if len(shown) == 1 and len(facts.totals) <= 1:
+        return "the total" if shown == {"total"} else "this figure"
+    return "these figures"
+
+
+def _left_out_note(facts: SetFacts, shown: set[str]) -> str:
+    """The one sentence saying which documents the sums and extremes leave out."""
+    n = len(facts.missing)
+    return (
+        f"{_documents(n)} whose {_measure_name(facts)} could not be confirmed "
+        f"{'is' if n == 1 else 'are'} left out of {_left_out_of(facts, shown)}."
+    )
+
+
 def _with_note(text: str, note: str) -> str:
     if note in text:
         return text
@@ -974,11 +988,24 @@ def _with_note(text: str, note: str) -> str:
 
 
 def _fill(text: str, facts: SetFacts) -> tuple[str, bool]:
-    """*text* filled in, and whether it now carries the partial sentence."""
+    """*text* filled in, and whether it now carries the partial sentence.
+
+    A sum, average, extreme or change that leaves out documents with no
+    amount gets one sentence saying so, however many such figures it states.
+    """
     values = placeholder_values(facts)
     used = {m.group(1).lower() for m in _PLACEHOLDER.finditer(text)}
+    shown = {name for name in used & _FIGURES if name in values}
+    leaves_out = bool(shown) and bool(facts.missing)
+    if leaves_out and "missing" in used:
+        values["missing"] += (
+            f", so {'it is' if len(facts.missing) == 1 else 'they are'} "
+            f"left out of {_left_out_of(facts, shown)}"
+        )
     filled = _PLACEHOLDER.sub(lambda m: values.get(m.group(1).lower(), ""), text)
     filled = _REPEATED_CITE.sub(r"[\1]\2", filled)
+    if leaves_out and "missing" not in used:
+        filled = _with_note(filled, _left_out_note(facts, shown))
     certain = facts.intent in ("latest", "earliest") and facts.complete
     stated = {name for name in used & _QUALIFIED if name in values}
     if certain:
