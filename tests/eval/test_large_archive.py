@@ -844,3 +844,71 @@ def test_the_refinement_s_sources_are_what_it_read(archive: tuple[Any, Any]) -> 
 
     assert result.sources
     assert {source.document_id for source in result.sources} <= _read_ids(prompt)
+
+
+def _count_fails_on_call(
+    archive: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch, failing_call: int
+) -> None:
+    real = archive[1].matching_document_ids
+    calls = 0
+
+    def flaky(filter_sets: Any) -> frozenset[int]:
+        nonlocal calls
+        calls += 1
+        if calls == failing_call:
+            raise StoreError("matching_document_ids query failed")
+        return real(filter_sets)
+
+    monkeypatch.setattr(archive[1], "matching_document_ids", flaky)
+
+
+def test_a_failed_first_count_is_not_replaced_by_a_narrower_re_plan(
+    archive: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _count_fails_on_call(archive, monkeypatch, 1)
+    result, _prompt = _ask(
+        archive,
+        "What did all my electricity bills from 2023 to 2025 come to?",
+        [
+            _make_spec(
+                semantic="electricity bill",
+                correspondent=ELECTRIC.name,
+                date_from="2023-01-01",
+                date_to="2025-12-31",
+            )
+        ],
+        _total_reply(YEAR_2025),
+        set_question=True,
+        replies=[{"outcome": "needs_more", "adjustment": "the 2025 bills"}],
+        replan=[_year_spec(ELECTRIC, 2025)],
+        SEARCH_TOP_K=20,
+        SEARCH_PER_SPEC_K=20,
+    )
+
+    assert result.stats.refined
+    assert result.coverage is not None and result.coverage.matched is None
+    assert result.answer_status == "partial"
+    assert all(block.get("total") is None for block in result.blocks)
+
+
+def test_a_failed_re_plan_count_does_not_keep_the_first_set_as_whole(
+    archive: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _count_fails_on_call(archive, monkeypatch, 2)
+    gas_2025 = [bill_id(GAS, 2025, m) for m in range(1, 13)]
+    result, _prompt = _ask(
+        archive,
+        "What did electricity and gas cost me in 2025?",
+        [_year_spec(ELECTRIC, 2025)],
+        _total_reply(YEAR_2025 + gas_2025),
+        set_question=True,
+        replies=[{"outcome": "needs_more", "adjustment": "the gas bills"}],
+        replan=[_year_spec(GAS, 2025)],
+        SEARCH_TOP_K=30,
+        SEARCH_PER_SPEC_K=30,
+    )
+
+    assert result.stats.refined
+    assert result.coverage is not None and result.coverage.matched is None
+    assert result.answer_status == "partial"
+    assert all(block.get("total") is None for block in result.blocks)

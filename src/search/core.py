@@ -1378,8 +1378,9 @@ class SearchCore:
         filters name a kind of document ("gas and electricity" counts both),
         of each date range a semantic search was bound to ("everything from
         2025"), and of the documents holding each keyword search's terms
-        within its filters. ``None`` when nothing could be read, or nothing
-        matched.
+        within its filters. ``None`` when no search defines a set or nothing
+        matched; dropped (see :class:`_MatchSet`) when the store could not be
+        read.
         """
         filter_sets = list(
             dict.fromkeys(
@@ -1433,7 +1434,7 @@ class SearchCore:
             )
         except StoreError as exc:
             log.warning("search.match_count_failed", error=type(exc).__name__)
-            return None
+            return _DROPPED
         basis: CoverageBasis = (
             "filters_and_keywords"
             if filter_sets and keyword_specs
