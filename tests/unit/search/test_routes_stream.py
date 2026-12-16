@@ -20,7 +20,6 @@ from unittest.mock import MagicMock
 import pytest
 
 from search.errors import LlmBudgetExceededError
-from search.models import PhaseProgress
 from search.offload import LazySemaphore
 from search.routes import _search_stream
 from search.trace import PhaseStart
@@ -340,34 +339,6 @@ async def test_stream_recording_failure_does_not_break_the_stream(
 
     # The result frame is unaffected by the recording failure.
     assert lines[-1]["type"] == "result"
-
-
-@pytest.mark.anyio
-async def test_stream_sends_reading_progress_between_the_phases() -> None:
-    core = MagicMock()
-
-    def _answer(*, on_event: Any, **_kwargs: Any) -> Any:
-        on_event(PhaseStart("read", "Checking documents"))
-        on_event(PhaseProgress(phase="read", done=140, total=300))
-        return make_search_result()
-
-    core.answer.side_effect = _answer
-
-    resp = await _search_stream(_request(), core, _noop_semaphore(), asker=None)
-    lines = await _lines(resp)
-
-    assert [line["type"] for line in lines] == [
-        "phase_start",
-        "phase_progress",
-        "result",
-    ]
-    assert lines[1] == {
-        "type": "phase_progress",
-        "seq": 2,
-        "phase": "read",
-        "done": 140,
-        "total": 300,
-    }
 
 
 @pytest.mark.anyio

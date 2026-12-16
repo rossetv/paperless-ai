@@ -8,9 +8,9 @@ import pytest
 
 from appdb.connection import connect
 from appdb.schema import ensure_schema
+from search import cache as cache_module
 from search.cache import (
     SearchResultCache,
-    answer_store,
     build_cache_key,
     configure_answer_store,
     get_search_result_cache,
@@ -18,21 +18,16 @@ from search.cache import (
     settings_fingerprint,
     tidy_answer_store,
 )
+from search import agent
+from search.agent import AgentResult
+from search.core import SearchCore
+from search.models import CostSummary, TokenUsage
 from tests.helpers.factories import (
-    make_chunk_hit,
-    make_facet_set,
     make_index_stats,
-    make_indexed_document,
     make_search_result,
     make_search_settings,
     make_settings,
 )
-from tests.helpers.llm import (
-    ScriptedLLMClient,
-    answered_response_json,
-    planner_response_json,
-)
-from tests.helpers.search import build_search_core
 
 
 @pytest.fixture
@@ -174,22 +169,11 @@ class TestTidySetReads:
         assert _set_rows(app_db) == (1, 1)
 
 
-def test_an_answer_that_read_fewer_documents_is_not_served_for_more(app_db) -> None:
-    def key(read_limit):
-        return build_cache_key(
-            query="q", filters=None, index_version="1:1", read_limit=read_limit
-        )
-
-    _cache(app_db).put(key(300), make_search_result(answer="kept"))
-    assert _cache(app_db).get(key(812)) is None
-    assert _cache(app_db).get(key(300)) is not None
-
-
 def test_the_answer_store_names_where_answers_persist(app_db) -> None:
     configure_answer_store(app_db, "f1")
-    assert answer_store() == (app_db, "f1")
+    assert cache_module._answer_store == (app_db, "f1")
     reset_search_result_cache()
-    assert answer_store() is None
+    assert cache_module._answer_store is None
 
 
 class TestUnreadableSource:
@@ -297,7 +281,7 @@ class TestFingerprint:
 
     @pytest.mark.parametrize(
         "module",
-        ["search.prompts", "search.planner", "search.synthesizer", "search.core"],
+        ["search.agent", "search.agent_prompt", "search.agent_tools", "search.core"],
     )
     def test_a_change_to_answer_code_changes_the_fingerprint(
         self, monkeypatch, module
@@ -325,49 +309,52 @@ class TestFingerprint:
         )
 
 
-def _store_reader() -> MagicMock:
+def _core() -> SearchCore:
     store_reader = MagicMock()
-    store_reader.list_facets.return_value = make_facet_set()
-    store_reader.vector_search.return_value = [
-        make_chunk_hit(chunk_id=1, document_id=1)
-    ]
-    store_reader.keyword_search.return_value = []
-    store_reader.get_documents.return_value = [make_indexed_document()]
     store_reader.get_stats.return_value = make_index_stats(
         document_count=3, chunk_count=10
     )
-    return store_reader
-
-
-def _core(llm_client: ScriptedLLMClient):
-    return build_search_core(
-        settings=make_search_settings(SEARCH_CACHE_TTL_SECONDS=14400),
-        llm_client=llm_client,
-        store_reader=_store_reader(),
-        embedding_client=MagicMock(embed=MagicMock(return_value=[[0.1, 0.2, 0.3]])),
+    return SearchCore(
+        make_search_settings(SEARCH_CACHE_TTL_SECONDS=14400), store_reader, MagicMock()
     )
 
 
-def _answered_client() -> ScriptedLLMClient:
-    return ScriptedLLMClient(
-        planner_response=planner_response_json(),
-        synthesiser_responses=[answered_response_json("Kept [1].", citations=[1])],
-    )
+class _Agent:
+    """Stands in for run_agent and counts the questions it is asked."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def __call__(self, core, **kwargs):
+        self.calls += 1
+        return AgentResult(
+            answer="Kept [doc 1].",
+            blocks=[],
+            source_ids=[],
+            items=[],
+            steps=[],
+            usage=CostSummary(
+                tokens=TokenUsage(0, 0, 0, 0), usd=0.0, local=False, llm_calls=1
+            ),
+            budget_reached=False,
+            not_found=False,
+        )
 
 
-def test_after_a_restart_a_repeat_question_makes_no_llm_calls(app_db) -> None:
+def test_after_a_restart_a_repeat_question_makes_no_model_call(
+    app_db, monkeypatch
+) -> None:
+    agent_calls = _Agent()
+    monkeypatch.setattr(agent, "run_agent", agent_calls)
     configure_answer_store(app_db, "f1")
-    _core(_answered_client()).answer("my boiler model", asker="Alice")
+    _core().answer("my boiler model", asker="Alice")
 
     # A restart: the in-memory cache and every core are gone.
     reset_search_result_cache()
     configure_answer_store(app_db, "f1")
-    llm_client = _answered_client()
     events: list = []
-    result = _core(llm_client).answer(
-        "my boiler model", asker="Alice", on_event=events.append
-    )
+    result = _core().answer("my boiler model", asker="Alice", on_event=events.append)
 
-    assert llm_client.total_calls == 0
-    assert result.answer == "Kept [1]."
+    assert agent_calls.calls == 1
+    assert result.answer == "Kept [doc 1]."
     assert any(getattr(e, "phase", None) == "cache" for e in events)

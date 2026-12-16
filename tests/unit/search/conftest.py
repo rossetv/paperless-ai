@@ -9,39 +9,12 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import MagicMock
 
-from search.planner import QueryPlanner
-from search.synthesizer import Synthesizer
-from tests.helpers.llm import make_chat_completion
 from tests.helpers.search import build_search_core
 
 __all__ = [
-    "build_planner",
     "build_search_core",
-    "build_synthesizer",
     "build_test_client",
 ]
-
-
-def build_planner(settings: MagicMock, response_content: str | None) -> QueryPlanner:
-    """Build a QueryPlanner whose ``_create_completion`` returns *response_content*.
-
-    For multi-call ``side_effect`` scenarios (model fallback), build a bare
-    ``QueryPlanner`` and assign ``_create_completion`` directly.
-    """
-    planner = QueryPlanner(settings)
-    planner._create_completion = MagicMock(  # type: ignore[method-assign]
-        return_value=make_chat_completion(response_content)
-    )
-    return planner
-
-
-def build_synthesizer(settings: MagicMock, response_content: str | None) -> Synthesizer:
-    """Build a Synthesizer whose ``_create_completion`` returns *response_content*."""
-    synthesizer = Synthesizer(settings)
-    synthesizer._create_completion = MagicMock(  # type: ignore[method-assign]
-        return_value=make_chat_completion(response_content)
-    )
-    return synthesizer
 
 
 def build_test_client(

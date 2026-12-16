@@ -10,13 +10,12 @@ from search.pricing_book import (
     reset_current_price_book,
     set_current_price_book,
 )
-from search.trace import PhaseStart, _Telemetry
+from search.trace import _Telemetry
 
 
 def test_done_summarises_sink_prices_and_emits():
     events = []
     tele = _Telemetry(on_event=events.append)
-    tele.start("judge", "Judging relevance")
     sink = [
         LlmCallUsage(
             model="gpt-5.4-mini",
@@ -35,8 +34,7 @@ def test_done_summarises_sink_prices_and_emits():
         started=0.0,
         now=lambda: 0.05,
     )
-    assert isinstance(events[0], PhaseStart) and events[0].phase == "judge"
-    rec = events[1]
+    rec = events[0]
     assert isinstance(rec, PhaseRecord)
     assert rec.detail == {"kept": 2, "model": "gpt-5.4-mini"}
     assert rec.tokens == TokenUsage(

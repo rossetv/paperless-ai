@@ -107,7 +107,7 @@ def core(app_db: str) -> SearchCore:
     reset_search_result_cache()
     configure_answer_store(app_db, "fingerprint")
     settings = make_search_settings(SEARCH_CACHE_TTL_SECONDS=3600)
-    return SearchCore(settings, store, None, MagicMock(), None)
+    return SearchCore(settings, store, MagicMock())
 
 
 def _fake(monkeypatch: pytest.MonkeyPatch, *answers: str, **kw: Any) -> FakeAgent:
@@ -341,7 +341,7 @@ def test_keyword_listing_with_a_document_scope_lists_only_scoped_documents(
         )
     writer.close()
     reader = open_reader(db)
-    core = SearchCore(make_search_settings(), reader, None, MagicMock(), None)
+    core = SearchCore(make_search_settings(), reader, MagicMock())
     scope = SearchFilters(
         date_from=None,
         date_to=None,
@@ -370,3 +370,182 @@ def test_a_search_during_an_index_rebuild_says_the_index_is_not_ready(
     with pytest.raises(SchemaNotReadyError):
         _ask(core, app_db, "Anything?")
     assert fake.calls == []
+
+
+def _settings_core(app_db: str, **overrides: Any) -> SearchCore:
+    store = MagicMock()
+    store.get_stats.return_value = make_index_stats(document_count=3, chunk_count=9)
+    store.get_documents.return_value = [make_indexed_document(document_id=7)]
+    settings = make_search_settings(**{"SEARCH_CACHE_TTL_SECONDS": 3600, **overrides})
+    return SearchCore(settings, store, MagicMock())
+
+
+def test_another_asker_does_not_get_the_first_askers_cached_answer(
+    core, app_db, monkeypatch
+) -> None:
+    fake = _fake(monkeypatch, "For Alice.", "For Bob.")
+
+    _ask(core, app_db, "my passport", asker="Alice")
+    bob = _ask(core, app_db, "my passport", asker="Bob")
+
+    assert len(fake.calls) == 2
+    assert bob.answer == "For Bob."
+
+
+def test_a_zero_cache_lifetime_always_asks_the_agent(app_db, monkeypatch) -> None:
+    reset_search_result_cache()
+    fake = _fake(monkeypatch, "One.", "Two.")
+    off = _settings_core(app_db, SEARCH_CACHE_TTL_SECONDS=0)
+
+    _ask(off, app_db, "a query")
+    _ask(off, app_db, "a query")
+
+    assert len(fake.calls) == 2
+
+
+def test_a_core_retired_by_a_settings_save_does_not_fill_the_new_cache(
+    app_db, monkeypatch
+) -> None:
+    reset_search_result_cache()
+    fake = _fake(monkeypatch, "Old.", "New.", "Newer.")
+    old = _settings_core(app_db)
+    reset_search_result_cache()
+    new = _settings_core(app_db)
+
+    _ask(old, app_db, "a query")
+    _ask(new, app_db, "a query")
+    _ask(new, app_db, "a query")
+
+    assert len(fake.calls) == 2
+
+
+def test_an_unreadable_index_version_skips_the_cache_instead_of_failing(
+    core, app_db, monkeypatch
+) -> None:
+    from store import StoreError
+
+    fake = _fake(monkeypatch, "One.", "Two.")
+    core._store_reader.get_stats.side_effect = StoreError("unreadable")
+
+    _ask(core, app_db, "a query")
+    _ask(core, app_db, "a query")
+
+    assert len(fake.calls) == 2
+
+
+def test_an_answer_cached_yesterday_is_not_served_today(
+    core, app_db, monkeypatch
+) -> None:
+    from datetime import date
+
+    class Clock(date):
+        day = date(2031, 3, 9)
+
+        @classmethod
+        def today(cls) -> date:
+            return cls.day
+
+    monkeypatch.setattr("search.core.date", Clock)
+    fake = _fake(monkeypatch, "One.", "Two.")
+
+    _ask(core, app_db, "what did I spend last month?")
+    Clock.day = date(2031, 3, 10)
+    _ask(core, app_db, "what did I spend last month?")
+
+    assert len(fake.calls) == 2
+
+
+def test_a_cache_hit_emits_one_cache_phase_carrying_the_original_cost(
+    core, app_db, monkeypatch
+) -> None:
+    _fake(monkeypatch, "Once.")
+    _ask(core, app_db, "a query")
+    events: list[object] = []
+
+    _ask(core, app_db, "a query", on_event=events.append)
+
+    (record,) = [e for e in events if isinstance(e, PhaseRecord)]
+    assert record.phase == "cache"
+    assert record.detail["original_cost"]["tokens"]["total"] == 1200
+    assert record.detail["original_cost"]["usd"] == 0.25
+    assert record.cost is not None
+    assert record.cost.usd == 0.0
+
+
+def test_logs_carry_the_question_length_never_its_text(
+    core, app_db, monkeypatch
+) -> None:
+    import structlog
+
+    _fake(monkeypatch, "Once.")
+    question = "what did SECRET-QUESTION-c4 cost"
+
+    with structlog.testing.capture_logs() as logs:
+        _ask(core, app_db, question)
+        _ask(core, app_db, question)
+
+    assert "SECRET" not in repr(logs)
+    hit = next(e for e in logs if e["event"] == "search.cache_hit")
+    assert hit["query_length"] == len(question)
+
+
+def _credit_errors() -> list[Exception]:
+    import anthropic
+    import httpx
+    import openai
+
+    quota = openai.RateLimitError(
+        message="You exceeded your current quota",
+        response=MagicMock(status_code=429, headers={}),
+        body={"code": "insufficient_quota"},
+    )
+    message = "Your credit balance is too low to access the Anthropic API."
+    credit = anthropic.BadRequestError(
+        message,
+        response=httpx.Response(
+            400, request=httpx.Request("POST", "https://api.example/v1/messages")
+        ),
+        body={
+            "type": "error",
+            "error": {"type": "invalid_request_error", "message": message},
+        },
+    )
+    return [quota, credit]
+
+
+@pytest.mark.parametrize("which", [0, 1], ids=["openai", "claude"])
+def test_a_model_account_out_of_credit_fails_the_ask_and_charges_what_was_spent(
+    core, app_db, monkeypatch, which
+) -> None:
+    from common.llm import LlmCallUsage
+    from search.errors import ProviderOutOfCreditError
+
+    def refuse(_core: Any, **kwargs: Any) -> AgentResult:
+        kwargs["usage_sink"].append(LlmCallUsage("m", "openai", 10, 5, 0, 15))
+        raise _credit_errors()[which]
+
+    monkeypatch.setattr(agent, "run_agent", refuse)
+    spent: list[int] = []
+
+    with pytest.raises(ProviderOutOfCreditError):
+        _ask(core, app_db, "a query", on_usage=lambda u: spent.append(u.total))
+
+    assert spent == [15]
+
+
+def test_any_other_model_error_is_not_called_out_of_credit(
+    core, app_db, monkeypatch
+) -> None:
+    import openai
+
+    def fail(_core: Any, **kwargs: Any) -> AgentResult:
+        raise openai.RateLimitError(
+            message="slow down",
+            response=MagicMock(status_code=429, headers={}),
+            body={"code": "rate_limit_exceeded"},
+        )
+
+    monkeypatch.setattr(agent, "run_agent", fail)
+
+    with pytest.raises(openai.RateLimitError):
+        _ask(core, app_db, "a query")

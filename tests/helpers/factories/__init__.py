@@ -24,13 +24,11 @@ from tests.helpers.factories._core import (
     make_store_settings,
 )
 from tests.helpers.factories._search import (
-    make_answered,
     make_chunk_hit,
     make_facet_set,
     make_filter_candidates,
     make_index_stats,
     make_indexed_document,
-    make_needs_more,
     make_planned_spec,
     make_relevance_thresholds,
     make_retrieval_plan,
@@ -44,7 +42,6 @@ from tests.helpers.factories._search import (
 
 __all__ = [
     "DEFAULT_EMBEDDING_DIMENSIONS",
-    "make_answered",
     "make_chunk_hit",
     "make_chunk_input",
     "make_chunks",
@@ -56,7 +53,6 @@ __all__ = [
     "make_filter_candidates",
     "make_index_stats",
     "make_indexed_document",
-    "make_needs_more",
     "make_paperless_document",
     "make_planned_spec",
     "make_png_bytes",

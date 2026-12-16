@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from store.models import ChunkHit
 from search.models import RetrievalSignal, RetrievalSpec
-from search.core import _is_irrelevant
 from search.retriever import Retriever
 from store.reader import SearchFilters
 from tests.helpers.factories import make_chunk_hit, make_search_settings
@@ -369,7 +368,6 @@ def test_a_hit_on_any_one_word_is_not_a_keyword_hit() -> None:
     )
 
     assert signal.has_keyword_hit is False
-    assert _is_irrelevant(signal, min_similarity=0.5)
 
 
 def test_any_word_search_is_skipped_when_every_word_search_fills_its_chunk_limit() -> (
