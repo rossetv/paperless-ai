@@ -940,9 +940,16 @@ _QUALIFIED = frozenset(
 _REPEATED_CITE = re.compile(r"\[(\d+)\]((?:\s*\([^()]*\))?)\s*\[\1\]")
 
 
-def _partial_note(facts: SetFacts, one_figure: bool) -> str:
-    """The one sentence saying how much of the set has been checked."""
-    verdict = "this figure is" if one_figure else "these figures are"
+def _partial_note(facts: SetFacts, figures: int) -> str:
+    """The one sentence saying how much of the set has been checked, for an
+    answer stating *figures* figures (none: the answer itself)."""
+    verdict = (
+        "this answer is"
+        if figures == 0
+        else "this figure is"
+        if figures == 1
+        else "these figures are"
+    )
     if facts.checked == 0:
         if facts.matched == 1:
             return (
@@ -966,14 +973,8 @@ def _with_note(text: str, note: str) -> str:
     return f"{text}{'' if text.endswith(('.', '!', '?')) else '.'} {note}"
 
 
-def fill_placeholders(text: str, facts: SetFacts) -> str:
-    """*text* with each ``{{name}}`` replaced by its value; an unknown one,
-    or one with no value, is removed.
-
-    When documents are still unchecked and the text states a figure, one
-    sentence says how many were checked, unless the text already gives both
-    counts. A document cited by a value is not cited again right after it.
-    """
+def _fill(text: str, facts: SetFacts) -> tuple[str, bool]:
+    """*text* filled in, and whether it now carries the partial sentence."""
     values = placeholder_values(facts)
     used = {m.group(1).lower() for m in _PLACEHOLDER.finditer(text)}
     filled = _PLACEHOLDER.sub(lambda m: values.get(m.group(1).lower(), ""), text)
@@ -983,14 +984,33 @@ def fill_placeholders(text: str, facts: SetFacts) -> str:
     if certain:
         stated.discard(facts.intent)
     if facts.checked < facts.matched and stated and not {"checked", "matched"} <= used:
-        one = len(stated) == 1 and len(facts.totals) <= 1
-        filled = _with_note(filled, _partial_note(facts, one))
-    return filled
+        figures = 1 if len(stated) == 1 and len(facts.totals) <= 1 else 2
+        return _with_note(filled, _partial_note(facts, figures)), True
+    return filled, False
+
+
+def fill_placeholders(text: str, facts: SetFacts) -> str:
+    """*text* with each ``{{name}}`` replaced by its value; an unknown one,
+    or one with no value, is removed.
+
+    When documents are still unchecked and the text states a figure, one
+    sentence says how many were checked, unless the text already gives both
+    counts. A document cited by a value is not cited again right after it.
+    """
+    return _fill(text, facts)[0]
 
 
 def fallback_answer(facts: SetFacts) -> str:
     """A plain answer built from the values alone, for when writing one fails."""
     values = placeholder_values(facts)
+    if facts.checked == 0 and facts.matched > 0:
+        return (
+            f"None of the {facts.matched:,} documents that could match have been "
+            "checked yet, so I can't answer yet."
+            if facts.matched > 1
+            else "The 1 document that could match has not been checked yet, "
+            "so I can't answer yet."
+        )
     if not facts.decided:
         sentences = [
             "Which of the documents read count for this question could not be "
@@ -1016,11 +1036,9 @@ def fallback_answer(facts: SetFacts) -> str:
         sentences.append("{{excluded}}.")
     # A certain latest or earliest needs nothing past it read.
     certain = facts.intent in ("latest", "earliest") and facts.complete
-    text = fill_placeholders(" ".join(sentences), facts)
-    if facts.checked < facts.matched and not certain:
-        text = _with_note(
-            text, _partial_note(facts, not {"total", "change"} & values.keys())
-        )
+    text, noted = _fill(" ".join(sentences), facts)
+    if facts.checked < facts.matched and not certain and not noted:
+        text = _with_note(text, _partial_note(facts, 0))
     return text
 
 
