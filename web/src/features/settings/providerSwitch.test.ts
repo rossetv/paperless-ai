@@ -14,9 +14,6 @@ function entry(tag: string) {
     defaults: {
       ocr: { models: [`${tag}-ocr-a`, `${tag}-ocr-b`], effort: `${tag}-e1` },
       classify: { models: [`${tag}-cls`], effort: `${tag}-e2` },
-      planner: { model: `${tag}-plan`, effort: `${tag}-e3` },
-      notes: { model: `${tag}-notes` },
-      reader: { model: `${tag}-read` },
       answer: { model: `${tag}-ans`, effort: `${tag}-e5` },
     },
     models: [],

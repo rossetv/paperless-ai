@@ -334,7 +334,7 @@ describe('SetupWizard: connections', () => {
       },
     });
     expect(bodiesOf(calls, 'PUT /api/settings')[0]).toMatchObject({
-      changes: { OCR_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5', SEARCH_NOTES_PROVIDER: 'anthropic' },
+      changes: { OCR_PROVIDER: 'anthropic', SEARCH_ANSWER_MODEL: 'claude-opus-5-5' },
     });
   });
 

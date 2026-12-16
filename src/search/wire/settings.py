@@ -157,16 +157,10 @@ class StepModelsResponse(BaseModel):
 
 
 class StepModelResponse(BaseModel):
-    """A step that uses one model (the search planner, judge and answer)."""
+    """A step that uses one model (the search judge and answer)."""
 
     model: str
     effort: str
-
-
-class ReaderStepResponse(BaseModel):
-    """The set-question reader and the lookup noter: a model only, with no thinking setting."""
-
-    model: str
 
 
 class ProviderStepDefaults(BaseModel):
@@ -174,10 +168,7 @@ class ProviderStepDefaults(BaseModel):
 
     ocr: StepModelsResponse
     classify: StepModelsResponse
-    planner: StepModelResponse
     judge: StepModelResponse
-    reader: ReaderStepResponse
-    notes: ReaderStepResponse
     answer: StepModelResponse
 
 
