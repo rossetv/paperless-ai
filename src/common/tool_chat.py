@@ -50,7 +50,8 @@ from .retry import retry
 
 log = structlog.get_logger(__name__)
 
-Stop = Literal["tool", "end", "length"]
+# "length": the output limit was reached; "context": the context window was full.
+Stop = Literal["tool", "end", "length", "context"]
 
 # Ollama: "<model> does not support tools"; OpenAI words it as not supported.
 _NO_TOOLS = re.compile(
@@ -293,8 +294,10 @@ def _from_message(message: Any, model: str) -> tuple[AssistantTurn, LlmCallUsage
         if b.type == "tool_use"
     ]
     stop: Stop
-    if message.stop_reason in ("max_tokens", "model_context_window_exceeded"):
+    if message.stop_reason == "max_tokens":
         stop = "length"
+    elif message.stop_reason == "model_context_window_exceeded":
+        stop = "context"
     elif message.stop_reason == "tool_use" or calls:
         stop = "tool"
     else:

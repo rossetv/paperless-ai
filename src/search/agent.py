@@ -13,7 +13,7 @@ import json
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date
@@ -23,7 +23,12 @@ import structlog
 
 from common.tool_chat import AssistantTurn, ToolCall, ToolDef, run_turn
 from search.agent_prompt import AGENT_SYSTEM_PROMPT, user_message
-from search.agent_tools import AGENT_TOOLS, ToolContext, _within_ui_filters
+from search.agent_tools import (
+    AGENT_TOOLS,
+    ToolContext,
+    _within_ui_filters,
+    dumps_untrusted,
+)
 from search.blocks import validate_agent_blocks
 from search.sources import snippet_for
 from search.trace import _Telemetry
@@ -32,7 +37,7 @@ if TYPE_CHECKING:
     from common.config import Settings
     from common.llm import LlmCallUsage
     from search.core import SearchCore
-    from search.models import CostSummary
+    from search.models import CostSummary, SourceDocument
     from store import SearchFilters
 
 log = structlog.get_logger(__name__)
@@ -51,6 +56,7 @@ LAST_TURN_TEXT = (
 )
 SHORTENED_TEXT = "Earlier result shortened; call the tool again if you need it."
 CUT_TEXT = "\n[Cut here: the most this answer may read was reached.]"
+_SOURCE_PART_CHARS = 200
 _ANSWERED_TEXT = "Answer received."
 _NOT_RUN_TEXT = "Not run: the answer was already given."
 
@@ -136,6 +142,8 @@ class AgentResult:
     usage: CostSummary
     budget_reached: bool
     not_found: bool = False
+    # Only the model's reply was cut off; no search limit was reached.
+    cut_off: bool = False
     passages: dict[int, str] = field(default_factory=dict)
 
 
@@ -220,6 +228,7 @@ def run_agent(
         {"role": "user", "text": user_message(question, _today())},
     ]
     records: list[LlmCallUsage] = usage_sink if usage_sink is not None else []
+    earlier = _earlier_results(items)
     run = _Run(
         max_steps=int(getattr(settings, "SEARCH_AGENT_MAX_STEPS", 30)),
         max_chars=max(
@@ -237,14 +246,11 @@ def run_agent(
             if max_seconds is not None
             else int(getattr(settings, "SEARCH_AGENT_MAX_SECONDS", 240))
         ),
-        earlier_ids=set().union(
-            *(_result_ids(i["content"]) for i in items if i.get("role") == "tool")
-        ),
+        earlier_ids=set().union(*(_result_ids(text) for text in earlier)),
         within_filters=lambda ids: _within_filters(core, ids, ui_filters),
     )
-    for item in items:
-        if item.get("role") == "tool":
-            _note_passages(run.passages, item["content"])
+    for text in earlier:
+        _note_passages(run.passages, text)
     deadline = run.soft_deadline + (
         answer_seconds if answer_seconds is not None else _ANSWER_SECONDS
     )
@@ -279,7 +285,7 @@ def run_agent(
                     True,
                 )
             try:
-                turn = _turn(settings, convo, tools, deadline, records)
+                turn = _turn(settings, convo, tools, deadline, run)
             except Exception:
                 # Past a limit the person is owed an answer from what was
                 # found; before one, the failure is the answer's own.
@@ -297,6 +303,8 @@ def run_agent(
                     None,
                     True,
                 )
+            # A turn still cut off may end mid-answer, which is never shown as whole.
+            cut = turn.stop in ("length", "context")
             if turn.text.strip():
                 last_text = turn.text.strip()
             convo.append(
@@ -315,7 +323,16 @@ def run_agent(
             if not turn.tool_calls:
                 answer = turn.text.strip() or last_text or UNFINISHED_NOTE
                 return _finish(
-                    run, convo, records, send, turn_started, answer, [], None, limited
+                    run,
+                    convo,
+                    records,
+                    send,
+                    turn_started,
+                    answer,
+                    [],
+                    None,
+                    limited or cut,
+                    cut_off=cut and not limited and not run.out_of_tokens(),
                 )
             final = next((c for c in turn.tool_calls if c.name == FINAL_ANSWER), None)
             if final is not None:
@@ -343,8 +360,9 @@ def run_agent(
                         lambda ids: _readable_ids(run, ids),
                     ),
                     final.arguments.get("sources"),
-                    limited,
+                    limited or cut,
                     not_found=final.arguments.get("status") == "not_found",
+                    cut_off=cut and not limited and not run.out_of_tokens(),
                 )
             if limited and grace >= _GRACE_TURNS:
                 for call in turn.tool_calls:
@@ -477,9 +495,13 @@ def _turn(
     convo: list[dict[str, Any]],
     tools: list[ToolDef],
     deadline: float,
-    records: list[LlmCallUsage],
+    run: _Run,
 ) -> AssistantTurn:
-    """One model turn; a turn cut off by its token limit is asked once more with room."""
+    """One model turn; a turn cut off by its output limit is asked once more with room.
+
+    A full context window is not: more room to write would not help. Nor is a
+    turn that spent the token allowance, which leaves no room for another.
+    """
 
     def send(max_tokens: int) -> AssistantTurn:
         return run_turn(
@@ -492,11 +514,13 @@ def _turn(
             max_tokens=max_tokens,
             step="search_agent",
             deadline=deadline,
-            usage_sink=records,
+            usage_sink=run.records,
         )
 
     turn = send(_MAX_TOKENS)
-    return send(_LONG_MAX_TOKENS) if turn.stop == "length" else turn
+    if turn.stop == "length" and not run.out_of_tokens():
+        return send(_LONG_MAX_TOKENS)
+    return turn
 
 
 def _call_tool(
@@ -580,6 +604,44 @@ def _summary(tool: str, args: dict[str, Any]) -> str:
     if tool == "list_filters":
         return "Listed filters"
     return f"Called {tool}"
+
+
+def answered_item(answer: str, sources: Sequence[SourceDocument]) -> dict[str, Any]:
+    """The item that records *answer* given without a run, such as from the cache.
+
+    It is plain assistant text, which every provider takes back without the
+    thinking a tool call would need, ending with a list of its *sources* as a
+    run's results would have named them. Their passages are kept beside it,
+    never sent, so a follow-up may cite them as it could after that run.
+    """
+    lines = [
+        " · ".join(
+            [f"- [doc {s.document_id}]"]
+            + [
+                " ".join(part.split())[:_SOURCE_PART_CHARS]
+                for part in (s.title, s.correspondent, (s.created or "")[:10])
+                if part and part.strip()
+            ]
+        )
+        for s in sources
+    ]
+    found = [{"document_id": s.document_id, "snippet": s.snippet} for s in sources]
+    return {
+        "role": "assistant",
+        "text": "\n".join([answer, "", "Sources:", *lines]) if lines else answer,
+        "tool_calls": [],
+        "raw": None,
+        "sources": dumps_untrusted({"sources": found}, ("sources",)),
+    }
+
+
+def _earlier_results(items: list[dict[str, Any]]) -> list[str]:
+    """Each earlier tool result, and the sources kept with an answer given without a run."""
+    return [
+        i["content"] if i.get("role") == "tool" else i["sources"]
+        for i in items
+        if i.get("role") == "tool" or isinstance(i.get("sources"), str)
+    ]
 
 
 def _tool_item(call: ToolCall, content: str) -> dict[str, Any]:
@@ -731,6 +793,7 @@ def _finish(
     budget_reached: bool,
     *,
     not_found: bool = False,
+    cut_off: bool = False,
 ) -> AgentResult:
     begun = AgentStep("answer", FINAL_ANSWER, "Wrote the answer", {}, 0, started)
     send(begun)
@@ -758,4 +821,5 @@ def _finish(
         usage=telemetry.cost_summary(),
         budget_reached=budget_reached,
         not_found=not_found,
+        cut_off=cut_off,
     )

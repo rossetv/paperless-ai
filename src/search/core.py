@@ -31,14 +31,15 @@ import structlog
 
 from appdb import conversations
 from appdb.connection import connect
-from common.anthropic_chat import is_credit_exhausted
+from common.anthropic_chat import ModelRefusal, is_credit_exhausted
+from common.llm import RETRYABLE_PROVIDER_EXCEPTIONS
 from search.agent_prompt import user_message
 from search.cache import (
     build_cache_key,
     cache_generation,
     get_search_result_cache,
 )
-from search.errors import ProviderOutOfCreditError
+from search.errors import ProviderOutOfCreditError, SearchError
 from search.fetch import assemble_fetched
 from search.models import (
     ClarifyNeeded,
@@ -94,6 +95,32 @@ _CLARIFY_ANSWER = (
 _LIMIT_REASON = (
     "the search limits set in Settings were reached before everything could be checked"
 )
+
+_CUT_OFF_REASON = (
+    "the answer was too long and was cut off; ask for a shorter answer or a "
+    "narrower question"
+)
+
+_REFUSED = (
+    "The AI model declined to answer this question. Try asking it in other words."
+)
+_BUSY = (
+    "The AI service is busy or could not be reached, so no answer came back. "
+    "Try again in a few minutes."
+)
+_TURNED_DOWN = (
+    "The AI service turned this question down, so no answer came back. Try "
+    "again; if it keeps happening, ask whoever runs this app to check its AI "
+    "settings."
+)
+
+
+class AnswerModelError(SearchError):
+    """The answer model refused the question or failed after its retries.
+
+    The message says what happened and whether to try again or rephrase, and
+    is safe to show the person.
+    """
 
 
 class _UsageSink(list["LlmCallUsage"]):
@@ -275,12 +302,7 @@ class SearchCore:
                             "role": "user",
                             "text": user_message(query, date.today().isoformat()),
                         },
-                        {
-                            "role": "assistant",
-                            "text": cached.answer,
-                            "tool_calls": [],
-                            "raw": None,
-                        },
+                        agent.answered_item(cached.answer, cached.sources),
                     ]
                     turns: list[dict[str, Any]] = [
                         *thread.turns,
@@ -316,12 +338,17 @@ class SearchCore:
                 answer_seconds=answer_seconds,
                 token_allowance=token_allowance,
             )
-        except (openai.RateLimitError, anthropic.APIError) as exc:
+        except ModelRefusal:
+            log.warning("search.answer_model_refused", exc_info=True)
+            raise AnswerModelError(_REFUSED) from None
+        except (openai.APIError, anthropic.APIError) as exc:
             # Said plainly, not as a failed search or an answer from nothing.
             if _out_of_credit(exc):
                 log.warning("search.provider_out_of_credit")
                 raise ProviderOutOfCreditError from None
-            raise
+            log.warning("search.answer_model_failed", exc_info=True)
+            busy = isinstance(exc, RETRYABLE_PROVIDER_EXCEPTIONS)
+            raise AnswerModelError(_BUSY if busy else _TURNED_DOWN) from None
         steps = tuple(
             _answer_record(step, run.usage)
             if step.kind == "answer"
@@ -348,7 +375,13 @@ class SearchCore:
                 if run.not_found
                 else "direct"
             ),
-            status_reason=_LIMIT_REASON if run.budget_reached else None,
+            status_reason=(
+                _CUT_OFF_REASON
+                if run.cut_off
+                else _LIMIT_REASON
+                if run.budget_reached
+                else None
+            ),
             blocks=tuple(run.blocks),
             steps=steps,
         )

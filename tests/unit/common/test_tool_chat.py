@@ -261,6 +261,13 @@ class TestAnthropic:
 
         assert _turn("anthropic", [{"role": "user", "text": "Q"}]).stop == "length"
 
+    def test_a_full_context_window_reads_apart_from_the_output_limit(self):
+        stop = "model_context_window_exceeded"
+        client, _ = _anthropic_client([_message([], stop)])
+        set_chat_client("anthropic", client)
+
+        assert _turn("anthropic", [{"role": "user", "text": "Q"}]).stop == "context"
+
     @staticmethod
     def _rejection(message: str) -> openai.BadRequestError:
         request = httpx.Request("POST", "https://api.invalid/v1/chat/completions")

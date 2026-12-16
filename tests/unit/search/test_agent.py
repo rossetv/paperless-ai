@@ -216,6 +216,7 @@ def test_each_ceiling_still_ends_in_the_last_text(tools, monkeypatch, ceiling) -
     result = _run(model, monkeypatch, settings=_settings(**ceiling))
 
     assert result.budget_reached is True
+    assert result.cut_off is False
     assert result.answer == "Found part of it."
     assert LIMIT_TEXT in [i["content"] for i in result.items if i["role"] == "tool"]
     # Two turns once the limit is reached, then the loop stops; a result cut
@@ -366,6 +367,32 @@ def test_a_length_stop_asks_again_with_more_room(tools, monkeypatch) -> None:
     first, second = (r["max_tokens"] for r in model.requests)
     assert second > first
     assert len(model.requests) == 2
+    assert result.budget_reached is False
+
+
+def test_a_full_context_window_is_not_asked_again_and_the_answer_is_partial(
+    tools, monkeypatch
+) -> None:
+    model = FakeModel(_turn("Cut off mid", stop="context"), _turn("Unwanted."))
+    result = _run(model, monkeypatch)
+
+    assert len(model.requests) == 1
+    assert result.answer == "Cut off mid"
+    assert result.budget_reached is True
+    assert result.cut_off is True
+
+
+@pytest.mark.parametrize("final", [False, True], ids=["text", "final_answer"])
+def test_an_answer_still_cut_off_with_more_room_is_partial(
+    tools, monkeypatch, final
+) -> None:
+    calls = [_call("final_answer", "f", answer="Cut off mid")] if final else None
+    model = FakeModel(_turn("" if final else "Cut off mid", calls, stop="length"))
+    result = _run(model, monkeypatch)
+
+    assert len(model.requests) == 2
+    assert result.answer == "Cut off mid"
+    assert result.budget_reached is True
 
 
 def test_steps_are_emitted_in_order_as_they_start_and_end(tools, monkeypatch) -> None:
@@ -702,6 +729,19 @@ def test_the_turn_that_crosses_the_token_allowance_leaves_one_answer_turn(
     assert len(model.requests) == 3
     assert result.answer == "Found part of it."
     assert result.budget_reached is True
+
+
+def test_a_cut_off_turn_past_the_token_allowance_is_not_asked_again(
+    tools, monkeypatch
+) -> None:
+    # Each fake model call spends 120 tokens.
+    model = FakeModel(_turn("Cut off mid", stop="length"), _turn("Unwanted."))
+    result = _run(model, monkeypatch, token_allowance=100)
+
+    assert len(model.requests) == 1
+    assert result.answer == "Cut off mid"
+    assert result.budget_reached is True
+    assert result.cut_off is False
 
 
 def test_no_token_allowance_sets_no_token_ceiling(tools, monkeypatch) -> None:
