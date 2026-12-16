@@ -35,7 +35,7 @@ from common.llm import (
 )
 from search.errors import ProviderOutOfCreditError
 from search.facts import answer_status as facts_answer_status
-from search.facts import fallback_answer, fill_placeholders
+from search.facts import PLACEHOLDERS, fallback_answer, fill_placeholders
 from search.models import (
     Answered,
     AnswerOutcome,
@@ -82,7 +82,7 @@ _FALLBACK_EXPLORATORY_ADJUSTMENT = (
 )
 
 _INLINE_CITATION = re.compile(r"\[(\d+)\]")
-_PLACEHOLDER_OR_CITATION = re.compile(r"\{\{[^{}]*\}\}|\[\d+\]")
+_PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_]+)\s*\}\}")
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
 
@@ -100,15 +100,21 @@ class SetAnswer:
     written: bool
 
 
-def _writes_own_number(prose: str, question: str) -> bool:
-    """Whether *prose* holds a number outside its placeholders and citations
-    that the question did not give (a year it names, say).
+def _writes_own_number(prose: str, question: str, row_ids: set[int]) -> bool:
+    """Whether *prose* holds a number the question did not give (a year it
+    names, say), outside its real placeholders and its citations of *row_ids*.
 
     Every figure must come from a placeholder, so a number the model wrote
-    itself, right or wrong, can never reach the answer as a total.
+    itself, right or wrong, dressed as a placeholder or a citation or not, can
+    never reach the answer as a total.
     """
     allowed = set(_NUMBER.findall(question))
-    bare = _PLACEHOLDER_OR_CITATION.sub(" ", prose)
+    bare = _PLACEHOLDER.sub(
+        lambda m: " " if m.group(1).lower() in PLACEHOLDERS else m.group(0), prose
+    )
+    bare = _INLINE_CITATION.sub(
+        lambda m: " " if int(m.group(1)) in row_ids else m.group(0), bare
+    )
     return any(number not in allowed for number in _NUMBER.findall(bare))
 
 
@@ -323,10 +329,16 @@ class Synthesizer(OpenAIChatMixin):
             usage_sink=usage_sink,
             cache_key="search-set-answer",
         )
-        prose = self._set_prose(query, raw_content, outcomes)
-        written = prose is not None
-        answer = fill_placeholders(prose, facts) if prose else fallback_answer(facts)
         rows = {row.id for row in facts.rows}
+        prose = self._set_prose(query, raw_content, outcomes, rows)
+        answer = fill_placeholders(prose, facts) if prose else ""
+        if prose and ("{{" in answer or "}}" in answer):
+            log.warning(
+                "synthesiser.set_answer_fallback", reason="malformed placeholder"
+            )
+            answer = ""
+        written = bool(answer)
+        answer = answer or fallback_answer(facts)
         cited = (int(found) for found in _INLINE_CITATION.findall(answer))
         return SetAnswer(
             answer=answer,
@@ -336,7 +348,7 @@ class Synthesizer(OpenAIChatMixin):
         )
 
     def _set_prose(
-        self, query: str, raw: str | None, outcomes: list[str]
+        self, query: str, raw: str | None, outcomes: list[str], row_ids: set[int]
     ) -> str | None:
         """The model's prose with its placeholders, or ``None`` to fall back."""
         if raw is None:
@@ -357,7 +369,7 @@ class Synthesizer(OpenAIChatMixin):
         if not isinstance(prose, str) or not prose.strip():
             log.warning("synthesiser.set_answer_fallback", reason="unparseable reply")
             return None
-        if _writes_own_number(prose, query):
+        if _writes_own_number(prose, query, row_ids):
             log.warning(
                 "synthesiser.set_answer_fallback", reason="wrote a number itself"
             )
