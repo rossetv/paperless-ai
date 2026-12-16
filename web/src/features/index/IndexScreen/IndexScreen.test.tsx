@@ -98,7 +98,7 @@ function load(
   mocks.failed = {
     isError: false,
     data: { documents: overrides.failed ?? FAILED },
-    refetch: vi.fn(),
+    refetch: vi.fn().mockResolvedValue({ data: undefined }),
   };
   mocks.activity = { isError: false, data: { cycles: overrides.cycles ?? [] }, refetch: vi.fn() };
   mocks.stats = { data: STATS, refetch: vi.fn() };
@@ -415,7 +415,7 @@ describe('IndexScreen', () => {
 
     afterEach(() => vi.useRealTimers());
 
-    it('stays busy until a newer cycle appears, then says what it found', () => {
+    it('stays busy until a newer cycle appears, then says what it found', async () => {
       const refresh = start();
       act(() => vi.advanceTimersByTime(30_000));
       expect(screen.getByRole('button', { name: 'Checking…' })).toBeDisabled();
@@ -425,41 +425,47 @@ describe('IndexScreen', () => {
         data: { cycles: [{ ...REBUILD_CYCLE, id: 7, kind: 'sweep', summary: { pruned: 0 } }, { ...REBUILD_CYCLE, id: 6, summary: { indexed: 2 }, detail: 'indexed 2, 0 failed' }, { ...REBUILD_CYCLE, id: 5 }] },
         refetch: vi.fn(),
       };
-      refresh();
+      await act(async () => refresh());
       expect(screen.getByRole('button', { name: 'Check Paperless now' })).toBeEnabled();
       expect(screen.getByText('Checked Paperless: 2 documents indexed.')).toBeInTheDocument();
     });
 
-    it('says Paperless is still not answering when the same outage row is moved on by the check', () => {
+    it('says Paperless is still not answering when the same outage row is moved on by the check', async () => {
       const outage = { ...REBUILD_CYCLE, id: 6, ok: false, summary: {}, detail: 'retrying after error: Paperless is not answering', finished_at: '2026-12-15T09:00:00Z' };
       const refresh = start([outage]);
       act(() => vi.advanceTimersByTime(5_000));
       expect(screen.getByRole('button', { name: 'Checking…' })).toBeDisabled();
       mocks.activity = { isError: false, data: { cycles: [{ ...outage, finished_at: '2026-12-15T09:05:00Z' }] }, refetch: vi.fn() };
-      refresh();
+      await act(async () => refresh());
       expect(screen.getByText('Paperless is still not answering.')).toBeInTheDocument();
     });
 
-    it('says what a failed sync could not index in plain words', () => {
-      const refresh = start();
+    /** Finishes the check with a sync that failed `failed` documents, the failed list then holding `after`. */
+    async function finish(failed: number, after: number[]): Promise<void> {
+      const refresh = start([{ ...REBUILD_CYCLE, id: 5, ok: false, summary: { indexed: 0, failed: 1 } }]);
+      const documents = after.map((id) => ({ ...FAILED[0]!, document_id: id }));
+      mocks.failed = { isError: false, data: { documents: FAILED }, refetch: vi.fn().mockResolvedValue({ data: { documents } }) };
       mocks.activity = {
         isError: false,
-        data: { cycles: [{ ...REBUILD_CYCLE, id: 6, ok: false, summary: { indexed: 0, failed: 1 }, detail: 'Index cycle failed' }, { ...REBUILD_CYCLE, id: 5 }] },
+        data: { cycles: [{ ...REBUILD_CYCLE, id: 6, ok: false, summary: { indexed: 0, failed }, detail: 'Index cycle failed' }, { ...REBUILD_CYCLE, id: 5 }] },
         refetch: vi.fn(),
       };
-      refresh();
-      expect(screen.getByText('Checked Paperless: 1 document couldn’t be indexed.')).toBeInTheDocument();
+      await act(async () => refresh());
+    }
+
+    it('says a document that failed before still could not be indexed', async () => {
+      await finish(1, [7]);
+      expect(screen.getByText('Checked Paperless: 1 document still couldn’t be indexed.')).toBeInTheDocument();
     });
 
-    it('says a failure the sync before it also had still could not be indexed', () => {
-      const refresh = start([{ ...REBUILD_CYCLE, id: 5, ok: false, summary: { indexed: 0, failed: 1 } }]);
-      mocks.activity = {
-        isError: false,
-        data: { cycles: [{ ...REBUILD_CYCLE, id: 6, ok: false, summary: { indexed: 0, failed: 1 }, detail: 'Index cycle failed' }, { ...REBUILD_CYCLE, id: 5, ok: false, summary: { indexed: 0, failed: 1 } }] },
-        refetch: vi.fn(),
-      };
-      refresh();
-      expect(screen.getByText('Checked Paperless: 1 document still couldn’t be indexed.')).toBeInTheDocument();
+    it('calls a different failed document new, though the count is the same', async () => {
+      await finish(1, [9]);
+      expect(screen.getByText('Checked Paperless: 1 new document couldn’t be indexed.')).toBeInTheDocument();
+    });
+
+    it('says how many of the failures are new when some are old', async () => {
+      await finish(2, [7, 9]);
+      expect(screen.getByText('Checked Paperless: 2 documents couldn’t be indexed, 1 of them new.')).toBeInTheDocument();
     });
 
     it('says the check is still running, with no verdict, when no cycle comes in time', () => {
