@@ -419,7 +419,7 @@ def test_part_coverage_drops_a_row_written_as_a_total() -> None:
     ]
     (table,) = read_blocks([_table(rows=rows)], SOURCES, aggregates=False)
     assert [row["cells"][0] for row in table["rows"]] == ["Premium"]  # type: ignore[index]
-    (whole,) = read_blocks([_table(rows=rows)], SOURCES)
+    (whole,) = read_blocks([_table(rows=rows, total=None)], SOURCES)
     assert len(whole["rows"]) == 2  # type: ignore[arg-type]
 
 
@@ -452,13 +452,45 @@ def test_part_coverage_drops_a_row_flagged_as_an_aggregate(label: str) -> None:
     assert all("aggregate" not in row for row in table["rows"])  # type: ignore[union-attr]
 
 
-def test_a_row_flagged_false_is_kept_whatever_its_name() -> None:
-    rows = [{"cells": ["Total", 120.0], "cite": [11], "aggregate": False}]
+def test_a_row_named_exactly_a_total_is_dropped_whatever_its_flag() -> None:
+    rows = [
+        {"cells": ["Premium", 120.0], "cite": [11], "aggregate": False},
+        {"cells": ["Total", 120.0], "cite": [11], "aggregate": False},
+    ]
     (table,) = read_blocks([_table(rows=rows)], SOURCES, aggregates=False)
-    assert len(table["rows"]) == 1  # type: ignore[arg-type]
+    assert [row["cells"][0] for row in table["rows"]] == ["Premium"]  # type: ignore[index]
 
 
-def test_a_named_row_flagged_false_is_kept() -> None:
-    rows = [{"cells": ["Total Gas & Power", 120.0], "cite": [11], "aggregate": False}]
-    (table,) = read_blocks([_table(rows=rows)], SOURCES, aggregates=False)
-    assert len(table["rows"]) == 1  # type: ignore[arg-type]
+def test_a_fact_named_exactly_a_total_is_dropped_whatever_its_flag() -> None:
+    facts = _facts(
+        items=[_fact("Policy number", aggregate=False), _fact("Sum", aggregate=False)]
+    )
+    (kept,) = read_blocks([facts], SOURCES, aggregates=False)
+    assert [i["label"] for i in kept["items"]] == ["Policy number"]  # type: ignore[index]
+
+
+def test_the_flag_decides_for_a_row_whose_name_only_starts_like_a_total() -> None:
+    def rows(flag: bool) -> list[dict[str, object]]:
+        return [
+            {"cells": ["Premium", 1.0], "cite": [11], "aggregate": False},
+            {"cells": ["Total Gas & Power", 2.0], "cite": [11], "aggregate": flag},
+        ]
+
+    (kept,) = read_blocks([_table(rows=rows(False))], SOURCES, aggregates=False)
+    (dropped,) = read_blocks([_table(rows=rows(True))], SOURCES, aggregates=False)
+    assert len(kept["rows"]) == 2  # type: ignore[arg-type]
+    assert len(dropped["rows"]) == 1  # type: ignore[arg-type]
+
+
+def test_a_table_with_a_total_drops_the_rows_that_already_sum_it() -> None:
+    rows = [
+        {"cells": ["Premium", 100.0], "cite": [11], "aggregate": False},
+        {"cells": ["Levy", 20.0], "cite": [12], "aggregate": False},
+        {"cells": ["Paid in all", 120.0], "cite": [12], "aggregate": True},
+        {"cells": ["Total", 120.0], "cite": [12]},
+    ]
+    (table,) = read_blocks([_table(rows=rows)], SOURCES)
+    assert [row["cells"][0] for row in table["rows"]] == ["Premium", "Levy"]  # type: ignore[index]
+    assert table["total"] == {"label": "Total paid"}
+    (untotalled,) = read_blocks([_table(rows=rows, total=None)], SOURCES)
+    assert len(untotalled["rows"]) == 4  # type: ignore[arg-type]
