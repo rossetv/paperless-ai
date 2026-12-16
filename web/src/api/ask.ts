@@ -26,6 +26,12 @@ export interface AskResponse extends SearchResponse {
   /** Absent from servers that predate it, which only ever answered directly. */
   answer_status?: AnswerStatus;
   standalone_query?: string | null;
+  /**
+   * Typed parts of the answer (a figure, table, chart, timeline, facts). Left
+   * unknown here on purpose: `readBlocks` checks every field before any is drawn.
+   * Absent from servers that predate them.
+   */
+  blocks?: unknown[];
 }
 
 export interface HistoryTurn {
