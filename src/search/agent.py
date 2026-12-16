@@ -13,7 +13,7 @@ import json
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date
@@ -23,7 +23,12 @@ import structlog
 
 from common.tool_chat import AssistantTurn, ToolCall, ToolDef, run_turn
 from search.agent_prompt import AGENT_SYSTEM_PROMPT, user_message
-from search.agent_tools import AGENT_TOOLS, ToolContext, _within_ui_filters
+from search.agent_tools import (
+    AGENT_TOOLS,
+    ToolContext,
+    _within_ui_filters,
+    dumps_untrusted,
+)
 from search.blocks import validate_agent_blocks
 from search.sources import snippet_for
 from search.trace import _Telemetry
@@ -580,6 +585,30 @@ def _summary(tool: str, args: dict[str, Any]) -> str:
     if tool == "list_filters":
         return "Listed filters"
     return f"Called {tool}"
+
+
+def answered_items(
+    call_id: str, answer: str, sources: Sequence[tuple[int, str]]
+) -> list[dict[str, Any]]:
+    """The items that record *answer* given without a run, such as from the cache.
+
+    The answer goes in as a final answer whose result lists its *sources*
+    (``(document_id, passage)``), so a follow-up may cite them as it could
+    after a run that found them.
+    """
+    call = ToolCall(call_id, FINAL_ANSWER, {"answer": answer})
+    found = [{"document_id": i, "snippet": text} for i, text in sources]
+    return [
+        {
+            "role": "assistant",
+            "text": "",
+            "tool_calls": [
+                {"id": call.id, "name": call.name, "arguments": call.arguments}
+            ],
+            "raw": None,
+        },
+        _tool_item(call, dumps_untrusted({"sources": found}, ("sources",))),
+    ]
 
 
 def _tool_item(call: ToolCall, content: str) -> dict[str, Any]:

@@ -275,12 +275,11 @@ class SearchCore:
                             "role": "user",
                             "text": user_message(query, date.today().isoformat()),
                         },
-                        {
-                            "role": "assistant",
-                            "text": cached.answer,
-                            "tool_calls": [],
-                            "raw": None,
-                        },
+                        *agent.answered_items(
+                            f"cached_{len(thread.items)}",
+                            cached.answer,
+                            [(s.document_id, s.snippet) for s in cached.sources],
+                        ),
                     ]
                     turns: list[dict[str, Any]] = [
                         *thread.turns,
