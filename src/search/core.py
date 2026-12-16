@@ -61,6 +61,7 @@ from search.facts import (
     ReadDocument,
     SetFacts,
     aggregate,
+    asks_about_excluded,
     build_blocks,
     facts_for,
     fallback_answer,
@@ -1085,6 +1086,7 @@ class SearchCore:
             group_by=plan.group_by,
             subject=membership.subject,
             decided=not membership.failed and not cancelled,
+            asked_excluded=asks_about_excluded(asked),
         )
         tele.done(
             "read",
