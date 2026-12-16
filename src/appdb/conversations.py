@@ -66,24 +66,32 @@ def save(
     items: list[Any],
     turns: list[dict[str, Any]],
     *,
+    expected_turns: int | None = None,
     now: datetime | None = None,
 ) -> bool:
     """Store *items* and *turns* for an existing conversation of *asker*.
 
-    Returns False when no such row exists (pruned, or not this asker's), so the
-    caller can start a new conversation."""
+    With *expected_turns* the row is written only while it still holds that
+    many turns, so a save from another tab in the meantime is not overwritten.
+
+    Returns False when no such row exists (pruned, or not this asker's) or it
+    has moved on, so the caller can start a new conversation."""
+    sql = (
+        "UPDATE conversations SET items_json = ?, turns_json = ?, updated_at = ? "
+        "WHERE id = ? AND asker = ?"
+    )
+    params: list[Any] = [
+        json.dumps(items),
+        json.dumps(turns),
+        (now or datetime.now(timezone.utc)).isoformat(),
+        conversation_id,
+        asker,
+    ]
+    if expected_turns is not None:
+        sql += " AND json_array_length(turns_json) = ?"
+        params.append(expected_turns)
     with conn:
-        cursor = conn.execute(
-            "UPDATE conversations SET items_json = ?, turns_json = ?, updated_at = ? "
-            "WHERE id = ? AND asker = ?",
-            (
-                json.dumps(items),
-                json.dumps(turns),
-                (now or datetime.now(timezone.utc)).isoformat(),
-                conversation_id,
-                asker,
-            ),
-        )
+        cursor = conn.execute(sql, params)
     return cursor.rowcount > 0
 
 

@@ -16,6 +16,7 @@ archive reads. It imports neither FastAPI nor MCP.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from collections.abc import Mapping, Sequence
@@ -234,10 +235,12 @@ class SearchCore:
         # is not ready instead of running an agent whose every tool fails.
         index_version = self._index_version(not_ready_raises=True)
         thread = _open_thread(app_db_path, owner, conversation_id, history)
-        prior = thread.turns
+        prior, prior_items = thread.turns, thread.items
         repeat = bool(prior) and _same_question(str(prior[-1]["question"]), query)
         if repeat:
-            prior = prior[:-1]
+            # A re-ask answers in place of the last turn, so the next re-ask
+            # builds the same cache key and the turn is not kept twice.
+            prior, prior_items = prior[:-1], _before_last_question(thread.items)
         cache = None
         cache_key = None
         if (
@@ -281,7 +284,9 @@ class SearchCore:
                         *thread.turns,
                         {"question": query, "answer": cached.answer},
                     ]
-                    kept_id = _save_thread(app_db_path, owner, thread.id, items, turns)
+                    kept_id = _save_thread(
+                        app_db_path, owner, thread.id, items, turns, len(thread.turns)
+                    )
                 return replace(cached, conversation_id=kept_id)
 
         def forward(step: AgentStep) -> None:
@@ -299,7 +304,7 @@ class SearchCore:
             run = agent.run_agent(
                 self,
                 question=query,
-                items=thread.items,
+                items=prior_items,
                 ui_filters=ui_filters,
                 settings=self._settings,
                 emit=forward,
@@ -344,12 +349,16 @@ class SearchCore:
             blocks=tuple(run.blocks),
             steps=steps,
         )
+        if should_stop is not None and should_stop():
+            # The asker has gone: nobody saw this turn, so it is not kept.
+            return replace(result, conversation_id=thread.id)
         if (
             cache is not None
             and cache_key is not None
             and not run.budget_reached
             and run.answer
             and run.answer != agent.UNFINISHED_NOTE
+            and not _every_tool_call_failed(run.items[len(prior_items) :])
         ):
             cache.put(cache_key, result)
         kept_id = _save_thread(
@@ -357,7 +366,8 @@ class SearchCore:
             owner,
             thread.id,
             run.items,
-            [*thread.turns, {"question": query, "answer": run.answer}],
+            [*prior, {"question": query, "answer": run.answer}],
+            len(thread.turns),
         )
         return replace(result, conversation_id=kept_id)
 
@@ -642,17 +652,25 @@ def _save_thread(
     conversation_id: str | None,
     items: list[dict[str, Any]],
     turns: list[dict[str, Any]],
+    loaded_turns: int,
 ) -> str | None:
-    """Store the conversation and return its id: a new one when it had none
-    or its row is gone. None when nothing is kept; a database fault is
-    logged, never raised, since the answer is already written."""
+    """Store the conversation and return its id: a new one when it had none,
+    its row is gone, or it no longer holds the *loaded_turns* it was read
+    with (another tab saved to it meanwhile, whose turn is kept). None when
+    nothing is kept; a database fault is logged, never raised, since the
+    answer is already written."""
     if not (app_db_path and owner):
         return None
     try:
         conn = connect(app_db_path)
         try:
             if conversation_id is None or not conversations.save(
-                conn, conversation_id, owner, items, turns
+                conn,
+                conversation_id,
+                owner,
+                items,
+                turns,
+                expected_turns=loaded_turns,
             ):
                 conversations.prune(conn)
                 conversation_id = conversations.create(conn, owner)
@@ -672,6 +690,32 @@ def _out_of_credit(exc: BaseException) -> bool:
 
 def _same_question(left: str, right: str) -> bool:
     return " ".join(left.split()).casefold() == " ".join(right.split()).casefold()
+
+
+def _before_last_question(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """*items* up to the last question asked, the turn it starts dropped."""
+    for index in range(len(items) - 1, -1, -1):
+        if items[index].get("role") == "user":
+            return items[:index]
+    return items
+
+
+def _every_tool_call_failed(items: list[dict[str, Any]]) -> bool:
+    """Whether the archive tools ran in *items* and each one answered an error.
+
+    A call refused at a limit, or not run, answers in plain text and does not
+    count as run."""
+    results = []
+    for item in items:
+        if item.get("role") != "tool":
+            continue
+        try:
+            payload = json.loads(item.get("content", ""))
+        except (TypeError, ValueError, RecursionError):
+            continue
+        if isinstance(payload, dict):
+            results.append(payload)
+    return bool(results) and all("error" in payload for payload in results)
 
 
 def _step_record(step: AgentStep) -> PhaseRecord:
