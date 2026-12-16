@@ -10,6 +10,7 @@ from search.cache import reset_search_result_cache
 from search.core import _aggregates_allowed, _MatchSet
 from search.lookup_path import Candidate, Reading, fill
 from search.models import Coverage, RetrievedChunk
+from search.prompts import MAX_NOTE_LINES
 from store import StoreError
 from tests.eval.archive import RecordingLLM
 from tests.helpers.factories import (
@@ -24,6 +25,7 @@ from tests.helpers.llm import (
     _make_spec,
     answered_response_json,
     needs_more_response_json,
+    note_writer_response_json,
     planner_response_json,
 )
 from tests.unit.search.conftest import build_search_core
@@ -246,3 +248,43 @@ def test_a_refinement_notes_only_what_it_cannot_read_and_has_not_noted() -> None
 
     entries = [_ENTRY.findall(prompt) for prompt in llm_client.note_prompts]
     assert entries == [["2"], ["1"]]
+
+
+def test_past_the_listing_s_limit_no_candidate_is_noted_and_left_unlisted() -> None:
+    reset_search_result_cache()
+    many = MAX_NOTE_LINES + 30
+
+    def notes(user: str) -> str:
+        return note_writer_response_json(
+            [
+                {"document_id": int(i), "contents": "a note"}
+                for i in _ENTRY.findall(user)
+            ]
+        )
+
+    llm_client = RecordingLLM(
+        planner_response_json(),
+        [answered_response_json("It [1].", citations=[1])],
+        note_writer_response=notes,
+    )
+    store_reader = _store_reader()
+    store_reader.vector_search.return_value = [
+        make_chunk_hit(chunk_id=i, document_id=i, text=CHUNK) for i in range(1, many)
+    ]
+
+    result = _core(
+        llm_client,
+        store_reader,
+        SEARCH_LOOKUP_CANDIDATES=many,
+        SEARCH_LOOKUP_READ_TOKENS=10,
+        SEARCH_MAX_REFINEMENTS=0,
+    ).answer("boiler warranty?")
+
+    (prompt,) = llm_client.synthesiser_prompts
+    noted = {i for p in llm_client.note_prompts for i in _ENTRY.findall(p)}
+    _, _, listing = prompt.partition("<<<NOTES ")
+    listed = set(re.findall(r"^\[(\d+)\]", listing, re.MULTILINE))
+    assert len(listed) == MAX_NOTE_LINES
+    assert noted == listed
+    assert result.coverage is not None
+    assert result.coverage.noted == MAX_NOTE_LINES

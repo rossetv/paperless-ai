@@ -386,10 +386,13 @@ class Reading:
     in_part: tuple[int, ...] = ()
 
     def plus(self, more: Reading) -> Reading:
+        """This reading and *more*; a document *more* holds is read as *more*
+        reads it, its passages here dropped, so none goes twice."""
+        again = {*more.whole, *more.in_part}
         return Reading(
-            (*self.chunks, *more.chunks),
-            (*self.whole, *more.whole),
-            (*self.in_part, *more.in_part),
+            (*(c for c in self.chunks if c.document_id not in again), *more.chunks),
+            (*(i for i in self.whole if i not in again), *more.whole),
+            (*(i for i in self.in_part if i not in again), *more.in_part),
         )
 
 
