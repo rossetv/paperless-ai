@@ -34,8 +34,9 @@
 }
 
 /* On a phone the top row is full (the wordmark, the index's state and the account button) and the
-   page's way back sits just under it, so the toast rises at the foot instead: just above the nav,
-   which a document's bar sits lower than, or above a bar whose top a page sets as --bar-top. */
+   page's way back sits just under it, so the toast rises at the foot instead: just above the nav
+   (a document's bar sits lower). A bar docked above the nav sets --bar-top on the root, to its top
+   edge's height from the window's foot, while it is up; the toast then rises above that bar. */
 @media (width < 700px) {
   .toast {
     inset: auto auto

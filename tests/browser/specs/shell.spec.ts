@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { capture } from '../support/capture';
-import { expect, isPhone, signIn, test } from '../support/app';
+import { ASK, expect, isPhone, signIn, test } from '../support/app';
 import { stage, user } from '../support/stage';
 
 type Box = { left: number; right: number } | null;
@@ -228,6 +228,49 @@ test('on a phone a toast covers no fixed control, the wordmark or the way back, 
       await page.getByRole('button', { name: /^Dismiss/ }).click();
       await expect(toast).toBeHidden();
     }
+  }
+});
+
+test('on a phone a toast on Ask is fully on view, above the question box', async ({ page }, testInfo) => {
+  test.skip(!isPhone(testInfo), 'the box docks at the foot on a phone');
+  // A browser that refuses both ways of copying: the answer's Copy says so in a toast.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('refused')) } });
+    document.execCommand = () => false;
+  });
+  await page.goto(`${stage('populated').url}/`);
+  const box = page.getByRole('textbox', { name: /^Ask (a question|a follow-up)$/ });
+  await box.fill(ASK.insurance);
+  await page.keyboard.press('Enter');
+  const turn = page.getByRole('article');
+  await expect(turn.getByText('Answered from 2 documents')).toBeVisible();
+  const toast = page.getByRole('alert').filter({ hasText: /Couldn.t copy/ });
+  for (const width of [320, 393]) {
+    await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 852 });
+    await turn.getByRole('button', { name: 'Copy' }).click();
+    await expect(toast).toBeVisible();
+    await expect.poll(() => toast.evaluate((el) => el.getAnimations().filter((a) => a.playState === 'running').length)).toBe(0);
+    const where = await toast.evaluate((host, field) => {
+      const shown = host.getBoundingClientRect();
+      let bar: Element | null = field;
+      while (bar !== null && getComputedStyle(bar).position !== 'fixed') bar = bar.parentElement;
+      const r = (bar ?? field).getBoundingClientRect();
+      const inside = (x: number, y: number) => host.contains(document.elementFromPoint(x, y));
+      return {
+        toast: `${Math.round(shown.top)}-${Math.round(shown.bottom)}`,
+        box: `${Math.round(r.top)}-${Math.round(r.bottom)}`,
+        onView: shown.top >= 0 && shown.bottom <= window.innerHeight,
+        clear: shown.bottom <= r.top || shown.top >= r.bottom,
+        // Along its middle, from end to end inside the rounded corners: nothing is drawn over it.
+        onTop: [0.5, 0.25, 0.75].every((at) => inside(shown.left + shown.width * at, shown.top + shown.height / 2)) &&
+          inside(shown.left + shown.height / 2, shown.top + shown.height / 2) &&
+          inside(shown.right - shown.height / 2, shown.top + shown.height / 2),
+      };
+    }, await box.elementHandle());
+    expect(where, `${width}px`).toMatchObject({ onView: true, clear: true, onTop: true });
+    await capture(page, testInfo, `ask toast ${width}`);
+    await toast.getByRole('button', { name: /^Dismiss/ }).click();
+    await expect(toast).toBeHidden();
   }
 });
 

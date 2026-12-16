@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from '../../primitives/Icon/Icon';
 import { IconButton } from '../../primitives/IconButton/IconButton';
 import { cn } from '../../../lib/cn';
@@ -84,7 +85,8 @@ export function Toast({
 
   const rootClasses = cn(styles['toast'], glass['glass'], glass['solid'], styles[variant], className);
 
-  return (
+  // On the body, so no stacking of the page it is raised from can put content over it.
+  return createPortal(
     <div
       ref={rootRef}
       role={role}
@@ -117,6 +119,7 @@ export function Toast({
           <Icon name="close" size="small" />
         </IconButton>
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }
