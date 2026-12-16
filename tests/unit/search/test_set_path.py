@@ -334,6 +334,22 @@ def test_a_question_never_waits_in_the_last_search_slot_a_lookup_could_use() -> 
     assert time.monotonic() - started < 1.0
 
 
+def test_a_question_turned_away_reports_no_reading() -> None:
+    progress: list[tuple[str, int, int]] = []
+
+    result = _read(
+        10,
+        FakeReader(),
+        slots=_taken(),
+        search_slots=2,
+        bounds=ReadBounds(read_limit=300, deadline=time.monotonic() + 3.0),
+        progress=progress,
+    )
+
+    assert result.stopped == "busy"
+    assert progress == []
+
+
 def test_the_reading_slot_is_given_back() -> None:
     slots = ReadingSlots(1)
 

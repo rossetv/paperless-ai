@@ -477,3 +477,34 @@ def test_a_question_turned_away_while_others_read_says_so_and_is_not_cached(
     assert "too long" not in first.answer
     assert client.fact_reader_calls == 0 and client.set_answer_calls == 0
     assert client.planner_calls == 2  # not served from the cache
+
+
+def test_a_question_turned_away_after_some_were_checked_says_only_the_rest_waits(
+    reader: StoreReader, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from search import set_path
+
+    app_db = str(tmp_path / "app.db")
+    conn = connect(app_db)
+    ensure_schema(conn)
+    conn.close()
+    configure_answer_store(app_db, "fingerprint")
+    cache_on = {"SEARCH_CACHE_TTL_SECONDS": 3600, "SEARCH_MAX_CONCURRENT": 2}
+    first = _ask(reader, _Client(_plan()), settings=cache_on, read_limit=5)
+    assert first.continuation is not None
+    slots = set_path.ReadingSlots(1)
+    assert slots.take(room=0, deadline=0.0, should_stop=None) == "taken"
+    monkeypatch.setattr(set_path, "_reading_slots", slots)
+
+    turned_away = _ask(
+        reader,
+        _Client(_plan()),
+        settings=cache_on,
+        read_limit=first.continuation.read_limit,
+    )
+
+    assert turned_away.continuation is not None
+    assert turned_away.continuation.reason == "busy"
+    assert turned_away.coverage is not None and turned_away.coverage.read == 5
+    assert "could not check its documents" not in turned_away.answer
+    assert "the rest" in turned_away.answer

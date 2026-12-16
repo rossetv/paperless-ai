@@ -279,9 +279,9 @@ class SetReader:
         tally.failed += len(unreadable)
         tally.done += len(unreadable)
         tally.attempted.update(unreadable)
-        progress("read", tally.done, len(order))
         to_read = [i for i in keys if i not in read]
         if not to_read or (first_match and _settled(order, read, tally.attempted)):
+            progress("read", tally.done, len(order))
             return SetRead(read, from_cache, tally.failed, None)
 
         slot = self._slots.take(
@@ -297,6 +297,8 @@ class SetReader:
                 "busy" if slot == "busy" else "cancelled" if gone else "time"
             )
             return SetRead(read, from_cache, tally.failed, missed)
+        # Only once a slot is held, so a question turned away never seems to read.
+        progress("read", tally.done, len(order))
         try:
             stopped = self._read_packs(
                 order,
