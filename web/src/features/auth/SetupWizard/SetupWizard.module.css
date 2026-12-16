@@ -174,3 +174,10 @@
 .failed {
   margin: 0 0 var(--space-10);
 }
+
+.retry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-16);
+}
