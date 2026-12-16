@@ -101,8 +101,6 @@ _ATTRIBUTES = frozenset(
         "stroke-opacity",
         "stroke-linecap",
         "stroke-linejoin",
-        "stroke-dasharray",
-        "stroke-dashoffset",
         "stroke-miterlimit",
         "opacity",
         "color",
