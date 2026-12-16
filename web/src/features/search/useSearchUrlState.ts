@@ -17,8 +17,23 @@ export function documentIdsOf(params: URLSearchParams): number[] {
   return scopeIds(params.getAll('doc').map((id) => Number(id)));
 }
 
+/**
+ * The documents the next question will be kept to, one `about` param each, when
+ * they differ from the question's own `doc` ones; `null` when the link says
+ * nothing. An empty `about=` means the scope was cleared.
+ */
+export function aboutIdsOf(params: URLSearchParams): number[] | null {
+  if (!params.has('about')) return null;
+  return scopeIds(params.getAll('about').filter((id) => id !== '').map((id) => Number(id)));
+}
+
 /** Default values are omitted so `/` stays `/` until the user submits a query. */
-function buildParams(query: string, filters: FilterRequest, documentIds: readonly number[]): URLSearchParams {
+function buildParams(
+  query: string,
+  filters: FilterRequest,
+  documentIds: readonly number[],
+  aboutIds: readonly number[] | null = null,
+): URLSearchParams {
   const params = new URLSearchParams();
   if (query !== '') params.set('q', query);
   if (filters.document_type_id != null)
@@ -30,7 +45,15 @@ function buildParams(query: string, filters: FilterRequest, documentIds: readonl
     params.set('from', filters.date_from);
   if (filters.date_to != null && filters.date_to !== '')
     params.set('to', filters.date_to);
-  for (const id of scopeIds(documentIds)) params.append('doc', String(id));
+  const own = scopeIds(documentIds);
+  for (const id of own) params.append('doc', String(id));
+  if (aboutIds !== null) {
+    const next = scopeIds(aboutIds);
+    if (next.join(',') !== own.join(',')) {
+      if (next.length === 0) params.append('about', '');
+      for (const id of next) params.append('about', String(id));
+    }
+  }
   return params;
 }
 
@@ -45,6 +68,8 @@ export interface SetQueryOptions {
   filters?: FilterRequest;
   /** The documents the question is kept to; the current ones when omitted. */
   documentIds?: readonly number[];
+  /** The documents the next question is kept to, when not the ones asked about; none when omitted. */
+  aboutIds?: readonly number[];
   /** Replaces the history entry instead of adding one, as a follow-up in the same thread does. */
   replace?: boolean;
 }
@@ -54,6 +79,8 @@ export interface SearchUrlState {
   filters: FilterRequest;
   /** The documents the question is kept to; empty for the whole archive. */
   documentIds: number[];
+  /** The scope set for the next question, which the answer on screen was not asked under; null when unset. */
+  aboutIds: number[] | null;
   /** Trims the query and keeps the current filters. */
   setQuery: (next: string, options?: SetQueryOptions) => void;
   /** Keeps the current query and document scope. */
@@ -74,9 +101,11 @@ export function useSearchUrlState(): SearchUrlState {
   const filters = useMemo(() => paramsToFilters(searchParams), [searchParams]);
   const documentIds = useMemo(() => documentIdsOf(searchParams), [searchParams]);
 
+  const aboutIds = useMemo(() => aboutIdsOf(searchParams), [searchParams]);
+
   const setQuery = useCallback(
     (next: string, options: SetQueryOptions = {}) => {
-      setSearchParams(buildParams(next.trim(), options.filters ?? filters, options.documentIds ?? documentIds), {
+      setSearchParams(buildParams(next.trim(), options.filters ?? filters, options.documentIds ?? documentIds, options.aboutIds ?? null), {
         replace: options.replace === true,
       });
     },
@@ -85,9 +114,9 @@ export function useSearchUrlState(): SearchUrlState {
 
   const setFilters = useCallback(
     (next: FilterRequest) => {
-      setSearchParams(buildParams(query, next, documentIds));
+      setSearchParams(buildParams(query, next, documentIds, aboutIds));
     },
-    [setSearchParams, query, documentIds],
+    [setSearchParams, query, documentIds, aboutIds],
   );
 
   const searchString = searchParams.toString();
@@ -95,6 +124,7 @@ export function useSearchUrlState(): SearchUrlState {
     query,
     filters,
     documentIds,
+    aboutIds,
     setQuery,
     setFilters,
     searchString: searchString === '' ? '' : `?${searchString}`,

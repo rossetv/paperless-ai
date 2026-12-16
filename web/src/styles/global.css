@@ -64,9 +64,12 @@ a {
   text-decoration: none;
 }
 
-a:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
+/* Only where a pointer can hover: on a phone the underline would stay on the link last tapped. */
+@media (hover: hover) {
+  a:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
 }
 
 img,

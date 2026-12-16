@@ -189,6 +189,44 @@ test('a number typed out of range is never saved from another page, and Fix numb
   await expect(page.getByText(/out of range|unsaved change/)).toBeHidden();
 });
 
+test('on a 320 px phone the save bar says a number is out of range in full beside both buttons', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await openSettings(page, 'populated', '/settings/search');
+  const closest = page.getByRole('spinbutton', { name: 'Closest match needed' });
+  await closest.selectText();
+  await closest.pressSequentially('1.5');
+  const message = page.locator('[data-save-bar="shown"]').getByText('Number out of range', { exact: true });
+  await expect(message).toBeVisible();
+  // Cut off would mean ellipsed text (wider inside than shown) or a box too short for its lines.
+  const fit = await message.evaluate((el) => ({
+    wide: el.scrollWidth > el.clientWidth,
+    tall: el.scrollHeight > el.clientHeight,
+    cut: getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth,
+  }));
+  expect(fit).toEqual({ wide: false, tall: false, cut: false });
+  const bar = page.locator('[data-save-bar="shown"]');
+  const text = await message.boundingBox();
+  for (const name of ['Discard', 'Fix number']) {
+    const button = await bar.getByRole('button', { name }).boundingBox();
+    expect(button !== null && text !== null && text.x + text.width <= button.x + 1, `the message ends before ${name}`).toBe(true);
+    expect(button?.height, `${name} keeps its full size`).toBeGreaterThanOrEqual(44);
+  }
+  await capture(page, testInfo, 'bar at 320');
+});
+
+test('saving a replaced token typed again leaves no unsaved change and closes the token box', async ({ page }, testInfo) => {
+  await openSettings(page, 'populated', '/settings/paperless');
+  await page.getByRole('button', { name: 'Replace' }).first().click();
+  await page.getByLabel('API token').fill('stage-paperless-token');
+  await expect(page.locator('[data-save-bar="shown"]')).toBeVisible();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Settings saved.')).toBeVisible();
+  await expect(page.locator('[data-save-bar="shown"]')).toHaveCount(0);
+  await expect(page.getByLabel('API token')).toHaveAttribute('readonly', '');
+  await expect(page.getByRole('button', { name: 'Replace' }).first()).toBeVisible();
+  await capture(page, testInfo, 'token saved');
+});
+
 test('the AI page fits the screen with Anthropic chosen and its job editors open', async ({ page }, testInfo) => {
   await openSettings(page, 'populated', '/settings/ai');
   await page.getByRole('radiogroup', { name: 'Provider for every job' }).getByRole('radio', { name: 'Anthropic' }).click();

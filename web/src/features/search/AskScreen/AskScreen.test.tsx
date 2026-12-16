@@ -497,6 +497,36 @@ describe('AskScreen', () => {
     expect(screen.getByRole('textbox', { name: 'Ask about this document' })).toHaveFocus();
   });
 
+  it('puts the scope in the link when it is set, without asking again, and takes it out when cleared', async () => {
+    answers(answer());
+    renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Ask about this' }));
+    await waitFor(() => expect(screen.getByTestId('url')).toHaveTextContent(/about=\d+/));
+    expect(screen.getByTestId('url')).toHaveTextContent(/q=How/);
+    expect(mockStream).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Ask about every document again' }));
+    await waitFor(() => expect(screen.getByTestId('url')).not.toHaveTextContent(/about=\d/));
+    expect(mockStream).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the kept answer and the scope again on return, without asking again', async () => {
+    answers(answer());
+    const first = renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Ask about this' }));
+    const link = (await screen.findByTestId('url')).textContent ?? '';
+    first.unmount();
+
+    renderAsk(`/${link}`);
+    expect(await screen.findByText(/Answered from 1 document/)).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Ask about this document' })).toBeInTheDocument();
+    expect(mockStream).toHaveBeenCalledTimes(1);
+  });
+
   it('asks every document when a question kept to some found nothing', async () => {
     answers(answer({ answer_status: 'not_found', answer: 'Not in this one.' }), answer());
     renderAsk('/?q=total&doc=7&tag=3');

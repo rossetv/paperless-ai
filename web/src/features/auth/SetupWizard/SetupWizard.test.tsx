@@ -443,6 +443,23 @@ describe('SetupWizard: tags', () => {
     expect(calls.length).toBeGreaterThan(0);
   });
 
+  it('says it could not check, instead of listing nothing, and checks again on request', async () => {
+    let failing = false;
+    tagsServer(MISSING, {
+      'GET /api/setup/readiness': () => (failing ? { status: 500, json: { detail: 'Boom' } } : { json: readiness(['pipeline_tags']) }),
+    });
+    renderWizard({ needed: false, me: ADMIN });
+    const skip = await screen.findByRole('button', { name: 'Skip for now' });
+    failing = true;
+    await userEvent.click(skip);
+    expect(await screen.findByRole('heading', { name: 'Couldn’t check your setup' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'A few things are left' })).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(/did not answer.*Settings page/);
+    failing = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { name: 'A few things are left' })).toBeInTheDocument();
+  });
+
   it('can still be skipped when Paperless cannot be reached', async () => {
     tagsServer([], { 'GET /api/setup/pipeline-tags': { status: 502, json: { detail: 'Could not reach Paperless.' } } });
     renderWizard({ needed: false, me: ADMIN });
