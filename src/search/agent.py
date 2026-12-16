@@ -302,6 +302,8 @@ def run_agent(
                     None,
                     True,
                 )
+            # A turn still cut off may end mid-answer, which is never shown as whole.
+            cut = turn.stop in ("length", "context")
             if turn.text.strip():
                 last_text = turn.text.strip()
             convo.append(
@@ -320,7 +322,15 @@ def run_agent(
             if not turn.tool_calls:
                 answer = turn.text.strip() or last_text or UNFINISHED_NOTE
                 return _finish(
-                    run, convo, records, send, turn_started, answer, [], None, limited
+                    run,
+                    convo,
+                    records,
+                    send,
+                    turn_started,
+                    answer,
+                    [],
+                    None,
+                    limited or cut,
                 )
             final = next((c for c in turn.tool_calls if c.name == FINAL_ANSWER), None)
             if final is not None:
@@ -348,7 +358,7 @@ def run_agent(
                         lambda ids: _readable_ids(run, ids),
                     ),
                     final.arguments.get("sources"),
-                    limited,
+                    limited or cut,
                     not_found=final.arguments.get("status") == "not_found",
                 )
             if limited and grace >= _GRACE_TURNS:
@@ -484,7 +494,10 @@ def _turn(
     deadline: float,
     records: list[LlmCallUsage],
 ) -> AssistantTurn:
-    """One model turn; a turn cut off by its token limit is asked once more with room."""
+    """One model turn; a turn cut off by its output limit is asked once more with room.
+
+    A full context window is not: more room to write would not help.
+    """
 
     def send(max_tokens: int) -> AssistantTurn:
         return run_turn(
