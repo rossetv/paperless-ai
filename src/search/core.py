@@ -1078,6 +1078,7 @@ class SearchCore:
                 started=started,
                 documents=documents,
                 coverage=coverage,
+                request=request,
             )
             if answered is not None:
                 return replace(answered, continuation=rest)
@@ -1252,16 +1253,16 @@ class SearchCore:
         started: float,
         documents: dict[int, IndexedDocument],
         coverage: Coverage,
+        request: _SetRequest,
     ) -> SearchResult | None:
         """Answer a latest or earliest question from the chosen document,
         read whole, as a lookup is answered; ``None`` when its text cannot be
         read.
 
-        Code decides the status, as it does a total's: certain (every
-        document before the chosen one read) is direct, whatever the model
-        said; not certain is partial. A certain answer that does not cite
-        the chosen document, or calls it not found, is replaced by one code
-        writes from the facts.
+        Not certain (a document before the chosen one unread) is partial at
+        best. Certain, code knows the document, so the model's word decides
+        only what the answer says (:func:`_certain_outcome`); an answer code
+        writes in its place is not kept as final (``request.written``).
         """
         try:
             hits = self._store_reader.document_chunks([chosen])
@@ -1303,8 +1304,8 @@ class SearchCore:
             answer=outcome.answer if isinstance(outcome, Answered) else "",
         )
         certain = set_facts.complete
-        if certain and not _answers_from(outcome, chosen):
-            outcome = Answered(fallback_answer(set_facts), (chosen,), "direct")
+        if certain:
+            outcome, request.written = _certain_outcome(outcome, chosen, set_facts)
         answer_text, sources = _cited_sources(sources, outcome)
         blocks = (
             read_blocks(
@@ -1318,9 +1319,7 @@ class SearchCore:
         status: AnswerStatus = (
             outcome.answer_status if isinstance(outcome, Answered) else "direct"
         )
-        if certain:
-            status = "direct"
-        elif status == "direct":
+        if not certain and status == "direct":
             status = "partial"
         return self._build_result(
             answer_text,
@@ -2589,14 +2588,34 @@ def _measure_missing(
     ]
 
 
-def _answers_from(outcome: AnswerOutcome, chosen: int) -> bool:
-    """Whether *outcome* is an answer drawn from the *chosen* document: it
-    cites it, and does not call the answer not found."""
-    return (
-        isinstance(outcome, Answered)
-        and outcome.answer_status != "not_found"
-        and (chosen in outcome.citations or f"[{chosen}]" in outcome.answer)
-    )
+def _certain_outcome(
+    outcome: AnswerOutcome, chosen: int, set_facts: SetFacts
+) -> tuple[Answered, bool]:
+    """The answer to a certain latest or earliest question, and whether the
+    model wrote it.
+
+    - Answered, citing the chosen document: its words, direct.
+    - Answered, citing nothing: its words (a value it read, say), with the
+      chosen document as its source, direct.
+    - Not found, citing the chosen document: its words, partial; it read the
+      right document and says what was asked is not in it.
+    - Anything else (not found otherwise, a failed or degraded reply, a
+      citation of another document only): a sentence code writes, direct.
+    """
+    if isinstance(outcome, Answered):
+        cited = set(outcome.citations) | {
+            int(i) for i in _INLINE_CITATION.findall(outcome.answer)
+        }
+        if outcome.answer_status != "not_found":
+            if chosen in cited:
+                return replace(outcome, answer_status="direct"), True
+            if not cited:
+                return replace(
+                    outcome, citations=(chosen,), answer_status="direct"
+                ), True
+        elif chosen in cited:
+            return replace(outcome, answer_status="partial"), True
+    return Answered(fallback_answer(set_facts), (chosen,), "direct"), False
 
 
 def _not_again_note(count: int, *, again: bool) -> str:
