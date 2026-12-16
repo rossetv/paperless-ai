@@ -141,7 +141,7 @@ from search.text import (
 from search.fetch import assemble_fetched
 from search.trace import OnEvent, PhaseRecord, PhaseStart, _Telemetry
 from search.index_service import read_sync_state
-from store import StoreError
+from store import SchemaNotReadyError, StoreError
 from store.models import DocumentBrowseQuery, KeywordHit, KeywordPage, SearchFilters
 
 if TYPE_CHECKING:
@@ -510,6 +510,9 @@ class SearchCore:
         from search import agent  # noqa: PLC0415
 
         started = time.monotonic()
+        # Read first, so a search during an index rebuild is told the index
+        # is not ready instead of running an agent whose every tool fails.
+        index_version = self._index_version(not_ready_raises=True)
         thread = _open_thread(app_db_path, owner, conversation_id, history)
         prior = thread.turns
         repeat = bool(prior) and _same_question(str(prior[-1]["question"]), query)
@@ -520,13 +523,16 @@ class SearchCore:
         if (
             self._settings.SEARCH_CACHE_TTL_SECONDS > 0
             and self._cache_generation == cache_generation()
+            and index_version is not None
         ):
             cache = get_search_result_cache(self._settings.SEARCH_CACHE_TTL_SECONDS)
-            cache_key = self._cache_key(
-                query,
-                ui_filters,
-                asker,
-                tuple((str(t["question"]), str(t["answer"])) for t in prior),
+            cache_key = build_cache_key(
+                query=query,
+                filters=ui_filters,
+                index_version=index_version,
+                asker=asker,
+                today=date.today().isoformat(),
+                history=tuple((str(t["question"]), str(t["answer"])) for t in prior),
             )
         if cache is not None and cache_key is not None:
             cached = cache.get(cache_key)
@@ -1667,7 +1673,7 @@ class SearchCore:
             return None
         return answer_store()
 
-    def _index_version(self) -> str | None:
+    def _index_version(self, *, not_ready_raises: bool = False) -> str | None:
         """Return ``document_count:chunk_count:latest_indexed_at`` as the cache version.
 
         The counts move when a document is indexed, re-chunked or pruned.
@@ -1676,10 +1682,17 @@ class SearchCore:
         ``last_reconcile_at``, which is rewritten by every reconcile cycle,
         including no-op ones, and would evict valid entries each cycle.
 
-        Returns None on a store read failure, so the caller bypasses the cache.
+        Returns None on a store read failure, so the caller bypasses the cache;
+        with *not_ready_raises* a missing schema raises
+        :class:`~store.SchemaNotReadyError` instead.
         """
         try:
             stats = self._store_reader.get_stats()
+        except SchemaNotReadyError:
+            if not_ready_raises:
+                raise
+            log.debug("search.cache_version_unavailable", error="SchemaNotReadyError")
+            return None
         except StoreError as exc:
             log.debug("search.cache_version_unavailable", error=type(exc).__name__)
             return None
