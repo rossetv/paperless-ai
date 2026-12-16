@@ -10,8 +10,9 @@ JSON response is parsed into an ``Answered`` or ``NeedsMore``.
 - ``mode="exploratory"`` may return NeedsMore when context is thin;
   ``mode="final"`` always yields Answered, even if only to say nothing was found.
 - Every failure (each model erroring, or an unparseable response) degrades to a
-  safe outcome for the mode, so ``synthesise()`` never raises, but for an
-  account out of credit.
+  safe outcome, so ``synthesise()`` never raises, but for an account out of
+  credit. When the provider rejects the request or is down the outcome is a
+  final answer saying so, whatever the mode: refining cannot help.
 - ``write_set_answer`` writes a set question's prose around figures worked out
   in code (:mod:`search.facts`); it falls back to an answer built from them.
 """
@@ -28,8 +29,11 @@ from typing import TYPE_CHECKING, get_args
 import structlog
 
 from common.llm import (
+    CALL_FAILED,
+    CALL_KEY_REJECTED,
     CALL_OUT_OF_CREDIT,
     CALL_REFUSED,
+    CALL_UNREACHABLE,
     OpenAIChatMixin,
     extract_json_object,
 )
@@ -69,12 +73,22 @@ _ANSWER_TIMEOUT_SECONDS = 60
 _CITATION_PATTERN = re.compile(r"-?[0-9]+")
 
 _FALLBACK_FINAL_ANSWER = (
-    "No answer could be produced: the retrieved context did not yield "
-    "a parseable response."
+    "No answer could be produced: the AI model could not answer this question. "
+    "Try again, or ask it another way."
 )
 
 _REFUSED_FINAL_ANSWER = (
     "No answer could be produced: the model declined to answer this question."
+)
+
+_PROVIDER_REJECTED_ANSWER = (
+    "No answer could be produced: the AI service refused the request. "
+    "Try again, or check the AI provider and model in Settings."
+)
+
+_PROVIDER_DOWN_ANSWER = (
+    "No answer could be produced: the AI service is unavailable right now. "
+    "Try again later."
 )
 
 _FALLBACK_EXPLORATORY_ADJUSTMENT = (
@@ -232,9 +246,21 @@ class Synthesizer(OpenAIChatMixin):
                     reason="the model declined to answer",
                     final_answer=_REFUSED_FINAL_ANSWER,
                 )
-            return self._degrade(
-                mode, reason="all models failed or returned empty content"
-            )
+            # Another round would meet the same provider, so even an
+            # exploratory pass ends here.
+            if CALL_FAILED in outcomes or CALL_KEY_REJECTED in outcomes:
+                return self._degrade(
+                    "final",
+                    reason="the provider rejected the request",
+                    final_answer=_PROVIDER_REJECTED_ANSWER,
+                )
+            if CALL_UNREACHABLE in outcomes:
+                return self._degrade(
+                    "final",
+                    reason="the provider is unavailable",
+                    final_answer=_PROVIDER_DOWN_ANSWER,
+                )
+            return self._degrade(mode, reason="every model returned no message")
 
         return self._parse_response(query, raw_content, mode=mode)
 
