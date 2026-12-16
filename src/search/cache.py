@@ -47,7 +47,7 @@ _MAX_ENTRIES = 512
 
 # Bump when code that finds or writes answers changes outside
 # _ANSWER_MODULES (whose source is hashed); stored answers then stop matching.
-ANSWER_PIPELINE_VERSION = 3
+ANSWER_PIPELINE_VERSION = 4
 
 # Modules whose source shapes an answer; an edit to any of them changes the
 # fingerprint. One not present in this build is skipped.

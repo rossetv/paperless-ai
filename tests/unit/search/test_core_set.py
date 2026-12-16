@@ -941,3 +941,33 @@ def test_when_one_batch_cannot_be_decided_no_part_of_the_set_is_counted(
     assert "could not be decided" in result.answer
     assert result.blocks == () or not any(b["type"] == "table" for b in result.blocks)
     assert result.coverage is not None and result.coverage.relevant == 0
+
+
+@pytest.mark.parametrize("notes_fail", [False, True], ids=["noted", "unnoted"])
+def test_a_certain_latest_written_while_a_note_was_missing_is_not_kept(
+    reader: StoreReader, notes_fail: bool
+) -> None:
+    def notes(user: str) -> str:
+        if notes_fail:
+            raise RuntimeError("note writer down")
+        return note_writer_response_json(
+            [
+                {"document_id": int(i), "contents": "a bill"}
+                for i in _ENTRY.findall(user)
+            ]
+        )
+
+    # Room for about one bill, so the rest are noted.
+    settings = {"SEARCH_CACHE_TTL_SECONDS": 3600, "SEARCH_LOOKUP_READ_TOKENS": 25}
+    reset_search_result_cache()
+    client = _Client(
+        _plan("latest"),
+        synthesiser=[_answered(f"It is [{NEWEST_BILL}].", [NEWEST_BILL], "direct")],
+        note_writer_response=notes,
+    )
+
+    _ask(reader, client, settings=settings, events=[])
+    _ask(reader, client, settings=settings, events=[])
+    reset_search_result_cache()
+
+    assert client.synthesiser_calls == (2 if notes_fail else 1)

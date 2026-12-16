@@ -103,7 +103,11 @@ from search.refinement import (
 )
 from search.note_cache import NoteCache
 from search.note_reader import NoteReader
-from search.prompts import MAX_REQUEST_IDS, build_planner_taxonomy_block
+from search.prompts import (
+    MAX_NOTE_LINES,
+    MAX_REQUEST_IDS,
+    build_planner_taxonomy_block,
+)
 from search.retriever import (
     _EMPTY_FILTERS,
     NameMatch,
@@ -325,7 +329,8 @@ class _Lookup:
     a question, and never for a caller that does not wait for it.
     ``readings`` are the set readings whose amounts join the notes.
     ``reading`` and ``listed`` are what the last synthesis read and was given
-    notes on.
+    notes on. ``complete`` is off once a note or a scan score could not be
+    had, so the answer is not kept.
     """
 
     query: str
@@ -338,7 +343,7 @@ class _Lookup:
     readings: dict[int, DocumentReading] = field(default_factory=dict)
     reading: lookup_path.Reading = field(default_factory=lookup_path.Reading)
     listed: list[DocumentNote] = field(default_factory=list)
-    notes_whole: bool = True
+    complete: bool = True
 
 
 #: A set question that could not start reading because others were.
@@ -510,7 +515,11 @@ class SearchCore:
             # Building the key costs a get_stats() round-trip, so only do it
             # when the cache is on.
             cache_key = self._cache_key(
-                query, ui_filters, asker, history, read_limit=read_limit_of(read_limit)
+                query,
+                ui_filters,
+                asker,
+                history,
+                read_limit=read_limit_of(read_limit),
             )
         if cache is not None and cache_key is not None:
             cached = cache.get(cache_key)
@@ -806,8 +815,7 @@ class SearchCore:
             )
             refinements += 1
         refined = refinements > 0
-        if not lookup.notes_whole:
-            # Written while a note was missing: asking again notes it.
+        if not _keepable(lookup, request):
             request.written = False
 
         chunks = list(lookup.reading.chunks)
@@ -1335,7 +1343,7 @@ class SearchCore:
         certain = set_facts.complete
         if certain:
             outcome, request.written = _certain_outcome(outcome, chosen, set_facts)
-        request.written = request.written and lookup.notes_whole
+        request.written = request.written and _keepable(lookup, request)
         answer_text, sources = _cited_sources(sources, outcome)
         blocks = (
             read_blocks(
@@ -1936,7 +1944,7 @@ class SearchCore:
         lookup.notes.update(lookup_path.with_readings(noted.notes, readings))
         if noted.missing:
             log.info("search.notes_missing", missing=noted.missing, total=len(new))
-            lookup.notes_whole = False
+            lookup.complete = False
         tele.done(
             "note",
             "Noting the documents found",
@@ -1989,15 +1997,17 @@ class SearchCore:
         scanned = self._settings.SEARCH_LOOKUP_SCAN
         if scanned:
             unscanned = [lookup.candidates[i] for i in ids if i not in lookup.scores]
-            lookup.scores.update(
-                lookup_path.scan(
-                    lookup.query,
-                    unscanned,
-                    documents=documents_by_id,
-                    scanner=self._scanner,
-                    run=self._pack_run(budget, sink, outcomes),
-                )
+            scored = lookup_path.scan(
+                lookup.query,
+                unscanned,
+                documents=documents_by_id,
+                scanner=self._scanner,
+                run=self._pack_run(budget, sink, outcomes),
             )
+            if {c.document_id for c in unscanned} - scored.keys():
+                # Failed or still out at the deadline: ordered without it.
+                lookup.complete = False
+            lookup.scores.update(scored)
             ids = order_by_scan(ids, lookup.scores)
         tele.done(
             "order",
@@ -2061,6 +2071,11 @@ class SearchCore:
                 [i for i in order if i in match_set.ids], documents_by_id
             )
             reading = lookup_path.fill([lookup.candidates[i] for i in order], tokens)
+        # The answer step is listed at most MAX_NOTE_LINES candidates it does
+        # not read whole; one past them is neither noted nor listed, and counts
+        # as unseen.
+        listable = set([i for i in order if i not in reading.whole][:MAX_NOTE_LINES])
+        order = [i for i in order if i in reading.whole or i in listable]
         self._note_phase(
             lookup,
             [
@@ -2881,6 +2896,14 @@ def _union(left: _MatchSet | None, right: _MatchSet | None) -> _MatchSet | None:
     basis = left.basis if left.basis == right.basis else "filters_and_keywords"
     broad = tuple(dict.fromkeys(left.broad + right.broad))
     return _MatchSet(left.ids | right.ids, basis, broad)
+
+
+def _keepable(lookup: _Lookup, request: _SetRequest) -> bool:
+    """Whether a lookup's answer may be cached: nothing it was to have was
+    missing (asking again gets it), and the answer step could ask to read any
+    candidate it was given a note on, as a streamed search of the same
+    question can."""
+    return lookup.complete and (request.streamed or not lookup.listed)
 
 
 def _is_set_question(plan: RetrievalPlan, query: str) -> bool:

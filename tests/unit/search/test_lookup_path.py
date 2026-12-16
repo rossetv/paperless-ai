@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from search import lookup_path
+from search.cache import reset_search_result_cache
 from search.models import SearchResult
 from store.models import SearchFilters
 from store.reader import StoreReader
@@ -476,3 +477,142 @@ def test_the_scan_puts_the_candidate_it_scores_best_into_the_reading(
     assert order.detail["scanned"] is True
     plain_order = next(p for p in plain.stats.trace.phases if p.phase == "order")
     assert plain_order.detail["scanned"] is False
+
+
+def _entries(prompt: str, document_id: int) -> int:
+    """How many passages of *document_id* the answer step was sent."""
+    return [int(i) for i in _ENTRY.findall(_region(prompt, "DATA"))].count(document_id)
+
+
+def test_a_document_read_in_part_then_asked_for_is_sent_once_and_whole(
+    store: StoreReader,
+) -> None:
+    case = CASES["evidence-on-part-six"]
+    (booklet,) = case.truth(ARCHIVE).ids
+    passages = len(la.chunks(ARCHIVE.by_id(booklet)))
+
+    _result, llm = _ask(
+        store,
+        case,
+        [_asking_for(booklet), _answer(booklet)],
+        SEARCH_LOOKUP_READ_TOKENS=TIGHT,
+    )
+
+    first, last = llm.synthesiser_prompts
+    assert "(read in part)" in _read(first)[booklet].splitlines()[0]
+    assert _entries(last, booklet) == passages
+    assert "(read in part)" not in _read(last)[booklet].splitlines()[0]
+
+
+def test_the_fetch_round_runs_when_no_refinement_is_allowed(
+    store: StoreReader,
+) -> None:
+    case = CASES["evidence-on-part-six"]
+    (booklet,) = case.truth(ARCHIVE).ids
+    fact = ARCHIVE.by_id(booklet).fact
+
+    result, llm = _ask(
+        store,
+        case,
+        [_asking_for(booklet), _answer(booklet, fact)],
+        SEARCH_LOOKUP_READ_TOKENS=TIGHT,
+        SEARCH_MAX_REFINEMENTS=0,
+    )
+
+    assert len(llm.synthesiser_prompts) == 2
+    assert result.answer.startswith(f"It is {fact}")
+
+
+def test_the_answer_after_the_fetch_round_cannot_ask_again(store: StoreReader) -> None:
+    case = CASES["evidence-on-part-six"]
+    (booklet,) = case.truth(ARCHIVE).ids
+
+    _result, llm = _ask(
+        store,
+        case,
+        [_asking_for(booklet), _answer(booklet)],
+        SEARCH_LOOKUP_READ_TOKENS=TIGHT,
+    )
+
+    first, last = llm.synthesiser_prompts
+    assert "You may ask to read" in first
+    assert _noted(last), "candidates are still listed after the fetch round"
+    assert "You cannot ask to read any of them now" in last
+
+
+def test_notes_still_out_at_the_deadline_are_charged_their_estimate(
+    store: StoreReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lookup_path, "NOTE_DEADLINE_S", 0.05)
+    release = threading.Event()
+
+    def stuck(user: str) -> str:
+        release.wait(5)
+        return _noting(user)
+
+    case = CASES["answer-behind-fifteen-letters"]
+    try:
+        result, _llm = _ask(
+            store, case, [_answer(1)], notes=stuck, SEARCH_LOOKUP_READ_TOKENS=TIGHT
+        )
+    finally:
+        release.set()
+
+    note = next(p for p in result.stats.trace.phases if p.phase == "note")
+    assert note.detail["done"] == 0
+    assert note.tokens is not None and note.tokens.prompt > 0
+
+
+@pytest.fixture
+def cache_on() -> Iterator[dict[str, int]]:
+    reset_search_result_cache()
+    yield {"SEARCH_CACHE_TTL_SECONDS": 3600}
+    reset_search_result_cache()
+
+
+def test_an_answer_written_without_the_fetch_round_is_not_served_to_one_with_it(
+    store: StoreReader, cache_on: dict[str, int]
+) -> None:
+    case = CASES["evidence-on-part-six"]
+    (booklet,) = case.truth(ARCHIVE).ids
+    replies = [_asking_for(booklet), _answer(booklet)]
+
+    unstreamed, _llm = _ask(
+        store, case, replies, streamed=False, SEARCH_LOOKUP_READ_TOKENS=TIGHT,
+        **cache_on,
+    )  # fmt: skip
+    streamed, llm = _ask(
+        store, case, replies, SEARCH_LOOKUP_READ_TOKENS=TIGHT, **cache_on
+    )
+
+    assert unstreamed.answer == "Not read yet."
+    assert len(llm.synthesiser_prompts) == 2
+    assert streamed.answer.startswith("It is")
+
+
+@pytest.mark.parametrize("scan_fails", [False, True], ids=["scanned", "unscanned"])
+def test_an_answer_ordered_without_a_scan_score_is_not_kept(
+    store: StoreReader, cache_on: dict[str, int], scan_fails: bool
+) -> None:
+    case = CASES["answer-behind-fifteen-letters"]
+    broad_only = json.loads(case.plan_json)
+    broad_only["specs"] = broad_only["specs"][1:]
+
+    def scores(user: str) -> str:
+        ids = [int(i) for i in _ENTRY.findall(user)]
+        if scan_fails and 1 in ids:
+            raise RuntimeError("scanner down")
+        return scan_response_json(dict.fromkeys(ids, 0.5))
+
+    def ask() -> RecordingLLM:
+        _result, llm = _ask(
+            store, case, [_answer(1)], plan=json.dumps(broad_only), scan=scores,
+            SEARCH_LOOKUP_READ_TOKENS=BUDGET, SEARCH_LOOKUP_SCAN=True, **cache_on,
+        )  # fmt: skip
+        return llm
+
+    ask()
+    again = ask()
+
+    # Kept, the second ask is served from the cache and writes nothing.
+    assert len(again.synthesiser_prompts) == int(scan_fails)

@@ -414,8 +414,10 @@ class TestLookupNotes:
             self._two_documents(), llm_client, SEARCH_LOOKUP_READ_TOKENS=_ONE_DOCUMENT
         )
 
-        core.answer("boiler warranty?")
-        core.answer("boiler warranty?")
+        # Streamed, so its answer step could ask to read what it was given
+        # notes on.
+        core.answer("boiler warranty?", on_event=lambda _event: None)
+        core.answer("boiler warranty?", on_event=lambda _event: None)
 
         assert llm_client.synthesiser_calls == 2
 
@@ -433,8 +435,10 @@ class TestLookupNotes:
             self._two_documents(), llm_client, SEARCH_LOOKUP_READ_TOKENS=_ONE_DOCUMENT
         )
 
-        core.answer("boiler warranty?")
-        core.answer("boiler warranty?")
+        # Streamed, so its answer step could ask to read what it was given
+        # notes on.
+        core.answer("boiler warranty?", on_event=lambda _event: None)
+        core.answer("boiler warranty?", on_event=lambda _event: None)
 
         assert llm_client.synthesiser_calls == 1
 
