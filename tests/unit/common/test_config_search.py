@@ -28,7 +28,6 @@ def _build(mocker, env: dict[str, str]) -> Settings:
 
 _SEARCH_DEFAULTS_OPENAI = [
     ("SEARCH_TOP_K", 10),
-    ("SEARCH_MAX_REFINEMENTS", 1),
     ("SEARCH_PLANNER_MODEL", "gpt-6.1-terra"),
     ("SEARCH_ANSWER_MODEL", "gpt-6.1-terra"),
     ("SEARCH_SERVER_HOST", "0.0.0.0"),
@@ -65,7 +64,6 @@ class TestSearchSettingsDefaultsOllama:
 
 _SEARCH_CUSTOM = [
     ("SEARCH_TOP_K", "20", "SEARCH_TOP_K", 20),
-    ("SEARCH_MAX_REFINEMENTS", "3", "SEARCH_MAX_REFINEMENTS", 3),
     ("SEARCH_PLANNER_MODEL", "gpt-4o-mini", "SEARCH_PLANNER_MODEL", "gpt-4o-mini"),
     ("SEARCH_ANSWER_MODEL", "gpt-4o", "SEARCH_ANSWER_MODEL", "gpt-4o"),
     ("SEARCH_SERVER_HOST", "127.0.0.1", "SEARCH_SERVER_HOST", "127.0.0.1"),
@@ -97,7 +95,6 @@ class TestSearchSettingsInvalidInts:
         "env_key",
         [
             "SEARCH_TOP_K",
-            "SEARCH_MAX_REFINEMENTS",
             "SEARCH_SERVER_PORT",
             "SEARCH_SESSION_TTL",
             "SEARCH_MAX_CONCURRENT",
@@ -113,19 +110,6 @@ class TestSearchSettingsBounds:
     def test_search_top_k_must_be_positive(self, mocker, value):
         with pytest.raises(ValueError, match="SEARCH_TOP_K must be >= 1"):
             _build(mocker, {**_MINIMAL_ENV, "SEARCH_TOP_K": value})
-
-    def test_search_max_refinements_high_value_is_accepted(self, mocker):
-        s = _build(mocker, {**_MINIMAL_ENV, "SEARCH_MAX_REFINEMENTS": "20"})
-        assert s.SEARCH_MAX_REFINEMENTS == 20
-
-    def test_search_max_refinements_zero_is_accepted(self, mocker):
-        s = _build(mocker, {**_MINIMAL_ENV, "SEARCH_MAX_REFINEMENTS": "0"})
-        assert s.SEARCH_MAX_REFINEMENTS == 0
-
-    @pytest.mark.parametrize("value", ["-1", "-5"])
-    def test_search_max_refinements_negative_raises(self, mocker, value):
-        with pytest.raises(ValueError, match="SEARCH_MAX_REFINEMENTS must be"):
-            _build(mocker, {**_MINIMAL_ENV, "SEARCH_MAX_REFINEMENTS": value})
 
     @pytest.mark.parametrize("value", ["0", "65536", "-1", "99999"])
     def test_search_server_port_out_of_range_raises(self, mocker, value):
@@ -162,7 +146,6 @@ class TestSearchRagCostSettings:
         assert settings.SEARCH_PLANNER_REASONING_EFFORT == "medium"
         assert settings.SEARCH_ANSWER_REASONING_EFFORT == "medium"
         assert settings.SEARCH_CACHE_TTL_SECONDS == 14400
-        assert settings.SEARCH_SKIP_PLANNER_FOR_TRIVIAL is False
 
     def test_overrides_win(self, mocker) -> None:
         # Not the "medium" default, so the override is observable.
@@ -173,13 +156,11 @@ class TestSearchRagCostSettings:
                 "SEARCH_PLANNER_REASONING_EFFORT": "high",
                 "SEARCH_ANSWER_REASONING_EFFORT": "low",
                 "SEARCH_CACHE_TTL_SECONDS": "0",
-                "SEARCH_SKIP_PLANNER_FOR_TRIVIAL": "true",
             },
         )
         assert settings.SEARCH_PLANNER_REASONING_EFFORT == "high"
         assert settings.SEARCH_ANSWER_REASONING_EFFORT == "low"
         assert settings.SEARCH_CACHE_TTL_SECONDS == 0
-        assert settings.SEARCH_SKIP_PLANNER_FOR_TRIVIAL is True
 
     def test_invalid_reasoning_effort_fails_closed(self, mocker) -> None:
         with pytest.raises(ValueError, match="SEARCH_PLANNER_REASONING_EFFORT"):
@@ -198,10 +179,6 @@ class TestSearchFailFastGateDefaults:
         settings = _build(mocker, _MINIMAL_ENV)
         assert settings.SEARCH_PLANNER_MODEL == "gpt-6.1-terra"
 
-    def test_gate_adequacy_defaults_true(self, mocker) -> None:
-        settings = _build(mocker, _MINIMAL_ENV)
-        assert settings.SEARCH_GATE_ADEQUACY is True
-
     def test_gate_relevance_defaults_true(self, mocker) -> None:
         settings = _build(mocker, _MINIMAL_ENV)
         assert settings.SEARCH_GATE_RELEVANCE is True
@@ -219,18 +196,9 @@ class TestSearchFailFastGateDefaults:
 
 
 class TestSearchFailFastGateOverrides:
-    def test_gate_adequacy_overridden_to_false(self, mocker) -> None:
-        settings = _build(mocker, {**_MINIMAL_ENV, "SEARCH_GATE_ADEQUACY": "false"})
-        assert settings.SEARCH_GATE_ADEQUACY is False
-
     def test_gate_relevance_overridden_to_false(self, mocker) -> None:
         settings = _build(mocker, {**_MINIMAL_ENV, "SEARCH_GATE_RELEVANCE": "false"})
         assert settings.SEARCH_GATE_RELEVANCE is False
-
-    def test_gate_adequacy_truthy_strings_accepted(self, mocker) -> None:
-        for val in ("true", "1", "yes"):
-            settings = _build(mocker, {**_MINIMAL_ENV, "SEARCH_GATE_ADEQUACY": val})
-            assert settings.SEARCH_GATE_ADEQUACY is True
 
     def test_min_query_chars_overridden(self, mocker) -> None:
         settings = _build(mocker, {**_MINIMAL_ENV, "SEARCH_MIN_QUERY_CHARS": "5"})
@@ -554,47 +522,16 @@ class TestNotesModel:
         assert settings.OLLAMA_BASE_URL is not None
 
 
-class TestLookupSettings:
-    def test_defaults(self, mocker) -> None:
-        settings = _build(mocker, dict(_MINIMAL_ENV))
-        assert settings.SEARCH_LOOKUP_CANDIDATES == 50
-        assert settings.SEARCH_LOOKUP_READ_TOKENS == 48_000
-        assert settings.SEARCH_LOOKUP_SCAN is False
-
-    @pytest.mark.parametrize(
-        "key, value",
-        [
-            ("SEARCH_LOOKUP_CANDIDATES", "9"),
-            ("SEARCH_LOOKUP_CANDIDATES", "201"),
-            ("SEARCH_LOOKUP_READ_TOKENS", "7999"),
-        ],
-    )
-    def test_a_value_outside_its_range_is_refused(self, mocker, key, value) -> None:
-        with pytest.raises(ValueError, match=key):
-            _build(mocker, {**_MINIMAL_ENV, key: value})
-
-    @pytest.mark.parametrize(
-        "key, low, high",
-        [
-            ("SEARCH_LOOKUP_CANDIDATES", 10, 200),
-            ("SEARCH_LOOKUP_READ_TOKENS", 8_000, 100_000),
-        ],
-    )
-    def test_the_range_ends_are_accepted(self, mocker, key, low, high) -> None:
-        assert getattr(_build(mocker, {**_MINIMAL_ENV, key: str(low)}), key) == low
-        assert getattr(_build(mocker, {**_MINIMAL_ENV, key: str(high)}), key) == high
-
-    def test_a_stored_read_budget_above_the_answer_step_s_room_loads_cut_to_it(
-        self, mocker
-    ) -> None:
-        loaded = _build(mocker, {**_MINIMAL_ENV, "SEARCH_LOOKUP_READ_TOKENS": "150000"})
-
-        assert loaded.SEARCH_LOOKUP_READ_TOKENS == 100_000
-
-    def test_the_scan_switch_reads_on_and_off(self, mocker) -> None:
-        on = _build(mocker, {**_MINIMAL_ENV, "SEARCH_LOOKUP_SCAN": "on"})
-        off = _build(mocker, {**_MINIMAL_ENV, "SEARCH_LOOKUP_SCAN": "off"})
-        assert (on.SEARCH_LOOKUP_SCAN, off.SEARCH_LOOKUP_SCAN) == (True, False)
+class TestRetiredSettings:
+    def test_a_stored_value_for_a_retired_key_still_loads(self, mocker) -> None:
+        stale = {
+            "SEARCH_LOOKUP_CANDIDATES": "9",
+            "SEARCH_LOOKUP_READ_TOKENS": "1",
+            "SEARCH_MAX_REFINEMENTS": "-4",
+            "SEARCH_PLANNER_MAX_SPECS": "0",
+            "SEARCH_GATE_ADEQUACY": "maybe",
+        }
+        assert _build(mocker, {**_MINIMAL_ENV, **stale}) is not None
 
     def test_the_retired_judge_keys_still_parse(self, mocker) -> None:
         settings = _build(

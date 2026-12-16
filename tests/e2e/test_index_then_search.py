@@ -41,7 +41,6 @@ def _make_settings(tmp_path: Any) -> MagicMock:
     settings.CHUNK_OVERLAP = 256
     settings.ERROR_TAG_ID = 552
     settings.SEARCH_TOP_K = 10
-    settings.SEARCH_MAX_REFINEMENTS = 1
     settings.SEARCH_ANSWER_PROVIDER = "anthropic"
     settings.SEARCH_ANSWER_MODEL = "claude-test"
     settings.SEARCH_AGENT_MAX_STEPS = 30
@@ -59,17 +58,12 @@ def _make_settings(tmp_path: Any) -> MagicMock:
     settings.SEARCH_RELEVANCE_TIER_GOOD = 0.66
     settings.SEARCH_RELEVANCE_TIER_PARTIAL = 0.60
     settings.SEARCH_MIN_QUERY_CHARS = 2
-    settings.SEARCH_LOOKUP_CANDIDATES = 50
-    settings.SEARCH_LOOKUP_READ_TOKENS = 48_000
-    settings.SEARCH_LOOKUP_SCAN = False
     settings.SEARCH_NOTES_PROVIDER = "openai"
     settings.SEARCH_NOTES_MODEL = "gpt-5.4-notes"
     settings.LLM_MAX_CONCURRENT = 4
     settings.SEARCH_IDENTITY_AWARE = True
     settings.SEARCH_PER_SPEC_K = 10
     settings.SEARCH_MAX_CHUNKS_PER_DOC = 3
-    settings.SEARCH_PLANNER_MAX_SPECS = 8
-    settings.SEARCH_PLANNER_TAXONOMY_LIMIT = 100
     return settings
 
 

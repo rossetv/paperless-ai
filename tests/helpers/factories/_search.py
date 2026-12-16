@@ -320,7 +320,6 @@ def make_search_settings(**overrides: Any) -> Any:
         "EMBEDDING_MODEL": "text-embedding-3-small",
         "EMBEDDING_DIMENSIONS": 4,
         "SEARCH_TOP_K": 10,
-        "SEARCH_MAX_REFINEMENTS": 1,
         "SEARCH_MAX_CONCURRENT": 4,
         "SEARCH_PLANNER_MODEL": "gpt-5.4-mini",
         "SEARCH_ANSWER_MODEL": "gpt-5.4",
@@ -347,8 +346,6 @@ def make_search_settings(**overrides: Any) -> Any:
         "SEARCH_ANSWER_REASONING_EFFORT": "medium",
         # Cache off so LLM-call-count assertions see real (mocked) calls.
         "SEARCH_CACHE_TTL_SECONDS": 0,
-        "SEARCH_SKIP_PLANNER_FOR_TRIVIAL": False,
-        "SEARCH_GATE_ADEQUACY": True,
         "SEARCH_GATE_RELEVANCE": True,
         # Production uses 0.60, but a real floor against a synthetic test index
         # is brittle; Layer 2 tests override it.
@@ -367,13 +364,8 @@ def make_search_settings(**overrides: Any) -> Any:
         "SEARCH_READER_MODEL": "gpt-5.4-reader",
         "SEARCH_NOTES_PROVIDER": "openai",
         "SEARCH_NOTES_MODEL": "gpt-5.4-notes",
-        "SEARCH_LOOKUP_CANDIDATES": 50,
-        "SEARCH_LOOKUP_READ_TOKENS": 48_000,
-        "SEARCH_LOOKUP_SCAN": False,
         "LLM_MAX_CONCURRENT": 4,
         "SEARCH_IDENTITY_AWARE": True,
-        "SEARCH_PLANNER_MAX_SPECS": 8,
-        "SEARCH_PLANNER_TAXONOMY_LIMIT": 100,
         "SEARCH_PER_SPEC_K": 10,
         "SEARCH_MAX_CHUNKS_PER_DOC": 3,
         # Empty URL disables the refresh thread, keeping create_app network-free.

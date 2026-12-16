@@ -68,35 +68,32 @@ def test_view_covers_every_config_key_but_the_hidden_ones() -> None:
     assert all(isinstance(v, SettingView) for v in views)
 
 
-def test_the_judge_and_the_internal_scan_are_not_offered_but_still_saved() -> None:
-    keys = {v.key for v in view_settings(config_table={}, environ={})}
-    hidden = {"SEARCH_JUDGE_MODEL", "SEARCH_GATE_JUDGE", "SEARCH_LOOKUP_SCAN"}
-    assert not hidden & keys
-    changed = validate_change_set(
-        changes={
-            "SEARCH_JUDGE_MODEL": "gpt-6-luna",
-            "SEARCH_GATE_JUDGE": "false",
-            "SEARCH_LOOKUP_SCAN": "on",
-        },
-        config_table={},
-        environ=_SECRETS,
-    )
-    assert changed == hidden
-
-
-@pytest.mark.parametrize(
-    "key, value",
-    [
-        ("SEARCH_LOOKUP_CANDIDATES", "9"),
-        ("SEARCH_LOOKUP_CANDIDATES", "201"),
-        ("SEARCH_LOOKUP_READ_TOKENS", "7999"),
-        ("SEARCH_LOOKUP_READ_TOKENS", "100001"),
-        ("SEARCH_LOOKUP_READ_TOKENS", "200001"),
-    ],
+_RETIRED = (
+    "SEARCH_JUDGE_MODEL",
+    "SEARCH_GATE_JUDGE",
+    "SEARCH_LOOKUP_SCAN",
+    "SEARCH_SKIP_PLANNER_FOR_TRIVIAL",
+    "SEARCH_GATE_ADEQUACY",
+    "SEARCH_LOOKUP_CANDIDATES",
+    "SEARCH_LOOKUP_READ_TOKENS",
+    "SEARCH_PLANNER_TAXONOMY_LIMIT",
+    "SEARCH_PLANNER_MAX_SPECS",
+    "SEARCH_MAX_REFINEMENTS",
 )
-def test_validate_refuses_a_lookup_size_outside_its_range(key, value) -> None:
-    with pytest.raises(ValueError, match=f"{key} must be from"):
-        validate_change_set(changes={key: value}, config_table={}, environ=_SECRETS)
+
+
+def test_a_retired_setting_is_not_offered_and_a_stale_value_is_accepted() -> None:
+    keys = {v.key for v in view_settings(config_table={}, environ={})}
+    assert not set(_RETIRED) & keys
+    stale = {
+        "SEARCH_LOOKUP_CANDIDATES": "9",
+        "SEARCH_LOOKUP_READ_TOKENS": "200001",
+        "SEARCH_MAX_REFINEMENTS": "99",
+        "SEARCH_GATE_ADEQUACY": "maybe",
+        "SEARCH_LOOKUP_SCAN": "on",
+    }
+    changed = validate_change_set(changes=stale, config_table={}, environ=_SECRETS)
+    assert changed == set(stale)
 
 
 def test_the_retired_planner_reader_and_notes_keys_are_not_listed() -> None:

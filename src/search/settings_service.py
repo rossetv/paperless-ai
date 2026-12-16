@@ -75,7 +75,6 @@ SAVE_RANGES: dict[str, tuple[int, int]] = {
     "OCR_PROCESSING_TAG_ID": (0, _ID_MAX),
     "CLASSIFY_PROCESSING_TAG_ID": (0, _ID_MAX),
     "SEARCH_TOP_K": (1, 100),
-    "SEARCH_MAX_REFINEMENTS": (0, 10),
     # The indexer cuts every piece to 6000 characters whatever this says.
     "CHUNK_SIZE": (1, 6000),
     "CHUNK_OVERLAP": (0, 6000),
@@ -91,8 +90,6 @@ SAVE_RANGES: dict[str, tuple[int, int]] = {
     "SEARCH_SERVER_PORT": (1, 65_535),
     "SEARCH_MAX_CONCURRENT": (0, 256),
     "SEARCH_SESSION_TTL": (1, 315_360_000),
-    "SEARCH_LOOKUP_CANDIDATES": (10, 200),
-    "SEARCH_LOOKUP_READ_TOKENS": (8_000, 100_000),
     "SEARCH_AGENT_MAX_STEPS": (5, 100),
     "SEARCH_AGENT_MAX_TOOL_CHARS": (50_000, 3_000_000),
     "SEARCH_AGENT_MAX_SECONDS": (30, 900),
