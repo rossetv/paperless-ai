@@ -168,6 +168,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 /** Makes the screen a touch screen, as a phone is. */
@@ -423,6 +424,28 @@ describe('AskScreen', () => {
     expect(sentBodies()[1]?.history).toBeUndefined();
     expect(screen.getAllByRole('article')).toHaveLength(1);
     expect(screen.getByTestId('url')).toHaveTextContent('?q=gas');
+  });
+
+  it('holds the turn at its height while reading the rest in place, and lets it go once the answer is in', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    answers(answer(PARTIAL_SET));
+    mockParse.mockImplementationOnce(() =>
+      (async function* (): AsyncGenerator<StreamEvent> {
+        await gate;
+        yield { type: 'result', seq: 1, result: answer() } as StreamEvent;
+      })(),
+    );
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 640));
+    renderAsk('/?q=gas');
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Read the other 512' }));
+
+    expect(screen.getByRole('article')).toHaveStyle({ minHeight: '640px' });
+    release();
+    await screen.findByText(/Answered from 1 document/);
+    await waitFor(() => expect(screen.getByRole('article').style.minHeight).toBe(''));
   });
 
   it('keeps reading as many documents when reading the rest is stopped and asked again', async () => {
