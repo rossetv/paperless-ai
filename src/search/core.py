@@ -98,6 +98,7 @@ from search.retriever import (
     defines_set,
     resolve_specs,
 )
+from search.dates import named_period
 from search.relevance import RelevanceThresholds
 from search.set_path import (
     DEADLINE_S,
@@ -864,7 +865,12 @@ class SearchCore:
             max_specs=self._settings.SEARCH_PLANNER_MAX_SPECS,
         )
         match_started = time.monotonic()
-        found = self._candidates(specs, plan, request.bounds.read_limit)
+        found = self._candidates(
+            specs,
+            plan,
+            request.bounds.read_limit,
+            period=named_period(asked, today),
+        )
         if found is None:
             return None
         candidates, order, stamps, documents = found
@@ -1058,7 +1064,12 @@ class SearchCore:
         return replace(result, continuation=rest)
 
     def _candidates(
-        self, specs: tuple[RetrievalSpec, ...], plan: RetrievalPlan, read_limit: int
+        self,
+        specs: tuple[RetrievalSpec, ...],
+        plan: RetrievalPlan,
+        read_limit: int,
+        *,
+        period: tuple[str | None, str | None],
     ) -> (
         tuple[
             Candidates,
@@ -1094,6 +1105,7 @@ class SearchCore:
                 specs,
                 dict(zip(semantic, vectors)),
                 floor=self._settings.SEARCH_RELEVANCE_MIN_SIMILARITY,
+                period=period,
             )
             if candidates is None:
                 return None

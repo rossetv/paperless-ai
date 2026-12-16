@@ -407,7 +407,11 @@ only ``criteria`` and ``fields``.  So:
   field's name for a compare, "" otherwise.
 - Still emit the specs as usual: a filtered spec that names the kind of
   document, plus at least one unfiltered semantic spec.  The searches find
-  candidates and the reader decides.
+  candidates and the reader decides.  Name the sender and the type on the
+  filtered spec when the question or the taxonomy gives them, and the period
+  the question names on every spec.  Keep the semantic text to the kind of
+  document ("Calder Gas gas bill"), not a general topic ("energy costs"):
+  every document close to it is read.
 
 For a lookup, ``criteria``, ``measure`` and ``group_by`` are "" and ``fields``
 is empty.

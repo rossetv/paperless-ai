@@ -79,7 +79,7 @@ def store_settings(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Any]:
             (i, f"Gas bill {i}", CALDER, BILL, f"2025-{i % 12 + 1:02d}-0{i % 9 + 1}")
             for i in BILLS
         ]
-        docs.append((UNFILED_BILL, "Scan", None, None, "2025-06-20"))
+        docs.append((UNFILED_BILL, "Gas bill 15", None, None, "2025-06-20"))
         docs += [
             (i, f"Letter {i}", COUNCIL, LETTER, f"2026-01-{i:02d}") for i in LETTERS
         ]
