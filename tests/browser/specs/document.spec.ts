@@ -14,7 +14,7 @@ async function openFromLibrary(page: Page, title: string): Promise<void> {
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
 }
 
-/** Whether a tap 22px above and below the control's middle still lands on it. */
+/** Whether a tap 22px above, below, left and right of the control's middle still lands on it. */
 async function takesFingerTap(control: Locator): Promise<boolean> {
   return control.evaluate((el, reach) => {
     // Clear of the document's bar floating at the foot of the screen.
@@ -22,8 +22,13 @@ async function takesFingerTap(control: Locator): Promise<boolean> {
     const box = el.getBoundingClientRect();
     const x = box.left + box.width / 2;
     const y = box.top + box.height / 2;
-    return [y - reach, y + reach].every((at) => {
-      const hit = document.elementFromPoint(x, at);
+    return [
+      [x, y - reach],
+      [x, y + reach],
+      [x - reach, y],
+      [x + reach, y],
+    ].every(([atX, atY]) => {
+      const hit = document.elementFromPoint(atX as number, atY as number);
       return hit !== null && (hit === el || el.contains(hit));
     });
   }, TOUCH / 2 - 1);
@@ -80,6 +85,26 @@ test('on a touch screen each of the document’s controls takes a fingertip', as
     if (!(await takesFingerTap(control))) small.push(name);
   }
   await capture(page, testInfo, 'controls');
+  expect(small).toEqual([]);
+});
+
+test('on the narrowest phone each control in the bar takes a fingertip', async ({ page }, testInfo) => {
+  test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'A mouse needs no fingertip targets.');
+  await page.setViewportSize({ width: 320, height: page.viewportSize()?.height ?? 852 });
+  await openCited(page);
+  await expect(page.getByText('1 of 3')).toBeVisible();
+  const controls: Record<string, Locator> = {
+    previous: page.getByRole('button', { name: 'Previous passage' }),
+    next: page.getByRole('button', { name: 'Next passage' }),
+    copy: page.getByRole('button', { name: 'Copy' }),
+    page: page.getByRole('radio', { name: 'Page' }),
+    text: page.getByRole('radio', { name: 'Text' }),
+  };
+  const small: string[] = [];
+  for (const [name, control] of Object.entries(controls)) {
+    if (!(await takesFingerTap(control))) small.push(name);
+  }
+  await capture(page, testInfo, 'bar controls');
   expect(small).toEqual([]);
 });
 
