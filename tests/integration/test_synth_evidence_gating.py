@@ -16,7 +16,6 @@ from tests.helpers.llm import (
     ScriptedLLMClient,
     _make_spec,
     answered_response_json,
-    judge_response_json,
     planner_response_json,
 )
 from tests.helpers.search import build_search_core
@@ -59,7 +58,7 @@ class TestEvidenceGatingPlumbing:
     def test_no_april_answer_flows_through_with_metadata_headers(
         self, tmp_path: Any
     ) -> None:
-        settings = _make_settings(tmp_path, SEARCH_GATE_JUDGE=True)
+        settings = _make_settings(tmp_path)
         store_writer = StoreWriter(settings)
         try:
             _seed_document(
@@ -91,7 +90,6 @@ class TestEvidenceGatingPlumbing:
                 planner_response=planner_response_json(
                     specs=[_make_spec(semantic="my salary April 2025")]
                 ),
-                judge_response=judge_response_json([_DOC_FEB, _DOC_JAN]),
                 synthesiser_responses=[
                     answered_response_json(honest, citations=[_DOC_FEB, _DOC_JAN])
                 ],
@@ -122,7 +120,7 @@ class TestReconciliationPlumbing:
     """Two relevant documents, both cited → both citations reach the sources."""
 
     def test_both_cited_documents_flow_through(self, tmp_path: Any) -> None:
-        settings = _make_settings(tmp_path, SEARCH_GATE_JUDGE=True)
+        settings = _make_settings(tmp_path)
         store_writer = StoreWriter(settings)
         try:
             _seed_document(
@@ -152,7 +150,6 @@ class TestReconciliationPlumbing:
                 planner_response=planner_response_json(
                     specs=[_make_spec(semantic="boiler warranty and service")]
                 ),
-                judge_response=judge_response_json([10, 11]),
                 synthesiser_responses=[
                     answered_response_json(answer, citations=[10, 11])
                 ],

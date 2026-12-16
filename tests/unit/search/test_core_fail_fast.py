@@ -1,12 +1,16 @@
 """Tests for the fail-fast layers in search.core.
 
-Layer 0 rejects degenerate (too short) queries before the planner. Layer 2 is
-the relevance gate; it is inert at the production threshold of 0.0, so these
-tests set a non-zero threshold. retrieve() applies Layer 0 but not Layer 2.
+Layer 0 rejects degenerate (too short) queries before the planner. A weak
+match (Layer 2) no longer ends a search: the answer step is told how weak it
+is and decides. The similarity floor is 0.0 in the test settings, so these
+tests set a non-zero one. retrieve() applies Layer 0 and never checks
+closeness.
 """
 
 from __future__ import annotations
 
+import json
+import re
 from unittest.mock import MagicMock
 
 from search.cache import reset_search_result_cache
@@ -24,7 +28,17 @@ from tests.helpers.llm import (
     answered_response_json,
     planner_response_json,
 )
+from tests.eval.archive import RecordingLLM
 from tests.unit.search.conftest import build_search_core
+
+_NOT_FOUND = json.dumps(
+    {
+        "outcome": "answered",
+        "answer": "No document mentions house deeds in Spain.",
+        "citations": [],
+        "answer_status": "not_found",
+    }
+)
 
 
 def _store_reader_with_hits(
@@ -246,7 +260,8 @@ class TestEmptyPlanDatedQuery:
 
 
 class TestLayer2RelevanceGate:
-    """Layer 2 rejects retrieval with low absolute similarity and no keyword hit.
+    """A match with low absolute similarity and no keyword hit is weak: the
+    answer step is told, and still answers.
 
     The retriever converts distance to similarity via 1/(1+distance): score 0.9
     gives about 0.526 and score 5.0 about 0.167, either side of the 0.5 threshold.
@@ -257,8 +272,8 @@ class TestLayer2RelevanceGate:
     def setup_method(self) -> None:
         reset_search_result_cache()
 
-    def test_low_similarity_no_keyword_returns_no_match(self) -> None:
-        """Low similarity + no keyword hit → outcome_kind == 'no_match'."""
+    def test_a_weak_match_is_answered_not_a_no_match(self) -> None:
+        """Low similarity + no keyword hit → the answer step still answers."""
         # score=5.0 → similarity=1/6≈0.167, which is below 0.5.
         weak_hits = [make_chunk_hit(chunk_id=1, document_id=1, score=5.0)]
         llm_client = _answered_llm()
@@ -269,12 +284,16 @@ class TestLayer2RelevanceGate:
             SEARCH_RELEVANCE_MIN_SIMILARITY=self._MIN_SIM,
         )
         result = core.answer("house deeds in Spain")
-        assert result.outcome_kind == "no_match"
+        assert result.outcome_kind == "answered"
+        assert result.answer == "Good answer [1]."
 
-    def test_low_similarity_no_keyword_synth_not_called(self) -> None:
-        """Layer 2 fires: synthesiser must not be called."""
+    def test_a_weak_match_tells_the_answer_step_how_weak(self) -> None:
+        """The answer step is called once and told the closest match's score."""
         weak_hits = [make_chunk_hit(chunk_id=1, document_id=1, score=5.0)]
-        llm_client = _answered_llm()
+        llm_client = RecordingLLM(
+            planner_response_json(),
+            [answered_response_json("Good answer [1].", citations=[1])],
+        )
         core = _core(
             llm_client,
             _store_reader_with_hits(vector_hits=weak_hits, keyword_hits=[]),
@@ -282,12 +301,16 @@ class TestLayer2RelevanceGate:
             SEARCH_RELEVANCE_MIN_SIMILARITY=self._MIN_SIM,
         )
         core.answer("house deeds in Spain")
-        assert llm_client.synthesiser_calls == 0
+        (prompt,) = llm_client.synthesiser_prompts
+        assert "The closest match is weak (0.17)." in prompt
 
-    def test_low_similarity_no_keyword_no_sources(self) -> None:
-        """Layer 2 no_match result has no sources."""
+    def test_a_weak_match_the_model_finds_nothing_in_has_no_sources(self) -> None:
+        """Not found by the answer step: no unrelated document is shown."""
         weak_hits = [make_chunk_hit(chunk_id=1, document_id=1, score=5.0)]
-        llm_client = _answered_llm()
+        llm_client = ScriptedLLMClient(
+            planner_response=planner_response_json(),
+            synthesiser_responses=[_NOT_FOUND],
+        )
         core = _core(
             llm_client,
             _store_reader_with_hits(vector_hits=weak_hits, keyword_hits=[]),
@@ -295,16 +318,16 @@ class TestLayer2RelevanceGate:
             SEARCH_RELEVANCE_MIN_SIMILARITY=self._MIN_SIM,
         )
         result = core.answer("house deeds in Spain")
+        assert result.answer_status == "not_found"
         assert result.sources == ()
 
-    def test_no_match_answer_message(self) -> None:
-        """The no_match answer carries the exact no-match message."""
-        _EXPECTED = (
-            "I couldn't find any documents matching that. "
-            "Try rephrasing, or broaden your search."
-        )
+    def test_a_weak_match_is_never_given_the_no_match_message(self) -> None:
+        """The answer is the answer step's own, not the fixed no-match text."""
         weak_hits = [make_chunk_hit(chunk_id=1, document_id=1, score=5.0)]
-        llm_client = _answered_llm()
+        llm_client = ScriptedLLMClient(
+            planner_response=planner_response_json(),
+            synthesiser_responses=[_NOT_FOUND],
+        )
         core = _core(
             llm_client,
             _store_reader_with_hits(vector_hits=weak_hits, keyword_hits=[]),
@@ -312,7 +335,7 @@ class TestLayer2RelevanceGate:
             SEARCH_RELEVANCE_MIN_SIMILARITY=self._MIN_SIM,
         )
         result = core.answer("house deeds in Spain")
-        assert result.answer == _EXPECTED
+        assert result.answer == "No document mentions house deeds in Spain."
 
     def test_layer2_ceiling_respected(self) -> None:
         """Layer 2 path: at most 3 LLM calls (only planner ran)."""
@@ -482,8 +505,8 @@ class TestLayer2RelevanceGate:
         assert result.stats.llm_calls <= 3
         assert result.stats.llm_calls == 2
 
-    def test_layer2_no_match_reason_is_weak_relevance(self) -> None:
-        """Layer 2 rejection sets no_match_reason='weak_relevance'."""
+    def test_a_weak_match_is_never_a_weak_relevance_no_match(self) -> None:
+        """No result is a no-match for weak relevance any more."""
         weak_hits = [make_chunk_hit(chunk_id=1, document_id=1, score=5.0)]
         llm_client = _answered_llm()
         core = _core(
@@ -493,7 +516,8 @@ class TestLayer2RelevanceGate:
             SEARCH_RELEVANCE_MIN_SIMILARITY=self._MIN_SIM,
         )
         result = core.answer("house deeds in Spain")
-        assert result.no_match_reason == "weak_relevance"
+        assert result.no_match_reason is None
+        assert result.candidate_count is None
 
     def test_a_search_of_chosen_documents_is_answered_however_weak(self) -> None:
         weak_hits = [make_chunk_hit(chunk_id=1, document_id=1, score=5.0)]
@@ -516,38 +540,45 @@ class TestLayer2RelevanceGate:
         assert result.outcome_kind == "answered"
         assert llm_client.synthesiser_calls == 1
 
-    def test_layer2_candidate_count_is_distinct_document_count(self) -> None:
-        """Layer 2 rejection sets candidate_count to the number of distinct retrieved documents."""
-        # Two chunks from two different documents.
+    def test_every_document_of_a_weak_match_reaches_the_answer_step(self) -> None:
+        """Both documents retrieved are read, none dropped for being weak."""
         weak_hits = [
             make_chunk_hit(chunk_id=1, document_id=1, score=5.0),
             make_chunk_hit(chunk_id=2, document_id=2, score=5.0),
         ]
-        llm_client = _answered_llm()
+        llm_client = RecordingLLM(
+            planner_response_json(),
+            [answered_response_json("Good answer [1].", citations=[1])],
+        )
         core = _core(
             llm_client,
             _store_reader_with_hits(vector_hits=weak_hits, keyword_hits=[]),
             SEARCH_GATE_RELEVANCE=True,
             SEARCH_RELEVANCE_MIN_SIMILARITY=self._MIN_SIM,
         )
-        result = core.answer("house deeds in Spain")
-        assert result.candidate_count == 2
+        core.answer("house deeds in Spain")
+        (prompt,) = llm_client.synthesiser_prompts
+        assert set(re.findall(r"^\[(\d+)\]", prompt, re.M)) == {"1", "2"}
 
-    def test_layer2_candidate_count_deduplicates_same_document(self) -> None:
-        """Two chunks from the same document count as one candidate."""
+    def test_both_chunks_of_one_weak_document_reach_the_answer_step(self) -> None:
+        """Two chunks of the same document are read together, as one document."""
         weak_hits = [
-            make_chunk_hit(chunk_id=1, document_id=1, score=5.0),
-            make_chunk_hit(chunk_id=2, document_id=1, score=5.0),
+            make_chunk_hit(chunk_id=1, document_id=1, score=5.0, text="First part."),
+            make_chunk_hit(chunk_id=2, document_id=1, score=5.0, text="Second part."),
         ]
-        llm_client = _answered_llm()
+        llm_client = RecordingLLM(
+            planner_response_json(),
+            [answered_response_json("Good answer [1].", citations=[1])],
+        )
         core = _core(
             llm_client,
             _store_reader_with_hits(vector_hits=weak_hits, keyword_hits=[]),
             SEARCH_GATE_RELEVANCE=True,
             SEARCH_RELEVANCE_MIN_SIMILARITY=self._MIN_SIM,
         )
-        result = core.answer("house deeds in Spain")
-        assert result.candidate_count == 1
+        core.answer("house deeds in Spain")
+        (prompt,) = llm_client.synthesiser_prompts
+        assert "First part." in prompt and "Second part." in prompt
 
     def test_answered_result_leaves_no_match_reason_none(self) -> None:
         """An answered result must leave no_match_reason as None."""

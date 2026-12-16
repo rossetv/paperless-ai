@@ -20,7 +20,6 @@ from tests.helpers.factories import (
 from tests.helpers.llm import (
     ScriptedLLMClient,
     answered_response_json,
-    judge_response_json,
     needs_more_response_json,
     planner_response_json,
 )
@@ -116,20 +115,24 @@ def test_no_matches_logs_the_question_length() -> None:
     assert _event(logs, "search.no_matches")["query_length"] == len(QUESTION)
 
 
-@pytest.mark.parametrize(
-    ("dropped", "event_name"),
-    [([1, 2], "search.judge_bailed"), ([2], "search.judge_filtered")],
-)
-def test_judge_events_log_the_question_length(dropped, event_name) -> None:
-    kept = [i for i in (1, 2) if i not in dropped]
+def test_a_weak_match_and_missing_notes_are_logged_as_numbers() -> None:
     llm_client = ScriptedLLMClient(
         planner_response=planner_response_json(),
         synthesiser_responses=[answered_response_json("a [1].", citations=[1])],
-        judge_response=judge_response_json(kept, dropped_document_ids=dropped),
     )
-    logs = _answer(_core(llm_client, SEARCH_GATE_JUDGE=True))
+    # Nothing fits the budget, so both documents are to be noted, and the
+    # note writer has no reply for them.
+    logs = _answer(
+        _core(
+            llm_client,
+            SEARCH_RELEVANCE_MIN_SIMILARITY=0.99,
+            SEARCH_LOOKUP_READ_TOKENS=1,
+        )
+    )
 
-    assert _event(logs, event_name)["query_length"] == len(QUESTION)
+    assert _event(logs, "search.weak_match")["best_vector_similarity"] < 0.99
+    missing = _event(logs, "search.notes_missing")
+    assert (missing["missing"], missing["total"]) == (2, 2)
 
 
 def test_trivial_planner_skip_logs_the_question_length() -> None:

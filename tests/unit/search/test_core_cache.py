@@ -22,6 +22,7 @@ from tests.helpers.factories import (
 from tests.helpers.llm import (
     ScriptedLLMClient,
     answered_response_json,
+    note_writer_response_json,
     planner_response_json,
 )
 from tests.unit.search.conftest import build_search_core
@@ -384,3 +385,72 @@ class TestDayKey:
         core.answer("what did I spend last month?")
 
         assert llm_client.synthesiser_calls == 2
+
+
+# Room for one "Chunk hit text." document, so the other is noted.
+_ONE_DOCUMENT = 3
+
+
+class TestLookupNotes:
+    """An answer written while a note was missing is not kept."""
+
+    def setup_method(self) -> None:
+        reset_search_result_cache()
+
+    def _two_documents(self) -> MagicMock:
+        store_reader = _store_reader()
+        store_reader.vector_search.return_value = [
+            make_chunk_hit(chunk_id=1, document_id=1),
+            make_chunk_hit(chunk_id=2, document_id=2),
+        ]
+        store_reader.get_documents.side_effect = lambda ids: [
+            make_indexed_document(document_id=i) for i in ids
+        ]
+        return store_reader
+
+    def test_an_answer_written_while_a_note_was_missing_is_asked_again(self) -> None:
+        llm_client = _answered_client()  # no note writer reply: every note fails
+        core = _core(
+            self._two_documents(), llm_client, SEARCH_LOOKUP_READ_TOKENS=_ONE_DOCUMENT
+        )
+
+        core.answer("boiler warranty?")
+        core.answer("boiler warranty?")
+
+        assert llm_client.synthesiser_calls == 2
+
+    def test_an_answer_with_every_note_written_is_kept(self) -> None:
+        llm_client = ScriptedLLMClient(
+            planner_response=planner_response_json(),
+            synthesiser_responses=[
+                answered_response_json("Cached [1].", citations=[1])
+            ],
+            note_writer_response=note_writer_response_json(
+                [{"document_id": 1}, {"document_id": 2}]
+            ),
+        )
+        core = _core(
+            self._two_documents(), llm_client, SEARCH_LOOKUP_READ_TOKENS=_ONE_DOCUMENT
+        )
+
+        core.answer("boiler warranty?")
+        core.answer("boiler warranty?")
+
+        assert llm_client.synthesiser_calls == 1
+
+
+def test_the_ignored_judge_and_gate_keys_do_not_change_the_cache_fingerprint() -> None:
+    from search.cache import settings_fingerprint
+    from tests.helpers.factories import make_settings
+
+    base = settings_fingerprint(make_settings())
+    ignored = make_settings(
+        SEARCH_GATE_JUDGE="false",
+        SEARCH_GATE_RELEVANCE="false",
+        SEARCH_JUDGE_MODEL="another-model",
+        SEARCH_JUDGE_RATIONALES="false",
+        SEARCH_JUDGE_REASONING_EFFORT="high",
+    )
+
+    assert settings_fingerprint(ignored) == base
+    assert settings_fingerprint(make_settings(SEARCH_LOOKUP_READ_TOKENS="9000")) != base
