@@ -429,14 +429,8 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
       {
         id: 'answering',
         title: 'How answers are made',
-        subtitle: 'Checking documents before answering, and knowing who is asking.',
+        subtitle: 'Knowing who is asking, and how hard a question tries before it gives up.',
         fields: [
-          {
-            key: 'SEARCH_GATE_JUDGE',
-            label: 'Check documents first',
-            hint: 'Poor matches are dropped before the answer is written, which saves cost. Default on.',
-            control: { kind: 'toggle' },
-          },
           {
             key: 'SEARCH_IDENTITY_AWARE',
             label: 'Know who is asking',
@@ -462,12 +456,6 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
             label: 'Partial match from',
             hint: 'Marked "Partial match" from here; anything lower is a "Weak match". Default 0.60.',
             control: { kind: 'number', min: 0, max: 1, step: 0.01 },
-          },
-          {
-            key: 'SEARCH_JUDGE_RATIONALES',
-            label: 'Explain each document',
-            hint: 'Checking documents writes a line on why each one fits. Costs a little more per question.',
-            control: { kind: 'toggle' },
           },
         ],
       },
