@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -102,6 +103,22 @@ RETRYABLE_OPENAI_EXCEPTIONS = (
 RETRYABLE_PROVIDER_EXCEPTIONS: tuple[type[Exception], ...] = (
     RETRYABLE_OPENAI_EXCEPTIONS + RETRYABLE_ANTHROPIC_EXCEPTIONS
 )
+
+# Claude's words for a refused JSON schema ("The compiled grammar is too
+# large", "Schema is too complex for compilation", a bad output_format).
+_CLAUDE_SCHEMA_REJECTION = re.compile(
+    r"grammar|schema|output_format|output_config|response_format|too complex",
+    re.IGNORECASE,
+)
+
+
+def _is_schema_rejection(error: anthropic.BadRequestError) -> bool:
+    body = error.body if isinstance(error.body, dict) else {}
+    inner = body.get("error")
+    message = inner.get("message") if isinstance(inner, dict) else None
+    text = message if isinstance(message, str) else str(error)
+    return bool(_CLAUDE_SCHEMA_REJECTION.search(text))
+
 
 # ``(param_key, error_message_substring, stat_key)``: a 400 whose lower-cased
 # message contains the substring gets that parameter stripped and the call
@@ -470,8 +487,8 @@ class OpenAIChatMixin:
         terminal even on flex: waiting cannot fix an empty account and would
         freeze the worker silently.
 
-        On Anthropic a 400 to a request with a JSON schema retries once without
-        the schema. A refusal, an empty account or any other API error also
+        On Anthropic a 400 refusing the request's JSON schema retries once
+        without it. A refusal, an empty account or any other API error also
         returns ``None``; no error is ever retried on another provider.
         """
         if cache_key is not None and self._provider == "openai":
@@ -545,7 +562,7 @@ class OpenAIChatMixin:
                     event = "llm.quota_exhausted"
                     outcome = CALL_OUT_OF_CREDIT
                 elif isinstance(error, anthropic.BadRequestError):
-                    if "response_format" in params:
+                    if "response_format" in params and _is_schema_rejection(error):
                         # The parsers also read plain JSON, so an answer without
                         # the schema beats none; a 400 bills nothing.
                         log.warning(

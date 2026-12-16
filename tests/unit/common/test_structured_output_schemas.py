@@ -1,8 +1,8 @@
 """Every strict JSON schema the app sends must be one Claude and OpenAI accept.
 
 The schemas are found, not listed: any module-level ``{"name", "schema",
-"strict": True}`` dict in the app's packages, so a schema added later is
-checked too. Claude's limits count over a whole request, and each request
+"strict": True}`` dict in any module under ``src``, so a schema added later
+is checked too. Claude's limits count over a whole request, and each request
 carries one schema, so each is counted on its own.
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
+from pathlib import Path
 
 import pytest
 
@@ -35,14 +36,19 @@ _UNSUPPORTED = frozenset(
 )
 
 
+_SRC = Path(__file__).resolve().parents[3] / "src"
+
+
 def _strict_schemas() -> dict[str, dict[str, object]]:
     found: dict[str, dict[str, object]] = {}
-    for package in ("search", "classifier", "indexer", "common"):
-        root = importlib.import_module(package)
-        modules = [root] + [
-            importlib.import_module(info.name)
-            for info in pkgutil.walk_packages(root.__path__, f"{package}.")
-        ]
+    for top in pkgutil.iter_modules([str(_SRC)]):
+        root = importlib.import_module(top.name)
+        modules = [root]
+        if top.ispkg:
+            modules += [
+                importlib.import_module(info.name)
+                for info in pkgutil.walk_packages(root.__path__, f"{top.name}.")
+            ]
         for module in modules:
             for name, value in vars(module).items():
                 if (
