@@ -14,6 +14,24 @@
   min-width: 0;
 }
 
+/*
+ * Beside its buttons the first line is centred on them, so the buttons sit at the card's 16px
+ * inset rather than reaching above it.
+ */
+@media (width >= 700px) {
+  .line:has(> .action) {
+    --beside-action: calc((var(--size-control-small) - 1lh) / 2);
+  }
+
+  .line:has(> .action) > .message {
+    padding-top: var(--beside-action);
+  }
+
+  .line:has(> .action) > .dot {
+    margin-top: calc(var(--beside-action) + (1lh - var(--size-status-dot)) / 2);
+  }
+}
+
 .dot {
   flex: none;
   width: var(--size-status-dot);
@@ -36,7 +54,6 @@
 .action {
   position: relative;
   flex: none;
-  margin: calc((1lh - var(--size-control-small)) / 2) 0;
   height: var(--size-control-small);
   padding: 0 var(--space-12);
   border-radius: var(--radius-pill);

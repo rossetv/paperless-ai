@@ -25,7 +25,9 @@ export interface DurationFieldProps {
 /**
  * A length of time as a number and a unit ("7 days"), saved as seconds. A value that is not a
  * whole number of the chosen unit is shown in one it is, and that unit is offered too. Picking
- * another unit keeps the number and changes what it means: 7 days becomes 7 hours.
+ * another unit keeps the number and changes what it means: 7 days becomes 7 hours. A number the
+ * new unit cannot take is kept in the box and refused, as if typed, and the value is not changed.
+ * A value or refusal set from elsewhere (Discard, a reload) opens in the value's own unit again.
  */
 export function DurationField({
   id,
@@ -39,8 +41,28 @@ export function DurationField({
   units,
 }: DurationFieldProps): React.ReactElement {
   const [chosen, setChosen] = React.useState<DurationUnit>(() => naturalUnit(value, units));
-  // A value set from elsewhere (Discard, a reload) that the chosen unit cannot hold whole.
-  const unit = isWhole(value, chosen) ? chosen : naturalUnit(value, units);
+  const [seen, setSeen] = React.useState({ value, rejected });
+  // What this field last sent its owner, to tell its own edits from one made elsewhere.
+  const sent = React.useRef({ value, rejected });
+  if (seen.value !== value || seen.rejected !== rejected) {
+    setSeen({ value, rejected });
+    if (sent.current.value !== value || sent.current.rejected !== rejected) {
+      sent.current = { value, rejected };
+      setChosen(naturalUnit(value, units));
+    }
+  }
+
+  const change = (seconds: number): void => {
+    sent.current = { ...sent.current, value: seconds };
+    onChange(seconds);
+  };
+  const reject = (text: string | null): void => {
+    sent.current = { ...sent.current, rejected: text ?? undefined };
+    onReject(text);
+  };
+
+  // A refused number stays in the unit it was refused in, even where the value is not whole there.
+  const unit = rejected !== undefined || isWhole(value, chosen) ? chosen : naturalUnit(value, units);
   const size = UNIT_SECONDS[unit];
   const count = value / size;
   const range = unitRange(unit, min, max);
@@ -54,10 +76,15 @@ export function DurationField({
 
   const pick = (next: DurationUnit): void => {
     setChosen(next);
+    const typed = rejected !== undefined && rejected.trim() !== '' ? Number(rejected) : NaN;
+    const number = Number.isFinite(typed) ? typed : count;
     const fits = unitRange(next, min, max);
-    const kept = Math.min(fits.max, Math.max(fits.min, Math.round(count)));
-    if (rejected !== undefined) onReject(null);
-    onChange(kept * UNIT_SECONDS[next]);
+    if (Number.isInteger(number) && number >= fits.min && number <= fits.max) {
+      if (rejected !== undefined) reject(null);
+      change(number * UNIT_SECONDS[next]);
+    } else {
+      reject(String(number));
+    }
   };
 
   return (
@@ -72,9 +99,9 @@ export function DurationField({
         max={range.max}
         rangeUnit={unit}
         whole
-        onChange={(next) => onChange(next * size)}
+        onChange={(next) => change(next * size)}
         rejected={rejected}
-        onReject={onReject}
+        onReject={reject}
       />
       <span className={styles['duration-unit']}>
         <select
