@@ -198,7 +198,12 @@ def test_bootstrap_process_loads_settings_from_app_db(tmp_path) -> None:
         "PAPERLESS_TOKEN": "env-token",
         "OPENAI_API_KEY": "env-api-key",
     }
-    with patch.dict(os.environ, env, clear=True):
+    # The real configure_logging turns on structlog's logger caching for the whole
+    # process, which stops later tests' log capture from seeing module-level loggers.
+    with (
+        patch.dict(os.environ, env, clear=True),
+        patch(f"{MODULE}.configure_logging"),
+    ):
         settings = bootstrap_process()
 
     assert settings.OCR_DPI == 175

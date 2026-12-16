@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 from pathlib import Path
 
 import pytest
+import structlog
 
 
 def _ensure_src_on_path() -> None:
@@ -40,6 +42,22 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             item.add_marker(pytest.mark.integration)
         elif "/e2e/" in path:
             item.add_marker(pytest.mark.e2e)
+
+
+@pytest.fixture(autouse=True)
+def _restore_logging_config():
+    """Undo a test's changes to structlog and the root logger.
+
+    Log capture in later tests relies on structlog's default chain. A test that
+    configures structlog (a daemon boot, the eval script's quiet mode) would
+    otherwise filter or cache every later test's logs, depending on test order.
+    """
+    structlog_config = structlog.get_config()
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    yield
+    structlog.configure(**structlog_config)
+    root.handlers[:], root.level = handlers, level
 
 
 @pytest.fixture(autouse=True)
