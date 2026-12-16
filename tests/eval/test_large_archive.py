@@ -51,12 +51,26 @@ def _ask(
     specs: list[dict[str, object]],
     synth: dict[str, object],
     order: str | None = None,
+    set_question: bool | None = None,
+    **overrides: Any,
 ) -> tuple[SearchResult, str]:
-    """Answer *query* with a scripted plan and reply; return the result and prompt."""
+    """Answer *query* with a scripted plan and reply; return the result and prompt.
+
+    A *set_question* of None leaves the field out of the plan, as a planner
+    without a schema may.
+    """
     settings, reader = archive
     plan = json.loads(planner_response_json(specs=specs))
     plan["order"] = order
+    if set_question is not None:
+        plan["set_question"] = set_question
     llm = RecordingLLM(json.dumps(plan), [json.dumps(synth)])
+    if overrides:
+        settings = make_search_settings(
+            INDEX_DB_PATH=settings.INDEX_DB_PATH,
+            EMBEDDING_DIMENSIONS=DIMENSIONS,
+            **overrides,
+        )
     core = build_search_core(
         settings=settings,
         llm_client=llm,
@@ -134,6 +148,8 @@ def test_a_yearly_total_reports_the_whole_year_and_drops_the_sum(
     assert "figure" not in kinds
     table = next(block for block in result.blocks if block["type"] == "table")
     assert table["total"] is None
+    # The scripted answer called itself direct; it read part of the year.
+    assert result.answer_status == "partial"
 
 
 def test_a_total_over_every_matching_bill_keeps_its_sum(
@@ -236,3 +252,110 @@ def test_with_no_filter_the_keyword_matches_are_counted(
     # Every fifth of the 40 newsletters is about parking; no bill mentions it.
     assert (result.coverage.matched, result.coverage.basis) == (8, "keywords")
     assert "Documents matching the search terms: 8." in prompt
+
+
+def test_a_lookup_keeps_its_total_however_many_documents_match(
+    archive: tuple[Any, Any],
+) -> None:
+    newest = bill_id(GAS, 2025, 12)
+    result, _prompt = _ask(
+        archive,
+        "What is on my latest gas bill?",
+        [_make_spec(semantic="gas bill", correspondent=GAS.name)],
+        _total_reply([newest]),
+        order="newest",
+        set_question=False,
+    )
+
+    assert result.coverage is not None
+    assert result.coverage.matched == 36 and result.coverage.read < 36
+    table = next(block for block in result.blocks if block["type"] == "table")
+    assert table["total"] == {"label": "Total"}
+    assert result.answer_status == "direct"
+
+
+def test_two_kinds_count_as_one_set(archive: tuple[Any, Any]) -> None:
+    quarter = [
+        bill_id(utility, 2025, m) for utility in (ELECTRIC, GAS) for m in (1, 2, 3)
+    ]
+    result, prompt = _ask(
+        archive,
+        "What did gas and electricity cost me in the first quarter of 2025?",
+        [
+            _year_spec(ELECTRIC, 2025, date_to="2025-03-31"),
+            _year_spec(GAS, 2025, date_to="2025-03-31"),
+        ],
+        _total_reply(quarter),
+        set_question=True,
+    )
+
+    assert result.coverage is not None
+    assert result.coverage.matched == 6
+    assert result.coverage.read == len(_read_ids(prompt) & set(quarter)) < 6
+    table = next(block for block in result.blocks if block["type"] == "table")
+    assert table["total"] is None
+
+
+def test_a_set_question_in_another_language_drops_an_uncounted_total(
+    archive: tuple[Any, Any],
+) -> None:
+    every = [bill_id(GAS, year, m) for year in (2023, 2024, 2025) for m in range(1, 13)]
+    result, _prompt = _ask(
+        archive,
+        "Wie viel habe ich insgesamt für Gas bezahlt?",
+        [_make_spec(semantic="Gasrechnung Betrag")],
+        _total_reply(every),
+        set_question=True,
+    )
+
+    assert result.coverage is not None and result.coverage.matched is None
+    table = next(block for block in result.blocks if block["type"] == "table")
+    assert table["total"] is None
+    assert result.answer_status == "partial"
+
+
+def test_more_than_fifty_documents_read_can_cover_the_whole_set(
+    archive: tuple[Any, Any],
+) -> None:
+    two_years = [
+        bill_id(utility, year, m)
+        for utility in UTILITIES
+        for year in (2024, 2025)
+        for m in range(1, 13)
+    ]
+    result, _prompt = _ask(
+        archive,
+        "List every bill from 2024 and 2025",
+        [
+            _make_spec(
+                semantic="bill",
+                document_type="Bill",
+                date_from="2024-01-01",
+                date_to="2025-12-31",
+            )
+        ],
+        _total_reply(two_years[:50]),
+        set_question=True,
+        SEARCH_TOP_K=100,
+        SEARCH_PER_SPEC_K=100,
+    )
+
+    assert result.coverage is not None
+    assert (result.coverage.matched, result.coverage.read) == (72, 72)
+    assert result.answer_status == "direct"
+
+
+def test_one_slot_goes_to_the_best_match_not_the_newest(
+    archive: tuple[Any, Any],
+) -> None:
+    march = bill_id(GAS, 2024, 3)
+    _result, prompt = _ask(
+        archive,
+        "When was my gas bill for March 2024 due?",
+        [_make_spec(semantic="gas bill March 2024", correspondent=GAS.name)],
+        {"outcome": "answered", "answer": "In March 2024.", "citations": [march]},
+        order="newest",
+        SEARCH_TOP_K=1,
+    )
+
+    assert _read_ids(prompt) == {march}

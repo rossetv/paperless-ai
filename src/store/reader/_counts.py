@@ -1,7 +1,7 @@
-"""Whole-set reads with no top-k: how many documents match, and the newest of them.
+"""Whole-set reads with no top-k: which documents match, and the newest of them.
 
 They let an answer say how much of the matching set it read. Each is one
-indexed query over ``documents`` (plus the FTS index for a keyword count).
+indexed query over ``documents`` (plus the FTS indexes for keywords).
 """
 
 from __future__ import annotations
@@ -10,48 +10,68 @@ import sqlite3
 import threading
 from collections.abc import Sequence
 
-from store.migrations import StoreError
+from store.migrations import StoreError, stemmed_fts_exists
 from store.models import SearchFilters
 from store.reader._filters import build_filters, build_match_expr
+from store.reader._ranked import _matched_chunks_sql, _stemmed_match
 
 
-def count_documents(
-    conn: sqlite3.Connection, query_lock: threading.Lock, filters: SearchFilters
-) -> int:
-    """Return how many documents match *filters*."""
-    where_clause, params = build_filters(filters)
-    sql = f"SELECT COUNT(*) FROM documents d {where_clause}"  # nosec B608 - build_filters() output: fixed SQL + ? placeholders
+def matching_document_ids(
+    conn: sqlite3.Connection,
+    query_lock: threading.Lock,
+    filter_sets: Sequence[SearchFilters],
+) -> frozenset[int]:
+    """Return the ids of every document matching any one of *filter_sets*.
+
+    A filter set with no filter matches every document.
+    """
+    if not filter_sets:
+        return frozenset()
+    clauses: list[str] = []
+    params: list[str | int] = []
+    for filters in filter_sets:
+        where_clause, where_params = build_filters(filters)
+        if not where_clause:
+            clauses, params = [], []
+            break
+        clauses.append(f"({where_clause.removeprefix('WHERE ')})")
+        params.extend(where_params)
+    where = f"WHERE {' OR '.join(clauses)}" if clauses else ""
+    sql = f"SELECT d.id FROM documents d {where}"  # nosec B608 - build_filters() output: fixed SQL + ? placeholders
     try:
         with query_lock:
-            return int(conn.execute(sql, params).fetchone()[0])
+            rows = conn.execute(sql, params).fetchall()
     except sqlite3.Error as exc:
-        raise StoreError("count_documents query failed") from exc
+        raise StoreError("matching_document_ids query failed") from exc
+    return frozenset(int(row[0]) for row in rows)
 
 
-def count_keyword_documents(
+def keyword_document_ids(
     conn: sqlite3.Connection,
     query_lock: threading.Lock,
     terms: Sequence[str],
     filters: SearchFilters,
-) -> int:
-    """Return how many documents matching *filters* hold every one of *terms*."""
+) -> frozenset[int]:
+    """Return the ids of every document matching *filters* that holds every term.
+
+    A term matches as written or in another word form, as keyword search does.
+    """
     if not terms:
-        return 0
+        return frozenset()
     where_clause, params = build_filters(filters)
-    match = "fts.text MATCH ?"
-    condition = f"{where_clause} AND {match}" if where_clause else f"WHERE {match}"
-    sql = (
-        "SELECT COUNT(DISTINCT c.document_id) FROM chunks_fts AS fts "
-        "JOIN chunks c ON c.id = fts.rowid "
-        "JOIN documents d ON d.id = c.document_id "
-        f"{condition}"  # nosec B608 - build_filters() output + literal MATCH; values bound via ?
-    )
+    stemmed = _stemmed_match(terms, match_any=False)
     try:
         with query_lock:
-            row = conn.execute(sql, [*params, build_match_expr(terms)]).fetchone()
+            if stemmed is not None and not stemmed_fts_exists(conn):
+                stemmed = None
+            matched, match_params = _matched_chunks_sql(
+                where_clause, params, build_match_expr(terms), stemmed
+            )
+            sql = f"SELECT DISTINCT doc_id FROM ({matched})"  # nosec B608 - matched is fixed SQL with ? placeholders
+            rows = conn.execute(sql, match_params).fetchall()
     except sqlite3.Error as exc:
-        raise StoreError("count_keyword_documents query failed") from exc
-    return int(row[0])
+        raise StoreError("keyword_document_ids query failed") from exc
+    return frozenset(int(row[0]) for row in rows)
 
 
 def documents_by_date(

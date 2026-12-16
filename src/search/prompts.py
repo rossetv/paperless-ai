@@ -92,8 +92,15 @@ PLANNER_JSON_SCHEMA: dict[str, object] = {
                     {"type": "null"},
                 ]
             },
+            "set_question": {"type": "boolean"},
         },
-        "required": ["specs", "clarify", "standalone_query", "order"],
+        "required": [
+            "specs",
+            "clarify",
+            "standalone_query",
+            "order",
+            "set_question",
+        ],
     },
 }
 
@@ -313,8 +320,15 @@ keys:
   ],
   "clarify": {"reason": string} | null,
   "standalone_query": string | null,
-  "order": "newest" | "oldest" | null
+  "order": "newest" | "oldest" | null,
+  "set_question": true | false
 }
+
+``set_question`` is true when answering needs every matching document, in
+whatever language the question is asked: a total, an average, a count, a list,
+"every"/"all" of something, or a comparison over a period ("how much did I
+spend on gas in 2025", "list my payslips", "wie viel insgesamt").  It is false
+for a lookup of one document or one value ("what is on my latest invoice").
 
 ``order`` is "newest" when the question asks for the latest, most recent or
 last document of a kind ("my latest gas bill", "the last payslip"), "oldest"

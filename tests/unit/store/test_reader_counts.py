@@ -54,22 +54,47 @@ def reader(db_path: str) -> StoreReader:
     opened.close()
 
 
-def test_a_filter_count_has_no_top_k(reader: StoreReader) -> None:
-    assert reader.count_documents(make_search_filters(correspondent_id=10)) == 25
+def test_matching_ids_have_no_top_k(reader: StoreReader) -> None:
+    ids = reader.matching_document_ids([make_search_filters(correspondent_id=10)])
+    assert ids == frozenset(range(1, 26))
 
 
-def test_a_filter_count_honours_the_date_range(reader: StoreReader) -> None:
+def test_matching_ids_honour_the_date_range(reader: StoreReader) -> None:
     filters = make_search_filters(
         correspondent_id=10, date_from="2024-01-01", date_to="2024-01-31"
     )
     # Bills 1, 13 and 25 fall in January; the date upper bound is inclusive.
-    assert reader.count_documents(filters) == 3
+    assert reader.matching_document_ids([filters]) == {1, 13, 25}
 
 
-def test_a_keyword_count_counts_each_document_once(reader: StoreReader) -> None:
+def test_matching_ids_are_the_union_of_every_filter_set(reader: StoreReader) -> None:
+    january = make_search_filters(
+        correspondent_id=10, date_from="2024-01-01", date_to="2024-01-31"
+    )
+    council = make_search_filters(correspondent_id=11)
+    assert reader.matching_document_ids([january, council]) == {
+        1,
+        13,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+    }
+
+
+def test_keyword_ids_name_each_document_once(reader: StoreReader) -> None:
     # Every bill holds "meter" in both of its chunks.
-    assert reader.count_keyword_documents(["meter"], make_search_filters()) == 25
-    assert reader.count_keyword_documents(["council"], make_search_filters()) == 5
+    assert reader.keyword_document_ids(["meter"], make_search_filters()) == frozenset(
+        range(1, 26)
+    )
+
+
+def test_keyword_ids_include_other_word_forms(reader: StoreReader) -> None:
+    # The bills say "reading"; keyword search finds them for "readings" too.
+    ids = reader.keyword_document_ids(["meter", "readings"], make_search_filters())
+    assert len(ids) == 25
 
 
 def test_documents_by_date_returns_the_newest_dated_matches(

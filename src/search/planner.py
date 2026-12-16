@@ -339,6 +339,9 @@ def _build_retrieval_plan(
         clarify=None,
         standalone_query=_str_or_none(data.get("standalone_query")),
         order=_date_order(data.get("order")),
+        set_question=(
+            flag if isinstance(flag := data.get("set_question"), bool) else None
+        ),
     )
 
 
