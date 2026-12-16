@@ -810,20 +810,16 @@ def _measure_name(facts: SetFacts) -> str:
 def _qualifier(facts: SetFacts, kind: Literal["count", "value", "date"]) -> str:
     """Why a figure is not the whole answer, or ``""`` when it is.
 
-    Documents not yet checked are said once for the whole answer
-    (``fill_placeholders``), never after each figure. A count is exact once every candidate is read, missing amounts or not; a
-    date likewise. A sum or average is not while any amount is missing. A
+    Documents not yet checked, and documents left out of the figures for a
+    missing amount, are each said once for the whole answer
+    (``fill_placeholders``), never after each figure. A count is exact once
+    every candidate is read, missing amounts or not; a date likewise. A
     certain latest or earliest document leaves the rest of the set unread, so
     what is said of the set is qualified even then.
     """
     parts = []
-    if kind == "value" and facts.missing:
-        parts.append(
-            f"leaving out {_documents(len(facts.missing))} whose "
-            f"{_measure_name(facts)} could not be confirmed"
-        )
     if (
-        not parts
+        not (kind == "value" and facts.missing)
         and not facts.complete
         and facts.checked >= facts.matched
         and (kind == "value" or not facts.missing)
@@ -933,6 +929,7 @@ def placeholder_values(facts: SetFacts) -> dict[str, str]:
     return values
 
 
+_FIGURES = frozenset({"total", "average", "highest", "lowest", "change"})
 _QUALIFIED = frozenset(
     {"count", "total", "average", "highest", "lowest", "change", "earliest", "latest"}
 )
@@ -966,6 +963,16 @@ def _partial_note(facts: SetFacts, figures: int) -> str:
     )
 
 
+def _left_out_note(facts: SetFacts, figures: int) -> str:
+    """The one sentence saying which documents the sums and extremes leave out."""
+    n = len(facts.missing)
+    return (
+        f"{_documents(n)} whose {_measure_name(facts)} could not be confirmed "
+        f"{'is' if n == 1 else 'are'} left out of "
+        f"{'this figure' if figures == 1 else 'these figures'}."
+    )
+
+
 def _with_note(text: str, note: str) -> str:
     if note in text:
         return text
@@ -973,12 +980,21 @@ def _with_note(text: str, note: str) -> str:
     return f"{text}{'' if text.endswith(('.', '!', '?')) else '.'} {note}"
 
 
-def _fill(text: str, facts: SetFacts) -> tuple[str, bool]:
-    """*text* filled in, and whether it now carries the partial sentence."""
+def _fill(text: str, facts: SetFacts, *, left_out: bool = True) -> tuple[str, bool]:
+    """*text* filled in, and whether it now carries the partial sentence.
+
+    A sum, average, extreme or change that leaves out documents with no
+    amount gets one sentence saying so, however many such figures it states.
+    """
     values = placeholder_values(facts)
     used = {m.group(1).lower() for m in _PLACEHOLDER.finditer(text)}
     filled = _PLACEHOLDER.sub(lambda m: values.get(m.group(1).lower(), ""), text)
     filled = _REPEATED_CITE.sub(r"[\1]\2", filled)
+    shown = {name for name in used & _FIGURES if name in values}
+    if left_out and shown and facts.missing:
+        every = {name for name in used & _QUALIFIED if name in values}
+        figures = 1 if len(every) == 1 and len(facts.totals) <= 1 else 2
+        filled = _with_note(filled, _left_out_note(facts, figures))
     certain = facts.intent in ("latest", "earliest") and facts.complete
     stated = {name for name in used & _QUALIFIED if name in values}
     if certain:
@@ -1029,14 +1045,20 @@ def fallback_answer(facts: SetFacts) -> str:
         if facts.intent == "list" and "earliest" in values:
             sentences.append("They run from {{earliest}} to {{latest}}.")
         if "missing" in values:
-            sentences.append("{{missing}}.")
+            sentences.append(
+                "{{missing}}, so "
+                + ("it is" if len(facts.missing) == 1 else "they are")
+                + " left out of the figures."
+                if "total" in values
+                else "{{missing}}."
+            )
         if "duplicates" in values:
             sentences.append("{{duplicates}}.")
     if "excluded" in values:
         sentences.append("{{excluded}}.")
     # A certain latest or earliest needs nothing past it read.
     certain = facts.intent in ("latest", "earliest") and facts.complete
-    text, noted = _fill(" ".join(sentences), facts)
+    text, noted = _fill(" ".join(sentences), facts, left_out=False)
     if facts.checked < facts.matched and not certain and not noted:
         text = _with_note(text, _partial_note(facts, 0))
     return text
