@@ -130,10 +130,7 @@ def test_a_yearly_total_reports_the_whole_year_and_drops_the_sum(
     result, prompt = _ask(
         archive,
         "What did I pay for electricity in total in 2025?",
-        [
-            _year_spec(ELECTRIC, 2025),
-            _make_spec(mode="keyword", keywords=["electricity"], semantic=None),
-        ],
+        [_year_spec(ELECTRIC, 2025)],
         _total_reply(year_ids),
     )
 
@@ -426,3 +423,51 @@ def test_a_kind_and_a_date_range_count_as_one_set(archive: tuple[Any, Any]) -> N
     assert result.coverage is not None
     # Three gas bills, plus the electricity and water bills of 5 March.
     assert result.coverage.matched == 5
+
+
+def test_a_kind_and_a_keyword_in_a_date_range_count_as_one_set(
+    archive: tuple[Any, Any],
+) -> None:
+    result, _prompt = _ask(
+        archive,
+        "What did gas and water cost me in 2024?",
+        [
+            _year_spec(GAS, 2024),
+            _make_spec(
+                mode="keyword",
+                semantic=None,
+                keywords=["water"],
+                date_from="2024-01-01",
+                date_to="2024-12-31",
+            ),
+        ],
+        {"outcome": "answered", "answer": "These [x].", "citations": []},
+        set_question=True,
+    )
+
+    assert result.coverage is not None
+    # Twelve gas bills, twelve water bills and three newsletters about water.
+    assert result.coverage.matched == 27
+
+
+def test_a_semantic_search_with_stray_keywords_counts_by_its_date_range(
+    archive: tuple[Any, Any],
+) -> None:
+    result, _prompt = _ask(
+        archive,
+        "How much did everything from 5 March 2024 cost?",
+        [
+            _make_spec(
+                semantic="bill",
+                keywords=["bill"],
+                date_from="2024-03-05",
+                date_to="2024-03-05",
+            )
+        ],
+        {"outcome": "answered", "answer": "These [x].", "citations": []},
+        set_question=True,
+        SEARCH_TOP_K=10,
+    )
+
+    assert result.coverage is not None
+    assert (result.coverage.matched, result.coverage.read) == (3, 3)

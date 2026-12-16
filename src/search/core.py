@@ -75,7 +75,13 @@ from search.refinement import (
     trivial_plan,
 )
 from search.prompts import build_planner_taxonomy_block
-from search.retriever import NameMatch, _match_name, defines_set, resolve_specs
+from search.retriever import (
+    _EMPTY_FILTERS,
+    NameMatch,
+    _match_name,
+    defines_set,
+    resolve_specs,
+)
 from search.relevance import RelevanceThresholds
 from search.sources import _paperless_url, assemble_sources, snippet_for
 from search.text import (
@@ -123,25 +129,17 @@ _KEYWORD_ONLY_WARNING = (
     "these are keyword matches only."
 )
 
-# Fixed answer for the planner's adequacy gate. The model's reason is never shown
-# (only its length is logged), so the message is stable whichever model phrased
-# the rejection.
-_NO_FILTERS = SearchFilters(
-    date_from=None,
-    date_to=None,
-    correspondent_id=None,
-    document_type_id=None,
-    tag_ids=(),
-)
-
 # A question about a whole set: a total, an average, a count or a list. Read
-# only when the store could not count the matching documents.
+# only when the planner did not say whether the question is one.
 _SET_QUESTION = re.compile(
     r"\b(?:total|totals|sum|average|mean|how many|count|every|all|list|each|"
     r"altogether|combined|overall|spend|spent)\b",
     re.IGNORECASE,
 )
 
+# Fixed answer for the planner's adequacy gate. The model's reason is never shown
+# (only its length is logged), so the message is stable whichever model phrased
+# the rejection.
 _CLARIFY_ANSWER = (
     "That search is a bit too broad for me to answer well. "
     "Add a detail or two to your question, such as the sender, "
@@ -1343,11 +1341,11 @@ class SearchCore:
         """Find, in the whole store, every document the searches were meant for.
 
         The set is the union of the documents matching each search whose
-        filters name a kind of document ("gas and electricity" counts both)
-        and of each date range a semantic search was bound to ("everything
-        from 2025"); failing any such, of the documents holding each keyword
-        search's terms within its filters. ``None`` when nothing could be read,
-        or nothing matched.
+        filters name a kind of document ("gas and electricity" counts both),
+        of each date range a semantic search was bound to ("everything from
+        2025"), and of the documents holding each keyword search's terms
+        within its filters. ``None`` when nothing could be read, or nothing
+        matched.
         """
         filter_sets = list(
             dict.fromkeys(
@@ -1355,7 +1353,7 @@ class SearchCore:
                 for spec in specs
                 if defines_set(spec.filters)
                 or (
-                    not spec.keywords
+                    (spec.mode != "keyword" or not spec.keywords)
                     and (
                         spec.filters.date_from is not None
                         or spec.filters.date_to is not None
@@ -1367,32 +1365,36 @@ class SearchCore:
             dict.fromkeys(
                 (spec.keywords, spec.filters)
                 for spec in specs
-                if spec.mode == "keyword" and spec.keywords
+                if spec.mode == "keyword"
+                and spec.keywords
+                # Its kind already counts every document it could hold.
+                and not defines_set(spec.filters)
             )
         )
         # An unfiltered copy of a filtered keyword search is there for recall,
         # not to say what the question is about.
-        scoped_terms = {terms for terms, f in keyword_specs if f != _NO_FILTERS}
+        scoped_terms = {terms for terms, f in keyword_specs if f != _EMPTY_FILTERS}
         keyword_specs = [
             (terms, f)
             for terms, f in keyword_specs
-            if f != _NO_FILTERS or terms not in scoped_terms
+            if f != _EMPTY_FILTERS or terms not in scoped_terms
         ]
         try:
-            if filter_sets:
-                ids = self._store_reader.matching_document_ids(filter_sets)
-                basis: Literal["filters", "keywords"] = "filters"
-            else:
-                basis = "keywords"
-                ids = frozenset().union(
-                    *(
-                        self._store_reader.keyword_document_ids(terms, filters)
-                        for terms, filters in keyword_specs
-                    )
+            ids = (
+                self._store_reader.matching_document_ids(filter_sets)
+                if filter_sets
+                else frozenset()
+            )
+            ids = ids.union(
+                *(
+                    self._store_reader.keyword_document_ids(terms, filters)
+                    for terms, filters in keyword_specs
                 )
+            )
         except StoreError as exc:
             log.warning("search.match_count_failed", error=type(exc).__name__)
             return None
+        basis: Literal["filters", "keywords"] = "filters" if filter_sets else "keywords"
         return _MatchSet(ids, basis) if ids else None
 
     @staticmethod

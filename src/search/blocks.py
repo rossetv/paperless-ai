@@ -312,28 +312,33 @@ def _is_aggregate_figure(raw: Mapping[str, object]) -> bool:
 
 
 def _is_aggregate_part(raw: object, label_key: str) -> bool:
-    """Whether a fact or event is a sum, average or count: its flag, else its label."""
+    """Whether a fact or event is a sum, average or count: flagged, or named one."""
     if not isinstance(raw, dict):
         return False
-    flag = _flag(raw)
-    if flag is not None:
-        return flag
     text = raw.get(label_key)
-    return isinstance(text, str) and bool(_AGGREGATE_NAME.fullmatch(text))
+    named = isinstance(text, str) and bool(_AGGREGATE_NAME.fullmatch(text))
+    return _flag(raw) is True or named
 
 
 def _is_total_row(raw: object) -> bool:
-    """Whether a row is a sum, average or count: its flag, else its first text cell."""
+    """Whether a row is a sum, average or count: flagged, or its first text cell
+    is nothing but the name of one."""
     if not isinstance(raw, dict):
         return False
-    flag = _flag(raw)
-    if flag is not None:
-        return flag
     cells = raw.get("cells")
-    if not isinstance(cells, list):
-        return False
-    first = next((c for c in cells if isinstance(c, str) and c.strip()), None)
-    return first is not None and bool(_AGGREGATE_NAME.fullmatch(first))
+    first = (
+        next((c for c in cells if isinstance(c, str) and c.strip()), None)
+        if isinstance(cells, list)
+        else None
+    )
+    named = first is not None and bool(_AGGREGATE_NAME.fullmatch(first))
+    return _flag(raw) is True or named
+
+
+def _has_total(raw: Mapping[str, object]) -> bool:
+    total = raw.get("total")
+    label = total.get("label") if isinstance(total, dict) else None
+    return isinstance(label, str) and bool(label.strip())
 
 
 def _without_parts(
@@ -398,6 +403,10 @@ def read_blocks(
         source = item if aggregates else _without_aggregates(item)
         if source is None:
             continue
+        if kind == "table" and _has_total(source):
+            # The app adds the rows up itself; a row that already sums them
+            # would be counted twice.
+            source = _without_parts(source, "rows", _is_total_row)
         try:
             block = reader(source, cite)
         except _Invalid:
