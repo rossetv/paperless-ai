@@ -188,6 +188,7 @@ class SearchCore:
         should_stop: Callable[[], bool] | None = None,
         max_seconds: float | None = None,
         answer_seconds: float | None = None,
+        token_allowance: int | None = None,
     ) -> SearchResult:
         """Answer *query* with the answering agent, continuing a conversation.
 
@@ -219,6 +220,9 @@ class SearchCore:
                 a caller that cannot wait as long.
             answer_seconds: Replaces the room past that ceiling for the turns
                 that write the answer.
+            token_allowance: The most tokens the agent's model calls may
+                spend, such as what is left of an API key's daily quota; the
+                run then ends like it does at its other limits.
 
         Raises:
             ToolsUnsupported: the answer model cannot call tools.
@@ -308,6 +312,7 @@ class SearchCore:
                 should_stop=should_stop,
                 max_seconds=max_seconds,
                 answer_seconds=answer_seconds,
+                token_allowance=token_allowance,
             )
         except (openai.RateLimitError, anthropic.APIError) as exc:
             # Said plainly, not as a failed search or an answer from nothing.
