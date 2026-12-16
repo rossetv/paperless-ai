@@ -204,8 +204,16 @@ export function IndexScreen(): React.ReactElement {
         setCheckAsked(
           activity.data === undefined
             ? { id: Number.POSITIVE_INFINITY, finishedAt: '', failedIds: null }
-            : { id: was?.id ?? 0, finishedAt: was?.finished_at ?? '', failedIds: failed.data?.documents.map((d) => d.document_id) ?? null },
+            : { id: was?.id ?? 0, finishedAt: was?.finished_at ?? '', failedIds: null },
         );
+        // The list is only read on load and on focus, so what is held may be old: the
+        // baseline is read now. A failed read is no baseline, and the message counts plainly.
+        const token = checkToken.current;
+        void refetchFailed().then((result) => {
+          if (token !== checkToken.current || !result.isSuccess) return;
+          const ids = result.data.documents.map((d) => d.document_id);
+          setCheckAsked((asked) => (asked === null ? asked : { ...asked, failedIds: ids }));
+        });
       },
       onError: (error) =>
         setNotice({
