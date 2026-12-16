@@ -12,7 +12,7 @@ function Harness({ start, units, onValue }: { start: number; units: DurationUnit
       label="Stay signed in for"
       value={value}
       min={1}
-      max={315_360_000}
+      max={86_400 * 3650}
       units={units}
       rejected={rejected}
       onReject={(text) => setRejected(text ?? undefined)}
@@ -49,7 +49,47 @@ describe('DurationField', () => {
     render(<Harness start={604_800} units={['hours', 'days']} onValue={vi.fn()} />);
     await userEvent.clear(box());
     await userEvent.type(box(), '5000');
-    expect(box()).toHaveAccessibleDescription('Enter a number from 1 to 3,650 days.');
+    expect(box()).toHaveAccessibleDescription('Enter a whole number from 1 to 3,650 days.');
+  });
+
+  it('refuses a fraction of a unit, so only whole seconds are saved', async () => {
+    const onValue = vi.fn();
+    render(<Harness start={7200} units={['hours', 'days']} onValue={onValue} />);
+    await userEvent.clear(box());
+    await userEvent.type(box(), '1.0001');
+    expect(onValue.mock.calls.every(([seconds]) => Number.isInteger(seconds))).toBe(true);
+    expect(box()).toHaveAttribute('aria-invalid', 'true');
+    expect(box()).toHaveAccessibleDescription('Enter a whole number from 1 to 87,600 hours.');
+  });
+
+  it('keeps the unit and the value from before a refused entry, emptied or past the range', async () => {
+    const onValue = vi.fn();
+    render(<Harness start={7200} units={['hours', 'days']} onValue={onValue} />);
+    await userEvent.clear(box());
+    await userEvent.type(box(), '2.5');
+    expect(unit()).toHaveValue('hours');
+    await userEvent.clear(box());
+    await userEvent.tab();
+    expect(onValue).toHaveBeenLastCalledWith(7200);
+    expect(box()).toHaveValue(2);
+    await userEvent.clear(box());
+    await userEvent.type(box(), '99999');
+    expect(onValue).toHaveBeenLastCalledWith(7200);
+  });
+
+  it('falls back to the value in the new unit after the unit is changed', async () => {
+    const onValue = vi.fn();
+    render(<Harness start={7200} units={['minutes', 'hours']} onValue={onValue} />);
+    await userEvent.click(box());
+    await userEvent.selectOptions(unit(), 'minutes');
+    expect(onValue).toHaveBeenLastCalledWith(120);
+    await userEvent.clear(box());
+    await userEvent.tab();
+    expect(onValue).toHaveBeenLastCalledWith(120);
+    await userEvent.clear(box());
+    await userEvent.type(box(), '9999999');
+    expect(onValue).toHaveBeenLastCalledWith(120);
+    expect(box()).toHaveAccessibleDescription('Enter a whole number from 1 to 5,256,000 minutes.');
   });
 
   it('shows a value the offered units cannot hold whole in one that can, and offers it', () => {

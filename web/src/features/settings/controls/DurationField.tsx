@@ -62,13 +62,16 @@ export function DurationField({
 
   return (
     <span className={styles['duration']}>
+      {/* Keyed by unit: a value to fall back to is only ever in the unit shown. */}
       <NumberField
+        key={unit}
         id={id}
         label={label}
         value={count}
         min={range.min}
         max={range.max}
         rangeUnit={unit}
+        whole
         onChange={(next) => onChange(next * size)}
         rejected={rejected}
         onReject={onReject}
