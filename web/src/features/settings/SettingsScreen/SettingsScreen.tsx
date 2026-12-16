@@ -102,7 +102,7 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
   const baseline = React.useMemo(() => toDraft(items), [items]);
   const reindexKeys = React.useMemo(() => reindexKeySet(items), [items]);
   const unsetKeys = React.useMemo(() => unsetKeySet(items), [items]);
-  const { draft, setValue, setValues, changedKeys, isDirty: draftDirty, changedValues, discard } =
+  const { draft, setValue, setValues, changedKeys, isDirty: draftDirty, changedValues, discard, settle } =
     useUnsavedSettings(baseline);
   // Numbers typed out of range, by key. They never reach the draft, yet they are unsaved work:
   // leaving asks, and Save waits until each is put right.
@@ -288,7 +288,11 @@ function SettingsContent({ items }: { items: SettingItem[] }): React.ReactElemen
       {
         onSuccess: (data) => {
           const secrets = Object.entries(changes).filter(([key]) => fieldByKey(key)?.secret === true);
-          if (secrets.length > 0) setSavedSecrets((prev) => ({ ...prev, ...Object.fromEntries(secrets) }));
+          if (secrets.length > 0) {
+            setSavedSecrets((prev) => ({ ...prev, ...Object.fromEntries(secrets) }));
+            // The server answers a saved secret with the same mask, so a re-typed one would stay changed.
+            settle(secrets.map(([key]) => key));
+          }
           const message = data.reindex_triggered
             ? 'Settings saved. Re-indexing every document; search draws on the documents done so far until it finishes.'
             : 'Settings saved.';

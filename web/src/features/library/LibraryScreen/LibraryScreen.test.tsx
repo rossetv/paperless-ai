@@ -149,6 +149,16 @@ describe('LibraryScreen', () => {
       expect(within(vets).getAllByRole('link').map((a) => a.textContent)).toEqual([expect.stringContaining('Two')]);
     });
 
+    it('gives each month its own run of cards in the grid, under its own heading', () => {
+      mockUseDocuments.mockReturnValue(
+        documentsResult(page([makeDoc(1, 'One', { created: '2026-12-04' }), makeDoc(2, 'Two', { created: '2026-11-27' })])),
+      );
+      renderScreen('/library?view=grid');
+      const november = screen.getByRole('region', { name: 'November 2026' });
+      expect(within(november).getByRole('heading', { level: 2, name: 'November 2026' })).toBeInTheDocument();
+      expect(within(november).getAllByRole('link').map((a) => a.textContent)).toEqual([expect.stringContaining('Two')]);
+    });
+
     it('counts the documents in the header, and says how many match when filtered', () => {
       mockUseDocuments.mockReturnValue(documentsResult(page([makeDoc(1, 'One')], 14238)));
       const first = renderScreen();

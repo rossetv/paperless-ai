@@ -151,14 +151,17 @@ test('a toast never covers the page title, the nav, the top row or the account b
   ];
   for (const { path, field } of pages) {
     await page.goto(`${stage('populated').url}${path}`);
-    for (const width of [820, 1024, 1440]) {
+    for (const width of [820, 1024, 1100, 1200, 1440]) {
       await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 900 });
       // Up then back down, so the stage keeps its setting for other specs.
       for (const step of ['Increase', 'Decrease']) {
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
         await page.getByRole('button', { name: `${step} ${field}` }).click();
         await save.click();
         await expect(toast).toBeVisible();
         await expect(toast).toContainText('Re-indexing every document');
+        // Scrolled a little, the page's first links rise to where a toast at the top would sit.
+        await page.evaluate(() => window.scrollTo({ top: 50, behavior: 'instant' }));
         // Let the entrance finish, so the toast is where it stays.
         await expect.poll(() => toast.evaluate((el) => el.getAnimations().filter((a) => a.playState === 'running').length)).toBe(0);
         const shown = await toast.boundingBox();
@@ -172,6 +175,17 @@ test('a toast never covers the page title, the nav, the top row or the account b
         // The wordmark, the index's state and the account button.
         await clear('the top row', await page.locator('header').first().boundingBox());
         await clear('the page title', await page.getByRole('heading', { level: 1 }).boundingBox());
+        if (width < 1240) {
+          // Below the wide layout the page's column fills the window and its title, first links and
+          // first lines run under any top corner: the toast rests at the foot, where the page scrolls
+          // under it as it does under a bar, and the links near the top stay clear.
+          const view = page.viewportSize();
+          expect(shown !== null && view !== null && shown.y > view.height * 0.7, where).toBe(true);
+          for (const change of await page.getByRole('main').getByText('Change', { exact: true }).all()) {
+            if (await change.isVisible()) await clear('a Change link', await change.boundingBox());
+          }
+        }
+        await capture(page, testInfo, `toast ${path} ${width} ${step}`);
         // The nav is on the top bar here: each link stays where a click lands.
         const links = page.getByRole('navigation', { name: 'Main' }).getByRole('link');
         expect(await links.count()).toBeGreaterThan(1);
@@ -265,11 +279,9 @@ async function checkCopyRefusedToast(
   testInfo: TestInfo,
   copy: Locator,
   name: string,
-  widths = [320, 393],
-  alsoClear: Locator[] = [],
 ): Promise<void> {
   const toast = page.getByRole('alert').filter({ hasText: /Couldn.t copy/ });
-  for (const width of widths) {
+  for (const width of [320, 393]) {
     await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 852 });
     await copy.click();
     await expect(toast).toBeVisible();
@@ -277,11 +289,6 @@ async function checkCopyRefusedToast(
     const seen = await readable(toast);
     expect(seen, `${width}px`).toMatchObject({ onView: true, usualSize: true, onTop: true });
     expect(await covered(toast), `toast ${seen.size}, ${width}px`).toEqual([]);
-    const shown = await toast.boundingBox();
-    for (const other of alsoClear) {
-      const box = await other.boundingBox();
-      expect(shown !== null && box !== null && overlap(shown, box), `${await other.textContent()}; toast ${seen.size}, ${width}px`).toBe(false);
-    }
     await capture(page, testInfo, `${name} toast ${width}`);
     await toast.getByRole('button', { name: /^Dismiss/ }).click();
     await expect(toast).toBeHidden();
@@ -297,21 +304,6 @@ test('on a phone a toast on Ask is fully on view, above the question box', async
   const turn = page.getByRole('article');
   await expect(turn.getByText('Answered from 2 documents')).toBeVisible();
   await checkCopyRefusedToast(page, testInfo, turn.getByRole('button', { name: 'Copy' }), 'ask');
-});
-
-test("a toast on a document's text is fully on view, above its bar on a phone and clear of the details beside it", async ({ page }, testInfo) => {
-  const phone = isPhone(testInfo);
-  await refuseCopying(page);
-  const populated = stage('populated');
-  const found = await page.request.get(`${populated.url}/api/documents?query=${encodeURIComponent('Eye test results')}`);
-  const id = ((await found.json()) as { documents: { id: number }[] }).documents[0]?.id;
-  expect(id).toBeDefined();
-  await page.goto(`${populated.url}/library/document/${id}`);
-  await page.getByRole('radio', { name: 'Text' }).click();
-  await expect(page.locator('article')).toContainText('Clearview Opticians');
-  // Wide, the details sit beside the page from 1240px: their title and first lines stay readable.
-  const details = [page.getByRole('heading', { name: 'Eye test results' }), page.getByText('Clearview Opticians', { exact: true }).first()];
-  await checkCopyRefusedToast(page, testInfo, page.getByRole('button', { name: 'Copy' }), 'document', phone ? [320, 393] : [1240, 1440], phone ? [] : details);
 });
 
 test("the account menu's glass hides the page behind it even where no blur is drawn", async ({ page }) => {

@@ -25,18 +25,25 @@
   border-radius: var(--radius-pill);
 }
 
-/*
- * Where the details sit beside the page (as in DocumentFrame), the toast's usual top right corner is
- * their title: it takes the empty margin left of the page instead, no wider than that margin.
- * Doubled to outrank the toast's own rule whatever order the sheets load in.
- */
-@media (width >= 1240px) {
-  .notice.notice {
-    --toast-width: calc((100vw - var(--width-column)) / 2 - var(--space-28) * 2);
+/* A failed copy is told on the button itself, for a few seconds, in the colour of a fault, with
+   what to do instead under it: two small lines that fit the bar's height. */
+.view .copy-failed {
+  padding: 0 var(--space-12) 0 var(--space-10);
+  color: var(--colour-bad);
+}
 
-    right: auto;
-    left: var(--space-28);
-  }
+.copy-failed-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  font-size: var(--font-size-footnote);
+  line-height: var(--line-height-tight);
+}
+
+.copy-hint {
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-regular);
+  color: var(--colour-text-secondary);
 }
 
 .copy-label {
@@ -70,6 +77,16 @@
 }
 
 /*
+ * On a phone a failed copy's words need the whole bar beside the switch: the passage steps step
+ * aside for the few seconds they show, and come back with Copy.
+ */
+@container (width < 440px) {
+  .view .bar:has(.copy-failed) .stepper {
+    display: none;
+  }
+}
+
+/*
  * The narrowest phones: Copy keeps only its icon and the count its figures,
  * so the bar with the steps still fits beside the switch.
  */
@@ -79,17 +96,18 @@
     gap: var(--space-10);
   }
 
-  .view .copy {
+  .view .copy:not(.copy-failed) {
     width: var(--size-control);
     padding: 0;
   }
 
   /* Icon-only, it is narrower than a fingertip, so its tap area grows sideways as well. */
-  .view .copy::after {
+  .view .copy:not(.copy-failed)::after {
     inset: min(0%, calc((100% - var(--size-touch)) / 2));
   }
 
-  .copy-label,
+  /* A failed copy keeps its words: they are the only place it says what went wrong. */
+  .copy:not(.copy-failed) .copy-label,
   .count-long {
     position: absolute;
     width: var(--space-1);

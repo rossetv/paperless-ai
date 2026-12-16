@@ -20,6 +20,8 @@ export interface UnsavedSettings {
   /** A fresh object holding only the changed keys. */
   changedValues: () => SettingsDraft;
   discard: () => void;
+  /** Put the named keys back on the baseline: a saved secret keeps the same mask, so nothing re-bases it. */
+  settle: (keys: string[]) => void;
 }
 
 /**
@@ -69,6 +71,18 @@ export function useUnsavedSettings(baseline: SettingsDraft): UnsavedSettings {
     setDraft(baseline);
   };
 
+  const settle = (keys: string[]): void => {
+    setDraft((current) => {
+      const next = { ...current };
+      for (const key of keys) {
+        const base = baseline[key];
+        if (base === undefined) delete next[key];
+        else next[key] = base;
+      }
+      return next;
+    });
+  };
+
   return {
     draft,
     setValue,
@@ -77,5 +91,6 @@ export function useUnsavedSettings(baseline: SettingsDraft): UnsavedSettings {
     isDirty: changedKeys.length > 0,
     changedValues,
     discard,
+    settle,
   };
 }

@@ -7,6 +7,8 @@ test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--
 
 test('a short page and a long one share their content edges when scrollbars take space', async ({ page }, testInfo) => {
   test.skip(isPhone(testInfo) || testInfo.project.name.startsWith('webkit'), 'classic scrollbars are forced in Chromium on a wide screen');
+  // Tall enough that the short page has hundreds of pixels to spare, yet the long page still overflows.
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 1440, height: 1100 });
   const populated = stage('populated');
   await signIn(page, populated, user(populated, 'admin'));
   const measure = () =>
@@ -24,7 +26,7 @@ test('a short page and a long one share their content edges when scrollbars take
     return measure();
   };
 
-  const short = await edges('/settings/users', false, 'the short page must not scroll');
+  const short = await edges('/settings', false, 'the settings front page lists nothing other specs add, so it must not scroll');
   const long = await edges('/settings/paperless', true, 'the long page must scroll for this to prove anything');
   expect(short.left).toBeCloseTo(long.left, 1);
 });

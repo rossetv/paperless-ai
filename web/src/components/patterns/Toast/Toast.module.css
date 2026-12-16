@@ -25,11 +25,20 @@
     toast-drop var(--duration-standard) var(--easing-spring) both;
 }
 
-/* The page title runs further right than the toast's left edge until the window is about 1100px
-   wide: the toast steps down past the title's row instead. */
-@media (700px <= width < 1100px) {
+/* Until the window is about 1240px wide, a page's title, its links and a document's first lines run
+   under any corner the toast could take at the top, so it rises at the foot instead, centred and
+   clear of the tallest bar that floats there (Ask's box, the save bar, a document's bar), shown or
+   not, so it stays put when one comes or goes. */
+@media (700px <= width < 1240px) {
   .toast {
-    top: calc(var(--safe-top) + var(--space-96) + var(--space-64));
+    /* Wider than in the top corner, so a long message takes fewer lines of the page. */
+    --toast-width: var(--width-toast-max);
+
+    inset: auto auto calc(var(--safe-bottom) + var(--space-28) + var(--size-bar) + var(--space-10)) 50%;
+    translate: -50% 0;
+    animation:
+      toast-fade var(--duration-standard) var(--easing-out) both,
+      toast-rise var(--duration-standard) var(--easing-spring) both;
   }
 }
 

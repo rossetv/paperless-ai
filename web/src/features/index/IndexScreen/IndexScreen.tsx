@@ -12,6 +12,7 @@ import { Button } from '../../../components/primitives/Button/Button';
 import { PageHeader } from '../../../components/primitives/PageHeader/PageHeader';
 import { useAuth } from '../../../hooks/useAuth';
 import { SettingsFrame } from '../../shell/SettingsFrame/SettingsFrame';
+import { cycleOk, documentCount } from '../format';
 import { FailedDocuments } from '../FailedDocuments/FailedDocuments';
 import { IndexOverview } from '../IndexOverview/IndexOverview';
 import { RebuildControl } from '../RebuildControl/RebuildControl';
@@ -23,6 +24,30 @@ type Notice = { variant: 'info' | 'error'; message: string };
 
 /** How long an asked-for rebuild holds the button when no poll ever sees it run. */
 const REBUILD_WAIT_MS = 2 * 60_000;
+
+/** How long "Check Paperless now" waits for the indexer's next cycle before it stops saying so. */
+const CHECK_LIMIT_MS = 60_000;
+/** How often the history is read while a check is waiting, so a short cycle is not missed. */
+const CHECK_POLL_MS = 3_000;
+
+/** What the sync a check brought about found, in plain words. */
+function checkResult(cycle: ReconcileCycle): string {
+  if (!cycle.ok && cycle.detail.includes('Paperless is not answering')) return 'Paperless is still not answering.';
+  if (!cycle.ok && cycle.detail.includes('the AI provider is not answering')) return 'The AI provider is still not answering.';
+  const { indexed = 0, metadata_only: metadataOnly = 0, failed = 0 } = cycle.summary;
+  const read = indexed + metadataOnly;
+  const parts = [
+    ...(read > 0 ? [`${documentCount(read)} indexed`] : []),
+    ...(failed > 0 ? [`${documentCount(failed)} couldn’t be indexed`] : []),
+  ];
+  if (parts.length > 0) return `Checked Paperless: ${parts.join(', ')}.`;
+  return cycleOk(cycle) ? 'Checked Paperless: nothing new to index.' : 'Checked Paperless, but the check could not finish.';
+}
+
+/** Where the newest sync stood, so a later one, or the same outage met again, can be told from it. */
+function newestSync(cycles: readonly ReconcileCycle[] | undefined): ReconcileCycle | undefined {
+  return (cycles ?? []).filter((cycle) => cycle.kind === 'sync').sort((a, b) => b.id - a.id)[0];
+}
 
 /** The newest rebuild in the sync history; the indexer records one as a sync with `rebuilt` in its summary. */
 function lastRebuildId(cycles: ReconcileCycle[] | undefined): number {
@@ -49,7 +74,10 @@ export function IndexScreen(): React.ReactElement {
   // null when the history had not loaded, so an older rebuild cannot pass for this one.
   const [rebuildAsked, setRebuildAsked] = useState<{ after: number | null } | null>(null);
   const rebuildRequested = rebuildAsked !== null;
-  const status = useIndexLive(rebuildRequested);
+  // Set while a check waits for the indexer's next cycle; the newest sync then.
+  const [checkAsked, setCheckAsked] = useState<{ id: number; finishedAt: string } | null>(null);
+  const checking = checkAsked !== null;
+  const status = useIndexLive(rebuildRequested || checking);
   const activity = useIndexActivity();
   const failed = useFailedDocuments();
   const stats = useStats();
@@ -82,6 +110,34 @@ export function IndexScreen(): React.ReactElement {
     wasWorking.current = working;
   }, [working, refetchStats]);
 
+  // The request only asks the indexer to look, so the result is the cycle that follows it.
+  const { refetch: refetchActivity } = activity;
+  const latestSync = newestSync(activity.data?.cycles);
+  // A repeat of an outage moves the one row's time on instead of adding a row.
+  const checkCycle =
+    checkAsked !== null &&
+    latestSync !== undefined &&
+    (latestSync.id > checkAsked.id || latestSync.finished_at !== checkAsked.finishedAt)
+      ? latestSync
+      : undefined;
+  useEffect(() => {
+    if (checkCycle === undefined) return;
+    setCheckAsked(null);
+    setNotice({ variant: 'info', message: checkResult(checkCycle) });
+  }, [checkCycle]);
+  useEffect(() => {
+    if (!checking) return undefined;
+    const poll = setInterval(() => void refetchActivity(), CHECK_POLL_MS);
+    const limit = setTimeout(() => {
+      setCheckAsked(null);
+      setNotice({ variant: 'info', message: 'Paperless is still being checked. The result will show in the history.' });
+    }, CHECK_LIMIT_MS);
+    return () => {
+      clearInterval(poll);
+      clearTimeout(limit);
+    };
+  }, [checking, refetchActivity]);
+
   const rebuilding = status.data?.rebuilding != null;
   const newestRebuild = lastRebuildId(activity.data?.cycles);
   // The request is over once the indexer has picked the rebuild up, or once the
@@ -113,7 +169,16 @@ export function IndexScreen(): React.ReactElement {
 
   function reconcileNow(): void {
     reconcile.mutate(undefined, {
-      onSuccess: () => setNotice({ variant: 'info', message: 'Checking Paperless for changes.' }),
+      onSuccess: () => {
+        setNotice(null);
+        // Without the history there is no telling an older sync from this one's: only the limit ends it.
+        const was = newestSync(activity.data?.cycles);
+        setCheckAsked(
+          activity.data === undefined
+            ? { id: Number.POSITIVE_INFINITY, finishedAt: '' }
+            : { id: was?.id ?? 0, finishedAt: was?.finished_at ?? '' },
+        );
+      },
       onError: (error) =>
         setNotice({
           variant: 'error',
@@ -132,8 +197,8 @@ export function IndexScreen(): React.ReactElement {
             setupUnfinished ? (
               <Button onClick={() => void navigate('/setup')}>Finish setup</Button>
             ) : role !== null && role !== 'readonly' ? (
-              <Button variant="secondary" disabled={reconcile.isPending || rebuildBusy} onClick={reconcileNow}>
-                {reconcile.isPending ? 'Checking…' : rebuildBusy ? 'Check after the rebuild' : 'Check Paperless now'}
+              <Button variant="secondary" disabled={reconcile.isPending || checking || rebuildBusy} onClick={reconcileNow}>
+                {reconcile.isPending || checking ? 'Checking…' : rebuildBusy ? 'Check after the rebuild' : 'Check Paperless now'}
               </Button>
             ) : undefined
           }
