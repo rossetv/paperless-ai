@@ -23,9 +23,9 @@ from tests.integration.conftest import (
 _AXIS = _AXIS_SALARY
 
 # Document ids for the three seeded payslips.
-_DOC_APRIL = 750  # "eBay Payslip ... 04/2025", created 2025-04-25
-_DOC_FEB = 1482  # "Rosset Payslip 02/2025",   created 2025-02-05
-_DOC_JAN = 1483  # "Rosset Payslip 01/2025",   created 2025-01-05
+_DOC_APRIL = 101  # "Northwind Payslip 04/2025", created 2025-04-25
+_DOC_FEB = 102  # "Northwind Payslip 02/2025",   created 2025-02-05
+_DOC_JAN = 103  # "Northwind Payslip 01/2025",   created 2025-01-05
 
 
 def _seed_payslip(
@@ -62,21 +62,21 @@ def _seed_all(store_writer: StoreWriter) -> None:
     _seed_payslip(
         store_writer,
         document_id=_DOC_APRIL,
-        title="eBay Payslip ... 04/2025",
+        title="Northwind Payslip 04/2025",
         created="2025-04-25T00:00:00+00:00",
-        text="Reg Salary 1923.08 Gross Pay 11923.08",
+        text="Reg Salary 2000.00 Gross Pay 12000.00",
     )
     _seed_payslip(
         store_writer,
         document_id=_DOC_FEB,
-        title="Rosset Payslip 02/2025",
+        title="Northwind Payslip 02/2025",
         created="2025-02-05T00:00:00+00:00",
         text="Basic Salary 100.00",
     )
     _seed_payslip(
         store_writer,
         document_id=_DOC_JAN,
-        title="Rosset Payslip 01/2025",
+        title="Northwind Payslip 01/2025",
         created="2025-01-05T00:00:00+00:00",
         text="Basic Salary 100.00",
     )
@@ -88,7 +88,7 @@ class TestDateFilterExcludesDecoys:
     def test_date_scoped_specs_include_april_and_exclude_decoys(
         self, tmp_path: Any
     ) -> None:
-        """The ``2025-04-01..2025-04-30`` filter keeps #750 and drops the decoys."""
+        """The ``2025-04-01..2025-04-30`` filter keeps #101 and drops the decoys."""
         settings = _make_settings(tmp_path)
         store_writer = StoreWriter(settings)
         try:

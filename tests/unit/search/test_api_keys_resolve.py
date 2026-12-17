@@ -142,10 +142,10 @@ def test_resolved_key_carries_owner_display_name(tmp_path) -> None:
         username="display-owner",
         password_hash="h",
         role="member",
-        display_name="Vilmar Rosset",
+        display_name="Alex Example",
     )
     raw = _mint(c, owner_user_id=1)
     resolved = resolve_api_key(c, raw)
     assert resolved is not None
-    assert resolved.owner_display_name == "Vilmar Rosset"
+    assert resolved.owner_display_name == "Alex Example"
     c.close()
