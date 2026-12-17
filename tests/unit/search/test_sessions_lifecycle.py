@@ -197,9 +197,9 @@ def test_resolve_session_carries_display_name(conn) -> None:
         username="displaytest",
         password_hash="h",
         role="member",
-        display_name="Alex Doe",
+        display_name="Alex Example",
     )
     issued = begin_session(conn, user_id=user.id, ttl_seconds=3600)
     resolved = resolve_session(conn, issued.token)
     assert resolved is not None
-    assert resolved.display_name == "Alex Doe"
+    assert resolved.display_name == "Alex Example"

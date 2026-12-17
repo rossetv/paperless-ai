@@ -379,7 +379,8 @@ def test_a_full_context_window_is_not_asked_again_and_the_answer_is_partial(
     assert len(model.requests) == 1
     assert result.answer == "Cut off mid"
     assert result.budget_reached is True
-    assert result.cut_off is True
+    assert result.conversation_full is True
+    assert result.cut_off is False
 
 
 @pytest.mark.parametrize("final", [False, True], ids=["text", "final_answer"])

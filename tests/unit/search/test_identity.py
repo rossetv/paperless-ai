@@ -6,7 +6,7 @@ from search.identity import resolve_asker, sanitise_display_name
 
 
 def test_sanitise_passes_a_plain_name() -> None:
-    assert sanitise_display_name("Alex Doe") == "Alex Doe"
+    assert sanitise_display_name("Alex Example") == "Alex Example"
 
 
 def test_sanitise_collapses_newlines_to_one_line() -> None:
@@ -31,11 +31,11 @@ def test_sanitise_none_and_empty_become_none() -> None:
 
 
 def test_resolve_asker_disabled_is_none() -> None:
-    assert resolve_asker("Alex Doe", identity_aware=False) is None
+    assert resolve_asker("Alex Example", identity_aware=False) is None
 
 
 def test_resolve_asker_enabled_returns_sanitised() -> None:
-    assert resolve_asker("Alex Doe", identity_aware=True) == "Alex Doe"
+    assert resolve_asker("Alex Example", identity_aware=True) == "Alex Example"
 
 
 def test_resolve_asker_unset_name_is_none() -> None:

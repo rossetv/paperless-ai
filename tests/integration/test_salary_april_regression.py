@@ -23,7 +23,7 @@ from tests.integration.conftest import (
 _AXIS = _AXIS_SALARY
 
 # Document ids for the three seeded payslips.
-_DOC_APRIL = 101  # "Northwind Payslip ... 04/2025", created 2025-04-17
+_DOC_APRIL = 101  # "Northwind Payslip 04/2025", created 2025-04-17
 _DOC_FEB = 102  # "Northwind Payslip 02/2025",   created 2025-02-12
 _DOC_JAN = 103  # "Northwind Payslip 01/2025",   created 2025-01-14
 
@@ -62,9 +62,9 @@ def _seed_all(store_writer: StoreWriter) -> None:
     _seed_payslip(
         store_writer,
         document_id=_DOC_APRIL,
-        title="Northwind Payslip ... 04/2025",
+        title="Northwind Payslip 04/2025",
         created="2025-04-17T00:00:00+00:00",
-        text="Reg Salary 1875.40 Gross Pay 11875.40",
+        text="Reg Salary 2000.00 Gross Pay 12000.00",
     )
     _seed_payslip(
         store_writer,
