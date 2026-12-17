@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-MAX_AGE = timedelta(days=30)
 MAX_PER_USER = 200
 
 
@@ -203,12 +202,35 @@ def delete(conn: sqlite3.Connection, conversation_id: str, user_id: int) -> bool
     return cursor.rowcount > 0
 
 
-def prune(conn: sqlite3.Connection, *, now: datetime | None = None) -> None:
-    """Delete conversations idle past :data:`MAX_AGE`, and each account's
-    oldest beyond the newest :data:`MAX_PER_USER`."""
-    cutoff = ((now or datetime.now(timezone.utc)) - MAX_AGE).isoformat()
+def expire(
+    conn: sqlite3.Connection, max_age_days: int, *, now: datetime | None = None
+) -> None:
+    """Delete every account's conversations last asked in more than
+    *max_age_days* ago; 0 keeps them however old.
+
+    Called before conversations are read, so one past its age is never
+    served. The write is skipped when nothing is due, so a read does not
+    queue behind the write lock."""
+    if max_age_days <= 0:
+        return
+    when = now or datetime.now(timezone.utc)
+    cutoff = (when - timedelta(days=max_age_days)).isoformat()
+    due = conn.execute(
+        "SELECT 1 FROM conversations WHERE updated_at < ? LIMIT 1", (cutoff,)
+    ).fetchone()
+    if due is None:
+        return
     with conn:
         conn.execute("DELETE FROM conversations WHERE updated_at < ?", (cutoff,))
+
+
+def prune(
+    conn: sqlite3.Connection, max_age_days: int, *, now: datetime | None = None
+) -> None:
+    """:func:`expire` past *max_age_days*, then delete each account's oldest
+    beyond the newest :data:`MAX_PER_USER`."""
+    expire(conn, max_age_days, now=now)
+    with conn:
         conn.execute(
             "DELETE FROM conversations WHERE rowid IN ("
             "    SELECT rowid FROM ("

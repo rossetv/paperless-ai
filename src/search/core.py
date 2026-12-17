@@ -288,7 +288,10 @@ class SearchCore:
         # Read first, so a search during an index rebuild is told the index
         # is not ready instead of running an agent whose every tool fails.
         index_version = self._index_version(not_ready_raises=True)
-        thread = _open_thread(app_db_path, owner, conversation_id, history)
+        retention_days = self._settings.CONVERSATION_RETENTION_DAYS
+        thread = _open_thread(
+            app_db_path, owner, conversation_id, history, retention_days
+        )
         keeps = bool(app_db_path) and owner is not None
         prior, prior_items = thread.turns, thread.items
         repeat = bool(prior) and _same_question(str(prior[-1]["question"]), query)
@@ -343,6 +346,7 @@ class SearchCore:
                         items,
                         turns,
                         thread.version,
+                        retention_days,
                         cached.title,
                     )
                 return replace(cached, conversation_id=kept_id)
@@ -453,6 +457,7 @@ class SearchCore:
             run.items,
             [*prior, _turn(query, result, ui_filters)],
             thread.version,
+            retention_days,
             run.title,
         )
         return replace(result, conversation_id=kept_id)
@@ -681,12 +686,15 @@ def _open_thread(
     owner: int | None,
     conversation_id: str | None,
     history: tuple[tuple[str, str], ...],
+    retention_days: int,
 ) -> _Thread:
-    """Load *owner*'s conversation, or start one seeded with *history*."""
+    """Load *owner*'s conversation, or start one seeded with *history*; one
+    idle past *retention_days* is deleted rather than continued."""
     if app_db_path and owner is not None and conversation_id:
         try:
             conn = connect(app_db_path)
             try:
+                conversations.expire(conn, retention_days)
                 found = conversations.load(conn, conversation_id, owner)
             finally:
                 conn.close()
@@ -743,12 +751,14 @@ def _save_thread(
     items: list[dict[str, Any]],
     turns: list[dict[str, Any]],
     loaded_version: str | None,
+    retention_days: int,
     title: str | None = None,
 ) -> str | None:
     """Store the conversation and return its id: a new one when it had none,
     or it is no longer at the *loaded_version* it was read at (another tab
     saved to it meanwhile, whose turn is kept). *title* is kept only while
-    the conversation has none. None when nothing is kept, as when the
+    the conversation has none. Starting a conversation first deletes those
+    idle past *retention_days*. None when nothing is kept, as when the
     conversation was deleted while this answer was written; a database fault
     is logged, never raised, since the answer is already written."""
     if not app_db_path or owner is None:
@@ -771,7 +781,7 @@ def _save_thread(
                     and conversations.summary(conn, conversation_id, owner) is None
                 ):
                     return None
-                conversations.prune(conn)
+                conversations.prune(conn, retention_days)
                 conversation_id = conversations.create(conn, owner)
                 conversations.save(
                     conn, conversation_id, owner, items, turns, title=title

@@ -736,6 +736,22 @@ class TestSelfHostedTlsMinVersion:
         assert "SELF_HOSTED_TLS_MIN_VERSION" not in SECRET_KEYS | REINDEX_KEYS
 
 
+class TestConversationRetentionDays:
+    def test_defaults_to_seven(self, mocker):
+        settings = _build(mocker, _MINIMAL_ENV)
+        assert settings.CONVERSATION_RETENTION_DAYS == 7
+
+    @pytest.mark.parametrize("raw", ["0", "7", "30", "90", "365"])
+    def test_parses_each_choice(self, mocker, raw):
+        settings = _build(mocker, {**_MINIMAL_ENV, "CONVERSATION_RETENTION_DAYS": raw})
+        assert settings.CONVERSATION_RETENTION_DAYS == int(raw)
+
+    @pytest.mark.parametrize("raw", ["1", "-7", "14", "366", "week"])
+    def test_rejects_other_values_naming_the_key(self, mocker, raw):
+        with pytest.raises(ValueError, match="CONVERSATION_RETENTION_DAYS must"):
+            _build(mocker, {**_MINIMAL_ENV, "CONVERSATION_RETENTION_DAYS": raw})
+
+
 class TestAppDbPath:
     def test_app_db_path_defaults_to_data_app_db(self, mocker):
         s = _build(mocker, _MINIMAL_ENV)
@@ -792,10 +808,10 @@ def test_identity_aware_is_config_only() -> None:
     assert "SEARCH_IDENTITY_AWARE" not in REINDEX_KEYS
 
 
-def test_config_keys_has_one_hundred_and_five_entries() -> None:
+def test_config_keys_has_one_hundred_and_six_entries() -> None:
     from common.config import CONFIG_KEYS
 
-    assert len(CONFIG_KEYS) == 105
+    assert len(CONFIG_KEYS) == 106
     assert "ALLOW_INSECURE_HTTP" in CONFIG_KEYS
     assert "OPENAI_FLEX_TIER" in CONFIG_KEYS
     assert "PRICING_REFRESH_URL" in CONFIG_KEYS

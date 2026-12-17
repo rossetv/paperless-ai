@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from appdb import conversations, users
 from appdb.connection import connect
 from appdb.migrations import MIGRATIONS, run_migrations
@@ -158,12 +160,32 @@ def test_save_by_another_account_changes_nothing(tmp_path) -> None:
     assert loaded is not None and loaded.items == []
 
 
-def test_prune_drops_idle_conversations_only(tmp_path) -> None:
+@pytest.mark.parametrize("days", [7, 30, 90, 365])
+def test_expire_drops_only_conversations_idle_past_the_age(tmp_path, days) -> None:
     conn = _db(tmp_path)
-    old = conversations.create(conn, ALICE, now=_NOON - timedelta(days=31))
-    fresh = conversations.create(conn, ALICE, now=_NOON - timedelta(days=29))
-    conversations.prune(conn, now=_NOON)
-    assert _ids(conn) == {fresh} and old not in _ids(conn)
+    cutoff = _NOON - timedelta(days=days)
+    old = conversations.create(conn, ALICE, now=cutoff - timedelta(seconds=1))
+    at_cutoff = conversations.create(conn, BOB, now=cutoff)
+    fresh = conversations.create(conn, ALICE, now=cutoff + timedelta(seconds=1))
+    conversations.expire(conn, days, now=_NOON)
+    assert _ids(conn) == {at_cutoff, fresh} and old not in _ids(conn)
+
+
+def test_expire_never_drops_any_conversation_at_zero(tmp_path) -> None:
+    conn = _db(tmp_path)
+    ancient = conversations.create(conn, ALICE, now=_NOON - timedelta(days=4000))
+    conversations.prune(conn, 0, now=_NOON)
+    assert _ids(conn) == {ancient}
+
+
+def test_a_saved_question_restarts_the_age(tmp_path) -> None:
+    conn = _db(tmp_path)
+    cid = conversations.create(conn, ALICE, now=_NOON - timedelta(days=20))
+    conversations.save(
+        conn, cid, ALICE, [], [{"question": "q"}], now=_NOON - timedelta(days=2)
+    )
+    conversations.expire(conn, 7, now=_NOON)
+    assert _ids(conn) == {cid}
 
 
 def test_prune_keeps_the_newest_per_account(tmp_path) -> None:
@@ -173,7 +195,7 @@ def test_prune_keeps_the_newest_per_account(tmp_path) -> None:
         for i in range(conversations.MAX_PER_USER + 3)
     ]
     other = conversations.create(conn, BOB, now=_NOON)
-    conversations.prune(conn, now=_NOON + timedelta(minutes=5))
+    conversations.prune(conn, 7, now=_NOON + timedelta(minutes=5))
     assert _ids(conn) == set(made[3:]) | {other}
 
 

@@ -247,6 +247,20 @@ def _resolve_self_hosted_tls_min_version(
     return version  # type: ignore[return-value]
 
 
+def _resolve_conversation_retention_days(source: Mapping[str, str]) -> int:
+    """Resolve and validate ``CONVERSATION_RETENTION_DAYS`` (defaults to ``7``).
+
+    0 keeps conversations however old.
+    """
+    days = _get_int_env(source, "CONVERSATION_RETENTION_DAYS", 7)
+    if days not in (0, 7, 30, 90, 365):
+        raise ValueError(
+            "CONVERSATION_RETENTION_DAYS must be 0 (never), 7, 30, 90 or 365, "
+            f"got {days}."
+        )
+    return days
+
+
 def _resolve_ocr_image_detail(
     source: Mapping[str, str],
 ) -> Literal["low", "high", "auto"]:

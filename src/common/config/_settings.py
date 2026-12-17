@@ -25,6 +25,7 @@ from ._parsers import (
     _get_str_env,
     _require_at_least_one,
     _resolve_chunk_overlap,
+    _resolve_conversation_retention_days,
     _resolve_embedding_provider,
     _resolve_llm_provider,
     _resolve_log_format,
@@ -314,6 +315,11 @@ class Settings:
     """Unencrypted PEM private key for :attr:`SEARCH_TLS_CERT_FILE`, or ``None``."""
     SEARCH_SESSION_TTL: int
     SEARCH_MAX_CONCURRENT: int
+    CONVERSATION_RETENTION_DAYS: int
+    """Days a conversation is kept after its last question, for every account.
+
+    One of 0 (kept however old), 7, 30, 90 or 365; default ``7``.
+    """
 
     SEARCH_KEY_DAILY_TOKEN_QUOTA: int
     """Per-API-key daily LLM token quota — a cumulative spend cap on search.
@@ -942,6 +948,7 @@ def _build_settings_reporting_missing(
         ),
         # 0 means unbounded, mirroring LLM_MAX_CONCURRENT.
         SEARCH_MAX_CONCURRENT=max(0, _get_int_env(source, "SEARCH_MAX_CONCURRENT", 4)),
+        CONVERSATION_RETENTION_DAYS=_resolve_conversation_retention_days(source),
         # 0 disables the quota; a negative value clamps to 0.
         SEARCH_KEY_DAILY_TOKEN_QUOTA=max(
             0,
