@@ -24,11 +24,16 @@
 }
 
 /* A long list keeps to the answer's height (or a few sources, if the answer is shorter) and scrolls
-   on its own, so the next question follows the answer; its foot fades over a margin left for it. */
+   on its own, so the next question follows the answer; its foot fades over a margin left for it.
+   Beside an answer taller than the screen it stays on screen, between the top row and the
+   follow-up field, so a source brought into its view is in the reader's too. */
 .many {
+  position: sticky;
+  top: calc(var(--safe-top) + var(--space-96));
   contain: size;
   align-self: stretch;
   min-height: calc(var(--space-128) * 3);
+  max-height: calc(100dvh - var(--safe-top) - var(--space-96) - var(--safe-bottom) - var(--space-28) - var(--size-bar) - var(--space-16));
   overflow-y: auto;
   padding: var(--space-8) var(--space-10) var(--space-40) var(--space-40);
   mask-image: linear-gradient(to bottom, #000 calc(100% - var(--space-40)), transparent);
@@ -262,8 +267,10 @@
   }
 
   .many {
+    position: static;
     contain: none;
     min-height: 0;
+    max-height: none;
     overflow-y: visible;
     mask-image: none;
   }

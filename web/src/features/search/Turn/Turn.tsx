@@ -264,11 +264,19 @@ export function Turn({
     const rail = notesRef.current;
     const card = pointed !== null ? rail?.querySelectorAll('li')[pointed - 1] : undefined;
     if (rail == null || card === undefined || rail.scrollHeight <= rail.clientHeight) return;
-    const view = rail.getBoundingClientRect();
+    // Only the part of the rail on screen counts: a card in its box but past the screen's edge is not in view.
+    const rect = rail.getBoundingClientRect();
+    const top = Math.max(rect.top, 0);
+    const bottom = Math.min(rect.bottom, window.innerHeight);
     const box = card.getBoundingClientRect();
-    if (box.top >= view.top && box.bottom <= view.bottom) return;
-    rail.scrollTo({ top: rail.scrollTop + box.top - view.top - (view.height - box.height) / 2, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    if (box.top >= top && box.bottom <= bottom) return;
+    rail.scrollTo({ top: rail.scrollTop + box.top - top - (bottom - top - box.height) / 2, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   }, [pointed]);
+
+  // The button that showed the rest is gone, so focus moves on to the first source it showed.
+  React.useEffect(() => {
+    if (allSources) notesRef.current?.querySelectorAll<HTMLElement>('li button')[FOLD]?.focus();
+  }, [allSources]);
 
   const openCite = (n: number): void => {
     const source = sources[n - 1];
