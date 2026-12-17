@@ -191,3 +191,94 @@ test('every source of a new answer is fading in within half a second, however ma
   });
   expect(finish).toBeLessThan(500);
 });
+
+test('a late source brought into view lands below the top row, even when its rail is mostly scrolled off', async ({ page }, testInfo) => {
+  test.skip(isPhone(testInfo), 'the sources sit beside the answer only on a wide screen');
+  const paragraphs = Array.from(
+    { length: 24 },
+    (_, i) =>
+      `In week ${i + 1} the garden club bought seed trays, twine, a hand fork and a bag of compost for the allotment beds, ` +
+      `and the treasurer noted each item against the season's budget before the next meeting [doc ${90_001 + i}].`,
+  );
+  await answerFromMany(page, paragraphs.join('\n\n'));
+  await page.goto(askUrl(ASK.insurance));
+  const turn = page.getByRole('article').first();
+  await expect(turn.getByText(`Answered from ${MANY} documents`)).toBeVisible();
+  await page.getByRole('textbox', { name: 'Ask a follow-up' }).fill(ASK.boiler);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('article').nth(1).getByText('Answered from 1 document')).toBeVisible();
+  await turn.evaluate((t) => Promise.all(t.getAnimations({ subtree: true }).map((animation) => animation.finished)));
+
+  // Scrolled so only the rail's foot is below the top row; the badge is then reached by keyboard, off screen.
+  const rail = turn.getByRole('region', { name: 'Sources' }).locator('xpath=..');
+  const barBottom = await rail.evaluate((r) => Number.parseFloat(getComputedStyle(r).top));
+  await expect
+    .poll(async () => {
+      await rail.evaluate((r, to) => window.scrollBy({ top: r.getBoundingClientRect().bottom - to, behavior: 'instant' }), barBottom + 130);
+      return Math.round((await rail.boundingBox())?.y ?? Number.NaN) + Math.round((await rail.boundingBox())?.height ?? Number.NaN);
+    })
+    .toBe(Math.round(barBottom + 130));
+  await turn.locator('[aria-label^="Source 24:"]').evaluate((b) => b.focus({ preventScroll: true }));
+  const card = turn.getByRole('region', { name: 'Sources' }).getByRole('listitem').nth(23);
+  await expect
+    .poll(() =>
+      card.evaluate(
+        (item, floor) =>
+          new Promise<boolean>((resolve) => {
+            const scroller = item.closest('section')?.parentElement as HTMLElement;
+            let last = Number.NaN;
+            let still = 0;
+            const settle = (): void => {
+              still = scroller.scrollTop === last ? still + 1 : 0;
+              last = scroller.scrollTop;
+              if (still < 10) return void requestAnimationFrame(settle);
+              resolve(item.getBoundingClientRect().top >= floor - 1);
+            };
+            requestAnimationFrame(settle);
+          }),
+        barBottom,
+      ),
+    )
+    .toBe(true);
+});
+
+test('on a short window the rail stops above the follow-up field', async ({ page }, testInfo) => {
+  test.skip(isPhone(testInfo), 'the sources sit beside the answer only on a wide screen');
+  await page.setViewportSize({ width: 1440, height: 500 });
+  await answerFromMany(page);
+  await page.goto(askUrl(ASK.insurance));
+  const turn = page.getByRole('article').first();
+  await expect(turn.getByText(`Answered from ${MANY} documents`)).toBeVisible();
+
+  const rail = turn.getByRole('region', { name: 'Sources' }).locator('xpath=..');
+  const composer = page.getByRole('search').filter({ has: page.getByRole('textbox', { name: 'Ask a follow-up' }) });
+  // Read a little way down, so the rail has taken its place under the top row.
+  await page.evaluate(() => window.scrollBy({ top: 48, behavior: 'instant' }));
+  const room = (await composer.boundingBox())?.y ?? Number.NaN;
+  await expect.poll(async () => ((await rail.boundingBox())?.y ?? Number.NaN) + ((await rail.boundingBox())?.height ?? Number.NaN)).toBeLessThanOrEqual(room);
+  await capture(page, testInfo, 'short window');
+});
+
+test('on a phone, the source that Show all moves focus to clears the follow-up field', async ({ page }, testInfo) => {
+  test.skip(!isPhone(testInfo), 'the list folds only on a narrow screen');
+  await answerFromMany(page);
+  await page.goto(askUrl(ASK.insurance));
+  const turn = page.getByRole('article').first();
+  await expect(turn.getByText(`Answered from ${MANY} documents`)).toBeVisible();
+
+  // The only turn: the page ends just below the button, so there is no room to scroll further.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const sources = turn.getByRole('region', { name: 'Sources' });
+  await turn.getByRole('button', { name: `Show all ${MANY} sources` }).evaluate((button) => button.click());
+  const card = sources.getByRole('listitem').nth(5);
+  await expect(card.getByRole('button')).toBeFocused();
+  const composer = page.getByRole('search').filter({ has: page.getByRole('textbox', { name: 'Ask a follow-up' }) });
+  await expect
+    .poll(async () => {
+      const box = await card.boundingBox();
+      const bar = await composer.boundingBox();
+      return box !== null && bar !== null && box.y + box.height <= bar.y;
+    })
+    .toBe(true);
+  await capture(page, testInfo, 'focused source above the follow-up field');
+});
