@@ -81,6 +81,11 @@
   color: var(--colour-text-tertiary);
 }
 
+/* Reached from the keyboard, the field is brought into view below the nav, not behind it. */
+.in-page .input {
+  scroll-margin-top: calc(var(--safe-top) + var(--space-96));
+}
+
 .send {
   display: grid;
   flex: none;

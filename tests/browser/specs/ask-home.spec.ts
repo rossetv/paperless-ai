@@ -487,14 +487,22 @@ for (const size of [
     test.skip(reduced(testInfo), 'under reduced motion the bar docks at once');
     const seen = await box(bar(page));
     await rows(page).first().click();
-    await page.evaluate(() => {
-      for (const animation of document.getAnimations()) {
-        animation.pause();
-        animation.currentTime = 0;
+    // Caught once the answer view has taken over and the bar's slide has begun, then held at its first frame.
+    const start = await bar(page).evaluate(async (el) => {
+      for (let frame = 0; frame < 60; frame += 1) {
+        if (el.getAnimations().some((a) => (a as CSSTransition).transitionProperty === 'translate')) {
+          for (const animation of document.getAnimations()) {
+            animation.pause();
+            animation.currentTime = 0;
+          }
+          return el.getBoundingClientRect().top;
+        }
+        await new Promise((done) => requestAnimationFrame(done));
       }
+      return null;
     });
-    const start = await box(bar(page));
-    expect(Math.abs(start.y - seen.y), 'the bar starts docking where it was seen').toBeLessThanOrEqual(3);
+    expect(start, 'the bar slides to its docked place').not.toBeNull();
+    expect(Math.abs((start ?? 0) - seen.y), 'the bar starts docking where it was seen').toBeLessThanOrEqual(3);
     await capture(page, testInfo, `just asked ${size.width}x${size.height}`);
     await page.evaluate(() => {
       for (const animation of document.getAnimations()) animation.play();
@@ -502,3 +510,25 @@ for (const size of [
     await expect(page.getByRole('article')).toHaveCount(1);
   });
 }
+
+test('the field reached from the keyboard behind the nav comes into view below it', async ({ page }, testInfo) => {
+  test.skip(isPhone(testInfo), 'a phone keeps the bar at the foot');
+  await page.setViewportSize({ width: 1288, height: 440 });
+  await threadOf(page, 0);
+  await page.goBack();
+  await expect(rows(page).first()).toBeVisible();
+  await field(page).blur();
+  await settled(page);
+  await page.locator('main section button').last().focus();
+  // Scrolled until the bar sits just under the top edge, behind the nav.
+  await page.evaluate(() => {
+    const top = (document.querySelector('form[role="search"]') as Element).getBoundingClientRect().top;
+    window.scrollBy(0, top - 10);
+  });
+  expect((await box(bar(page))).y, 'the bar is behind the nav').toBeLessThan(20);
+  await page.keyboard.press('Tab');
+  await expect(field(page)).toBeFocused();
+  await settled(page);
+  const nav = await box(page.getByRole('navigation', { name: 'Main' }));
+  expect((await box(bar(page))).y, 'the bar is clear of the nav').toBeGreaterThanOrEqual(nav.y + nav.height);
+});

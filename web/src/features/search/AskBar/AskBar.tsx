@@ -69,8 +69,10 @@ export function AskBar({
   const [anchored, setAnchored] = React.useState(false);
   // Resting in the column it is part of the page and scrolls with it; travelling or docked it is fixed to the screen.
   const inPage = anchored && !docked && !moving;
-  // The bar's top in the document while it rests in the page, so docking can start from where it was seen.
+  // The bar's top in the document while it rests in the page, and the page's scroll as last seen, so docking can
+  // start from where it was on screen: by the time it docks the answer view has taken the page back to its top.
   const restTop = React.useRef<number | null>(null);
+  const scrolled = React.useRef(0);
   const wasDocked = React.useRef(docked);
 
   // Only asking or clearing a question travels; the resting place appearing, a resize or a scroll follows at once.
@@ -82,7 +84,7 @@ export function AskBar({
     const bar = barRef.current;
     if (docked && bar !== null && restTop.current !== null) {
       // Fixed from this commit on: place it where the page showed it, and flush that, so the travel starts there.
-      bar.style.setProperty('--lift', `${Math.round(restTop.current - window.scrollY - footOf(bar))}px`);
+      bar.style.setProperty('--lift', `${Math.round(restTop.current - scrolled.current - footOf(bar))}px`);
       void getComputedStyle(bar).translate;
     }
     setMoving(true);
@@ -103,7 +105,8 @@ export function AskBar({
       }
       const top = anchor.getBoundingClientRect().top;
       if (inPage) {
-        restTop.current = top + window.scrollY;
+        scrolled.current = window.scrollY;
+        restTop.current = top + scrolled.current;
         const origin = (bar.offsetParent ?? document.body).getBoundingClientRect().top;
         setLift(Math.round(top - origin));
       } else {
@@ -113,8 +116,13 @@ export function AskBar({
     };
     measure();
     window.addEventListener('resize', measure);
-    // Fixed while it travels home, it follows the page's scroll; in the page it needs nothing.
-    if (!inPage) window.addEventListener('scroll', measure, { passive: true });
+    // Fixed while it travels home, it follows the page's scroll; in the page it only notes it.
+    const follow = inPage
+      ? (): void => {
+          scrolled.current = window.scrollY;
+        }
+      : measure;
+    window.addEventListener('scroll', follow, { passive: true });
     // The resting place moves when the column around it grows, as when suggestions arrive.
     const column = anchor?.parentElement;
     const observer = column != null && typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
@@ -122,11 +130,20 @@ export function AskBar({
     return () => {
       observer?.disconnect();
       window.removeEventListener('resize', measure);
-      window.removeEventListener('scroll', measure);
+      window.removeEventListener('scroll', follow);
     };
   }, [anchor, inPage]);
 
   const trimmed = value.trim();
+
+  // Tabbed to, the field comes out from behind the nav. WebKit leaves a field that is on screen where it is, scroll
+  // margin or not; the key's release is the one sign it was the keyboard, as asking focuses the field without a scroll.
+  function reveal(event: React.KeyboardEvent<HTMLInputElement>): void {
+    if (!inPage || event.key !== 'Tab') return;
+    const clear = Number.parseFloat(getComputedStyle(event.currentTarget).scrollMarginTop) || 0;
+    const top = event.currentTarget.getBoundingClientRect().top;
+    if (top < clear) window.scrollBy({ top: top - clear, behavior: 'instant' });
+  }
 
   function submit(event: React.FormEvent): void {
     event.preventDefault();
@@ -170,6 +187,7 @@ export function AskBar({
         aria-describedby={waiting !== null ? waitingId : undefined}
         value={value}
         onChange={(event) => onChange(event.target.value)}
+        onKeyUp={reveal}
         enterKeyHint="send"
         spellCheck={false}
         autoComplete="off"
