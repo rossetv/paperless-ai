@@ -303,7 +303,7 @@ def test_the_new_question_names_the_person_asking(tools, monkeypatch) -> None:
     model = FakeModel(_turn("", [_call("final_answer", "f", answer="Done.")]))
     _run(model, monkeypatch, asker="Alex Example")
 
-    assert model.requests[0]["items"][-1]["text"] == (
+    assert model.requests[0]["items"][-1]["text"].startswith(
         "Today's date is 2031-04-09.\n"
         'The person asking is "Alex Example".\n\n'
         "What did the last letter ask for?"
@@ -769,7 +769,15 @@ def test_an_answer_without_a_status_is_answered(tools, monkeypatch) -> None:
         ("  Gas   bills\n2024. ", "Gas bills 2024"),
         ('"Rental lease"', "Rental lease"),
         ("\u201cMietvertrag Wohnung.\u201d", "Mietvertrag Wohnung"),
-        ("x" * 81, None),
+        ("x" * 81, "x" * 80),
+        (
+            "Insurance policy renewal notices and premium changes for the family vehicle, - summary of 2024",
+            "Insurance policy renewal notices and premium changes for the family vehicle",
+        ),
+        (
+            "Rental lease " + "agreement " * 8,
+            "Rental lease " + "agreement " * 5 + "agreement",
+        ),
         ("  .  ", None),
         (42, None),
     ],
@@ -782,6 +790,25 @@ def test_the_models_title_is_cleaned_or_ignored(
     )
 
     assert _run(model, monkeypatch).title == kept
+
+
+def test_only_the_first_turn_asks_for_a_title_and_the_cached_prefix_is_unchanged(
+    tools, monkeypatch
+) -> None:
+    done = _turn("", [_call("final_answer", "f", answer="Yes.")])
+    first = FakeModel(done)
+    _run(first, monkeypatch)
+    prior = [
+        {"role": "user", "text": "Today's date is 2031-04-01.\n\nFirst"},
+        {"role": "assistant", "text": "First answer.", "tool_calls": [], "raw": None},
+    ]
+    follow = FakeModel(done)
+    _run(follow, monkeypatch, items=prior)
+
+    assert "title" in first.requests[0]["items"][-1]["text"]
+    assert "title" not in follow.requests[0]["items"][-1]["text"]
+    for key in ("system", "tools"):
+        assert first.requests[0][key] == follow.requests[0][key]
 
 
 def test_the_final_answer_tool_offers_an_optional_title() -> None:

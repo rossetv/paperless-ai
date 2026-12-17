@@ -84,6 +84,13 @@ _EARLIER_RESULTS_CHARS = 200_000
 _CONTEXT_CHARS = 560_000
 _SUMMARY_QUERY_CHARS = 80
 MAX_TITLE_CHARS = 80
+# Added to a conversation's first question only: the tools and system prompt
+# stay the same on every turn so the cached prefix holds.
+_TITLE_REMINDER = (
+    "\n\nThis is the start of a conversation: include `title` (a short title "
+    "for it, in the language of the question) in your final_answer call."
+)
+_TITLE_TAIL = " ,;:-\u2013\u2014"
 _QUOTES = "\"'`\u2018\u2019\u201c\u201d\u00ab\u00bb"
 FINAL_ANSWER_TOOL = ToolDef(
     name=FINAL_ANSWER,
@@ -251,7 +258,11 @@ def run_agent(
     started = time.monotonic()
     convo: list[dict[str, Any]] = [
         *_drop_oldest_turns(_shorten_earlier_results(items)),
-        {"role": "user", "text": user_message(question, _today(), asker)},
+        {
+            "role": "user",
+            "text": user_message(question, _today(), asker)
+            + ("" if items else _TITLE_REMINDER),
+        },
     ]
     records: list[LlmCallUsage] = usage_sink if usage_sink is not None else []
     earlier = _earlier_results(items)
@@ -448,14 +459,17 @@ def run_agent(
 def conversation_title(raw: object) -> str | None:
     """The model's conversation title made fit to show, or None when it gave
     none usable: one line, no surrounding quotes or closing full stop, at most
-    :data:`MAX_TITLE_CHARS` characters."""
+    :data:`MAX_TITLE_CHARS` characters, a longer one cut at a word."""
     if not isinstance(raw, str):
         return None
     title = " ".join(raw.split()).strip(_QUOTES).strip()
     title = title.removesuffix(".").strip(_QUOTES).strip()
-    if not title or len(title) > MAX_TITLE_CHARS:
-        return None
-    return title
+    if len(title) > MAX_TITLE_CHARS:
+        cut = title[: MAX_TITLE_CHARS + 1]
+        # Cut at the last space unless the title is one long word.
+        title = cut.rpartition(" ")[0] or cut[:MAX_TITLE_CHARS]
+        title = title.rstrip(_TITLE_TAIL).strip(_QUOTES).strip()
+    return title or None
 
 
 def _today() -> str:
