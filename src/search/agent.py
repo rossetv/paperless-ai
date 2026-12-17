@@ -91,7 +91,7 @@ _DOC_CITE = re.compile(
 FINAL_ANSWER_TOOL = ToolDef(
     name=FINAL_ANSWER,
     description=(
-        "Give the final answer and end. 'answer' is markdown that cites "
+        "Give the final answer and end. 'answer' is the text that cites "
         "documents as [doc <id>]; 'blocks' are optional display blocks; "
         "'sources' are the ids of the documents the answer relies on; "
         "'status' is not_found when the archive does not hold what was asked."
@@ -99,7 +99,10 @@ FINAL_ANSWER_TOOL = ToolDef(
     input_schema={
         "type": "object",
         "properties": {
-            "answer": {"type": "string", "description": "The answer, in markdown."},
+            "answer": {
+                "type": "string",
+                "description": "The answer text, formatted as the instructions allow.",
+            },
             "blocks": {"type": "array", "items": {"type": "object"}},
             "sources": {"type": "array", "items": {"type": "integer"}},
             "status": {
