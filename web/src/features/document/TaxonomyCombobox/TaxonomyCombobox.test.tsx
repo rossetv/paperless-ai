@@ -5,7 +5,7 @@ import { TaxonomyCombobox } from './TaxonomyCombobox';
 
 const ITEMS = [
   { id: 1, name: 'Northwind', document_count: 87 },
-  { id: 2, name: 'Northwind Services Ltd', document_count: 14 },
+  { id: 2, name: 'Northwind Europe Services IRL', document_count: 14 },
 ];
 
 describe('TaxonomyCombobox', () => {
