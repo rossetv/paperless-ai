@@ -374,7 +374,8 @@ def _lift_markers(
     """*raw* with its text fields cleaned of ``[doc N]`` markers, their ids cited.
 
     Ids go to the cite list of the figure, row, item, event or point holding
-    the text; text outside those (a title, a caption) cites them on every part.
+    the text; text outside those (a title, a caption) cites them on every part,
+    as does the ``cite`` of a block that is not a figure.
     An id the answer did not read is dropped with its marker.
     """
     pool: list[int] = []
@@ -404,6 +405,9 @@ def _lift_markers(
 
     out = walk(raw, None, "")
     assert isinstance(out, dict)
+    if raw.get("type") != "figure":
+        # A block's own cite names a source for every part; a figure keeps it.
+        pool.extend(_cite_any(raw.get("cite")))
     for _, added in holders:
         added.extend(pool)
     wanted = {i for _, added in holders for i in added}
