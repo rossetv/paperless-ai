@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING, Any, Literal
 
+import anthropic
 import structlog
 
 from common.tool_chat import AssistantTurn, ToolCall, ToolDef, run_turn
@@ -56,7 +57,6 @@ LAST_TURN_TEXT = (
 )
 SHORTENED_TEXT = "Earlier result shortened; call the tool again if you need it."
 CUT_TEXT = "\n[Cut here: the most this answer may read was reached.]"
-_SOURCE_PART_CHARS = 200
 _ANSWERED_TEXT = "Answer received."
 _NOT_RUN_TEXT = "Not run: the answer was already given."
 
@@ -87,8 +87,13 @@ FINAL_ANSWER_TOOL = ToolDef(
     name=FINAL_ANSWER,
     description=(
         "Give the final answer and end. 'answer' is the text that cites "
-        "documents as [doc <id>]; 'blocks' are optional display blocks; "
-        "'sources' are the ids of the documents the answer relies on; "
+        "documents as [doc <id>]; 'blocks' are the display blocks the system "
+        "prompt describes: a chart block when a chart is asked for or a "
+        "series or comparison is the heart of the answer, a table block for "
+        "rows sharing columns; "
+        "'sources' are the ids of the documents the answer relies on, and "
+        "document ids go only there and in [doc <id>] citations, never listed "
+        "in the text; "
         "'status' is not_found when the archive does not hold what was asked."
     ),
     input_schema={
@@ -167,6 +172,7 @@ class _Run:
     chars: int = 0
     steps: list[AgentStep] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
+    thinking_dropped: bool = False
 
     def over(self) -> bool:
         return (
@@ -432,32 +438,39 @@ def _shorten_earlier_results(items: list[dict[str, Any]]) -> list[dict[str, Any]
     """*items* with the oldest tool results shortened once they pass the budget.
 
     Past it they are shortened, oldest first, to half of it. Each call keeps
-    its result item, and every other item is passed through as it is, so the
-    conversation stays well formed. Within the budget nothing changes, so a
-    follow-up still reuses the cached prompt.
+    its result item, and every other item is passed through as it is but for
+    its thinking after the first shortened result (see
+    :func:`_without_thinking`), so the conversation stays well formed. Within
+    the budget nothing changes, so a follow-up still reuses the cached prompt.
     """
     total = sum(len(i["content"]) for i in items if i.get("role") == "tool")
     if total <= _EARLIER_RESULTS_CHARS:
         return items
     shortened: list[dict[str, Any]] = []
-    for item in items:
-        if total > _EARLIER_RESULTS_CHARS // 2 and item.get("role") == "tool":
+    first = len(items)
+    for index, item in enumerate(items):
+        if (
+            total > _EARLIER_RESULTS_CHARS // 2
+            and item.get("role") == "tool"
+            and item["content"] != SHORTENED_TEXT
+        ):
             total -= len(item["content"]) - len(SHORTENED_TEXT)
             item = {**item, "content": SHORTENED_TEXT}
+            first = min(first, index)
         shortened.append(item)
-    return shortened
+    return _without_thinking(shortened, first)
 
 
 def _drop_oldest_turns(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """*items* without their oldest whole turns once they pass half the context.
 
     A turn is a question with every item after it up to the next one, so no
-    tool call loses its result and a kept turn keeps its thinking. They are
-    dropped down to a quarter of the context at once, so the kept history,
-    and the cached prompt with it, stays the same for the next few follow-ups.
-    The latest turn is always kept, so a follow-up never loses what it follows:
-    when it alone is past the quarter, its tool results are shortened, oldest
-    first, and its thinking, which must go back as it was, is left whole.
+    tool call loses its result. They are dropped down to a quarter of the
+    context at once, so the kept history, and the cached prompt with it, stays
+    the same for the next few follow-ups. The latest turn is always kept, so a
+    follow-up never loses what it follows: when it alone is past the quarter,
+    its tool results are shortened, oldest first. Thinking is taken out of
+    whatever follows the first change (see :func:`_without_thinking`).
     """
     total = sum(_sent_chars(i) for i in items)
     if total <= _CONTEXT_CHARS // 2:
@@ -472,12 +485,51 @@ def _drop_oldest_turns(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             break
         total -= _sent_chars(item)
     kept: list[dict[str, Any]] = []
-    for item in items[start:]:
-        if total > _CONTEXT_CHARS // 4 and item.get("role") == "tool":
+    first = 0 if start else len(items)
+    for index, item in enumerate(items[start:]):
+        if (
+            total > _CONTEXT_CHARS // 4
+            and item.get("role") == "tool"
+            and item["content"] != SHORTENED_TEXT
+        ):
             total -= _sent_chars(item) - len(SHORTENED_TEXT)
             item = {**item, "content": SHORTENED_TEXT}
+            first = min(first, index)
         kept.append(item)
-    return kept
+    return _without_thinking(kept, first)
+
+
+def _without_thinking(items: list[dict[str, Any]], first: int) -> list[dict[str, Any]]:
+    """*items* with the thinking blocks of Claude's turns from *first* on taken out.
+
+    Claude signs its thinking over the whole conversation before it, and
+    rejects it once anything there has changed, so thinking after a shortened
+    or dropped item cannot go back. Its text and calls are kept; a turn left
+    with no raw content is sent from its text and calls instead.
+    """
+    return [*items[:first], *(_thinking_removed(item) for item in items[first:])]
+
+
+def _thinking_removed(item: dict[str, Any]) -> dict[str, Any]:
+    raw = item.get("raw")
+    if (
+        item.get("role") != "assistant"
+        or not isinstance(raw, dict)
+        or raw.get("provider") != "anthropic"
+        or not isinstance(raw.get("content"), list)
+    ):
+        return item
+    content = [
+        block
+        for block in raw["content"]
+        if not (
+            isinstance(block, dict)
+            and block.get("type") in ("thinking", "redacted_thinking")
+        )
+    ]
+    if len(content) == len(raw["content"]):
+        return item
+    return {**item, "raw": {**raw, "content": content}}
 
 
 def _sent_chars(item: dict[str, Any]) -> int:
@@ -511,6 +563,11 @@ def _turn(
 
     A full context window is not: more room to write would not help. Nor is a
     turn that spent the token allowance, which leaves no room for another.
+
+    Claude binds its thinking to the system prompt and tools it was written
+    under, so once either changes it rejects a conversation saved before.
+    Then every thinking block is taken out of *convo*, which is also what is
+    saved, and the call is sent once more.
     """
 
     def send(max_tokens: int) -> AssistantTurn:
@@ -527,10 +584,24 @@ def _turn(
             usage_sink=run.records,
         )
 
-    turn = send(_MAX_TOKENS)
+    try:
+        turn = send(_MAX_TOKENS)
+    except anthropic.BadRequestError as error:
+        if run.thinking_dropped or not _stale_thinking(error):
+            raise
+        log.warning("search.agent_stale_thinking_dropped")
+        run.thinking_dropped = True
+        convo[:] = _without_thinking(convo, 0)
+        turn = send(_MAX_TOKENS)
     if turn.stop == "length" and not run.out_of_tokens():
         return send(_LONG_MAX_TOKENS)
     return turn
+
+
+def _stale_thinking(error: anthropic.BadRequestError) -> bool:
+    """Whether Claude refused a thinking block it cannot verify for this request."""
+    message = (error.api_message or "").replace("`", "").lower()
+    return "invalid signature in thinking block" in message
 
 
 def _call_tool(
@@ -620,25 +691,14 @@ def answered_item(answer: str, sources: Sequence[SourceDocument]) -> dict[str, A
     """The item that records *answer* given without a run, such as from the cache.
 
     It is plain assistant text, which every provider takes back without the
-    thinking a tool call would need, ending with a list of its *sources* as a
-    run's results would have named them. Their passages are kept beside it,
-    never sent, so a follow-up may cite them as it could after that run.
+    thinking a tool call would need. Its *sources* are kept beside it, never
+    sent, so a follow-up may cite them as it could after that run, and the
+    model is not shown an answer that lists its sources in the text.
     """
-    lines = [
-        " · ".join(
-            [f"- [doc {s.document_id}]"]
-            + [
-                " ".join(part.split())[:_SOURCE_PART_CHARS]
-                for part in (s.title, s.correspondent, (s.created or "")[:10])
-                if part and part.strip()
-            ]
-        )
-        for s in sources
-    ]
     found = [{"document_id": s.document_id, "snippet": s.snippet} for s in sources]
     return {
         "role": "assistant",
-        "text": "\n".join([answer, "", "Sources:", *lines]) if lines else answer,
+        "text": answer,
         "tool_calls": [],
         "raw": None,
         "sources": dumps_untrusted({"sources": found}, ("sources",)),

@@ -8,8 +8,10 @@ import threading
 from types import SimpleNamespace
 from typing import Any
 
+import anthropic
 import pytest
 
+from common import tool_chat
 from common.llm import LlmCallUsage
 from common.tool_chat import AssistantTurn, ToolCall, Usage
 from search import agent
@@ -583,9 +585,9 @@ def test_heavy_earlier_results_are_shortened_oldest_first(tools, monkeypatch) ->
         agent.SHORTENED_TEXT,
         snapshot[10]["content"],
     ]
-    # Every result keeps its item, pairs and thinking kept.
-    assert [i for i in sent if i["role"] != "tool"] == [
-        i for i in snapshot if i["role"] != "tool"
+    # Every result keeps its item and every call its pair.
+    assert [i.get("text") for i in sent if i["role"] != "tool"] == [
+        i.get("text") for i in snapshot if i["role"] != "tool"
     ]
     assert [r["call_id"] for r in results] == ["x", "y", "z"]
     # A document read before it was shortened may still be cited.
@@ -603,6 +605,66 @@ def test_earlier_results_within_the_budget_are_sent_unchanged(
     _run(model, monkeypatch, items=prior)
 
     assert model.requests[0]["items"][: len(prior)] == snapshot
+
+
+def _thinking_turn(call_id: str, chars: int) -> list[dict[str, Any]]:
+    """An earlier turn whose call came with signed and redacted thinking."""
+    turn = _earlier_turn(call_id, 3, chars)
+    turn[1]["raw"]["content"] = [
+        {"type": "thinking", "thinking": "hmm", "signature": f"sig-{call_id}"},
+        {"type": "redacted_thinking", "data": f"enc-{call_id}"},
+        {"type": "tool_use", "id": call_id, "name": "fetch_documents", "input": {}},
+    ]
+    return turn
+
+
+def _thinking_blocks(messages: list[dict[str, Any]]) -> list[int]:
+    """Indexes of the messages that hold a thinking block of either kind."""
+    return [
+        n
+        for n, m in enumerate(messages)
+        if any(b.get("type") in ("thinking", "redacted_thinking") for b in m["content"])
+    ]
+
+
+def test_shortened_history_sends_no_thinking_after_the_first_shortened_result(
+    tools, monkeypatch
+) -> None:
+    # Thinking is signed over everything before it, so once an earlier result
+    # changes, thinking after it would be rejected as from another conversation.
+    monkeypatch.setattr(agent, "_EARLIER_RESULTS_CHARS", 2_500)
+    prior = [*_thinking_turn("x", 1_000), *_thinking_turn("y", 1_000)]
+    prior += _thinking_turn("z", 1_000)
+    this_turn = _turn("", [_call("fetch_documents", "r", document_ids=[3])])
+    this_turn.raw["content"] = [
+        {"type": "thinking", "signature": "now"},
+        {"type": "tool_use", "id": "r", "name": "fetch_documents", "input": {}},
+    ]
+    model = FakeModel(
+        this_turn, _turn("", [_call("final_answer", "f", answer="Done.")])
+    )
+    _run(model, monkeypatch, items=prior)
+
+    messages = tool_chat._anthropic_messages(model.requests[1]["items"])
+    # Only x's call, before the first shortened result, and this turn's own
+    # call keep their thinking; every call keeps its tool_use.
+    assert _thinking_blocks(messages) == [1, len(messages) - 2]
+    calls = [b["id"] for m in messages for b in m["content"] if b["type"] == "tool_use"]
+    assert calls == ["x", "y", "z", "r"]
+    assert messages[1]["content"] == prior[1]["raw"]["content"]
+
+
+def test_dropped_turns_leave_no_thinking_in_the_kept_history(monkeypatch) -> None:
+    monkeypatch.setattr(agent, "_CONTEXT_CHARS", 8_000)
+    prior = [item for n in range(5) for item in _talky_turn(f"t{n}", 500)]
+
+    model = _read_one_long_document(monkeypatch, prior)
+
+    kept = model.requests[0]["items"][:-1]
+    assert 0 < len(kept) < len(prior)
+    messages = tool_chat._anthropic_messages(kept)
+    assert _thinking_blocks(messages) == []
+    assert [b["type"] for b in messages[1]["content"]] == ["tool_use"]
 
 
 def test_a_person_who_goes_away_stops_the_model_calls(tools, monkeypatch) -> None:
@@ -987,10 +1049,11 @@ def test_a_long_conversation_drops_its_oldest_whole_turns_and_keeps_room_to_read
     model = _read_one_long_document(monkeypatch, prior)
 
     kept = model.requests[0]["items"][:-1]
-    # Whole turns from the oldest, each tool call with its result and its
-    # thinking as it was.
+    # Whole turns from the oldest, each tool call with its result.
     assert 0 < len(kept) < len(prior)
-    assert kept == prior[len(prior) - len(kept) :]
+    assert [i.get("text") for i in kept] == [
+        i.get("text") for i in prior[len(prior) - len(kept) :]
+    ]
     assert kept[0]["role"] == "user"
     read = model.requests[1]["items"][-1]["content"]
     assert len(read) - len(agent.CUT_TEXT) >= 4_000
@@ -1039,9 +1102,9 @@ def test_a_follow_up_keeps_the_last_turn_even_when_it_alone_is_heavy(
 
     kept = model.requests[0]["items"][:-1]
     assert [i["text"] for i in kept if i["role"] == "user"] == ["Question b"]
-    # Its thinking goes back as it was, its call keeps a result, and only that
-    # result's text is shortened.
-    assert kept[:2] == latest[:2]
+    # Its call keeps a result, and only that result's text is shortened.
+    assert kept[0] == latest[0]
+    assert kept[1]["tool_calls"] == latest[1]["tool_calls"]
     assert kept[2]["call_id"] == "b"
     assert len(kept[2]["content"]) < 1_000
     assert sum(agent._sent_chars(i) for i in kept) <= agent._CONTEXT_CHARS // 4
@@ -1063,3 +1126,131 @@ def test_a_document_cited_only_inside_a_block_is_a_source(tools, monkeypatch) ->
 
     assert result.source_ids == [7, 8]
     assert result.blocks[0]["items"][0] == {"label": "Due", "value": "May", "cite": [8]}
+
+
+def test_an_already_shortened_result_does_not_strip_later_thinking(
+    tools, monkeypatch
+) -> None:
+    # x was shortened by an earlier follow-up; shortening it "again" changes
+    # nothing, so thinking up to y's newly shortened result is still valid.
+    monkeypatch.setattr(agent, "_EARLIER_RESULTS_CHARS", 1_600)
+    prior = [*_thinking_turn("x", 1_000), *_thinking_turn("y", 1_000)]
+    prior += _thinking_turn("z", 600)
+    prior[2] = {**prior[2], "content": agent.SHORTENED_TEXT}
+    model = FakeModel(_turn("", [_call("final_answer", "f", answer="Done.")]))
+    _run(model, monkeypatch, items=prior)
+
+    sent = model.requests[0]["items"]
+    assert sent[6]["content"] == agent.SHORTENED_TEXT
+    assert sent[10]["content"] == prior[10]["content"]
+    assert sent[5]["raw"]["content"] == prior[5]["raw"]["content"]
+
+
+def test_an_already_shortened_result_in_the_kept_turn_does_not_strip_thinking(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(agent, "_CONTEXT_CHARS", 8_000)
+    monkeypatch.setattr(agent, "_today", lambda: "2031-04-09")
+    turn = _thinking_turn("a", 100)
+    second = _thinking_turn("b", 5_000)
+    prior = [
+        turn[0],
+        turn[1],
+        {**turn[2], "content": agent.SHORTENED_TEXT},
+        second[1],
+        second[2],
+        second[3],
+    ]
+    model = FakeModel(_turn("", [_call("final_answer", "f", answer="Done.")]))
+    _run(model, monkeypatch, items=prior)
+
+    sent = model.requests[0]["items"]
+    assert sent[4]["content"] == agent.SHORTENED_TEXT
+    assert sent[3]["raw"]["content"] == prior[3]["raw"]["content"]
+
+
+def _bad_request(message: str) -> Exception:
+    import httpx
+
+    request = httpx.Request("POST", "https://api.example/v1/messages")
+    return anthropic.BadRequestError(
+        "Error code: 400",
+        response=httpx.Response(400, request=request),
+        body={
+            "type": "error",
+            "error": {"type": "invalid_request_error", "message": message},
+        },
+    )
+
+
+_STALE_THINKING = (
+    "messages.1.content.0: Invalid `signature` in `thinking` block. The block "
+    "is bound to a different conversation. Remove the block, or set "
+    '`thinking.block_binding.prefix_mismatch_behavior` to "drop_block".'
+)
+
+
+class ThinkingCheckingModel(FakeModel):
+    """Rejects a request that still holds thinking signed for another prompt."""
+
+    def __call__(self, **kwargs: Any) -> AssistantTurn:
+        messages = tool_chat._anthropic_messages(kwargs["items"])
+        if _thinking_blocks(messages):
+            self.requests.append({**kwargs, "items": list(kwargs["items"])})
+            raise _bad_request(_STALE_THINKING)
+        return super().__call__(**kwargs)
+
+
+def test_thinking_signed_for_an_older_prompt_is_dropped_and_the_question_answered(
+    tools, monkeypatch
+) -> None:
+    prior = [*_thinking_turn("x", 100), *_thinking_turn("y", 100)]
+    model = ThinkingCheckingModel(
+        _turn("", [_call("final_answer", "f", answer="Done.")])
+    )
+    result = _run(model, monkeypatch, items=prior)
+
+    assert result.answer == "Done."
+    assert len(model.requests) == 2
+    # What is saved has no stale thinking, so the next follow-up is not refused.
+    assert _thinking_blocks(tool_chat._anthropic_messages(result.items)) == []
+    # Every earlier call keeps its tool_use, so each result still has its pair.
+    assert [result.items[n]["tool_calls"] for n in (1, 5)] == [
+        prior[1]["tool_calls"],
+        prior[5]["tool_calls"],
+    ]
+    assert result.items[5]["raw"]["content"] == [prior[5]["raw"]["content"][-1]]
+
+
+def test_a_stale_thinking_rejection_is_retried_only_once(tools, monkeypatch) -> None:
+    model = FakeModel(_bad_request(_STALE_THINKING))
+    with pytest.raises(anthropic.BadRequestError):
+        _run(model, monkeypatch, items=_thinking_turn("x", 100))
+    assert len(model.requests) == 2
+
+
+def test_another_bad_request_is_not_retried(tools, monkeypatch) -> None:
+    model = FakeModel(_bad_request("messages: roles must alternate"))
+    with pytest.raises(anthropic.BadRequestError):
+        _run(model, monkeypatch, items=_thinking_turn("x", 100))
+    assert len(model.requests) == 1
+
+
+def test_a_cached_answer_is_saved_without_a_list_of_its_sources() -> None:
+    from search.models import SourceDocument
+
+    source = SourceDocument(
+        document_id=12,
+        title="Water bill",
+        correspondent="City Water",
+        document_type=None,
+        created="2030-02-01",
+        snippet="Amount due 40.",
+        paperless_url="https://paperless.example/documents/12/",
+        score=1.0,
+    )
+    item = agent.answered_item("The bill was 40 [doc 12].", [source])
+
+    assert item["text"] == "The bill was 40 [doc 12]."
+    assert "Water bill" not in json.dumps(tool_chat._anthropic_messages([item]))
+    assert '"document_id": 12' in item["sources"]
