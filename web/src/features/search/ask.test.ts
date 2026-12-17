@@ -187,6 +187,16 @@ describe('readAnswer', () => {
     expect(plainAnswer('3. Call the office\n4. Send the form', sources)).toBe('3. Call the office\n4. Send the form');
   });
 
+  it('keeps the numbers the model wrote when an indented list sits inside a numbered one', () => {
+    const text = '1. first\n   1. deep\n3. third';
+    expect(plainAnswer(text, sources)).toBe('1. first\n\n1. deep\n\n3. third');
+    expect(readAnswer(text, sources).map((b) => b.kind === 'list' && b.start)).toEqual([1, 1, 3]);
+  });
+
+  it('keeps a numbered list that counts on in one list', () => {
+    expect(readAnswer('1. first\n   2. deep\n3. third', sources)).toHaveLength(1);
+  });
+
   it('keeps a line that only starts with bold, a sign or a hash as text', () => {
     for (const text of ['**Total:** 5 EUR', '-5 EUR was refunded', '#123 is the reference']) {
       expect(readAnswer(text, sources).map((b) => b.kind)).toEqual(['paragraph']);

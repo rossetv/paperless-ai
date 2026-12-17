@@ -225,7 +225,9 @@ export function readAnswer(answer: string, sources: readonly SourceDocument[]): 
     } else if (kind.kind === 'item') {
       // Read through a fresh name: the closure above resets it, which narrowing cannot see.
       const open: ListBlock | null = list;
-      if (open !== null && open.ordered === kind.ordered) {
+      // A number that does not count on starts a list of its own, so every item keeps the number written.
+      const follows = open !== null && (!kind.ordered || kind.number === open.start + open.items.length);
+      if (open !== null && open.ordered === kind.ordered && follows) {
         open.items.push(read(kind.text));
       } else {
         const made: ListBlock = { kind: 'list', ordered: kind.ordered, start: kind.number, items: [read(kind.text)] };
