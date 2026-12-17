@@ -76,7 +76,7 @@ describe('Turn', () => {
 
   it('offers to try again after a failure', async () => {
     const { onRetry } = renderTurn({
-      state: { status: 'error', error: { message: 'The server stopped.', status: 500 }, phaseRecords: [] },
+      state: { status: 'error', error: { message: 'The server stopped.', status: 500 } },
     });
     expect(screen.getByText('The search did not finish.')).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: /Try again/ }));
@@ -436,7 +436,6 @@ describe('Turn', () => {
     const state: TurnState = {
       status: 'error',
       error: { kind: 'provider', message: 'The AI provider refused the request: your account is out of credit.' },
-      phaseRecords: [],
     };
     render(
       <MemoryRouter>
@@ -474,7 +473,7 @@ describe('Turn', () => {
 
   it('shows a member no link to Connections when the provider is out of credit', () => {
     renderTurn({
-      state: { status: 'error', error: { kind: 'provider', message: 'out of credit' }, phaseRecords: [] },
+      state: { status: 'error', error: { kind: 'provider', message: 'out of credit' } },
       admin: false,
     });
     expect(screen.queryByRole('button', { name: 'Open AI settings' })).toBeNull();
@@ -488,7 +487,6 @@ describe('Turn', () => {
     const failed = (reason?: string): TurnState => ({
       status: 'error',
       error: { ...how, message: 'Error code: 400 - invalid_request_error', ...(reason !== undefined ? { reason } : {}) },
-      phaseRecords: [],
     });
 
     it('points an admin to the AI settings when the AI service turned the request down', async () => {

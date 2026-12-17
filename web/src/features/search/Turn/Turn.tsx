@@ -30,8 +30,8 @@ import styles from './Turn.module.css';
 export type TurnState =
   | { status: 'streaming'; phaseRecords: PhaseRecord[]; activePhase: SearchPhase | null; progress?: PhaseProgress | null }
   | { status: 'done'; result: AskResponse }
-  | { status: 'error'; error: StreamFailure; phaseRecords: PhaseRecord[] }
-  | { status: 'stopped'; phaseRecords: PhaseRecord[] };
+  | { status: 'error'; error: StreamFailure }
+  | { status: 'stopped' };
 
 /** What the index was doing when a search found it not ready: its first read of the archive, a rebuild, or a sync catching up. */
 export type IndexWork = 'first-read' | 'rebuild' | 'update';
