@@ -589,7 +589,10 @@ def _turn(
     except anthropic.BadRequestError as error:
         if run.thinking_dropped or not _stale_thinking(error):
             raise
-        log.warning("search.agent_stale_thinking_dropped")
+        log.warning(
+            "search.agent_stale_thinking_dropped",
+            api_message=(error.api_message or "")[:300],
+        )
         run.thinking_dropped = True
         convo[:] = _without_thinking(convo, 0)
         turn = send(_MAX_TOKENS)
@@ -793,19 +796,19 @@ def _source_ids(
     answer: str,
     run: _Run,
 ) -> list[int]:
-    """The answer's sources that a tool returned; from its citations when none are given.
+    """The answer's sources that a tool returned: those given, then those it cites.
 
     A document only an earlier turn returned counts only if it is within the
     filters set now, which may be narrower than they were then.
     """
+    cited = [
+        int(n) for group in DOC_CITE.findall(answer) for n in re.findall(r"\d+", group)
+    ]
     if isinstance(raw, list) and raw:
-        wanted = [i for i in raw if isinstance(i, int) and not isinstance(i, bool)]
+        given = [i for i in raw if isinstance(i, int) and not isinstance(i, bool)]
+        wanted = given + cited
     else:
-        wanted = [
-            int(n)
-            for group in DOC_CITE.findall(answer)
-            for n in re.findall(r"\d+", group)
-        ]
+        wanted = cited
     readable = _readable_ids(run, list(dict.fromkeys(wanted)))
     return [i for i in dict.fromkeys(wanted) if i in readable]
 

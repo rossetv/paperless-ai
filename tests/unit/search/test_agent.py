@@ -349,6 +349,45 @@ def test_sources_keep_only_ids_a_tool_returned(tools, monkeypatch) -> None:
     assert result.source_ids == [8]
 
 
+def test_an_id_cited_in_the_text_but_missing_from_the_given_list_is_a_source(
+    tools, monkeypatch
+) -> None:
+    model = FakeModel(
+        _turn("", [_call("semantic_search", "a", query="letter")]),
+        _turn("", [_call("fetch_documents", "b", document_ids=[5])]),
+        _turn(
+            "",
+            [
+                _call(
+                    "final_answer",
+                    "f",
+                    answer="X [doc 5] and [doc 99].",
+                    sources=[8, 5],
+                )
+            ],
+        ),
+    )
+    result = _run(model, monkeypatch)
+
+    assert result.source_ids == [8, 5]
+
+
+def test_an_id_cited_but_not_given_is_added_after_the_given_ones(
+    tools, monkeypatch
+) -> None:
+    model = FakeModel(
+        _turn("", [_call("semantic_search", "a", query="letter")]),
+        _turn("", [_call("fetch_documents", "b", document_ids=[5])]),
+        _turn(
+            "",
+            [_call("final_answer", "f", answer="Both [doc 5], [doc 7].", sources=[8])],
+        ),
+    )
+    result = _run(model, monkeypatch)
+
+    assert result.source_ids == [8, 5, 7]
+
+
 def test_every_id_of_a_grouped_citation_is_a_source(tools, monkeypatch) -> None:
     model = FakeModel(
         _turn("", [_call("semantic_search", "a", query="letter")]),
@@ -1227,6 +1266,18 @@ def test_a_stale_thinking_rejection_is_retried_only_once(tools, monkeypatch) -> 
     with pytest.raises(anthropic.BadRequestError):
         _run(model, monkeypatch, items=_thinking_turn("x", 100))
     assert len(model.requests) == 2
+
+
+def test_the_stale_thinking_retry_logs_the_api_message(tools, monkeypatch) -> None:
+    import structlog.testing
+
+    model = FakeModel(_bad_request(_STALE_THINKING))
+    with structlog.testing.capture_logs() as logs:
+        with pytest.raises(anthropic.BadRequestError):
+            _run(model, monkeypatch, items=_thinking_turn("x", 100))
+
+    (entry,) = [e for e in logs if e["event"] == "search.agent_stale_thinking_dropped"]
+    assert entry["api_message"] == _STALE_THINKING[:300]
 
 
 def test_another_bad_request_is_not_retried(tools, monkeypatch) -> None:

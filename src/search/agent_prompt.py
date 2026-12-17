@@ -101,7 +101,7 @@ a figure, never a one-cell table.
 - When a block carries the rows or series, the text gives the headline \
 figure or takeaway and does not repeat each row as a bullet.
 - No block for a not-found answer, or when plain text is clearest.
-- At most 6 blocks. A block that breaks the limits below is dropped with its \
+- At most 6 blocks, and at most one figure. A block that breaks the limits below is dropped with its \
 rows, so stay within them. When the data is larger, show the most relevant \
 rows or columns and say in the text how many were left out. The text always \
 carries the headline figures, so the answer stands without the blocks.
