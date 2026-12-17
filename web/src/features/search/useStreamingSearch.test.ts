@@ -218,6 +218,29 @@ describe('useStreamingSearch', () => {
     expect(result.current.state.error?.status).toBe(503);
   });
 
+  it('keeps why the AI call failed, from a model error frame', async () => {
+    mockStreamSearch.mockResolvedValue({ body: {} } as Response);
+    mockParseNdjson.mockReturnValue(
+      eventsGen([{ type: 'error', seq: 1, kind: 'model', message: 'declined', reason: 'refused' }]),
+    );
+    const { result } = renderHook(() => useStreamingSearch(), { wrapper });
+    await act(async () => {
+      result.current.run('q', EMPTY_FILTERS);
+    });
+    await waitFor(() => expect(result.current.state.status).toBe('error'));
+    expect(result.current.state.error).toMatchObject({ kind: 'model', reason: 'refused' });
+  });
+
+  it('keeps why the AI call failed, from a 502 before the stream', async () => {
+    mockStreamSearch.mockRejectedValue(new ApiError(502, undefined, 'too long', 'too_long'));
+    const { result } = renderHook(() => useStreamingSearch(), { wrapper });
+    await act(async () => {
+      result.current.run('q', EMPTY_FILTERS);
+    });
+    await waitFor(() => expect(result.current.state.status).toBe('error'));
+    expect(result.current.state.error).toMatchObject({ status: 502, reason: 'too_long' });
+  });
+
   it('surfaces a 401 from streamSearch with the status on the error', async () => {
     mockStreamSearch.mockRejectedValue(new Unauthenticated());
 

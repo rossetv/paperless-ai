@@ -483,6 +483,92 @@ describe('Turn', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
+  describe.each([
+    ['in the stream', { kind: 'model' }],
+    ['before the stream', { status: 502 }],
+  ])('a failed AI call reported %s', (_, how) => {
+    const failed = (reason?: string): TurnState => ({
+      status: 'error',
+      error: { ...how, message: 'Error code: 400 - invalid_request_error', ...(reason !== undefined ? { reason } : {}) },
+      phaseRecords: [],
+    });
+
+    it('points an admin to the AI settings when the AI service turned the request down', async () => {
+      render(
+        <MemoryRouter>
+          <Routes>
+            <Route
+              path="/"
+              element={
+                <Turn
+                  question="What is the deposit?"
+                  context={null}
+                  state={failed('turned_down')}
+                  last
+                  live={false}
+                  documentCount={2421}
+                  narrowed={false}
+                  admin
+                  onOpenSource={vi.fn()}
+                  onOpenDocument={vi.fn()}
+                  onRetry={vi.fn()}
+                  onNewQuestion={vi.fn()}
+                  onAskAbout={vi.fn()}
+                  onAskEverything={vi.fn()}
+                />
+              }
+            />
+            <Route path="/settings/ai" element={<p>AI settings page</p>} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      expect(screen.getByRole('alert')).toHaveTextContent(/turned this request down/);
+      expect(screen.queryByText(/an admin/i)).toBeNull();
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Open AI settings' }));
+      expect(screen.getByText('AI settings page')).toBeInTheDocument();
+    });
+
+    it('tells anyone else that an admin needs to check the AI settings, with no way into them', () => {
+      renderTurn({ state: failed('turned_down'), admin: false });
+      expect(screen.getByRole('alert')).toHaveTextContent(/an admin needs to check the AI settings/i);
+      expect(screen.queryByRole('button', { name: 'Open AI settings' })).toBeNull();
+    });
+
+    it('asks for the question in other words when the AI declined it, without resending it', async () => {
+      const { onRetry, onNewQuestion } = renderTurn({ state: failed('refused') });
+      expect(screen.getByRole('alert')).toHaveTextContent(/declined/);
+      expect(screen.getByRole('alert')).toHaveTextContent(/other words/);
+      expect(screen.queryByRole('button', { name: /Try again|Ask again/ })).toBeNull();
+      await userEvent.setup().click(screen.getByRole('button', { name: 'New question' }));
+      expect(onNewQuestion).toHaveBeenCalled();
+      expect(onRetry).not.toHaveBeenCalled();
+    });
+
+    it('offers a new question when the conversation grew too long, without resending it', async () => {
+      const { onNewQuestion } = renderTurn({ state: failed('too_long') });
+      expect(screen.getByRole('alert')).toHaveTextContent(/too long/);
+      expect(screen.queryByRole('button', { name: /Try again|Ask again/ })).toBeNull();
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Start a new question' }));
+      expect(onNewQuestion).toHaveBeenCalled();
+    });
+
+    it.each([['busy'], [undefined], ['melted']])('keeps the plain failure and its retry for reason %s', async (reason) => {
+      const { onRetry } = renderTurn({ state: failed(reason), admin: true });
+      expect(screen.getByRole('alert')).toHaveTextContent('The search did not finish.');
+      expect(screen.queryByRole('button', { name: 'Open AI settings' })).toBeNull();
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
+      expect(onRetry).toHaveBeenCalled();
+    });
+
+    it('never puts the raw service error in front of the person', () => {
+      for (const reason of ['turned_down', 'refused', 'too_long']) {
+        renderTurn({ state: failed(reason) });
+        expect(screen.queryByText(/400|invalid_request/)).toBeNull();
+        cleanup();
+      }
+    });
+  });
+
   it('says a scoped search found nothing within its limits', () => {
     renderTurn({ state: done({ outcome_kind: 'no_match', answer: '', sources: [] }), narrowed: true });
     expect(screen.getByText('Nothing matched within what this question was limited to.')).toBeInTheDocument();

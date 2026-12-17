@@ -169,6 +169,8 @@ function readMore(result: AskResponse): { readLimit: number; label: string; agai
   return { readLimit, label: next < remaining ? `Read the next ${n}` : `Read the other ${n}`, again: false };
 }
 
+const TURNED_DOWN = 'The AI service turned this request down.';
+
 /** By when a new answer's actions are fully in, however long the answer takes to reveal. */
 const ACTIONS_IN_MS = 400;
 
@@ -308,10 +310,45 @@ export function Turn({
         );
       }
       if (state.error.status === 503) return <IndexNotReadyScreen onRetry={onRetry} className={styles['error']} />;
-      if (admin && state.error.kind === 'provider') {
+      // The server's own words for a failed AI call are the service's, so each known reason has plain ones here.
+      const { reason } = state.error;
+      const turnedDown = reason === 'turned_down';
+      if (turnedDown && !admin) {
+        return (
+          <ErrorState message={TURNED_DOWN} detail="An admin needs to check the AI settings." onRetry={onRetry} className={styles['error']} />
+        );
+      }
+      if (reason === 'refused') {
+        // The same words would be declined again, so the way on is a new question rather than a retry.
+        return (
+          <ErrorState
+            message="The AI declined to answer this question."
+            detail="Try asking it in other words."
+            onRetry={onNewQuestion}
+            retryLabel="New question"
+            className={styles['error']}
+          />
+        );
+      }
+      if (reason === 'too_long') {
+        return (
+          <ErrorState
+            message="This conversation has grown too long to go on."
+            detail="Start a new question to keep asking."
+            onRetry={onNewQuestion}
+            retryLabel="Start a new question"
+            className={styles['error']}
+          />
+        );
+      }
+      if (admin && (turnedDown || state.error.kind === 'provider')) {
         return (
           <>
-            <ErrorState message="The search did not finish." detail={state.error.message} className={styles['error']} />
+            <ErrorState
+              message={turnedDown ? TURNED_DOWN : 'The search did not finish.'}
+              detail={turnedDown ? 'Check the AI settings.' : state.error.message}
+              className={styles['error']}
+            />
             <div className={cn(styles['actions'], styles['error-actions'])}>
               <Button className={styles['action']} variant="secondary" onClick={onRetry}>
                 Try again

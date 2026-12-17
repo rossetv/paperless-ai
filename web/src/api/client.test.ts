@@ -212,6 +212,17 @@ describe('ApiError carries the server detail', () => {
     }
   });
 
+  it('carries why the AI call failed, from a 502 body', async () => {
+    const err = await failure(502, { detail: 'The AI service turned this request down.', reason: 'turned_down' });
+    expect(err.reason).toBe('turned_down');
+    expect(err.message).toBe('The AI service turned this request down.');
+  });
+
+  it('carries no reason when the body gives none, or one that is not text', async () => {
+    expect((await failure(502, { detail: 'failed' })).reason).toBeUndefined();
+    expect((await failure(502, { detail: 'failed', reason: 7 })).reason).toBeUndefined();
+  });
+
   it('keeps the generic message when the body is not JSON', async () => {
     vi.stubGlobal(
       'fetch',
