@@ -336,6 +336,26 @@ def test_sources_keep_only_ids_a_tool_returned(tools, monkeypatch) -> None:
     assert result.source_ids == [8]
 
 
+def test_every_id_of_a_grouped_citation_is_a_source(tools, monkeypatch) -> None:
+    model = FakeModel(
+        _turn("", [_call("semantic_search", "a", query="letter")]),
+        _turn("", [_call("fetch_documents", "b", document_ids=[5])]),
+        _turn(
+            "",
+            [
+                _call(
+                    "final_answer",
+                    "f",
+                    answer="Both agree [doc 8, doc 7] and [doc 5, 7].",
+                )
+            ],
+        ),
+    )
+    result = _run(model, monkeypatch)
+
+    assert result.source_ids == [8, 7, 5]
+
+
 def test_final_answer_beside_other_calls_ends_without_running_them(
     tools, monkeypatch
 ) -> None:

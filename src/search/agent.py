@@ -83,7 +83,10 @@ _EARLIER_RESULTS_CHARS = 200_000
 # dropped down to a quarter, so each new turn keeps room to read.
 _CONTEXT_CHARS = 560_000
 _SUMMARY_QUERY_CHARS = 80
-_DOC_CITE = re.compile(r"\[doc\s+(\d+)\]", re.IGNORECASE)
+# ``[doc 7]``, and a group such as ``[doc 7, doc 9]`` or ``[doc 7, 9]``.
+_DOC_CITE = re.compile(
+    r"\[\s*doc\s*(\d+(?:\s*,\s*(?:doc\s*)?\d+)*)\s*\]", re.IGNORECASE
+)
 
 FINAL_ANSWER_TOOL = ToolDef(
     name=FINAL_ANSWER,
@@ -737,7 +740,11 @@ def _source_ids(
     if isinstance(raw, list) and raw:
         wanted = [i for i in raw if isinstance(i, int) and not isinstance(i, bool)]
     else:
-        wanted = [int(m) for m in _DOC_CITE.findall(answer)]
+        wanted = [
+            int(n)
+            for group in _DOC_CITE.findall(answer)
+            for n in re.findall(r"\d+", group)
+        ]
     readable = _readable_ids(run, list(dict.fromkeys(wanted)))
     return [i for i in dict.fromkeys(wanted) if i in readable]
 
