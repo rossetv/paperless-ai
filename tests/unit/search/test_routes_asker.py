@@ -81,7 +81,7 @@ def test_route_passes_display_name_as_asker(conn, tmp_path) -> None:
         username="alice",
         password_hash="h",
         role="readonly",
-        display_name="Alex Doe",
+        display_name="Alex Example",
     )
     token = begin_session(conn, user_id=user.id, ttl_seconds=3600).token
     client = _client(tmp_path, core, settings)
@@ -91,7 +91,7 @@ def test_route_passes_display_name_as_asker(conn, tmp_path) -> None:
 
     assert response.status_code == 200
     _args, kwargs = core.answer.call_args
-    assert kwargs.get("asker") == "Alex Doe"
+    assert kwargs.get("asker") == "Alex Example"
 
 
 def test_route_passes_none_asker_when_no_display_name(conn, tmp_path) -> None:
