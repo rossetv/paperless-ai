@@ -35,7 +35,8 @@ class Conversation:
 @dataclass(frozen=True)
 class Summary:
     """A conversation as a list shows it. *title* is the stored title, or the
-    first question while it has none."""
+    first question while it has none. A conversation created but never saved
+    holds no question and has no summary."""
 
     id: str
     title: str
@@ -46,12 +47,13 @@ class Summary:
 
 _LIST_SQL = (
     "SELECT id, COALESCE(title, first_question, '') AS title, questions, "
-    "created_at, updated_at FROM conversations WHERE user_id = ? "
+    "created_at, updated_at FROM conversations WHERE user_id = ? AND questions > 0 "
     "ORDER BY updated_at DESC, rowid DESC LIMIT ? OFFSET ?"
 )
 _SUMMARY_SQL = (
     "SELECT id, COALESCE(title, first_question, '') AS title, questions, "
-    "created_at, updated_at FROM conversations WHERE id = ? AND user_id = ?"
+    "created_at, updated_at FROM conversations "
+    "WHERE id = ? AND user_id = ? AND questions > 0"
 )
 
 

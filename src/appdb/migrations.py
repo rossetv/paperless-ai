@@ -219,36 +219,44 @@ def run_migrations(conn: sqlite3.Connection) -> None:
     """Apply every pending migration to *conn* and advance ``schema_version``.
 
     Each migration runs in its own transaction together with its version bump.
+    Several services open the same ``app.db`` at startup, so the version is
+    read under the write lock and each migration is applied by one of them
+    only; the others wait (up to the connection's busy timeout) and find it
+    already done.
 
     Raises:
         AppDbError: The stored ``schema_version`` is newer than any known
             migration, so the database was written by a newer release.
     """
-    current_version = _read_schema_version(conn)
     max_known_version = MIGRATIONS[-1][0]
-
-    if current_version > max_known_version:
-        raise AppDbError(
-            f"app.db schema_version {current_version} is higher than the "
-            f"maximum known migration version {max_known_version}. This "
-            "database was written by a newer version of the application. "
-            "Upgrade the application before using this database."
-        )
-
-    pending = [(v, fn) for v, fn in MIGRATIONS if v > current_version]
-
-    for version, migration_fn in pending:
-        log.info(
-            "appdb.migration_applied",
-            version=version,
-            previous_version=current_version,
-        )
-        # An explicit BEGIN is required for atomicity: under the sqlite3
-        # module's legacy transaction handling a DDL statement triggers no
-        # implicit BEGIN, so without this each CREATE would autocommit and a
-        # mid-migration failure would leave the schema half-applied.
-        conn.execute("BEGIN")
+    while True:
+        # BEGIN IMMEDIATE takes the write lock before the version is read, so
+        # no other process can apply the same migration in between. An explicit
+        # BEGIN is needed anyway: under the sqlite3 module's legacy transaction
+        # handling a DDL statement triggers no implicit BEGIN, so each CREATE
+        # would autocommit and a failure would leave the schema half-applied.
+        conn.execute("BEGIN IMMEDIATE")
         try:
+            current_version = _read_schema_version(conn)
+            if current_version > max_known_version:
+                raise AppDbError(
+                    f"app.db schema_version {current_version} is higher than the "
+                    f"maximum known migration version {max_known_version}. This "
+                    "database was written by a newer version of the application. "
+                    "Upgrade the application before using this database."
+                )
+            pending = next(
+                ((v, fn) for v, fn in MIGRATIONS if v > current_version), None
+            )
+            if pending is None:
+                conn.rollback()
+                return
+            version, migration_fn = pending
+            log.info(
+                "appdb.migration_applied",
+                version=version,
+                previous_version=current_version,
+            )
             migration_fn(conn)
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)",
@@ -256,9 +264,9 @@ def run_migrations(conn: sqlite3.Connection) -> None:
             )
             conn.commit()
         except BaseException:
-            conn.rollback()
+            if conn.in_transaction:
+                conn.rollback()
             raise
-        current_version = version
 
 
 def _read_schema_version(conn: sqlite3.Connection) -> int:

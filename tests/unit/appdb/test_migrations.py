@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
+import threading
 import unittest.mock as _mock
 
 import pytest
 
+from appdb import migrations
 from appdb.connection import connect
 from appdb.migrations import (
     MIGRATIONS,
@@ -85,6 +88,54 @@ def test_run_migrations_is_idempotent(conn) -> None:
     run_migrations(conn)  # must be a no-op
     assert _schema_version(conn) == SCHEMA_VERSION
     assert "users" in _table_names(conn)
+
+
+def test_two_processes_starting_together_apply_each_migration_once(
+    tmp_path, monkeypatch
+) -> None:
+    db_path = str(tmp_path / "app.db")
+    with _mock.patch("appdb.migrations.MIGRATIONS", MIGRATIONS[:-1]):
+        setup = connect(db_path)
+        run_migrations(setup)
+        setup.close()
+
+    # Each runner pauses after reading the version until the other has read it
+    # too, or briefly when the other is held off by the lock.
+    both_read = threading.Barrier(2, timeout=0.5)
+    real_read = migrations._read_schema_version
+
+    def _read_then_wait(c: sqlite3.Connection) -> int:
+        version = real_read(c)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both_read.wait()
+        return version
+
+    monkeypatch.setattr(migrations, "_read_schema_version", _read_then_wait)
+    errors: list[BaseException] = []
+
+    def _start_service() -> None:
+        c = connect(db_path)
+        try:
+            run_migrations(c)
+            if c.in_transaction:
+                errors.append(AssertionError("transaction left open"))
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            c.close()
+
+    services = [threading.Thread(target=_start_service) for _ in range(2)]
+    for service in services:
+        service.start()
+    for service in services:
+        service.join()
+
+    assert errors == []
+    check = connect(db_path)
+    try:
+        assert _schema_version(check) == SCHEMA_VERSION
+    finally:
+        check.close()
 
 
 def test_migrations_list_is_ordered_and_unique(conn) -> None:
