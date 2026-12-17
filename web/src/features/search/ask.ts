@@ -124,6 +124,7 @@ export type TextBlock =
   | { kind: 'table'; head: Unit[][]; rows: Unit[][][] };
 
 type ListBlock = Extract<TextBlock, { kind: 'list' }>;
+type ParagraphBlock = Extract<TextBlock, { kind: 'paragraph' }>;
 
 /**
  * `[7]`, `[7, 9]`, and the agent's own `[doc 7]`, `[doc 7, doc 9]`, `[docs 7; 9]`
@@ -187,10 +188,10 @@ export function readAnswer(
   dropUnknown = false,
 ): TextBlock[] {
   const numberOf = new Map(sources.map((s, i) => [s.document_id, i + 1]));
-  const read = (text: string): Unit[] => readInline(text, numberOf, dropUnknown);
+  const read = (text: string): Unit[] => readRuns(boldRuns(text), numberOf, dropUnknown);
   const lines = answer.split(/\r?\n/);
   const blocks: TextBlock[] = [];
-  let paragraph: Unit[][] | null = null;
+  let paragraph: { texts: string[]; block: ParagraphBlock } | null = null;
   let list: ListBlock | null = null;
 
   const push = (block: TextBlock): void => {
@@ -236,23 +237,40 @@ export function readAnswer(
         list = made;
       }
     } else {
-      const units = read(kind.text);
-      if (units.length === 0) continue;
-      const open: Unit[][] | null = paragraph;
+      const open: { texts: string[]; block: ParagraphBlock } | null = paragraph;
       if (open !== null) {
-        open.push(units);
+        open.texts.push(kind.text);
+        open.block.lines = readLines(open.texts, numberOf, dropUnknown);
       } else {
-        const made: Unit[][] = [units];
-        push({ kind: 'paragraph', lines: made });
-        paragraph = made;
+        const units = read(kind.text);
+        if (units.length === 0) continue;
+        const made: ParagraphBlock = { kind: 'paragraph', lines: [units] };
+        push(made);
+        paragraph = { texts: [kind.text], block: made };
       }
     }
   }
   return blocks.filter((block) => block.kind !== 'list' || block.items.some((item) => item.length > 0));
 }
 
-/** Words and citations of one line, list item or cell. */
-function readInline(text: string, numberOf: ReadonlyMap<number, number>, dropUnknown: boolean): Unit[] {
+/** The lines of one paragraph, read together so a bold pair may span them; a line left empty is dropped. */
+function readLines(texts: readonly string[], numberOf: ReadonlyMap<number, number>, dropUnknown: boolean): Unit[][] {
+  const lineRuns: { bold: boolean; value: string }[][] = [[]];
+  for (const run of boldRuns(texts.join('\n'))) {
+    run.value.split('\n').forEach((value, i) => {
+      if (i > 0) lineRuns.push([]);
+      lineRuns[lineRuns.length - 1]?.push({ bold: run.bold, value });
+    });
+  }
+  return lineRuns.map((runs) => readRuns(runs, numberOf, dropUnknown)).filter((units) => units.length > 0);
+}
+
+/** Words and citations of one line, list item or cell, from its bold and plain runs. */
+function readRuns(
+  runs: readonly { bold: boolean; value: string }[],
+  numberOf: ReadonlyMap<number, number>,
+  dropUnknown: boolean,
+): Unit[] {
   const units: Unit[] = [];
   let spaced = false;
   const addText = (value: string, bold: boolean): void => {
@@ -266,7 +284,7 @@ function readInline(text: string, numberOf: ReadonlyMap<number, number>, dropUnk
       spaced = false;
     }
   };
-  for (const run of boldRuns(text)) {
+  for (const run of runs) {
     let last = 0;
     for (const match of run.value.matchAll(MARKER)) {
       addText(run.value.slice(last, match.index), run.bold);

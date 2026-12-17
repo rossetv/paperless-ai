@@ -220,6 +220,20 @@ describe('readAnswer', () => {
     expect(answerUnits(blocks)[0]?.word?.text).toBe('|');
   });
 
+  it('pairs bold marks across the lines of one paragraph', () => {
+    const blocks = readAnswer('The **total\ndue** is 5 EUR', sources);
+    expect(blocks[0]?.kind === 'paragraph' && blocks[0].lines.length).toBe(2);
+    const units = answerUnits(blocks);
+    expect(units.filter((u) => u.word?.bold).map((u) => u.word?.text)).toEqual(['total', 'due']);
+    expect(units.some((u) => u.word?.text.includes('*'))).toBe(false);
+  });
+
+  it('never pairs bold marks across two paragraphs or two table cells', () => {
+    expect(answerUnits(readAnswer('**one\n\ntwo**', sources)).some((u) => u.word?.bold)).toBe(false);
+    const table = readAnswer('| A | B |\n| - | - |\n| **x | y** |', sources);
+    expect(answerUnits(table).some((u) => u.word?.bold)).toBe(false);
+  });
+
   it('never pairs bold marks across two list items', () => {
     const units = answerUnits(readAnswer('- **one\n- two**', sources));
     expect(units.some((u) => u.word?.bold)).toBe(false);
