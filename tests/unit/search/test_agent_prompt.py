@@ -63,3 +63,7 @@ def test_the_prompt_states_the_block_limit_the_parser_enforces() -> None:
 
     assert f"At most {MAX_BLOCKS} blocks" in AGENT_SYSTEM_PROMPT
     assert "highlight" in AGENT_SYSTEM_PROMPT
+
+
+def test_the_prompt_states_the_one_figure_limit_the_parser_enforces() -> None:
+    assert "at most one figure" in AGENT_SYSTEM_PROMPT
