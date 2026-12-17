@@ -21,7 +21,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import date
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -56,6 +56,7 @@ from search.relevance import RelevanceThresholds
 from search.retriever import raw_rag_plan, resolve_specs
 from search.sources import _paperless_url, assemble_sources
 from search.trace import OnEvent, PhaseRecord, PhaseStart
+from search.wire.search import to_search_response
 from store import SchemaNotReadyError, StoreError
 from store.models import DocumentBrowseQuery, KeywordHit, KeywordPage, SearchFilters
 
@@ -122,6 +123,12 @@ _TOO_LONG = (
     "This conversation has grown too long for the AI to read in one go, so no "
     "answer came back. Start a new question to carry on."
 )
+
+# Each kept turn holds its full result so a conversation can be shown again;
+# only the newest keep it, and none larger than this, so a long conversation
+# stays a reasonable size.
+_STORED_RESULTS = 50
+_MAX_STORED_RESULT_CHARS = 200_000
 
 AnswerFailure = Literal["turned_down", "refused", "busy", "too_long"]
 
@@ -227,7 +234,7 @@ class SearchCore:
         history: tuple[tuple[str, str], ...] = (),
         *,
         conversation_id: str | None = None,
-        owner: str | None = None,
+        owner: int | None = None,
         app_db_path: str | None = None,
         should_stop: Callable[[], bool] | None = None,
         max_seconds: float | None = None,
@@ -238,8 +245,10 @@ class SearchCore:
 
         The agent searches and reads the archive with its tools, every call
         bounded by *ui_filters*, and its earlier turns are replayed to it.
-        Conversations are kept in *app_db_path* for *owner*; without both the
-        answer stands alone. A *conversation_id* that is unknown, pruned or
+        Conversations are kept in *app_db_path* for *owner*, the account's id;
+        without both the answer stands alone. Each kept turn holds the result
+        as the web app receives it, and the filters it ran with, so the
+        conversation can be shown again without a model call. A *conversation_id* that is unknown, pruned or
         another owner's starts a new conversation, as does none; *history*
         then seeds it with earlier ``(question, answer)`` turns.
 
@@ -324,10 +333,16 @@ class SearchCore:
                     ]
                     turns: list[dict[str, Any]] = [
                         *thread.turns,
-                        {"question": query, "answer": cached.answer},
+                        _turn(query, cached, ui_filters),
                     ]
                     kept_id = _save_thread(
-                        app_db_path, owner, thread.id, items, turns, thread.version
+                        app_db_path,
+                        owner,
+                        thread.id,
+                        items,
+                        turns,
+                        thread.version,
+                        cached.title,
                     )
                 return replace(cached, conversation_id=kept_id)
 
@@ -409,6 +424,7 @@ class SearchCore:
             ),
             blocks=tuple(run.blocks),
             steps=steps,
+            title=run.title,
         )
         if should_stop is not None and should_stop():
             # The asker has gone: nobody saw this turn, so it is not kept.
@@ -431,8 +447,9 @@ class SearchCore:
             owner,
             thread.id,
             run.items,
-            [*prior, {"question": query, "answer": run.answer}],
+            [*prior, _turn(query, result, ui_filters)],
             thread.version,
+            run.title,
         )
         return replace(result, conversation_id=kept_id)
 
@@ -657,12 +674,12 @@ class _Thread:
 
 def _open_thread(
     app_db_path: str | None,
-    owner: str | None,
+    owner: int | None,
     conversation_id: str | None,
     history: tuple[tuple[str, str], ...],
 ) -> _Thread:
     """Load *owner*'s conversation, or start one seeded with *history*."""
-    if app_db_path and owner and conversation_id:
+    if app_db_path and owner is not None and conversation_id:
         try:
             conn = connect(app_db_path)
             try:
@@ -686,21 +703,53 @@ def _open_thread(
     return _Thread(None, None, items, turns)
 
 
+def _turn(
+    question: str, result: SearchResult, ui_filters: SearchFilters | None
+) -> dict[str, Any]:
+    """The turn to keep: the question, the answer, the result as the web app
+    receives it (left out when too large to keep) and the filters it ran
+    with."""
+    turn: dict[str, Any] = {"question": question, "answer": result.answer}
+    shown = to_search_response(result).model_dump(
+        mode="json", exclude={"conversation_id"}
+    )
+    size = len(json.dumps(shown))
+    if size <= _MAX_STORED_RESULT_CHARS:
+        turn["result"] = shown
+    else:
+        log.info("search.conversation_result_not_kept", chars=size)
+    turn["filters"] = None if ui_filters is None else asdict(ui_filters)
+    return turn
+
+
+def _bounded(turns: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """*turns* with the full result kept only on the newest
+    :data:`_STORED_RESULTS` of them."""
+    older = len(turns) - _STORED_RESULTS
+    return [
+        {k: v for k, v in turn.items() if k != "result"} if i < older else turn
+        for i, turn in enumerate(turns)
+    ]
+
+
 def _save_thread(
     app_db_path: str | None,
-    owner: str | None,
+    owner: int | None,
     conversation_id: str | None,
     items: list[dict[str, Any]],
     turns: list[dict[str, Any]],
     loaded_version: str | None,
+    title: str | None = None,
 ) -> str | None:
     """Store the conversation and return its id: a new one when it had none,
     its row is gone, or it is no longer at the *loaded_version* it was read
-    at (another tab saved to it meanwhile, whose turn is kept). None when
-    nothing is kept; a database fault is logged, never raised, since the
-    answer is already written."""
-    if not (app_db_path and owner):
+    at (another tab saved to it meanwhile, whose turn is kept). *title* is
+    kept only while the conversation has none. None when nothing is kept; a
+    database fault is logged, never raised, since the answer is already
+    written."""
+    if not app_db_path or owner is None:
         return None
+    turns = _bounded(turns)
     try:
         conn = connect(app_db_path)
         try:
@@ -710,11 +759,14 @@ def _save_thread(
                 owner,
                 items,
                 turns,
+                title=title,
                 expected_version=loaded_version,
             ):
                 conversations.prune(conn)
                 conversation_id = conversations.create(conn, owner)
-                conversations.save(conn, conversation_id, owner, items, turns)
+                conversations.save(
+                    conn, conversation_id, owner, items, turns, title=title
+                )
         finally:
             conn.close()
     except sqlite3.Error as exc:

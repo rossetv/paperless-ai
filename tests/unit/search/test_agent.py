@@ -763,6 +763,34 @@ def test_an_answer_without_a_status_is_answered(tools, monkeypatch) -> None:
     assert _run(model, monkeypatch).not_found is False
 
 
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [
+        ("  Gas   bills\n2024. ", "Gas bills 2024"),
+        ('"Rental lease"', "Rental lease"),
+        ("\u201cMietvertrag Wohnung.\u201d", "Mietvertrag Wohnung"),
+        ("x" * 81, None),
+        ("  .  ", None),
+        (42, None),
+    ],
+)
+def test_the_models_title_is_cleaned_or_ignored(
+    tools, monkeypatch, given: object, kept: str | None
+) -> None:
+    model = FakeModel(
+        _turn("", [_call("final_answer", "f", answer="Yes.", title=given)])
+    )
+
+    assert _run(model, monkeypatch).title == kept
+
+
+def test_the_final_answer_tool_offers_an_optional_title() -> None:
+    schema = agent.FINAL_ANSWER_TOOL.input_schema
+    assert schema["properties"]["title"]["type"] == "string"
+    assert "title" not in schema["required"]
+    assert "follow-up" in schema["properties"]["title"]["description"]
+
+
 def _scripted_tools(monkeypatch: pytest.MonkeyPatch, results: dict[str, str]) -> None:
     specs = tuple(
         _tool(name, lambda core, args, ctx, name=name: results[name])

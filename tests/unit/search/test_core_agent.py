@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from appdb import conversations
+from appdb import conversations, users
 from appdb.connection import connect
 from appdb.schema import ensure_schema
 from common.tool_chat import AssistantTurn, ToolCall, Usage
@@ -27,7 +27,10 @@ from search.cache import (
 )
 from search.core import SearchCore
 from search.models import CostSummary, PhaseRecord, TokenUsage
+from search.offload import LazySemaphore
+from search.routes import _search, _search_stream
 from search.trace import PhaseStart
+from search.wire import SearchRequest, to_search_response
 from store.models import ChunkInput, DocumentMeta, SearchFilters
 from tests.helpers.factories import (
     make_index_stats,
@@ -37,7 +40,8 @@ from tests.helpers.factories import (
 )
 from tests.helpers.store import open_reader, open_writer
 
-OWNER = "user:1"
+OWNER = 1
+OTHER = 2
 
 
 class FakeAgent:
@@ -53,6 +57,7 @@ class FakeAgent:
         tool_results: tuple[str, ...] = (),
         during: Any = None,
         keep_earlier: bool = True,
+        titles: tuple[str | None, ...] = (),
     ) -> None:
         self.answers = list(answers)
         self.calls: list[dict[str, Any]] = []
@@ -63,6 +68,7 @@ class FakeAgent:
         self.tool_results = tool_results
         self.during = during
         self.keep_earlier = keep_earlier
+        self.titles = list(titles)
 
     def __call__(self, core: Any, **kwargs: Any) -> AgentResult:
         self.calls.append(kwargs)
@@ -127,6 +133,7 @@ class FakeAgent:
             conversation_full=self.conversation_full,
             not_found=self.not_found,
             passages={7: "Excess 250 EUR"},
+            title=self.titles.pop(0) if self.titles else None,
         )
 
 
@@ -135,6 +142,8 @@ def app_db(tmp_path: Path) -> str:
     path = str(tmp_path / "app.db")
     conn = connect(path)
     ensure_schema(conn)
+    for name in ("alice", "bob"):
+        users.create(conn, username=name, password_hash="x", role="member")
     conn.close()
     return path
 
@@ -163,7 +172,7 @@ def _ask(core: SearchCore, app_db: str, question: str, **kw: Any):
     return core.answer(question, app_db_path=app_db, **kw)
 
 
-def _stored(app_db: str, conversation_id: str, owner: str = OWNER):
+def _stored(app_db: str, conversation_id: str, owner: int = OWNER):
     conn = connect(app_db)
     try:
         return conversations.load(conn, conversation_id, owner)
@@ -228,7 +237,7 @@ def test_another_askers_conversation_is_treated_as_a_new_one(
         app_db,
         "Something else?",
         conversation_id=mine.conversation_id,
-        owner="user:2",
+        owner=OTHER,
     )
 
     assert fake.calls[1]["items"] == []
@@ -363,7 +372,7 @@ def test_a_re_ask_over_a_moved_archive_replaces_the_turn_and_is_then_cached(
     assert third.answer == "New."
     assert not any(i.get("role") == "user" for i in fake.calls[1]["items"])
     stored = _stored(app_db, again.conversation_id)
-    assert stored.turns == [{"question": "Totals?", "answer": "New."}]
+    assert [(t["question"], t["answer"]) for t in stored.turns] == [("Totals?", "New.")]
     assert [i["text"] for i in stored.items if i["role"] == "user"] == ["Totals?"]
 
 
@@ -1042,3 +1051,147 @@ def test_a_passage_is_cut_of_page_markers_and_the_ellipsis_a_preview_adds() -> N
         "The tenant shall keep the premises in repair and"
     ]
     assert _quote("--- Page 1 ---\n…") == ()
+
+
+def _title(app_db: str, conversation_id: str) -> str | None:
+    conn = connect(app_db)
+    try:
+        found = conversations.summary(conn, conversation_id, OWNER)
+    finally:
+        conn.close()
+    return None if found is None else found.title
+
+
+def test_a_kept_turn_holds_the_result_as_sent_and_the_filters_it_ran_with(
+    core, app_db, monkeypatch
+) -> None:
+    _fake(monkeypatch, "Three [doc 7].")
+    scope = SearchFilters(
+        date_from="2024-01-01",
+        date_to=None,
+        correspondent_id=None,
+        document_type_id=None,
+        tag_ids=(4,),
+        document_ids=(7,),
+    )
+
+    result = _ask(core, app_db, "How many letters?", ui_filters=scope)
+
+    (turn,) = _stored(app_db, result.conversation_id).turns
+    sent = to_search_response(result).model_dump(mode="json")
+    del sent["conversation_id"]
+    assert turn["result"] == sent
+    assert turn["result"]["blocks"][0]["type"] == "figure"
+    assert turn["result"]["sources"][0]["document_id"] == 7
+    assert turn["result"]["cost"]["usd"] == 0.25
+    assert turn["filters"]["tag_ids"] == [4]
+    assert turn["filters"]["document_ids"] == [7]
+    assert turn["filters"]["date_from"] == "2024-01-01"
+
+
+def test_a_cached_answer_keeps_its_result_and_title_in_a_new_conversation(
+    core, app_db, monkeypatch
+) -> None:
+    _fake(monkeypatch, "Once.", titles=("Lease whereabouts",))
+    _ask(core, app_db, "Where is the lease?")
+
+    fresh = _ask(core, app_db, "Where is the lease?")
+
+    (turn,) = _stored(app_db, fresh.conversation_id).turns
+    assert turn["result"]["answer"] == "Once."
+    assert _title(app_db, fresh.conversation_id) == "Lease whereabouts"
+
+
+def test_the_first_answers_title_is_kept_and_a_follow_ups_is_not(
+    core, app_db, monkeypatch
+) -> None:
+    _fake(monkeypatch, "First.", "Second.", titles=("Gas bills", "Electricity"))
+
+    first = _ask(core, app_db, "Gas bills?")
+    _ask(core, app_db, "And electricity?", conversation_id=first.conversation_id)
+
+    assert _title(app_db, first.conversation_id) == "Gas bills"
+
+
+def test_a_result_too_large_to_keep_leaves_the_question_and_answer(
+    core, app_db, monkeypatch
+) -> None:
+    _fake(monkeypatch, "x" * 250_000)
+
+    result = _ask(core, app_db, "Everything?")
+
+    (turn,) = _stored(app_db, result.conversation_id).turns
+    assert turn["answer"] == "x" * 250_000
+    assert "result" not in turn
+
+
+def test_only_the_newest_turns_keep_their_full_result(
+    core, app_db, monkeypatch
+) -> None:
+    _fake(monkeypatch, "Latest.")
+    conn = connect(app_db)
+    cid = conversations.create(conn, OWNER)
+    earlier = [
+        {"question": f"Q{n}?", "answer": f"A{n}.", "result": {"answer": f"A{n}."}}
+        for n in range(50)
+    ]
+    conversations.save(conn, cid, OWNER, [], earlier)
+    conn.close()
+
+    _ask(core, app_db, "Latest?", conversation_id=cid)
+
+    turns = _stored(app_db, cid).turns
+    assert len(turns) == 51
+    assert "result" not in turns[0] and turns[0]["answer"] == "A0."
+    assert all("result" in t for t in turns[1:])
+
+
+def test_a_follow_up_to_a_deleted_conversation_starts_a_new_one(
+    core, app_db, monkeypatch
+) -> None:
+    fake = _fake(monkeypatch, "First.", "Fresh.")
+    first = _ask(core, app_db, "First question?")
+    conn = connect(app_db)
+    assert conversations.delete(conn, first.conversation_id, OWNER)
+    conn.close()
+
+    again = _ask(core, app_db, "And then?", conversation_id=first.conversation_id)
+
+    assert fake.calls[1]["items"] == []
+    assert again.conversation_id not in (None, first.conversation_id)
+    assert [t["question"] for t in _stored(app_db, again.conversation_id).turns] == [
+        "And then?"
+    ]
+
+
+@pytest.mark.anyio
+async def test_the_plain_and_the_streamed_search_both_keep_the_full_turn(
+    core, app_db, monkeypatch
+) -> None:
+    _fake(monkeypatch, "Plain.", "Streamed.")
+    user = MagicMock()
+    user.id = OWNER
+
+    plain = await _search(
+        SearchRequest(query="Plain?"),
+        core,
+        LazySemaphore(0),
+        asker=None,
+        app_db_path=app_db,
+        api_key_id=None,
+        quota=0,
+        owner=OWNER,
+    )
+    stream = await _search_stream(
+        SearchRequest(query="Streamed?", conversation_id=plain.conversation_id),
+        core,
+        LazySemaphore(0),
+        asker=None,
+        app_db_path=app_db,
+        user=user,
+    )
+    async for _ in stream.body_iterator:
+        pass
+
+    turns = _stored(app_db, plain.conversation_id).turns
+    assert [t["result"]["answer"] for t in turns] == ["Plain.", "Streamed."]

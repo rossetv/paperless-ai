@@ -439,7 +439,7 @@ async def _search(
     app_db_path: str,
     api_key_id: int | None,
     quota: int,
-    owner: str | None = None,
+    owner: int | None = None,
     is_disconnected: Callable[[], Coroutine[Any, Any, bool]] | None = None,
 ) -> SearchResponse:
     """Run ``core.answer`` off the loop under the concurrency bound.
@@ -522,9 +522,9 @@ async def _search(
     return to_search_response(result)
 
 
-def _owner(user: CurrentUser | None) -> str | None:
+def _owner(user: CurrentUser | None) -> int | None:
     """Whose conversations a request may continue: the signed-in account."""
-    return None if user is None else f"user:{user.id}"
+    return None if user is None else user.id
 
 
 def _history_pairs(body: SearchRequest) -> tuple[tuple[str, str], ...]:

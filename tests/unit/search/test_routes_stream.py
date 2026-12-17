@@ -439,7 +439,7 @@ async def test_the_stream_continues_the_callers_own_conversation(
 
     kwargs = core.answer.call_args.kwargs
     assert kwargs["conversation_id"] == "c0ffee"
-    assert kwargs["owner"] == "user:7"
+    assert kwargs["owner"] == 7
     assert kwargs["app_db_path"] == str(tmp_path / "app.db")
 
 

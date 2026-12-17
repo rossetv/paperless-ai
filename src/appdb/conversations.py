@@ -1,7 +1,8 @@
 """Agent conversations kept across requests, the ``conversations`` table.
 
-A conversation belongs to one asker; another asker's id loads as absent. The
-model items and the question/answer turns are opaque JSON to this module.
+A conversation belongs to one account; another account's id reads as absent.
+The model items and the turns are opaque JSON to this module, except that a
+turn's ``question`` names an untitled conversation.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 MAX_AGE = timedelta(days=30)
-MAX_PER_ASKER = 200
+MAX_PER_USER = 200
 
 
 @dataclass(frozen=True)
@@ -25,40 +26,60 @@ class Conversation:
     came in since this was loaded."""
 
     id: str
-    asker: str
+    user_id: int
     items: list[Any]
     turns: list[dict[str, Any]]
     version: str
 
 
-def create(conn: sqlite3.Connection, asker: str, *, now: datetime | None = None) -> str:
-    """Start an empty conversation for *asker* and return its id."""
+@dataclass(frozen=True)
+class Summary:
+    """A conversation as a list shows it. *title* is the stored title, or the
+    first question while it has none."""
+
+    id: str
+    title: str
+    questions: int
+    created_at: str
+    updated_at: str
+
+
+_SUMMARY_COLUMNS = (
+    "id, COALESCE(title, json_extract(turns_json, '$[0].question'), '') AS title, "
+    "json_array_length(turns_json) AS questions, created_at, updated_at"
+)
+
+
+def create(
+    conn: sqlite3.Connection, user_id: int, *, now: datetime | None = None
+) -> str:
+    """Start an empty conversation for *user_id* and return its id."""
     now_iso = (now or datetime.now(timezone.utc)).isoformat()
     conversation_id = uuid.uuid4().hex
     with conn:
         conn.execute(
             "INSERT INTO conversations "
-            "(id, asker, created_at, updated_at, items_json, turns_json) "
-            "VALUES (?, ?, ?, ?, '[]', '[]')",
-            (conversation_id, asker, now_iso, now_iso),
+            "(id, asker, user_id, created_at, updated_at, items_json, turns_json) "
+            "VALUES (?, ?, ?, ?, ?, '[]', '[]')",
+            (conversation_id, f"user:{user_id}", user_id, now_iso, now_iso),
         )
     return conversation_id
 
 
 def load(
-    conn: sqlite3.Connection, conversation_id: str, asker: str
+    conn: sqlite3.Connection, conversation_id: str, user_id: int
 ) -> Conversation | None:
-    """Return the conversation, or None when unknown or owned by another asker."""
+    """Return the conversation, or None when unknown or another account's."""
     row = conn.execute(
         "SELECT items_json, turns_json, updated_at FROM conversations "
-        "WHERE id = ? AND asker = ?",
-        (conversation_id, asker),
+        "WHERE id = ? AND user_id = ?",
+        (conversation_id, user_id),
     ).fetchone()
     if row is None:
         return None
     return Conversation(
         id=conversation_id,
-        asker=asker,
+        user_id=user_id,
         items=json.loads(row["items_json"]),
         turns=json.loads(row["turns_json"]),
         version=row["updated_at"],
@@ -68,36 +89,42 @@ def load(
 def save(
     conn: sqlite3.Connection,
     conversation_id: str,
-    asker: str,
+    user_id: int,
     items: list[Any],
     turns: list[dict[str, Any]],
     *,
+    title: str | None = None,
     expected_version: str | None = None,
     now: datetime | None = None,
 ) -> bool:
-    """Store *items* and *turns* for an existing conversation of *asker*.
+    """Store *items* and *turns* for an existing conversation of *user_id*.
+
+    *title* is kept only while the conversation has none, so the first title
+    given, or a rename, stays.
 
     With *expected_version* the row is written only while it still holds the
     :attr:`Conversation.version` it was loaded with, so a save from another
     tab in the meantime, even one that kept the number of turns, is not
     overwritten.
 
-    Returns False when no such row exists (pruned, or not this asker's) or it
-    has moved on, so the caller can start a new conversation."""
+    Returns False when no such row exists (pruned, deleted, or another
+    account's) or it has moved on, so the caller can start a new
+    conversation."""
     when = now or datetime.now(timezone.utc)
     if when.isoformat() == expected_version:
         # Two saves in the same instant must still leave different versions.
         when += timedelta(microseconds=1)
     sql = (
-        "UPDATE conversations SET items_json = ?, turns_json = ?, updated_at = ? "
-        "WHERE id = ? AND asker = ?"
+        "UPDATE conversations SET items_json = ?, turns_json = ?, updated_at = ?, "
+        "title = COALESCE(title, ?) WHERE id = ? AND user_id = ?"
     )
     params: list[Any] = [
         json.dumps(items),
         json.dumps(turns),
         when.isoformat(),
+        title,
         conversation_id,
-        asker,
+        user_id,
     ]
     if expected_version is not None:
         sql += " AND updated_at = ?"
@@ -107,9 +134,70 @@ def save(
     return cursor.rowcount > 0
 
 
+def summaries(
+    conn: sqlite3.Connection, user_id: int, *, limit: int, offset: int = 0
+) -> list[Summary]:
+    """*user_id*'s conversations, the most recently active first."""
+    rows = conn.execute(
+        f"SELECT {_SUMMARY_COLUMNS} FROM conversations WHERE user_id = ? "  # noqa: S608
+        "ORDER BY updated_at DESC, rowid DESC LIMIT ? OFFSET ?",
+        (user_id, limit, offset),
+    ).fetchall()
+    return [_summary(row) for row in rows]
+
+
+def summary(
+    conn: sqlite3.Connection, conversation_id: str, user_id: int
+) -> Summary | None:
+    """One conversation's summary, or None when unknown or another account's."""
+    row = conn.execute(
+        f"SELECT {_SUMMARY_COLUMNS} FROM conversations "  # noqa: S608
+        "WHERE id = ? AND user_id = ?",
+        (conversation_id, user_id),
+    ).fetchone()
+    return None if row is None else _summary(row)
+
+
+def turns(
+    conn: sqlite3.Connection, conversation_id: str, user_id: int
+) -> list[dict[str, Any]] | None:
+    """The conversation's turns without its model items, or None when unknown
+    or another account's."""
+    row = conn.execute(
+        "SELECT turns_json FROM conversations WHERE id = ? AND user_id = ?",
+        (conversation_id, user_id),
+    ).fetchone()
+    return None if row is None else list(json.loads(row["turns_json"]))
+
+
+def rename(
+    conn: sqlite3.Connection, conversation_id: str, user_id: int, title: str
+) -> bool:
+    """Set the title; False when unknown or another account's.
+
+    The version is left as it is, so an answer being written meanwhile still
+    saves into this conversation."""
+    with conn:
+        cursor = conn.execute(
+            "UPDATE conversations SET title = ? WHERE id = ? AND user_id = ?",
+            (title, conversation_id, user_id),
+        )
+    return cursor.rowcount > 0
+
+
+def delete(conn: sqlite3.Connection, conversation_id: str, user_id: int) -> bool:
+    """Delete the conversation; False when unknown or another account's."""
+    with conn:
+        cursor = conn.execute(
+            "DELETE FROM conversations WHERE id = ? AND user_id = ?",
+            (conversation_id, user_id),
+        )
+    return cursor.rowcount > 0
+
+
 def prune(conn: sqlite3.Connection, *, now: datetime | None = None) -> None:
-    """Delete conversations idle past :data:`MAX_AGE`, and each asker's oldest
-    beyond the newest :data:`MAX_PER_ASKER`."""
+    """Delete conversations idle past :data:`MAX_AGE`, and each account's
+    oldest beyond the newest :data:`MAX_PER_USER`."""
     cutoff = ((now or datetime.now(timezone.utc)) - MAX_AGE).isoformat()
     with conn:
         conn.execute("DELETE FROM conversations WHERE updated_at < ?", (cutoff,))
@@ -117,9 +205,19 @@ def prune(conn: sqlite3.Connection, *, now: datetime | None = None) -> None:
             "DELETE FROM conversations WHERE rowid IN ("
             "    SELECT rowid FROM ("
             "        SELECT rowid, ROW_NUMBER() OVER ("
-            "            PARTITION BY asker ORDER BY updated_at DESC, rowid DESC"
+            "            PARTITION BY user_id ORDER BY updated_at DESC, rowid DESC"
             "        ) AS n FROM conversations"
             "    ) WHERE n > ?"
             ")",
-            (MAX_PER_ASKER,),
+            (MAX_PER_USER,),
         )
+
+
+def _summary(row: sqlite3.Row) -> Summary:
+    return Summary(
+        id=row["id"],
+        title=row["title"],
+        questions=int(row["questions"]),
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )

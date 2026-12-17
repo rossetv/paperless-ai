@@ -83,6 +83,8 @@ _EARLIER_RESULTS_CHARS = 200_000
 # dropped down to a quarter, so each new turn keeps room to read.
 _CONTEXT_CHARS = 560_000
 _SUMMARY_QUERY_CHARS = 80
+MAX_TITLE_CHARS = 80
+_QUOTES = "\"'`\u2018\u2019\u201c\u201d\u00ab\u00bb"
 FINAL_ANSWER_TOOL = ToolDef(
     name=FINAL_ANSWER,
     description=(
@@ -94,7 +96,8 @@ FINAL_ANSWER_TOOL = ToolDef(
         "'sources' are the ids of the documents the answer relies on, and "
         "document ids go only there and in [doc <id>] citations, never listed "
         "in the text; "
-        "'status' is not_found when the archive does not hold what was asked."
+        "'status' is not_found when the archive does not hold what was asked; "
+        "'title' names the conversation, given with its first answer only."
     ),
     input_schema={
         "type": "object",
@@ -111,6 +114,15 @@ FINAL_ANSWER_TOOL = ToolDef(
                 "description": (
                     "not_found when the archive does not hold what was asked; "
                     "answered otherwise."
+                ),
+            },
+            "title": {
+                "type": "string",
+                "description": (
+                    "With the first answer of a conversation only: a short "
+                    "title naming what it is about, a few words in the "
+                    "question's language, no full stop at the end. Omit it "
+                    "on a follow-up."
                 ),
             },
         },
@@ -153,6 +165,8 @@ class AgentResult:
     # The conversation filled what the model can read before the reply ended.
     conversation_full: bool = False
     passages: dict[int, str] = field(default_factory=dict)
+    # The conversation's title the model gave with this answer.
+    title: str | None = None
 
 
 @dataclass
@@ -377,6 +391,7 @@ def run_agent(
                     final.arguments.get("sources"),
                     limited or cut,
                     not_found=final.arguments.get("status") == "not_found",
+                    title=conversation_title(final.arguments.get("title")),
                     cut_off=turn.stop == "length" and within_limits,
                     conversation_full=turn.stop == "context" and within_limits,
                 )
@@ -428,6 +443,19 @@ def run_agent(
                 if answer_next and result == LIMIT_TEXT:
                     result = LAST_TURN_TEXT
                 convo.append(_tool_item(call, result))
+
+
+def conversation_title(raw: object) -> str | None:
+    """The model's conversation title made fit to show, or None when it gave
+    none usable: one line, no surrounding quotes or closing full stop, at most
+    :data:`MAX_TITLE_CHARS` characters."""
+    if not isinstance(raw, str):
+        return None
+    title = " ".join(raw.split()).strip(_QUOTES).strip()
+    title = title.removesuffix(".").strip(_QUOTES).strip()
+    if not title or len(title) > MAX_TITLE_CHARS:
+        return None
+    return title
 
 
 def _today() -> str:
@@ -872,6 +900,7 @@ def _finish(
     not_found: bool = False,
     cut_off: bool = False,
     conversation_full: bool = False,
+    title: str | None = None,
 ) -> AgentResult:
     begun = AgentStep("answer", FINAL_ANSWER, "Wrote the answer", {}, 0, started)
     send(begun)
@@ -901,4 +930,5 @@ def _finish(
         not_found=not_found,
         cut_off=cut_off,
         conversation_full=conversation_full,
+        title=title,
     )

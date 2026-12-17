@@ -70,3 +70,11 @@ def test_the_prompt_states_the_block_limit_the_parser_enforces() -> None:
 
 def test_the_prompt_states_the_one_figure_limit_the_parser_enforces() -> None:
     assert "at most one figure" in AGENT_SYSTEM_PROMPT
+
+
+def test_the_prompt_asks_for_a_title_with_the_first_answer_only() -> None:
+    assert "final_answer(answer, blocks?, sources?, status?, title?)" in (
+        AGENT_SYSTEM_PROMPT
+    )
+    assert "with the first answer of a conversation" in AGENT_SYSTEM_PROMPT
+    assert "Omit it in a follow-up." in AGENT_SYSTEM_PROMPT
