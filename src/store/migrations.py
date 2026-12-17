@@ -81,34 +81,44 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
 def run_migrations(conn: sqlite3.Connection) -> None:
     """Apply all pending migrations to *conn* and advance schema_version.
 
+    Each migration runs in its own transaction together with its version bump,
+    and the version is read under the write lock, so when several processes
+    open the store at once each migration is applied by one of them only; the
+    others wait (up to the connection's busy timeout) and find it done.
+
     Raises:
         StoreError: The stored schema_version is newer than any known migration,
             i.e. the database was written by a newer version of the code.
     """
-    current_version = _read_schema_version(conn)
     max_known_version = MIGRATIONS[-1][0]
-
-    if current_version > max_known_version:
-        raise StoreError(
-            f"Database schema_version {current_version} is higher than the "
-            f"maximum known migration version {max_known_version}. "
-            "This database was written by a newer version of the code. "
-            "Upgrade the application before using this database."
-        )
-
-    pending = [(v, fn) for v, fn in MIGRATIONS if v > current_version]
-
-    for version, migration_fn in pending:
-        log.info(
-            "store.migration_applied",
-            version=version,
-            previous_version=current_version,
-        )
-        # Explicit BEGIN: under sqlite3's legacy transaction handling DDL opens
-        # no implicit transaction, so each statement would autocommit and a
-        # failure would leave the schema half-applied.
-        conn.execute("BEGIN")
+    while True:
+        # BEGIN IMMEDIATE takes the write lock before the version is read, so
+        # no other process can apply the same migration in between. An explicit
+        # BEGIN is needed anyway: under sqlite3's legacy transaction handling
+        # DDL opens no implicit transaction, so each statement would autocommit
+        # and a failure would leave the schema half-applied.
+        conn.execute("BEGIN IMMEDIATE")
         try:
+            current_version = _read_schema_version(conn)
+            if current_version > max_known_version:
+                raise StoreError(
+                    f"Database schema_version {current_version} is higher than the "
+                    f"maximum known migration version {max_known_version}. "
+                    "This database was written by a newer version of the code. "
+                    "Upgrade the application before using this database."
+                )
+            pending = next(
+                ((v, fn) for v, fn in MIGRATIONS if v > current_version), None
+            )
+            if pending is None:
+                conn.rollback()
+                return
+            version, migration_fn = pending
+            log.info(
+                "store.migration_applied",
+                version=version,
+                previous_version=current_version,
+            )
             migration_fn(conn)
             # Same transaction, so a crash rolls back the version with the DDL.
             conn.execute(
@@ -117,9 +127,9 @@ def run_migrations(conn: sqlite3.Connection) -> None:
             )
             conn.commit()
         except BaseException:
-            conn.rollback()
+            if conn.in_transaction:
+                conn.rollback()
             raise
-        current_version = version
 
 
 # Second keyword index over the same chunk text, with the porter stemmer over

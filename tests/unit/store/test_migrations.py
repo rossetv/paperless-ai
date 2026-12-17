@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
+import threading
 import unittest.mock as _mock
+from collections import Counter
 
 import pytest
 
+from store import migrations
 from store.migrations import MIGRATIONS, StoreError, run_migrations
 from store.schema import SCHEMA_VERSION, connect
 
@@ -255,3 +259,60 @@ class TestCorruptDatabaseFailsLoud:
 
         with pytest.raises(sqlite3.OperationalError, match="malformed"):
             run_migrations(mock_conn)
+
+
+def test_two_processes_starting_together_apply_each_migration_once(
+    tmp_path, monkeypatch
+) -> None:
+    db_path = str(tmp_path / "index.db")
+    connect(db_path).close()
+    applied: Counter[int] = Counter()
+
+    def _counted(version, migration_fn):
+        def _apply(c: sqlite3.Connection) -> None:
+            applied[version] += 1
+            migration_fn(c)
+
+        return _apply
+
+    monkeypatch.setattr(
+        migrations, "MIGRATIONS", [(v, _counted(v, fn)) for v, fn in MIGRATIONS]
+    )
+    # Each runner pauses after reading the version until the other has read it
+    # too, or briefly when the other is held off by the lock.
+    both_read = threading.Barrier(2, timeout=0.5)
+    real_read = migrations._read_schema_version
+
+    def _read_then_wait(c: sqlite3.Connection) -> int:
+        version = real_read(c)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both_read.wait()
+        return version
+
+    monkeypatch.setattr(migrations, "_read_schema_version", _read_then_wait)
+    errors: list[BaseException] = []
+
+    def _start_service() -> None:
+        c = connect(db_path)
+        try:
+            run_migrations(c)
+            if c.in_transaction:
+                errors.append(AssertionError("transaction left open"))
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            c.close()
+
+    services = [threading.Thread(target=_start_service) for _ in range(2)]
+    for service in services:
+        service.start()
+    for service in services:
+        service.join()
+
+    assert errors == []
+    assert applied == {v: 1 for v, _ in MIGRATIONS}
+    check = connect(db_path)
+    try:
+        assert _get_schema_version(check) == SCHEMA_VERSION
+    finally:
+        check.close()
