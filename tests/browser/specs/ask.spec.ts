@@ -366,6 +366,9 @@ test('a reply that asks for more detail and cites nothing is not marked answered
   await expect(turn.getByText(/no documents cited/)).toBeVisible();
   await expect(turn.getByText(/^Answered/)).toHaveCount(0);
   await expect(turn.locator('[data-icon="check"]')).toHaveCount(0);
+  // Once the reply has revealed, its actions are in the picture.
+  await expect(turn.getByRole('button', { name: 'New question' })).toBeVisible();
+  await expect.poll(() => turn.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length)).toBe(0);
   await capture(page, testInfo, 'cites nothing');
 });
 

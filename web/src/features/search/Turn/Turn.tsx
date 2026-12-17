@@ -85,6 +85,9 @@ export function documentsAnsweredFrom(result: AskResponse): number {
   return isCount(relevant) && relevant > 0 ? relevant : shownSources(result).length;
 }
 
+/** What a turn that asks for more detail says it is. */
+export const NEEDS_DETAIL = 'Needs a little more detail';
+
 /** A direct reply that names no document, such as one asking what the question means, is not shown as answered. */
 const citesNothing = (outcome: TurnOutcome, result: AskResponse): boolean => outcome === 'direct' && documentsAnsweredFrom(result) === 0;
 
@@ -114,7 +117,7 @@ function statusLine(outcome: TurnOutcome, result: AskResponse): string {
     case 'not_found':
       return result.no_match_reason === 'index_building' ? 'Not searchable yet' : 'Not found in your documents';
     case 'clarify':
-      return 'Needs a little more detail';
+      return NEEDS_DETAIL;
   }
 }
 
