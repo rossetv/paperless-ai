@@ -22,7 +22,7 @@ import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
 import { AskBar } from '../AskBar/AskBar';
 import { IdleView } from '../IdleView/IdleView';
 import { LeavesInPlace } from './LeavesInPlace';
-import { documentsAnsweredFrom, NEEDS_DETAIL, Turn, type IndexWork, type TurnState } from '../Turn/Turn';
+import { statusLine, Turn, type IndexWork, type TurnState } from '../Turn/Turn';
 import { datesLabel, hasActiveFilters } from '../filters';
 import type { AskResponse, AskSource } from '../../../api/ask';
 import type { DocumentLinkState } from '../../document/citation';
@@ -350,21 +350,7 @@ export function AskScreen(): React.ReactElement {
     }
   }, [turnCount]);
 
-  const announcement =
-    current?.state.status === 'done'
-      ? (() => {
-          const result = current.state.result;
-          const outcome = turnOutcome(result);
-          if (outcome === 'not_found') {
-            return result.no_match_reason === 'index_building' ? 'Not searchable yet' : 'Not found in your documents';
-          }
-          if (outcome === 'clarify') return NEEDS_DETAIL;
-          // The count the screen gives, which can name documents no source is shown for.
-          const count = documentsAnsweredFrom(result);
-          if (count > 0) return `Answer ready, from ${plural(count, 'document')}`;
-          return outcome === 'direct' ? 'Reply ready, no documents cited' : 'Partly answered';
-        })()
-      : '';
+  const announcement = current?.state.status === 'done' ? statusLine(turnOutcome(current.state.result), current.state.result, true) : '';
 
   // Beside a scope chip a phone has room for only a few words.
   const scopedPlaceholder = phone

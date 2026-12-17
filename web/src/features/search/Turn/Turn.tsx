@@ -91,15 +91,16 @@ export const NEEDS_DETAIL = 'Needs a little more detail';
 /** A direct reply that names no document, such as one asking what the question means, is not shown as answered. */
 const citesNothing = (outcome: TurnOutcome, result: AskResponse): boolean => outcome === 'direct' && documentsAnsweredFrom(result) === 0;
 
-function statusLine(outcome: TurnOutcome, result: AskResponse): string {
+/** What the screen says an answer is; `brief` leaves out the time it took and the documents left out, for a spoken line. */
+export function statusLine(outcome: TurnOutcome, result: AskResponse, brief = false): string {
   // A remembered answer takes no time, and "in 0.0 s" would read as a fault.
-  const took = result.stats.latency_ms >= 100 ? ` in ${(result.stats.latency_ms / 1000).toFixed(1)} s` : '';
+  const took = brief ? '' : result.stats.latency_ms >= 100 ? ` in ${(result.stats.latency_ms / 1000).toFixed(1)} s` : '';
   // Read off the wire unchecked.
   const { matched, read, unconfirmed, excluded, excluded_as: excludedAs } = (result.coverage ?? {}) as Record<string, unknown>;
   const count = documentsAnsweredFrom(result);
   // Documents read and left out are always said, so the count above never looks like the whole find.
   const left =
-    isCount(excluded) && excluded > 0
+    !brief && isCount(excluded) && excluded > 0
       ? ` · ${excluded.toLocaleString('en-GB')} judged not to ${typeof excludedAs === 'string' && excludedAs.trim() ? `be ${excludedAs.trim()}` : 'count'}`
       : '';
   switch (outcome) {
