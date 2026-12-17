@@ -144,6 +144,8 @@ class AgentResult:
     not_found: bool = False
     # Only the model's reply was cut off; no search limit was reached.
     cut_off: bool = False
+    # The conversation filled what the model can read before the reply ended.
+    conversation_full: bool = False
     passages: dict[int, str] = field(default_factory=dict)
 
 
@@ -305,6 +307,8 @@ def run_agent(
                 )
             # A turn still cut off may end mid-answer, which is never shown as whole.
             cut = turn.stop in ("length", "context")
+            # Past a limit, the limit is what the person is told about.
+            within_limits = not limited and not run.out_of_tokens()
             if turn.text.strip():
                 last_text = turn.text.strip()
             convo.append(
@@ -332,7 +336,8 @@ def run_agent(
                     [],
                     None,
                     limited or cut,
-                    cut_off=cut and not limited and not run.out_of_tokens(),
+                    cut_off=turn.stop == "length" and within_limits,
+                    conversation_full=turn.stop == "context" and within_limits,
                 )
             final = next((c for c in turn.tool_calls if c.name == FINAL_ANSWER), None)
             if final is not None:
@@ -362,7 +367,8 @@ def run_agent(
                     final.arguments.get("sources"),
                     limited or cut,
                     not_found=final.arguments.get("status") == "not_found",
-                    cut_off=cut and not limited and not run.out_of_tokens(),
+                    cut_off=turn.stop == "length" and within_limits,
+                    conversation_full=turn.stop == "context" and within_limits,
                 )
             if limited and grace >= _GRACE_TURNS:
                 for call in turn.tool_calls:
@@ -794,6 +800,7 @@ def _finish(
     *,
     not_found: bool = False,
     cut_off: bool = False,
+    conversation_full: bool = False,
 ) -> AgentResult:
     begun = AgentStep("answer", FINAL_ANSWER, "Wrote the answer", {}, 0, started)
     send(begun)
@@ -822,4 +829,5 @@ def _finish(
         budget_reached=budget_reached,
         not_found=not_found,
         cut_off=cut_off,
+        conversation_full=conversation_full,
     )

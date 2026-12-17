@@ -70,11 +70,22 @@ def result_line(resp: SearchResponse, seq: int) -> str:
     return json.dumps(payload) + "\n"
 
 
-def error_line(kind: str, message: str, seq: int) -> str:
+def error_line(kind: str, message: str, seq: int, reason: str | None = None) -> str:
     """Serialise a terminal error to an ``error`` NDJSON line.
 
     Once the body has begun, a failure can no longer be an HTTP status.
     ``kind`` is a category such as ``"provider"``; ``message`` is safe to show.
+    A ``"model"`` error also carries ``reason``, which failure it was:
+    ``"turned_down"`` (the AI service rejected the request), ``"refused"`` (the
+    model declined the question), ``"busy"`` (the service was busy or out of
+    reach) or ``"too_long"`` (the conversation is more than the model can read).
     """
-    payload = {"type": "error", "seq": seq, "kind": kind, "message": message}
+    payload: dict[str, object] = {
+        "type": "error",
+        "seq": seq,
+        "kind": kind,
+        "message": message,
+    }
+    if reason is not None:
+        payload["reason"] = reason
     return json.dumps(payload) + "\n"

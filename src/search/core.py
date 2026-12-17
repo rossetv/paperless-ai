@@ -23,7 +23,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import anthropic
 import openai
@@ -101,6 +101,11 @@ _CUT_OFF_REASON = (
     "narrower question"
 )
 
+_CONVERSATION_FULL_REASON = (
+    "this conversation grew too long for the AI to finish the answer; start a "
+    "new question to carry on"
+)
+
 _REFUSED = (
     "The AI model declined to answer this question. Try asking it in other words."
 )
@@ -113,14 +118,24 @@ _TURNED_DOWN = (
     "again; if it keeps happening, ask whoever runs this app to check its AI "
     "settings."
 )
+_TOO_LONG = (
+    "This conversation has grown too long for the AI to read in one go, so no "
+    "answer came back. Start a new question to carry on."
+)
+
+AnswerFailure = Literal["turned_down", "refused", "busy", "too_long"]
 
 
 class AnswerModelError(SearchError):
     """The answer model refused the question or failed after its retries.
 
     The message says what happened and whether to try again or rephrase, and
-    is safe to show the person.
+    is safe to show the person; *reason* says which failure it was.
     """
+
+    def __init__(self, message: str, reason: AnswerFailure) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 class _UsageSink(list["LlmCallUsage"]):
@@ -340,15 +355,19 @@ class SearchCore:
             )
         except ModelRefusal:
             log.warning("search.answer_model_refused", exc_info=True)
-            raise AnswerModelError(_REFUSED) from None
+            raise AnswerModelError(_REFUSED, "refused") from None
         except (openai.APIError, anthropic.APIError) as exc:
             # Said plainly, not as a failed search or an answer from nothing.
             if _out_of_credit(exc):
                 log.warning("search.provider_out_of_credit")
                 raise ProviderOutOfCreditError from None
+            if _prompt_too_long(exc):
+                log.warning("search.answer_prompt_too_long")
+                raise AnswerModelError(_TOO_LONG, "too_long") from None
             log.warning("search.answer_model_failed", exc_info=True)
-            busy = isinstance(exc, RETRYABLE_PROVIDER_EXCEPTIONS)
-            raise AnswerModelError(_BUSY if busy else _TURNED_DOWN) from None
+            if isinstance(exc, RETRYABLE_PROVIDER_EXCEPTIONS):
+                raise AnswerModelError(_BUSY, "busy") from None
+            raise AnswerModelError(_TURNED_DOWN, "turned_down") from None
         steps = tuple(
             _answer_record(step, run.usage)
             if step.kind == "answer"
@@ -376,7 +395,9 @@ class SearchCore:
                 else "direct"
             ),
             status_reason=(
-                _CUT_OFF_REASON
+                _CONVERSATION_FULL_REASON
+                if run.conversation_full
+                else _CUT_OFF_REASON
                 if run.cut_off
                 else _LIMIT_REASON
                 if run.budget_reached
@@ -701,6 +722,17 @@ def _out_of_credit(exc: BaseException) -> bool:
     if isinstance(exc, openai.RateLimitError):
         return exc.code == "insufficient_quota"
     return is_credit_exhausted(exc)
+
+
+def _prompt_too_long(exc: BaseException) -> bool:
+    """Whether the provider rejected the request as more than the model can read."""
+    if isinstance(exc, openai.BadRequestError):
+        return exc.code == "context_length_exceeded"
+    if isinstance(exc, anthropic.BadRequestError):
+        # Anthropic gives this rejection no code of its own, only its message.
+        message = exc.api_message or ""
+        return message.lower().startswith("prompt is too long")
+    return False
 
 
 def _same_question(left: str, right: str) -> bool:

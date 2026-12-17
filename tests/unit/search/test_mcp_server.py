@@ -991,14 +991,16 @@ async def test_deep_search_passes_on_the_answer_models_plain_words() -> None:
     from tests.helpers.mcp_client import connect_client
 
     core = _make_core()
-    core.answer.side_effect = AnswerModelError("The AI model declined to answer.")
+    core.answer.side_effect = AnswerModelError(
+        "The AI model declined to answer.", "refused"
+    )
     mcp_app = build_mcp_app(core, _make_settings(), _app_db_path())
 
     async with connect_client(mcp_app._server) as client:
         result = await client.call_tool("deep_search", {"question": "Invoice?"})
 
     assert result.isError is True
-    assert "declined to answer" in result.content[0].text
+    assert result.content[0].text.endswith(": The AI model declined to answer.")
 
 
 def test_the_answering_agent_is_never_given_deep_search() -> None:
