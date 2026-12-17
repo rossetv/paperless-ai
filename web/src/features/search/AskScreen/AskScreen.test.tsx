@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import type { StreamEvent } from '../../../api/types';
 import type { AskResponse, AskSource } from '../../../api/ask';
 
@@ -360,6 +360,49 @@ describe('AskScreen', () => {
     expect(gone.filter((text) => text.includes('120.00'))).toEqual([]);
   });
 
+  it('keeps the earlier answers on screen when a follow-up is answered before the link takes its question', async () => {
+    answers(answer());
+    let answered = false;
+    mockParse.mockImplementationOnce(() =>
+      (async function* (): AsyncGenerator<StreamEvent> {
+        try {
+          yield { type: 'result', seq: 1, result: answer({ answer: 'It was paid by direct debit [7].' }) } as StreamEvent;
+        } finally {
+          answered = true;
+        }
+      })(),
+    );
+    // The app's router moves the link a moment after a follow-up starts, so an answer from the day's cache can finish first.
+    const router = createMemoryRouter([{ path: '/', element: <AskScreen /> }]);
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    let moveLink = (): void => undefined;
+    const navigate = router.navigate.bind(router) as (...args: unknown[]) => Promise<void>;
+    router.navigate = ((...args: unknown[]) =>
+      new Promise<void>((resolve) => {
+        moveLink = () => void navigate(...args).then(resolve);
+      })) as typeof router.navigate;
+    const gone: string[] = [];
+    const take = (records: MutationRecord[]): void => {
+      for (const record of records) record.removedNodes.forEach((node) => gone.push(node.textContent ?? ''));
+    };
+    const watch = new MutationObserver(take);
+    watch.observe(container, { childList: true, subtree: true });
+    await ask('How was it paid?', 'Ask a follow-up');
+    await waitFor(() => expect(answered).toBe(true));
+    act(() => moveLink());
+    await waitFor(() => expect(router.state.location.search).toBe('?q=How+was+it+paid%3F'));
+    expect(screen.getAllByText(/Answered from 1 document/)).toHaveLength(2);
+    take(watch.takeRecords());
+    watch.disconnect();
+    expect(gone.filter((text) => text.includes('120.00'))).toEqual([]);
+  });
+
   it('opening the last earlier question after a failed follow-up shows that question alone', async () => {
     answers(answer());
     renderAsk();
@@ -596,7 +639,24 @@ describe('AskScreen', () => {
     answers(answer({ coverage: { matched: 1, read: 1, basis: 'mixed', relevant: 0, unconfirmed: 0 } }));
     const { container } = renderAsk();
     await ask('stuff');
-    await waitFor(() => expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Answer ready, 1 source'));
+    await waitFor(() => expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Answer ready, from 1 document'));
+  });
+
+  it('announces as many documents as the screen says the answer came from, when none is shown as a source', async () => {
+    answers(answer({ sources: [], coverage: { matched: 5, read: 5, basis: 'mixed', relevant: 5, unconfirmed: 0 } }));
+    const { container } = renderAsk();
+    await ask('What did the receipts come to?');
+    expect(await screen.findByText(/Answered from 5 documents/)).toBeInTheDocument();
+    expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Answer ready, from 5 documents');
+  });
+
+  it('announces a question that needs more detail in the words the screen shows', async () => {
+    answers(answer({ outcome_kind: 'clarify', answer: 'Which bill do you mean?', sources: [] }));
+    const { container } = renderAsk();
+    await ask('the bill');
+    const turn = screen.getByRole('article', { name: 'the bill' });
+    expect(await within(turn).findByText('Needs a little more detail')).toBeInTheDocument();
+    expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Needs a little more detail');
   });
 
   it('asks a recent question again from the start', async () => {
