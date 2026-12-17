@@ -16,7 +16,7 @@ import React from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRetryWhenIndexReady } from '../useRetryWhenIndexReady';
-import { ME_QUERY_KEY, useConversation, useDocument, useFacets, useIndexStatus, useMe, useStats } from '../../../api/hooks';
+import { ME_QUERY_KEY, useConversation, useConversations, useDocument, useFacets, useIndexStatus, useMe, useStats } from '../../../api/hooks';
 import { ApiError, Unauthenticated } from '../../../api/client';
 import type { ConversationResponse, FacetsResponse, FilterRequest } from '../../../api/types';
 import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
@@ -27,7 +27,7 @@ import { cn } from '../../../lib/cn';
 import { matchesMedia } from '../../../lib/motion';
 import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
 import { AskBar } from '../AskBar/AskBar';
-import { IdleView } from '../IdleView/IdleView';
+import { IdleView, LATEST_CONVERSATIONS } from '../IdleView/IdleView';
 import { LeavesInPlace } from './LeavesInPlace';
 import { statusLine, Turn, type IndexWork, type TurnState } from '../Turn/Turn';
 import { ConversationHeader } from '../Conversations/ConversationHeader';
@@ -131,6 +131,9 @@ export function AskScreen(): React.ReactElement {
   const reuseKept = navigationType === 'POP' || returning;
   const { state, run, stop, reset, open, kept } = useStreamingSearch(reuseKept);
   const stored = useConversation(conversationId);
+  // An answer changes only the list, so the open conversation's name and count are read there, not from its whole thread again.
+  const listed = useConversations(LATEST_CONVERSATIONS).data?.conversations.find((conversation) => conversation.id === conversationId);
+  const storedHere = stored.data?.id === conversationId ? stored.data : undefined;
 
   const phone = usePhoneViewport();
   const stats = useStats().data;
@@ -464,9 +467,9 @@ export function AskScreen(): React.ReactElement {
             {headed ? (
               <ConversationHeader
                 id={conversationId}
-                title={stored.data?.id === conversationId ? stored.data.title : (turns[0]?.question ?? '')}
+                title={listed?.title ?? storedHere?.title ?? turns[0]?.question ?? ''}
                 firstQuestion={turns[0]?.question ?? ''}
-                questions={stored.data?.id === conversationId ? stored.data.turns.length : null}
+                questions={listed?.questions ?? storedHere?.turns.length ?? null}
                 onDeleted={leaveDeleted}
               />
             ) : (

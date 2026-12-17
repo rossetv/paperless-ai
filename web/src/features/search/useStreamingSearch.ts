@@ -361,7 +361,7 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
               void queryClient.invalidateQueries({
                 queryKey: queryKeys.recentSearches(),
               });
-              void queryClient.invalidateQueries({ queryKey: queryKeys.conversations() });
+              void queryClient.invalidateQueries({ queryKey: queryKeys.conversationLists() });
               return;
             case 'error':
               dispatch({

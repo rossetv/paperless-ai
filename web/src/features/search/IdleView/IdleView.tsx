@@ -30,6 +30,8 @@ export interface IdleViewProps {
 
 /** How many conversations the home shows before Show all. */
 const CONVERSATIONS_SHOWN = 5;
+/** The latest conversations the home asks for: one more than it shows tells it there are more. */
+export const LATEST_CONVERSATIONS = CONVERSATIONS_SHOWN + 1;
 /** How many more each Show more brings. */
 const CONVERSATION_PAGE = 20;
 
@@ -112,7 +114,7 @@ export function IdleView({ onAsk, lastQuestion, onOpenLast, slotRef, scopeCount 
   const stats = useStats().data;
   const suggestions = useSuggestions().data?.suggestions ?? [];
   // One more than is shown says whether there are more to show.
-  const latest = useConversations(CONVERSATIONS_SHOWN + 1).data?.conversations ?? [];
+  const latest = useConversations(LATEST_CONVERSATIONS).data?.conversations ?? [];
   const [showAll, setShowAll] = React.useState(false);
   const pages = useConversationPages(CONVERSATION_PAGE, showAll);
   const conversations = showAll && pages.data !== undefined ? pages.data.pages.flatMap((page) => page.conversations) : latest.slice(0, CONVERSATIONS_SHOWN);

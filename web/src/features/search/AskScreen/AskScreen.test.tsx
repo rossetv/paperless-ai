@@ -789,6 +789,24 @@ describe('AskScreen', () => {
     expect(screen.getByTestId('url')).toHaveTextContent('c=c-9');
   });
 
+  it('does not read an open thread back after each answer, and takes its new name and count from the list', async () => {
+    answers(answer({ conversation_id: 'c-9' }));
+    renderAsk('/?c=c-9');
+    await waitFor(() => expect(screen.getByTestId('url')).toHaveTextContent('c=c-9'));
+    await screen.findByRole('textbox', { name: 'Ask about this document' });
+    expect(mockConversation).toHaveBeenCalledTimes(1);
+
+    mockList.mockResolvedValue({ conversations: [summary(9, { title: 'Home and car cover', questions: 3 })] });
+    await ask('And the car?', 'Ask about this document');
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Home and car cover' })).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Rename or delete “Home and car cover”' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    expect(await screen.findByRole('dialog', { name: 'Delete conversation' })).toHaveTextContent('its 3 questions');
+    expect(mockConversation).toHaveBeenCalledTimes(1);
+  });
+
   it('names the conversation in the link once the first answer does, and drops it when a follow-up finds it deleted', async () => {
     answers(answer({ conversation_id: 'c-1' }), answer({ conversation_id: null }), answer({ conversation_id: 'c-2' }));
     renderAsk();
