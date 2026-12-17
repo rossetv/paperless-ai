@@ -4,8 +4,8 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { TaxonomyCombobox } from './TaxonomyCombobox';
 
 const ITEMS = [
-  { id: 1, name: 'eBay', document_count: 87 },
-  { id: 2, name: 'eBay Europe Services IRL', document_count: 14 },
+  { id: 1, name: 'Northwind', document_count: 87 },
+  { id: 2, name: 'Northwind Europe Services IRL', document_count: 14 },
 ];
 
 describe('TaxonomyCombobox', () => {
@@ -20,7 +20,7 @@ describe('TaxonomyCombobox', () => {
         onCreate={vi.fn()}
       />,
     );
-    expect(screen.getByRole('button', { name: /ebay/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /northwind/i })).toBeInTheDocument();
   });
 
   it('shows "—" placeholder when no selectedId', () => {
@@ -40,7 +40,7 @@ describe('TaxonomyCombobox', () => {
     const input = screen.getByRole('combobox');
     fireEvent.change(input, { target: { value: 'europe' } });
     expect(screen.getByText(/europe services/i)).toBeInTheDocument();
-    expect(screen.queryByText(/^eBay$/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Northwind$/)).not.toBeInTheDocument();
   });
 
   it('calls onSelect when an option is clicked', () => {
@@ -50,7 +50,7 @@ describe('TaxonomyCombobox', () => {
         canEdit={true} onSelect={onSelect} onCreate={vi.fn()} />,
     );
     fireEvent.click(screen.getByRole('button'));
-    fireEvent.click(screen.getByText('eBay'));
+    fireEvent.click(screen.getByText('Northwind'));
     expect(onSelect).toHaveBeenCalledWith(1);
   });
 
@@ -60,7 +60,7 @@ describe('TaxonomyCombobox', () => {
         canEdit={true} onSelect={vi.fn()} onCreate={vi.fn()} />,
     );
     fireEvent.click(screen.getByRole('button'));
-    fireEvent.click(screen.getByText('eBay'));
+    fireEvent.click(screen.getByText('Northwind'));
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
@@ -82,8 +82,8 @@ describe('TaxonomyCombobox', () => {
         canEdit={true} onSelect={vi.fn()} onCreate={vi.fn()} />,
     );
     fireEvent.click(screen.getByRole('button'));
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'EBAY' } });
-    expect(screen.queryByText(/create "ebay"/i)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'NORTHWIND' } });
+    expect(screen.queryByText(/create "northwind"/i)).not.toBeInTheDocument();
   });
 
   it('closes on Escape without firing onSelect/onCreate', () => {
@@ -106,7 +106,7 @@ describe('TaxonomyCombobox', () => {
         canEdit={false} onSelect={vi.fn()} onCreate={vi.fn()} />,
     );
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
-    expect(screen.getByText('eBay')).toBeInTheDocument();
+    expect(screen.getByText('Northwind')).toBeInTheDocument();
   });
 
   it('shows a "Clear" option at the top of the listbox when an item is selected', () => {

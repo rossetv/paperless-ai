@@ -61,8 +61,8 @@ const mockUseSearch = useSearch as ReturnType<typeof vi.fn>;
 
 const DOC: LibraryDocument = {
   id: 934,
-  title: 'eBay Payslip 05/2026',
-  correspondent: 'eBay',
+  title: 'Northwind Payslip 05/2026',
+  correspondent: 'Northwind',
   document_type: 'Payslip',
   created: '2026-05-22',
   tags: ['2026', 'ireland', 'payroll'],
@@ -71,7 +71,7 @@ const DOC: LibraryDocument = {
 };
 
 const CORRESPONDENTS: TaxonomyItem[] = [
-  { id: 1, name: 'eBay', document_count: 87 },
+  { id: 1, name: 'Northwind', document_count: 87 },
   { id: 2, name: 'Revenue.ie', document_count: 14 },
 ];
 
@@ -195,8 +195,8 @@ function sentPatches(): object[] {
 }
 
 function renameTitle(to: string): void {
-  fireEvent.click(screen.getByRole('button', { name: /ebay payslip 05\/2026/i }));
-  const input = screen.getByDisplayValue('eBay Payslip 05/2026');
+  fireEvent.click(screen.getByRole('button', { name: /northwind payslip 05\/2026/i }));
+  const input = screen.getByDisplayValue('Northwind Payslip 05/2026');
   fireEvent.change(input, { target: { value: to } });
   fireEvent.blur(input);
 }
@@ -249,11 +249,11 @@ beforeEach(() => {
 describe('DocumentScreen', () => {
   it('shows the title, the page, and the details', () => {
     renderScreen({ role: 'readonly' });
-    expect(screen.getByRole('heading', { name: 'eBay Payslip 05/2026', level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Northwind Payslip 05/2026', level: 1 })).toBeInTheDocument();
     expect(screen.getByText('#934')).toBeInTheDocument();
     expect(screen.getByText('Payslip')).toBeInTheDocument();
     expect(screen.getByText('22 May 2026')).toBeInTheDocument();
-    expect(screen.getByTitle(/ebay payslip 05\/2026 pdf/i)).toBeInTheDocument();
+    expect(screen.getByTitle(/northwind payslip 05\/2026 pdf/i)).toBeInTheDocument();
   });
 
   it('puts the section headings one level below the title', () => {
@@ -322,9 +322,9 @@ describe('DocumentScreen', () => {
 
   it('Download carries the document title as the suggested filename', () => {
     renderScreen({ role: 'readonly' });
-    // The "/" in 'eBay Payslip 05/2026' is stripped.
+    // The "/" in 'Northwind Payslip 05/2026' is stripped.
     const link = screen.getByRole('link', { name: /^download$/i });
-    expect(link.getAttribute('download')).toBe('eBay Payslip 052026.pdf');
+    expect(link.getAttribute('download')).toBe('Northwind Payslip 052026.pdf');
   });
 
   it('changing the title fires PATCH with the new title on blur', async () => {
@@ -335,8 +335,8 @@ describe('DocumentScreen', () => {
 
   it('does not fire PATCH when the title is unchanged', async () => {
     renderScreen({ role: 'member' });
-    fireEvent.click(screen.getByRole('button', { name: /ebay payslip 05\/2026/i }));
-    fireEvent.blur(screen.getByDisplayValue('eBay Payslip 05/2026'));
+    fireEvent.click(screen.getByRole('button', { name: /northwind payslip 05\/2026/i }));
+    fireEvent.blur(screen.getByDisplayValue('Northwind Payslip 05/2026'));
     await new Promise((r) => setTimeout(r, 50));
     expect(mockPatchDocument).not.toHaveBeenCalled();
   });
@@ -344,14 +344,14 @@ describe('DocumentScreen', () => {
   it('changing the sender fires PATCH with correspondent_id', async () => {
     renderScreen({ role: 'member' });
     // Exact match, so it does not hit the title button.
-    fireEvent.click(screen.getByRole('button', { name: 'eBay' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Northwind' }));
     fireEvent.click(screen.getByText('Revenue.ie'));
     await waitFor(() => expect(mockPatchDocument).toHaveBeenCalledWith(934, { correspondent_id: 2 }));
   });
 
   it('shows the new sender under the title as soon as it is picked', async () => {
     renderScreen({ role: 'member' });
-    fireEvent.click(screen.getByRole('button', { name: 'eBay' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Northwind' }));
     fireEvent.click(screen.getByText('Revenue.ie'));
     expect(await screen.findByRole('button', { name: 'Revenue.ie' })).toBeInTheDocument();
     // The picker and the line under the title.
@@ -430,8 +430,8 @@ describe('DocumentScreen', () => {
 
   it('readonly user sees no edit affordances on the title', () => {
     renderScreen({ role: 'readonly' });
-    expect(screen.getByRole('heading', { name: 'eBay Payslip 05/2026' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /ebay payslip 05\/2026/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Northwind Payslip 05/2026' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /northwind payslip 05\/2026/i })).not.toBeInTheDocument();
   });
 
   it('readonly user sees no "Add tag" button', () => {
@@ -446,7 +446,7 @@ describe('DocumentScreen', () => {
 
   it('readonly user sees the sender and type as text, not as pickers', () => {
     renderScreen({ role: 'readonly' });
-    expect(screen.queryByRole('button', { name: 'eBay' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Northwind' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Payslip' })).not.toBeInTheDocument();
   });
 
@@ -579,7 +579,7 @@ describe('DocumentScreen', () => {
 
   it.each([
     { kind: 'tag', opener: /add tag/i, hook: () => mockUseCreateTag },
-    { kind: 'sender', opener: 'eBay', hook: () => mockUseCreateCorrespondent },
+    { kind: 'sender', opener: 'Northwind', hook: () => mockUseCreateCorrespondent },
     { kind: 'document type', opener: 'Payslip', hook: () => mockUseCreateDocumentType },
   ])('creates no second $kind while the first create runs', ({ opener, hook }) => {
     const create = vi.fn();
@@ -731,7 +731,7 @@ describe('DocumentScreen', () => {
 
     renderScreen({ role: 'member' });
 
-    fireEvent.click(screen.getByRole('button', { name: 'eBay' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Northwind' }));
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'New Corp' } });
     fireEvent.click(screen.getByRole('option', { name: /create/i }));
 
@@ -792,7 +792,7 @@ describe('DocumentScreen', () => {
     await waitFor(() => expect(mockPatchDocument).toHaveBeenCalledTimes(1));
 
     // Two edits while the title save is in flight; the second correspondent wins.
-    fireEvent.click(screen.getByRole('button', { name: 'eBay' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Northwind' }));
     fireEvent.click(screen.getByText('Revenue.ie'));
     fireEvent.click(screen.getByRole('button', { name: 'Payslip' }));
     fireEvent.click(screen.getByText('Invoice'));
@@ -933,7 +933,7 @@ describe('DocumentScreen', () => {
 
     renameTitle('Renamed');
     await screen.findByRole('button', { name: /couldn't save/i });
-    fireEvent.click(screen.getByRole('button', { name: 'eBay' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Northwind' }));
     fireEvent.click(screen.getByText('Revenue.ie'));
 
     await waitFor(() => expect(mockPatchDocument).toHaveBeenCalledTimes(2));
@@ -959,7 +959,7 @@ describe('DocumentScreen', () => {
 
     renameTitle('Renamed');
     await waitFor(() => expect(mockPatchDocument).toHaveBeenCalledTimes(1));
-    fireEvent.click(screen.getByRole('button', { name: 'eBay' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Northwind' }));
     fireEvent.click(screen.getByText('Revenue.ie'));
     fireEvent.click(screen.getByRole('link', { name: /back to the library/i }));
     expect(await screen.findByText('library page')).toBeInTheDocument();
