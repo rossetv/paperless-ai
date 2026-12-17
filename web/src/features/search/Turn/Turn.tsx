@@ -398,7 +398,6 @@ export function Turn({
             <AnswerText
               answer={done.answer}
               sources={sources}
-              dropCitations={kind === 'not_found' || kind === 'clarify'}
               reveal={live}
               onCite={openCite}
               onPointCite={setPointed}

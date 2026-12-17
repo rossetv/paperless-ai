@@ -29,7 +29,7 @@ function done(overrides: Partial<AskResponse> = {}): TurnState {
   return {
     status: 'done',
     result: {
-      answer: 'The **deposit** is 900 EUR [9] and the lease runs a year [7].',
+      answer: 'The **deposit** is 900 EUR [doc 9] and the lease runs a year [doc 7].',
       sources: [LEASE, DEPOSIT],
       plan: { specs: [] },
       stats: { llm_calls: 1, latency_ms: 40, refined: false },
@@ -576,7 +576,7 @@ describe('Turn', () => {
   });
 
   it('asks for more detail when the question was too broad', () => {
-    renderTurn({ state: done({ outcome_kind: 'clarify', answer: 'Too broad [7].' }) });
+    renderTurn({ state: done({ outcome_kind: 'clarify', answer: 'Too broad [doc 7].' }) });
     expect(screen.getByText('Needs a little more detail')).toBeInTheDocument();
     expect(screen.getByText(/a date, a sender or a kind of document/)).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Sources' })).toBeNull();
@@ -623,7 +623,7 @@ describe('Turn', () => {
 
   it('brings the actions of a long new answer in fully within a moment, not as the last word lands', () => {
     const long = Array.from({ length: 400 }, (_, i) => `word${i}`).join(' ');
-    renderTurn({ state: done({ answer: `${long} [9].` }), live: true });
+    renderTurn({ state: done({ answer: `${long} [doc 9].` }), live: true });
     const settle = Number.parseInt(screen.getByRole('article').style.getPropertyValue('--settle'), 10);
     // The fade itself takes the standard 240 ms; both together stay within 400 ms.
     expect(settle + 240).toBeLessThanOrEqual(400);

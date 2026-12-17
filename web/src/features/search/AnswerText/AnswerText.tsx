@@ -15,10 +15,8 @@ export function revealStep(words: number): number {
 
 export interface AnswerTextProps {
   answer: string;
-  /** In citation order: a `[id]` marker becomes the number of that source here. */
+  /** In citation order: a `[doc id]` marker becomes the number of that source here. */
   sources: readonly SourceDocument[];
-  /** Drops markers instead of showing them, for an answer whose sources are not shown. */
-  dropCitations?: boolean;
   /** Brings the words in one after another, for an answer that has just arrived. */
   reveal?: boolean;
   /** Opens the cited source. */
@@ -35,12 +33,11 @@ export interface AnswerTextProps {
 export function AnswerText({
   answer,
   sources,
-  dropCitations = false,
   reveal = false,
   onCite,
   onPointCite,
 }: AnswerTextProps): React.ReactElement {
-  const blocks = React.useMemo(() => readAnswer(answer, sources, dropCitations), [answer, sources, dropCitations]);
+  const blocks = React.useMemo(() => readAnswer(answer, sources), [answer, sources]);
   const total = answerUnits(blocks).length;
   const step = revealStep(total);
   let index = 0;

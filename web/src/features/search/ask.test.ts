@@ -105,26 +105,25 @@ describe('readAnswer', () => {
   const sources = [source(7), source(9)];
 
   it('numbers a citation by its source and hangs it on the word before it', () => {
-    const units = answerUnits(readAnswer('Total due 120 EUR [9].', sources));
+    const units = answerUnits(readAnswer('Total due 120 EUR [doc 9].', sources));
     const eur = units?.find((u) => u.word?.text === 'EUR');
     expect(eur?.cites.map((c) => c.n)).toEqual([2]);
     expect(units?.some((u) => u.word?.text.includes('['))).toBe(false);
   });
 
   it('reads a marker that cites several sources at once', () => {
-    const units = answerUnits(readAnswer('Both say so [7, 9]', sources));
+    const units = answerUnits(readAnswer('Both say so [doc 7, 9]', sources));
     expect(units?.at(-1)?.cites.map((c) => c.n)).toEqual([1, 2]);
   });
 
   it('numbers the agent\'s [doc id] citations the same way, however it groups them', () => {
     expect(plainAnswer('Paid 39.99 EUR [doc 7][doc 9].', sources)).toBe('Paid 39.99 EUR [1] [2].');
     expect(plainAnswer('Both [Doc 7, doc 9] and [doc 9,7]', sources)).toBe('Both [1] [2] and [2] [1]');
-    expect(plainAnswer('See [doc 42] here', sources, true)).toBe('See here');
   });
 
   it('cites the known documents of a group and drops the unknown ones silently', () => {
     expect(plainAnswer('Both agree [doc 42, doc 9] here', sources)).toBe('Both agree [2] here');
-    expect(plainAnswer('Both agree [7, 42] here', sources)).toBe('Both agree [1] here');
+    expect(plainAnswer('Both agree [docs 7, 42] here', sources)).toBe('Both agree [1] here');
   });
 
   it('never shows an agent citation of an unknown document as text', () => {
@@ -146,9 +145,12 @@ describe('readAnswer', () => {
     expect(plainAnswer('In [2024] and [ 2025 ] it rose', sources)).toBe('In [2024] and [ 2025 ] it rose');
   });
 
-  it('keeps a marker naming no source as text, or drops it when asked', () => {
-    expect(plainAnswer('See [42] here', sources)).toBe('See [42] here');
-    expect(plainAnswer('See [42] here', sources, true)).toBe('See here');
+  it('keeps a bracketed number with no "doc" as text, as the server never counts it a source', () => {
+    expect(plainAnswer('See [7] and [#9] and [7, 9] here', sources)).toBe('See [7] and [#9] and [7, 9] here');
+  });
+
+  it('keeps a bracketed year as text in a reply that shows no sources', () => {
+    expect(plainAnswer('In [2024] the rate rose [doc 7]', [])).toBe('In [2024] the rate rose');
   });
 
   it('marks the words inside double asterisks as bold', () => {

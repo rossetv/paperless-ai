@@ -127,10 +127,11 @@ type ListBlock = Extract<TextBlock, { kind: 'list' }>;
 type ParagraphBlock = Extract<TextBlock, { kind: 'paragraph' }>;
 
 /**
- * `[7]`, `[7, 9]`, and the agent's own `[doc 7]`, `[doc 7, doc 9]`, `[docs 7; 9]`
- * and `[Doc #7]`, spaces allowed inside; the server reads the same forms.
+ * The agent's `[doc 7]`, `[doc 7, doc 9]`, `[docs 7; 9]` and `[Doc #7]`, spaces
+ * allowed inside; the server counts the same forms as sources. A bare `[7]` or
+ * `[2024]` is no citation and stays text.
  */
-const MARKER = /\[\s*((?:docs?\s*)?#?\d+(?:\s*[,;]\s*(?:docs?\s*)?#?\d+)*)\s*\]/gi;
+const MARKER = /\[\s*docs?\s*#?(\d+(?:\s*[,;]\s*(?:docs?\s*)?#?\d+)*)\s*\]/gi;
 
 const HEADING = /^#{1,3}\s+(.*)$/;
 const BULLET = /^\s*[-*]\s+(.*)$/;
@@ -178,17 +179,12 @@ function lineKind(line: string): LineKind {
 /**
  * Splits an answer into paragraphs, headings, lists and pipe tables of words
  * and citations, as the model writes them; anything else stays paragraph text.
- * `[id]` markers become numbered citations of the sources with those ids,
- * any other id in them dropped. A marker naming no source is dropped when it
- * is the agent's `[doc id]` or when `dropUnknown`; a bare `[id]` stays text.
+ * `[doc id]` markers become numbered citations of the sources with those ids,
+ * any other id in them dropped; a marker naming no source is dropped.
  */
-export function readAnswer(
-  answer: string,
-  sources: readonly SourceDocument[],
-  dropUnknown = false,
-): TextBlock[] {
+export function readAnswer(answer: string, sources: readonly SourceDocument[]): TextBlock[] {
   const numberOf = new Map(sources.map((s, i) => [s.document_id, i + 1]));
-  const read = (text: string): Unit[] => readRuns(boldRuns(text), numberOf, dropUnknown);
+  const read = (text: string): Unit[] => readRuns(boldRuns(text), numberOf);
   const lines = answer.split(/\r?\n/);
   const blocks: TextBlock[] = [];
   let paragraph: { texts: string[]; block: ParagraphBlock } | null = null;
@@ -240,7 +236,7 @@ export function readAnswer(
       const open: { texts: string[]; block: ParagraphBlock } | null = paragraph;
       if (open !== null) {
         open.texts.push(kind.text);
-        open.block.lines = readLines(open.texts, numberOf, dropUnknown);
+        open.block.lines = readLines(open.texts, numberOf);
       } else {
         const units = read(kind.text);
         if (units.length === 0) continue;
@@ -254,7 +250,7 @@ export function readAnswer(
 }
 
 /** The lines of one paragraph, read together so a bold pair may span them; a line left empty is dropped. */
-function readLines(texts: readonly string[], numberOf: ReadonlyMap<number, number>, dropUnknown: boolean): Unit[][] {
+function readLines(texts: readonly string[], numberOf: ReadonlyMap<number, number>): Unit[][] {
   const lineRuns: { bold: boolean; value: string }[][] = [[]];
   for (const run of boldRuns(texts.join('\n'))) {
     run.value.split('\n').forEach((value, i) => {
@@ -262,14 +258,13 @@ function readLines(texts: readonly string[], numberOf: ReadonlyMap<number, numbe
       lineRuns[lineRuns.length - 1]?.push({ bold: run.bold, value });
     });
   }
-  return lineRuns.map((runs) => readRuns(runs, numberOf, dropUnknown)).filter((units) => units.length > 0);
+  return lineRuns.map((runs) => readRuns(runs, numberOf)).filter((units) => units.length > 0);
 }
 
 /** Words and citations of one line, list item or cell, from its bold and plain runs. */
 function readRuns(
   runs: readonly { bold: boolean; value: string }[],
   numberOf: ReadonlyMap<number, number>,
-  dropUnknown: boolean,
 ): Unit[] {
   const units: Unit[] = [];
   let spaced = false;
@@ -299,9 +294,6 @@ function readRuns(
         if (host !== undefined) host.cites.push(...cites);
         else units.push({ word: null, cites, spaced: false });
         spaced = false;
-      } else if (!dropUnknown && !/doc/i.test(match[0])) {
-        // A bare [2024] may be a year; the agent's own [doc N] is never text.
-        addText(match[0], run.bold);
       } else if (/^[,.;:!?)]/.test(run.value.slice(last))) {
         // Dropped: the punctuation after it closes up to the word before.
         spaced = false;
@@ -339,8 +331,8 @@ function plainUnits(units: readonly Unit[]): string {
 }
 
 /** The answer as plain text for the clipboard: bold marks gone, citations as their numbers. */
-export function plainAnswer(answer: string, sources: readonly SourceDocument[], dropUnknown = false): string {
-  return readAnswer(answer, sources, dropUnknown)
+export function plainAnswer(answer: string, sources: readonly SourceDocument[]): string {
+  return readAnswer(answer, sources)
     .map((block) => {
       switch (block.kind) {
         case 'paragraph':
