@@ -23,6 +23,7 @@ import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
 import { Button } from '../../../components/primitives/Button/Button';
+import { cn } from '../../../lib/cn';
 import { matchesMedia } from '../../../lib/motion';
 import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
 import { AskBar } from '../AskBar/AskBar';
@@ -441,6 +442,7 @@ export function AskScreen(): React.ReactElement {
     : scope.length === 1
       ? 'Ask about this document'
       : 'Ask about these documents';
+  const headed = conversationId !== null && !opening && !missing;
   const placeholder = scope.length > 0 ? scopedPlaceholder : idle ? 'Ask a question' : 'Ask a follow-up';
 
   return (
@@ -459,7 +461,7 @@ export function AskScreen(): React.ReactElement {
           </LeavesInPlace>
         ) : (
           <LeavesInPlace key="thread" arrives={switched}>
-            {conversationId !== null && !opening && !missing ? (
+            {headed ? (
               <ConversationHeader
                 id={conversationId}
                 title={stored.data?.id === conversationId ? stored.data.title : (turns[0]?.question ?? '')}
@@ -490,7 +492,7 @@ export function AskScreen(): React.ReactElement {
                 <LoadingState label="Opening the conversation" />
               </div>
             ) : null}
-            <div ref={threadRef} className={turns.length > 1 ? styles['thread-many'] : styles['thread']}>
+            <div ref={threadRef} className={cn(turns.length > 1 ? styles['thread-many'] : styles['thread'], headed && styles['headed'])}>
               {turns.map((turn, i) => {
                 const isLast = i === turns.length - 1;
                 if (turn.state.status === 'done' && isTextOnly(turn.state.result)) {
