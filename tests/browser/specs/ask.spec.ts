@@ -291,7 +291,8 @@ test('the answer shows each search and read the agent made, in plain words', asy
   await turn.getByText('How this was found').click();
   await expect(turn.getByText(/^Searched '.+' · [\d,]+ results?$/).first()).toBeVisible();
   await expect(turn.getByText(/^Read [\d,]+ documents? · [\d,]+(k characters| characters?)$/).first()).toBeVisible();
-  await expect(turn.getByText('Writing the answer').first()).toBeVisible();
+  await expect(turn.getByText('Wrote the answer').first()).toBeVisible();
+  await expect(turn.getByText(/^[\d.]+k? tokens · /).first()).toBeVisible();
   await expectNoSidewaysScroll(page);
   await capture(page, testInfo, 'tool steps');
 });
@@ -358,6 +359,43 @@ test('a question with no answer in the archive says so', async ({ page }, testIn
   await capture(page, testInfo, 'not found');
 });
 
+test('a reply that asks for more detail and cites nothing is not marked answered', async ({ page }, testInfo) => {
+  await page.goto(askUrl('stuff'));
+  const turn = answers(page);
+  await expect(turn).toContainText('Say what kind of document you mean');
+  await expect(turn.getByText(/no documents cited/)).toBeVisible();
+  await expect(turn.getByText(/^Answered/)).toHaveCount(0);
+  await expect(turn.locator('[data-icon="check"]')).toHaveCount(0);
+  await capture(page, testInfo, 'cites nothing');
+});
+
+test('on a phone the answer actions fill each row they wrap into, leaving none on its own', async ({ page }, testInfo) => {
+  test.skip(!isPhone(testInfo), 'a wide screen has room for every action on one row');
+  await page.goto(askUrl(BROADBAND));
+  const turn = answers(page);
+  await expect(turn.getByRole('button', { name: 'New question' })).toBeVisible();
+  // Once the reply has revealed, its actions are in the picture.
+  await expect.poll(() => turn.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length)).toBe(0);
+  // Each row's actions run from the row's left edge to its right edge.
+  const rows = await turn.getByRole('button', { name: 'New question' }).evaluate((button) => {
+    const row = button.parentElement as HTMLElement;
+    const box = row.getBoundingClientRect();
+    const byTop = new Map<number, number[]>();
+    for (const child of Array.from(row.children)) {
+      const r = child.getBoundingClientRect();
+      if (r.width === 0) continue;
+      const top = Math.round(r.top);
+      byTop.set(top, [Math.min(byTop.get(top)?.[0] ?? r.left, r.left), Math.max(byTop.get(top)?.[1] ?? r.right, r.right)]);
+    }
+    return [...byTop.values()].map(([left, right]) => [Math.round((left ?? 0) - box.left), Math.round(box.right - (right ?? 0))]);
+  });
+  expect(rows.length).toBeGreaterThan(0);
+  for (const [left, right] of rows) expect([left, right]).toEqual([0, 0]);
+  // The shot is the screen as it stands: bring the actions up clear of the Ask box.
+  await turn.getByRole('button', { name: 'New question' }).evaluate((b) => b.scrollIntoView({ block: 'center' }));
+  await capture(page, testInfo, 'actions');
+});
+
 test('a search that fails can be tried again', async ({ page, problems }, testInfo) => {
   problems.allow(/status of 500/);
   let fail = true;
@@ -392,6 +430,30 @@ const BROADBAND = 'How has the broadband bill changed month by month?';
 async function top(locator: Locator): Promise<number> {
   return (await locator.boundingBox())?.y ?? Number.NaN;
 }
+
+test('each new question comes to the top of the screen, clear of the field, after a long answer before it', async ({ page }, testInfo) => {
+  await page.goto(askUrl(ASK.insurance));
+  await expect(answers(page).getByText('Answered from 2 documents')).toBeVisible();
+  await ask(page, BROADBAND);
+  await expect(answers(page)).toHaveCount(2);
+  await expect(answers(page).last().getByRole('region', { name: 'Broadband each month, 2026' })).toBeVisible();
+
+  await ask(page, 'And on the car?');
+  await expect(answers(page)).toHaveCount(3);
+  const question = answers(page).last().getByRole('heading', { level: 2 });
+  await expect(question).toHaveText('And on the car?');
+  const bar = page.getByRole('search', { name: 'Ask' });
+  // Once the scroll has run its course, the question sits in the top quarter, above the floating field.
+  await expect
+    .poll(async () => {
+      const heading = await question.boundingBox();
+      const field = await bar.boundingBox();
+      const height = page.viewportSize()?.height ?? 0;
+      return heading !== null && field !== null && heading.y >= 0 && heading.y + heading.height <= field.y && heading.y < height / 4;
+    })
+    .toBe(true);
+  await capture(page, testInfo, 'third question at the top');
+});
 
 test('an answer leads with its figure, then the prose, then its other blocks', async ({ page }, testInfo) => {
   await page.goto(askUrl(ASK.boiler));

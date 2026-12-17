@@ -133,10 +133,9 @@
     min-width: var(--space-44);
   }
 
-  /* The page's sheet on a phone is inset by the same padding as the text: the inner A4 plus that padding. */
+  /* On a phone the sheet is as tall as its text, so a short passage is not lost in an empty page. */
   .view .fitted {
     aspect-ratio: auto;
-    min-height: calc((100cqw - var(--space-28) * 2) * var(--paper-ratio) + var(--space-28) * 2);
   }
 
   .text mark {

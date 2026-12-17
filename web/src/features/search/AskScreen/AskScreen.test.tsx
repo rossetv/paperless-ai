@@ -1,9 +1,9 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import type { StreamEvent } from '../../../api/types';
 import type { AskResponse, AskSource } from '../../../api/ask';
 
@@ -107,8 +107,11 @@ function DocumentProbe(): React.ReactElement {
   return <p>document page</p>;
 }
 
+let go: (to: string) => void = () => undefined;
+
 function Url(): React.ReactElement {
   const location = useLocation();
+  go = useNavigate();
   return <output data-testid="url">{location.search}</output>;
 }
 
@@ -142,6 +145,9 @@ async function ask(question: string, field = 'Ask a question'): Promise<void> {
   const user = userEvent.setup();
   await user.type(screen.getByRole('textbox', { name: field }), `${question}{Enter}`);
 }
+
+// The live region says what the screen says, so text queries read the screen, not it.
+configure({ defaultIgnore: 'script, style, [aria-live]' });
 
 beforeEach(() => {
   indexedDocuments = 2421;
@@ -338,6 +344,90 @@ describe('AskScreen', () => {
     expect(screen.getByRole('heading', { name: 'How much was the bill?' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'How was it paid?' })).toBeInTheDocument();
     expect(screen.getByTestId('url')).toHaveTextContent('?q=How+was+it+paid%3F');
+  });
+
+  it('never takes an earlier answer off the screen while a follow-up starts, so the page keeps its place', async () => {
+    answers(answer(), answer({ answer: 'It was paid by direct debit [7].' }));
+    const { container } = renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    const gone: string[] = [];
+    const watch = new MutationObserver((records) => {
+      for (const record of records) record.removedNodes.forEach((node) => gone.push(node.textContent ?? ''));
+    });
+    watch.observe(container, { childList: true, subtree: true });
+    await ask('How was it paid?', 'Ask a follow-up');
+    await screen.findByRole('heading', { name: 'How was it paid?' });
+    watch.takeRecords().forEach((record) => record.removedNodes.forEach((node) => gone.push(node.textContent ?? '')));
+    watch.disconnect();
+    expect(gone.filter((text) => text.includes('120.00'))).toEqual([]);
+  });
+
+  it('keeps the earlier answers on screen when a follow-up is answered before the link takes its question', async () => {
+    answers(answer());
+    let answered = false;
+    mockParse.mockImplementationOnce(() =>
+      (async function* (): AsyncGenerator<StreamEvent> {
+        try {
+          yield { type: 'result', seq: 1, result: answer({ answer: 'It was paid by direct debit [7].' }) } as StreamEvent;
+        } finally {
+          answered = true;
+        }
+      })(),
+    );
+    // The app's router moves the link a moment after a follow-up starts, so an answer from the day's cache can finish first.
+    const router = createMemoryRouter([{ path: '/', element: <AskScreen /> }]);
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    let moveLink = (): void => undefined;
+    const navigate = router.navigate.bind(router) as (...args: unknown[]) => Promise<void>;
+    router.navigate = ((...args: unknown[]) =>
+      new Promise<void>((resolve) => {
+        moveLink = () => void navigate(...args).then(resolve);
+      })) as typeof router.navigate;
+    const gone: string[] = [];
+    const take = (records: MutationRecord[]): void => {
+      for (const record of records) record.removedNodes.forEach((node) => gone.push(node.textContent ?? ''));
+    };
+    const watch = new MutationObserver(take);
+    watch.observe(container, { childList: true, subtree: true });
+    await ask('How was it paid?', 'Ask a follow-up');
+    await waitFor(() => expect(answered).toBe(true));
+    act(() => moveLink());
+    await waitFor(() => expect(router.state.location.search).toBe('?q=How+was+it+paid%3F'));
+    expect(screen.getAllByText(/Answered from 1 document/)).toHaveLength(2);
+    take(watch.takeRecords());
+    watch.disconnect();
+    expect(gone.filter((text) => text.includes('120.00'))).toEqual([]);
+  });
+
+  it('opening the last earlier question after a failed follow-up shows that question alone', async () => {
+    answers(answer());
+    renderAsk();
+    await ask('How much was the bill?');
+    await screen.findByText(/Answered from 1 document/);
+    mockStream.mockRejectedValueOnce(new ApiError(500));
+    await ask('How was it paid?', 'Ask a follow-up');
+    await screen.findByText('The search did not finish.');
+    act(() => go('/'));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'How was it paid?' })).toBeNull());
+
+    // The failed turn would be drawn for one render only, so what is drawn and taken away is watched.
+    const gone: string[] = [];
+    const take = (records: MutationRecord[]): void => {
+      for (const record of records) record.removedNodes.forEach((node) => gone.push(node.textContent ?? ''));
+    };
+    const watch = new MutationObserver(take);
+    watch.observe(document.body, { childList: true, subtree: true });
+    act(() => go('/?q=How+much+was+the+bill%3F'));
+    take(watch.takeRecords());
+    watch.disconnect();
+    expect(gone.filter((text) => text.includes('How was it paid?'))).toEqual([]);
   });
 
   it('asks the current question again as a new turn', async () => {
@@ -539,6 +629,53 @@ describe('AskScreen', () => {
     await screen.findByText(/still being read|being rebuilt/);
     const live = container.querySelector('p[aria-live="polite"]');
     expect(live).toHaveTextContent('Not searchable yet');
+  });
+
+  it('announces a reply that cites no document as the screen shows it, not as an answer with sources', async () => {
+    answers(answer({ answer: 'That is too broad to search for.', sources: [] }));
+    const { container } = renderAsk();
+    await ask('stuff');
+    await waitFor(() => expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Replied · no documents cited'));
+  });
+
+  it('announces a reply with sources as an answer even when its count says none', async () => {
+    answers(answer({ coverage: { matched: 1, read: 1, basis: 'mixed', relevant: 0, unconfirmed: 0 } }));
+    const { container } = renderAsk();
+    await ask('stuff');
+    await waitFor(() => expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Answered from 1 document'));
+  });
+
+  it('announces as many documents as the screen says the answer came from, when none is shown as a source', async () => {
+    answers(answer({ sources: [], coverage: { matched: 5, read: 5, basis: 'mixed', relevant: 5, unconfirmed: 0 } }));
+    const { container } = renderAsk();
+    await ask('What did the receipts come to?');
+    expect(await screen.findByText(/Answered from 5 documents/)).toBeInTheDocument();
+    expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Answered from 5 documents');
+  });
+
+  it('announces a partial answer that cites documents as the screen shows it', async () => {
+    answers(answer({ answer_status: 'partial', coverage: { matched: 9, read: 9, basis: 'filters' } }));
+    const { container } = renderAsk();
+    await ask('the bills');
+    expect(await screen.findByText(/^Partly answered from 1 document/)).toBeInTheDocument();
+    expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Partly answered from 1 document');
+  });
+
+  it('announces a partial answer that read nothing as not answered yet, as the screen shows it', async () => {
+    answers(answer({ answer_status: 'partial', sources: [], coverage: { matched: 9, read: 0, basis: 'filters' } }));
+    const { container } = renderAsk();
+    await ask('the bills');
+    expect(await screen.findByText('Not answered yet')).toBeInTheDocument();
+    expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Not answered yet');
+  });
+
+  it('announces a question that needs more detail in the words the screen shows', async () => {
+    answers(answer({ outcome_kind: 'clarify', answer: 'Which bill do you mean?', sources: [] }));
+    const { container } = renderAsk();
+    await ask('the bill');
+    const turn = screen.getByRole('article', { name: 'the bill' });
+    expect(await within(turn).findByText('Needs a little more detail')).toBeInTheDocument();
+    expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Needs a little more detail');
   });
 
   it('asks a recent question again from the start', async () => {
