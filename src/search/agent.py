@@ -209,6 +209,7 @@ def run_agent(
     max_seconds: float | None = None,
     answer_seconds: float | None = None,
     token_allowance: int | None = None,
+    asker: str | None = None,
 ) -> AgentResult:
     """Answer *question*, continuing the conversation in *items*.
 
@@ -223,6 +224,8 @@ def run_agent(
     turns that write the answer, for a caller that cannot wait as long.
     *token_allowance* is the most tokens the run's model calls may spend, as
     their usage counts them; reaching it ends the run like the other limits.
+    *asker*, the sanitised name of the person asking, is told to the model
+    with the question, so "my" in it means that person.
 
     Raises:
         ToolsUnsupported: the answer model cannot call tools.
@@ -230,7 +233,7 @@ def run_agent(
     started = time.monotonic()
     convo: list[dict[str, Any]] = [
         *_drop_oldest_turns(_shorten_earlier_results(items)),
-        {"role": "user", "text": user_message(question, _today())},
+        {"role": "user", "text": user_message(question, _today(), asker)},
     ]
     records: list[LlmCallUsage] = usage_sink if usage_sink is not None else []
     earlier = _earlier_results(items)

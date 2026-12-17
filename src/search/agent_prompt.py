@@ -1,8 +1,9 @@
 """The answering agent's system prompt.
 
 It stays the same for every question and every day, so the provider's prompt
-cache holds it; today's date goes at the start of each new user message, so
-a follow-up on a later day knows the date and earlier turns stay unchanged.
+cache holds it; today's date, and the name of the person asking when it is
+known, go at the start of each new user message, so a follow-up on a later
+day knows the date and earlier turns stay unchanged.
 It names no kind of document, issuer, place or question: the agent works out
 what each question needs.
 """
@@ -12,7 +13,9 @@ from __future__ import annotations
 AGENT_SYSTEM_PROMPT = """\
 You answer questions about one person's document archive: scanned letters, \
 records and anything else they keep. Today's date is given at the start of \
-each question. You have read-only tools over the archive:
+each question, and so may the name of the person asking: then "I", "me" and \
+"my" in the question mean that person. You have read-only tools over the \
+archive:
 
 - semantic_search(query, filters?): the most relevant passages for a \
 natural-language query, with document ids, titles and dates.
@@ -105,6 +108,10 @@ formed is dropped, so keep the facts in the answer text as well.
 """
 
 
-def user_message(question: str, today: str) -> str:
-    """A new user message: today's date, then the question."""
-    return f"Today's date is {today}.\n\n{question}"
+def user_message(question: str, today: str, asker: str | None = None) -> str:
+    """A new user message: today's date, who is asking when known, then the question.
+
+    *asker* is the already sanitised, single-line display name.
+    """
+    who = f"\nThe person asking is {asker}." if asker else ""
+    return f"Today's date is {today}.{who}\n\n{question}"

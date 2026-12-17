@@ -297,6 +297,17 @@ def test_a_follow_up_passes_earlier_items_through_unchanged(tools, monkeypatch) 
     assert result.source_ids == [3]
 
 
+def test_the_new_question_names_the_person_asking(tools, monkeypatch) -> None:
+    model = FakeModel(_turn("", [_call("final_answer", "f", answer="Done.")]))
+    _run(model, monkeypatch, asker="Alex Example")
+
+    assert model.requests[0]["items"][-1]["text"] == (
+        "Today's date is 2031-04-09.\n"
+        "The person asking is Alex Example.\n\n"
+        "What did the last letter ask for?"
+    )
+
+
 def test_the_new_turn_keeps_the_models_raw_content(tools, monkeypatch) -> None:
     turn = _turn("", [_call("final_answer", "f", answer="Done.")])
     result = _run(FakeModel(turn), monkeypatch)
