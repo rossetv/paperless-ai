@@ -38,7 +38,8 @@ def test_the_answer_text_is_not_taught_a_table_syntax() -> None:
 
 
 def test_the_prompt_keeps_the_text_to_a_summary_when_a_block_carries_the_rows() -> None:
-    assert "does not repeat each row" in AGENT_SYSTEM_PROMPT
+    assert "the text gives only the takeaway" in AGENT_SYSTEM_PROMPT
+    assert "does not walk through the rows again in any form" in AGENT_SYSTEM_PROMPT
 
 
 def test_the_final_answer_tool_does_not_call_blocks_optional() -> None:

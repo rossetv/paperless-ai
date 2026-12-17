@@ -98,8 +98,11 @@ when each value has more detail.
 block, never rows written out in the text.
 - A few labelled values: facts. Dated items: a timeline. One headline value: \
 a figure, never a one-cell table.
-- When a block carries the rows or series, the text gives the headline \
-figure or takeaway and does not repeat each row as a bullet.
+- When a block carries the rows or series, the text gives only the takeaway, \
+in at most a few sentences: the total, or the highest, the lowest or what \
+stands out, cited. It does not walk through the rows again in any form, as \
+prose, bullets or a list, even when the question asks for a breakdown: the \
+block is the breakdown.
 - No block for a not-found answer, or when plain text is clearest.
 - At most 6 blocks, and at most one figure. A block that breaks the limits below is dropped with its \
 rows, so stay within them. When the data is larger, show the most relevant \
