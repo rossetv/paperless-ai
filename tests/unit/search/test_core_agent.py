@@ -48,6 +48,7 @@ class FakeAgent:
         *answers: str,
         budget_reached: bool = False,
         cut_off: bool = False,
+        conversation_full: bool = False,
         not_found: bool = False,
         tool_results: tuple[str, ...] = (),
         during: Any = None,
@@ -57,6 +58,7 @@ class FakeAgent:
         self.calls: list[dict[str, Any]] = []
         self.budget_reached = budget_reached
         self.cut_off = cut_off
+        self.conversation_full = conversation_full
         self.not_found = not_found
         self.tool_results = tool_results
         self.during = during
@@ -122,6 +124,7 @@ class FakeAgent:
             ),
             budget_reached=self.budget_reached,
             cut_off=self.cut_off,
+            conversation_full=self.conversation_full,
             not_found=self.not_found,
             passages={7: "Excess 250 EUR"},
         )
@@ -558,6 +561,23 @@ def test_a_cut_off_answer_is_partial_and_does_not_blame_the_search_limits(
     assert len(fake.calls) == 2
 
 
+def test_a_conversation_too_long_to_finish_says_to_start_a_new_question(
+    core, app_db, monkeypatch
+) -> None:
+    fake = _fake(
+        monkeypatch, "Half", "Half again", budget_reached=True, conversation_full=True
+    )
+
+    first = _ask(core, app_db, "Everything?")
+    _ask(core, app_db, "Everything?")
+
+    assert first.answer == "Half"
+    assert first.answer_status == "partial"
+    assert "new question" in first.status_reason
+    assert "shorter answer" not in first.status_reason
+    assert len(fake.calls) == 2
+
+
 def test_an_answer_the_archive_does_not_hold_is_marked_not_found(
     core, app_db, monkeypatch
 ) -> None:
@@ -876,6 +896,7 @@ def test_a_busy_model_fails_the_ask_in_words_that_say_to_try_again(
     assert not isinstance(caught.value, ProviderOutOfCreditError)
     assert "try again" in str(caught.value).lower()
     assert "upstream" not in str(caught.value)
+    assert caught.value.reason == "busy"
 
 
 def test_a_model_that_turns_the_request_down_fails_the_ask_in_plain_words(
@@ -892,6 +913,54 @@ def test_a_model_that_turns_the_request_down_fails_the_ask_in_plain_words(
 
     assert "AI settings" in str(caught.value)
     assert "upstream" not in str(caught.value)
+    assert caught.value.reason == "turned_down"
+
+
+def _too_long_errors() -> list[Exception]:
+    import anthropic
+    import httpx
+    import openai
+
+    request = httpx.Request("POST", "https://api.example/v1/chat")
+    response = httpx.Response(400, request=request)
+    return [
+        openai.BadRequestError(
+            "Error code: 400",
+            response=response,
+            body={
+                "message": "This model's maximum context length is 128000.",
+                "type": "invalid_request_error",
+                "code": "context_length_exceeded",
+            },
+        ),
+        anthropic.BadRequestError(
+            "Error code: 400",
+            response=response,
+            body={
+                "type": "error",
+                "error": {
+                    "type": "invalid_request_error",
+                    "message": "prompt is too long: 210000 tokens > 200000 maximum",
+                },
+            },
+        ),
+    ]
+
+
+@pytest.mark.parametrize("which", [0, 1], ids=["openai", "anthropic"])
+def test_a_conversation_too_long_to_send_says_to_start_a_new_question(
+    core, app_db, monkeypatch, which
+) -> None:
+    from search.errors import SearchError
+
+    _failing_agent(monkeypatch, _too_long_errors()[which])
+
+    with pytest.raises(SearchError) as caught:
+        _ask(core, app_db, "a query")
+
+    assert caught.value.reason == "too_long"
+    assert "new question" in str(caught.value)
+    assert "AI settings" not in str(caught.value)
 
 
 def test_a_model_refusal_fails_the_ask_asking_for_other_words(
@@ -907,6 +976,7 @@ def test_a_model_refusal_fails_the_ask_asking_for_other_words(
 
     assert "other words" in str(caught.value)
     assert "claude-test" not in str(caught.value)
+    assert caught.value.reason == "refused"
 
 
 def test_a_source_carries_the_passage_the_agent_saw(core, app_db, monkeypatch) -> None:

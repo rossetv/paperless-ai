@@ -216,7 +216,7 @@ def build_api_router(
     is one cap across both. *current_settings* is called per request for the
     Library's Paperless links.
     """
-    router = APIRouter(route_class=_PlainDateRangeRoute)
+    router = APIRouter(route_class=_PlainErrorRoute)
     reader_auth = Depends(require_reader)
     member_auth = Depends(require_member)
 
@@ -399,11 +399,13 @@ def _healthz(settings: Settings, store_reader: StoreReader) -> Response:
     return _health_response(health.state)
 
 
-class _PlainDateRangeRoute(APIRoute):
-    """Answer a reversed date range with a plain-string 422 detail.
+class _PlainErrorRoute(APIRoute):
+    """Answer a reversed date range with a plain-string 422 detail, and a
+    failed answer model with a 502 that says which failure it was.
 
-    The library routes already do; pydantic's list detail would reach the user
-    as "Value error, ...". Every other validation error keeps its list.
+    The library routes already answer a date range so; pydantic's list detail
+    would reach the user as "Value error, ...". Every other validation error
+    keeps its list.
     """
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
@@ -412,6 +414,10 @@ class _PlainDateRangeRoute(APIRoute):
         async def plain_handler(request: Request) -> Response:
             try:
                 return await handler(request)
+            except AnswerModelError as exc:
+                return JSONResponse(
+                    {"detail": str(exc), "reason": exc.reason}, status_code=502
+                )
             except RequestValidationError as exc:
                 if any(
                     isinstance(e.get("ctx", {}).get("error"), ValueError)
@@ -503,9 +509,7 @@ async def _search(
                 raise HTTPException(
                     status_code=503, detail="The search index is not ready"
                 ) from exc
-            if isinstance(
-                exc, (ProviderOutOfCreditError, ToolsUnsupported, AnswerModelError)
-            ):
+            if isinstance(exc, (ProviderOutOfCreditError, ToolsUnsupported)):
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             raise
         # Recorded before the slot is freed so the next waiter's check sees it.
@@ -623,7 +627,9 @@ async def _search_stream(
                 queue.put_nowait, ("error", ("provider", str(exc)))
             )
         except AnswerModelError as exc:
-            loop.call_soon_threadsafe(queue.put_nowait, ("error", ("model", str(exc))))
+            loop.call_soon_threadsafe(
+                queue.put_nowait, ("error", ("model", str(exc), exc.reason))
+            )
         except SchemaNotReadyError:
             # Too late for a 503 once streaming; a distinct frame lets the SPA
             # tell a rebuild from a failure.
@@ -701,8 +707,8 @@ async def _search_stream(
                         line = error_line("internal", "search failed", seq)
                     yield line
                 elif kind == "error":
-                    kind_msg = payload  # (kind, message)
-                    yield error_line(kind_msg[0], kind_msg[1], seq)  # type: ignore[index]
+                    kind_msg = payload  # (kind, message[, reason])
+                    yield error_line(kind_msg[0], kind_msg[1], seq, *kind_msg[2:])  # type: ignore[index]
         finally:
             # Reached early only when the client went away and the body was
             # closed; after the sentinel the agent has already ended.
