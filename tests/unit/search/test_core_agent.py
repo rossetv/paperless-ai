@@ -944,10 +944,26 @@ def _too_long_errors() -> list[Exception]:
                 },
             },
         ),
+        anthropic.BadRequestError(
+            "Error code: 400",
+            response=response,
+            body={
+                "type": "error",
+                "error": {
+                    "type": "invalid_request_error",
+                    "message": (
+                        "input length and `max_tokens` exceed context limit: "
+                        "198000 + 8192 > 200000, decrease input length or `max_tokens`"
+                    ),
+                },
+            },
+        ),
     ]
 
 
-@pytest.mark.parametrize("which", [0, 1], ids=["openai", "anthropic"])
+@pytest.mark.parametrize(
+    "which", [0, 1, 2], ids=["openai", "anthropic", "anthropic-max-tokens"]
+)
 def test_a_conversation_too_long_to_send_says_to_start_a_new_question(
     core, app_db, monkeypatch, which
 ) -> None:

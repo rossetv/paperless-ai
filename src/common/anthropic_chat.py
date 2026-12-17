@@ -290,6 +290,7 @@ def _to_chat_completion(response: Any) -> ChatCompletion:
     text = "".join(
         block.text for block in response.content if getattr(block, "type", "") == "text"
     )
+    # OpenAI's only "incomplete" value is "length"; OCR falls back to the next model on it.
     finish_reason: Literal["stop", "length"] = (
         "length"
         if response.stop_reason in ("max_tokens", "model_context_window_exceeded")
