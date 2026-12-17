@@ -266,7 +266,8 @@ export function Turn({
     if (rail == null || card === undefined || rail.scrollHeight <= rail.clientHeight) return;
     // Only the part of the rail on screen counts: a card in its box but past the screen's edge is not in view.
     const rect = rail.getBoundingClientRect();
-    const top = Math.max(rect.top, 0);
+    // The rail's own sticky offset is the top row's foot: a card never lands beneath it.
+    const top = Math.max(rect.top, Number.parseFloat(getComputedStyle(rail).top) || 0);
     const bottom = Math.min(rect.bottom, window.innerHeight);
     const box = card.getBoundingClientRect();
     if (box.top >= top && box.bottom <= bottom) return;
