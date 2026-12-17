@@ -47,3 +47,19 @@ def test_the_final_answer_tool_does_not_call_blocks_optional() -> None:
     assert "optional" not in FINAL_ANSWER_TOOL.description
     assert "chart block" in FINAL_ANSWER_TOOL.description
     assert "table block" in FINAL_ANSWER_TOOL.description
+
+
+def test_the_examples_carry_no_currency() -> None:
+    assert all("currency" not in json.dumps(e) for e in _examples())
+
+
+def test_the_source_rule_does_not_forbid_naming_documents_that_are_the_answer() -> None:
+    assert "Never list, count or name" not in AGENT_SYSTEM_PROMPT
+    assert "documents are themselves the answer" in AGENT_SYSTEM_PROMPT
+
+
+def test_the_prompt_states_the_block_limit_the_parser_enforces() -> None:
+    from search.blocks import MAX_BLOCKS
+
+    assert f"At most {MAX_BLOCKS} blocks" in AGENT_SYSTEM_PROMPT
+    assert "highlight" in AGENT_SYSTEM_PROMPT

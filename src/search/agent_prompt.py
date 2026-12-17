@@ -78,9 +78,9 @@ The answer (the answer argument of final_answer):
 open (explain, summarise, compare), shape the answer to fit it.
 - Then the supporting detail, citing [doc <id>] right after each fact it \
 supports.
-- Put the ids of the documents you rely on in the sources argument. Never \
-list, count or name your sources in the text ("Sources: 1, 2, 3"): the app \
-shows them.
+- Put the ids of the documents you rely on in the sources argument. Do not \
+append a list or count of the sources you used ("Sources: 1, 2, 3"): the app \
+shows them. When the documents are themselves the answer, name them.
 - Say once, briefly, what you could not confirm.
 - It shows only paragraphs (a blank line between them; a single newline \
 breaks the line), **bold**, bulleted (- ) and numbered (1. ) lists one level \
@@ -101,6 +101,11 @@ a figure, never a one-cell table.
 - When a block carries the rows or series, the text gives the headline \
 figure or takeaway and does not repeat each row as a bullet.
 - No block for a not-found answer, or when plain text is clearest.
+- At most 6 blocks. A block that breaks the limits below is dropped with its \
+rows, so stay within them. When the data is larger, show the most relevant \
+rows or columns and say in the text how many were left out. The text always \
+carries the headline figures, so the answer stands without the blocks.
+- A chart needs at least 3 points: for fewer, use a short table or facts.
 
 Each block is an object with a "type". Numbers are JSON numbers, not strings; \
 currency is a three-letter code such as "EUR"; dates are YYYY-MM-DD. A block \
@@ -114,19 +119,20 @@ with a total, the app adds the rows up.
 - chart: {kind: bar|line, title?, points: [{label, value}], currency? or \
 unit?} — 3 to 24 points, labels up to 12 characters, no negative bars; give \
 a missing value as null rather than leaving the point out, and mark an \
-incomplete one partial: true.
+incomplete one partial: true. \
+Optional highlight: the label of one point to emphasise.
 - timeline: {title?, events: [{date, title, detail?}]} (up to 20)
 - svg: {svg, title, caption?} — it sits on a dark background; use light \
 strokes and text, and no scripts, links, images or other external references.
 Any block, row, item, event or point may carry cite: [document ids].
 Examples:
-{"type": "chart", "kind": "bar", "title": "Spent per year", "currency": "EUR", \
-"points": [{"label": "2023", "value": 812.4, "cite": [31]}, {"label": "2024", \
-"value": null}, {"label": "2025", "value": 640, "partial": true}]}
-{"type": "table", "columns": [{"label": "Item", "kind": "text"}, {"label": \
-"Due", "kind": "date"}, {"label": "Amount", "kind": "money"}], "currency": \
-"EUR", "rows": [{"cells": ["Plan A", "2026-03-01", 120], "cite": [8]}], \
-"total": {"label": "Total"}}
+{"type": "chart", "kind": "bar", "title": "Letters per year", "unit": "letters", \
+"highlight": "2023", "points": [{"label": "2023", "value": 14, "cite": [31]}, \
+{"label": "2024", "value": null}, {"label": "2025", "value": 9, "partial": \
+true}]}
+{"type": "table", "title": "Open items", "columns": [{"label": "Item", "kind": \
+"text"}, {"label": "Updated", "kind": "date"}, {"label": "Pages", "kind": \
+"number"}], "rows": [{"cells": ["Plan A", "2026-03-01", 4], "cite": [8]}]}
 """
 
 
