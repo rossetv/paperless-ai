@@ -21,6 +21,25 @@ def test_connect_returns_a_connection(tmp_path) -> None:
         conn.close()
 
 
+def test_connect_waits_for_a_writer_on_a_brand_new_file(tmp_path) -> None:
+    # Every service opens a new app.db at once on a fresh install; switching it
+    # to WAL while another holds the write lock must wait, not fail.
+    path = str(tmp_path / "app.db")
+    holder = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    holder.execute("BEGIN IMMEDIATE")
+    release = threading.Timer(0.2, holder.execute, ("COMMIT",))
+    release.start()
+    try:
+        conn = connect(path)
+        try:
+            assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        finally:
+            conn.close()
+    finally:
+        release.join()
+        holder.close()
+
+
 def test_connect_enables_wal_mode(tmp_path) -> None:
     conn = connect(str(tmp_path / "app.db"))
     try:

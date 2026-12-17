@@ -7,7 +7,11 @@ import sqlite3
 # sqlite_vec ships no type stubs.
 import sqlite_vec  # type: ignore[import-untyped]
 
+from appdb.connection import enable_wal
 from store.migrations import run_migrations
+
+# A contended write waits this long for the lock, then raises OperationalError.
+_BUSY_TIMEOUT_MS = 5000
 
 # Must equal the highest version in store.migrations.MIGRATIONS.
 SCHEMA_VERSION: int = 2
@@ -92,6 +96,7 @@ def connect(db_path: str) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
 
+    conn.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
     conn.enable_load_extension(True)
     sqlite_vec.load(conn)
     conn.enable_load_extension(False)
@@ -101,12 +106,11 @@ def connect(db_path: str) -> sqlite3.Connection:
     # Must precede journal_mode=WAL; SQLite only honours it on an empty file.
     conn.execute("PRAGMA page_size=8192")
     # WAL: one writer plus concurrent readers across processes.
-    conn.execute("PRAGMA journal_mode=WAL")
+    enable_wal(conn, _BUSY_TIMEOUT_MS)
     # Safe with WAL: a crash can lose the last checkpoint, never a commit.
     conn.execute("PRAGMA synchronous=NORMAL")
     # Needed for ON DELETE CASCADE.
     conn.execute("PRAGMA foreign_keys=ON")
-    conn.execute("PRAGMA busy_timeout=5000")
 
     # Every query brute-force scans every embedding, so these trade memory for
     # read throughput (~93ms -> ~56ms per scan over 40k chunks, warm cache).
