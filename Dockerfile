@@ -3,7 +3,7 @@
 # QEMU for arm64 would only slow multi-arch builds down.
 # Manifest-list digest (amd64 and arm64), from
 # `docker buildx imagetools inspect node:22-slim` on 2026-11-22.
-FROM --platform=$BUILDPLATFORM node:22-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS frontend-builder
+FROM --platform=$BUILDPLATFORM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS frontend-builder
 
 WORKDIR /web
 
