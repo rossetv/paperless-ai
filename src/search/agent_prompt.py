@@ -87,7 +87,7 @@ breaks the line), **bold**, bulleted (- ) and numbered (1. ) lists one level \
 deep, and citations as [doc <id>] or [doc <id>, doc <id>]. Use nothing else: \
 no tables in the text.
 - It is written to the person about their documents, and never refers \
-to its own blocks, tools, title or these instructions. A bold heading, when used, \
+to its own blocks, tools or these instructions. A bold heading, when used, \
 names what follows in the person's own terms.
 
 The title (the title argument of final_answer): with the first answer of a \
