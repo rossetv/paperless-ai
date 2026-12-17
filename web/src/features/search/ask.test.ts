@@ -189,16 +189,18 @@ describe('readAnswer', () => {
     ]);
   });
 
-  it('reads a pipe table: header, separator, then rows padded or cut to the header', () => {
-    const text = 'The totals:\n| Year | Total |\n|---|--:|\n| 2029 | 40 EUR [doc 7] |\n| 2030 |\n| 2031 | 9 | extra |';
+  it('reads a pipe table: header, separator, then rows padded to the widest row', () => {
+    const text = 'The totals:\n| Year | Total |\n|---|--:|\n| 2029 | 40 EUR [doc 7] |\n| 2030 |\n| 2031 | 9 | extra [doc 9] |';
     const blocks = readAnswer(text, sources);
     expect(blocks.map((b) => b.kind)).toEqual(['paragraph', 'table']);
     const table = blocks[1];
     if (table?.kind !== 'table') throw new Error('no table');
-    expect(table.head.map((cell) => cell.map((u) => u.word?.text).join(' '))).toEqual(['Year', 'Total']);
-    expect(table.rows.map((row) => row.length)).toEqual([2, 2, 2]);
+    expect(table.head.map((cell) => cell.map((u) => u.word?.text).join(' '))).toEqual(['Year', 'Total', '']);
+    expect(table.rows.map((row) => row.length)).toEqual([3, 3, 3]);
     expect(table.rows[0]?.[1]?.at(-1)?.cites.map((c) => c.n)).toEqual([1]);
     expect(table.rows[1]?.[1]).toEqual([]);
+    expect(table.rows[2]?.[2]?.map((u) => u.word?.text)).toEqual(['extra']);
+    expect(table.rows[2]?.[2]?.at(-1)?.cites.map((c) => c.n)).toEqual([2]);
   });
 
   it('keeps pipe lines with no separator row under them as text', () => {

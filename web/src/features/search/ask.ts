@@ -120,7 +120,7 @@ export type TextBlock =
   | { kind: 'heading'; units: Unit[] }
   /** One unit list per item; a numbered list counts on from `start`. */
   | { kind: 'list'; ordered: boolean; start: number; items: Unit[][] }
-  /** One unit list per cell; every row has as many cells as the head. */
+  /** One unit list per cell; the head and every row are as wide as the widest row. */
   | { kind: 'table'; head: Unit[][]; rows: Unit[][][] };
 
 type ListBlock = Extract<TextBlock, { kind: 'list' }>;
@@ -201,15 +201,18 @@ export function readAnswer(
     // A table: a pipe row with a separator row of as many cells under it.
     const head = pipeCells(line);
     if (head !== null && isSeparator(pipeCells(lines[i + 1] ?? ''), head.length)) {
-      const rows: Unit[][][] = [];
+      const cellRows: string[][] = [];
       i += 2;
       for (; i < lines.length; i++) {
         const cells = lines[i]?.trim() === '' ? null : pipeCells(lines[i] ?? '');
         if (cells === null) break;
-        rows.push(head.map((_, c) => read(cells[c] ?? '')));
+        cellRows.push(cells);
       }
       i--;
-      push({ kind: 'table', head: head.map(read), rows });
+      // As wide as its widest row, so a row longer than the head loses none of its words.
+      const width = Math.max(head.length, ...cellRows.map((cells) => cells.length));
+      const widen = (cells: string[]): Unit[][] => Array.from({ length: width }, (_, c) => read(cells[c] ?? ''));
+      push({ kind: 'table', head: widen(head), rows: cellRows.map(widen) });
       continue;
     }
     const kind = lineKind(line);
