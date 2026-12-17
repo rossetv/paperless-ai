@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -19,6 +20,26 @@ class RowVanishedError(Exception):
 
 # A contended write waits this long for the lock, then raises OperationalError.
 _BUSY_TIMEOUT_MS = 5000
+_WAL_RETRY_PAUSE_S = 0.05
+
+
+def enable_wal(conn: sqlite3.Connection, busy_timeout_ms: int) -> None:
+    """Switch *conn*'s database to WAL, waiting up to *busy_timeout_ms* for a
+    writer that holds the lock.
+
+    On a brand-new file SQLite answers the switch with "database is locked" at
+    once, without the busy handler, while another connection holds the write
+    lock, as when several services open a new database together.
+    """
+    deadline = time.monotonic() + busy_timeout_ms / 1000
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) or time.monotonic() >= deadline:
+                raise
+        time.sleep(_WAL_RETRY_PAUSE_S)
 
 
 def utc_now_iso() -> str:
@@ -40,9 +61,10 @@ def connect(db_path: str) -> sqlite3.Connection:
     # a connection is never shared between requests.
     conn = sqlite3.connect(db_path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
 
     # The daemons read this database while the search server writes it.
-    conn.execute("PRAGMA journal_mode=WAL")
+    enable_wal(conn, _BUSY_TIMEOUT_MS)
     # NORMAL durability is safe under WAL: a crash can lose the last
     # checkpoint but never corrupts a committed transaction.
     conn.execute("PRAGMA synchronous=NORMAL")
@@ -51,7 +73,6 @@ def connect(db_path: str) -> sqlite3.Connection:
     # Zero deleted and overwritten content, so a removed secret or session
     # token does not linger in free pages.
     conn.execute("PRAGMA secure_delete=ON")
-    conn.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
 
     return conn
 

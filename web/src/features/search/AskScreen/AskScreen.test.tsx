@@ -12,6 +12,10 @@ vi.mock('../../../api/client', async (importOriginal) => ({
   streamSearch: vi.fn(),
   parseNdjson: vi.fn(),
   request: vi.fn(),
+  getConversations: vi.fn(),
+  getConversation: vi.fn(),
+  renameConversation: vi.fn(),
+  deleteConversation: vi.fn(),
   getStats: vi.fn(() => Promise.resolve({ document_count: 2421, last_reconcile_at: lastReconcile })),
 }));
 
@@ -48,12 +52,50 @@ vi.mock('../../../api/readiness', async (importOriginal) => ({
   }),
 }));
 
-import { ApiError, Unauthenticated, parseNdjson, request, streamSearch } from '../../../api/client';
+import {
+  ApiError,
+  Unauthenticated,
+  deleteConversation,
+  getConversation,
+  getConversations,
+  parseNdjson,
+  renameConversation,
+  request,
+  streamSearch,
+} from '../../../api/client';
+import type { ConversationResponse, ConversationSummary } from '../../../api/types';
 import { AskScreen } from './AskScreen';
 
 const mockStream = streamSearch as ReturnType<typeof vi.fn>;
 const mockParse = parseNdjson as ReturnType<typeof vi.fn>;
 const mockRequest = request as ReturnType<typeof vi.fn>;
+const mockList = getConversations as ReturnType<typeof vi.fn>;
+const mockConversation = getConversation as ReturnType<typeof vi.fn>;
+const mockRename = renameConversation as ReturnType<typeof vi.fn>;
+const mockDelete = deleteConversation as ReturnType<typeof vi.fn>;
+
+function summary(n: number, overrides: Partial<ConversationSummary> = {}): ConversationSummary {
+  return { id: `c-${n}`, title: `Conversation ${n}`, questions: n, created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-01T10:00:00Z', ...overrides };
+}
+
+/** The stored home insurance thread: a first answer kept as text only, then a full one. */
+function storedThread(): ConversationResponse {
+  return {
+  id: 'c-9',
+  title: 'Home insurance excess',
+  created_at: '2026-12-01T10:00:00Z',
+  updated_at: '2026-12-01T10:05:00Z',
+  turns: [
+    { question: 'Who insures the house?', answer: 'Harbour Mutual insures it.', result: null, filters: null },
+    {
+      question: 'How much was the bill?',
+      answer: 'The bill was 120.00 EUR [7].',
+      result: answer({ conversation_id: null }),
+      filters: { tag_ids: [3], document_ids: [7] },
+    },
+  ],
+  };
+}
 
 const BILL: AskSource = {
   document_id: 7,
@@ -155,6 +197,13 @@ beforeEach(() => {
   mockStream.mockReset();
   mockParse.mockReset();
   mockRequest.mockReset();
+  mockList.mockReset();
+  mockList.mockResolvedValue({ conversations: [] });
+  mockConversation.mockReset();
+  mockConversation.mockImplementation(() => Promise.resolve(storedThread()));
+  mockRename.mockReset();
+  mockDelete.mockReset();
+  mockDelete.mockResolvedValue(undefined);
   mockRequest.mockImplementation((url: string) =>
     url.endsWith('/api/suggestions')
       ? Promise.resolve({
@@ -678,12 +727,163 @@ describe('AskScreen', () => {
     expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Needs a little more detail');
   });
 
-  it('asks a recent question again from the start', async () => {
-    recentSearches = [{ query: 'When does the boiler warranty end?', created_at: '2026-12-01T10:00:00Z' }];
-    answers(answer());
+  it('lists the five latest conversations by name, questions and last activity, and Show all pages through the rest', async () => {
+    mockList.mockImplementation((limit: number, offset = 0) =>
+      Promise.resolve({ conversations: Array.from({ length: Math.max(0, Math.min(limit, 25 - offset)) }, (_, i) => summary(offset + i + 1)) }),
+    );
     renderAsk();
-    await userEvent.setup().click(screen.getByRole('button', { name: /When does the boiler warranty end\?/ }));
-    expect(sentBodies()[0]?.query).toBe('When does the boiler warranty end?');
+    const list = await screen.findByRole('region', { name: 'Conversations' });
+    const rows = within(list).getAllByRole('link');
+    expect(rows).toHaveLength(5);
+    expect(rows[0]).toHaveTextContent('Conversation 1');
+    expect(rows[0]).toHaveTextContent('1 question ·');
+    expect(rows[1]).toHaveTextContent('2 questions ·');
+    expect(rows[0]).toHaveAttribute('href', '/?c=c-1');
+
+    const user = userEvent.setup();
+    await user.click(within(list).getByRole('button', { name: 'Show all' }));
+    await waitFor(() => expect(within(list).getAllByRole('link')).toHaveLength(20));
+    await user.click(within(list).getByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(within(list).getAllByRole('link')).toHaveLength(25));
+    expect(mockList).toHaveBeenLastCalledWith(20, 20);
+    expect(within(list).queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+  });
+
+  it('opens a stored conversation whole from its link, with no question asked', async () => {
+    const { container } = renderAsk('/?c=c-9');
+    const turns = await screen.findAllByRole('article');
+    expect(turns).toHaveLength(2);
+    expect(mockStream).not.toHaveBeenCalled();
+    expect(screen.getByRole('heading', { level: 1, name: 'Home insurance excess' })).toBeInTheDocument();
+    // A turn kept as text only shows its question and words, and nothing it no longer has.
+    expect(turns[0]).toHaveTextContent('Who insures the house?');
+    expect(turns[0]).toHaveTextContent('Harbour Mutual insures it.');
+    expect(within(turns[0] as HTMLElement).queryByText(/Replied|Answered/)).not.toBeInTheDocument();
+    // The stored answer shows as it did live, sources and cost line included.
+    expect(within(turns[1] as HTMLElement).getByText(/Answered from 1 document/)).toBeInTheDocument();
+    expect(within(turns[1] as HTMLElement).getByRole('region', { name: 'Sources' })).toBeInTheDocument();
+    // The link then holds the newest question and its scope, so the thread reads as it was asked.
+    await waitFor(() => expect(screen.getByTestId('url')).toHaveTextContent('?q=How+much+was+the+bill%3F&tag=3&doc=7&c=c-9'));
+    expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Answered from 1 document');
+  });
+
+  it('does not show a conversation named by its first question twice, and still names it to assistive tech', async () => {
+    mockConversation.mockResolvedValue({ ...storedThread(), title: 'Who insures the house?' });
+    renderAsk('/?c=c-9');
+    const [first] = await screen.findAllByRole('article');
+    const shown = screen.getAllByText('Who insures the house?').filter((text) => text.closest('.visually-hidden') === null);
+    expect(shown).toEqual([within(first as HTMLElement).getByText('Who insures the house?')]);
+    expect(screen.getByRole('heading', { level: 1, name: 'Who insures the house?' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rename or delete “Who insures the house?”' })).toBeInTheDocument();
+  });
+
+  it('continues an opened conversation with a follow-up', async () => {
+    answers(answer({ conversation_id: 'c-9' }));
+    renderAsk('/?c=c-9');
+    await waitFor(() => expect(screen.getByTestId('url')).toHaveTextContent('c=c-9'));
+    await screen.findByRole('textbox', { name: 'Ask about this document' });
+    await ask('And the car?', 'Ask about this document');
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(1));
+    expect(sentBodies()[0]).toMatchObject({ conversation_id: 'c-9', history: [{ question: 'Who insures the house?' }, { question: 'How much was the bill?' }] });
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3));
+    expect(screen.getByTestId('url')).toHaveTextContent('c=c-9');
+  });
+
+  it('does not read an open thread back after each answer, and takes its new name and count from the list', async () => {
+    answers(answer({ conversation_id: 'c-9' }));
+    renderAsk('/?c=c-9');
+    await waitFor(() => expect(screen.getByTestId('url')).toHaveTextContent('c=c-9'));
+    await screen.findByRole('textbox', { name: 'Ask about this document' });
+    expect(mockConversation).toHaveBeenCalledTimes(1);
+
+    mockList.mockResolvedValue({ conversations: [summary(9, { title: 'Home and car cover', questions: 3 })] });
+    await ask('And the car?', 'Ask about this document');
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Home and car cover' })).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Rename or delete “Home and car cover”' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    expect(await screen.findByRole('dialog', { name: 'Delete conversation' })).toHaveTextContent('its 3 questions');
+    expect(mockConversation).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the conversation in the link once the first answer does, and drops it when a follow-up finds it deleted', async () => {
+    answers(answer({ conversation_id: 'c-1' }), answer({ conversation_id: null }), answer({ conversation_id: 'c-2' }));
+    renderAsk();
+    await ask('How much was the bill?');
+    await waitFor(() => expect(screen.getByTestId('url')).toHaveTextContent('?q=How+much+was+the+bill%3F&c=c-1'));
+
+    await ask('And the car?', 'Ask a follow-up');
+    await waitFor(() => expect(screen.getAllByText(/Answered from 1 document/)).toHaveLength(2));
+    await waitFor(() => expect(screen.getByTestId('url')).not.toHaveTextContent('c='));
+
+    await ask('And the van?', 'Ask a follow-up');
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(3));
+    expect(sentBodies()[2]).not.toHaveProperty('conversation_id');
+    // The new conversation the server started goes in the link, and the thread stays as it is.
+    await waitFor(() => expect(screen.getByTestId('url')).toHaveTextContent('c=c-2'));
+    expect(screen.getAllByRole('article')).toHaveLength(3);
+  });
+
+  it('says calmly when a conversation is not there, and offers a new question', async () => {
+    mockConversation.mockRejectedValue(new ApiError(404, undefined, 'Conversation not found'));
+    renderAsk('/?c=gone');
+    expect(await screen.findByText('This conversation is not here any more')).toBeInTheDocument();
+    expect(mockStream).not.toHaveBeenCalled();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'New question' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Ask your documents' })).toBeInTheDocument();
+    expect(screen.getByTestId('url')).toHaveTextContent(/^$/);
+  });
+
+  it('deletes the open conversation only once confirmed, then goes home', async () => {
+    renderAsk('/?c=c-9');
+    await screen.findAllByRole('article');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Rename or delete “Home insurance excess”' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete conversation' });
+    expect(dialog).toHaveTextContent('This conversation and its 2 questions will be deleted.');
+    expect(mockDelete).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('c-9', expect.anything()));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Ask your documents' })).toBeInTheDocument();
+    expect(screen.getByTestId('url')).toHaveTextContent(/^$/);
+  });
+
+  it('renames a conversation in place, saying what the server refuses', async () => {
+    mockList.mockResolvedValue({ conversations: [summary(1, { title: 'Boiler warranty' })] });
+    mockRename
+      .mockRejectedValueOnce(new ApiError(422, undefined, 'Value error, title must be at most 80 characters'))
+      .mockResolvedValueOnce(summary(1, { title: 'Boiler' }));
+    renderAsk();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Rename or delete “Boiler warranty”' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    const field = screen.getByRole('textbox', { name: 'Conversation name' });
+    await user.clear(field);
+    await user.type(field, 'x'.repeat(81) + '{Enter}');
+    expect(await screen.findByText('Title must be at most 80 characters')).toBeInTheDocument();
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+
+    mockList.mockResolvedValue({ conversations: [summary(1, { title: 'Boiler' })] });
+    await user.clear(field);
+    await user.type(field, 'Boiler{Enter}');
+    expect(mockRename).toHaveBeenLastCalledWith('c-1', 'Boiler');
+    expect(await screen.findByRole('link', { name: /^Boiler/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rename or delete “Boiler”' })).toHaveFocus();
+  });
+
+  it('leaves a rename with Escape, keeping the name it had', async () => {
+    mockList.mockResolvedValue({ conversations: [summary(1, { title: 'Boiler warranty' })] });
+    renderAsk();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Rename or delete “Boiler warranty”' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    await user.type(screen.getByRole('textbox', { name: 'Conversation name' }), 'changed{Escape}');
+    expect(screen.queryByRole('textbox', { name: 'Conversation name' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^Boiler warranty/ })).toBeInTheDocument();
+    expect(mockRename).not.toHaveBeenCalled();
   });
 
   it('starts a new question and can go back to the last answer without asking again', async () => {

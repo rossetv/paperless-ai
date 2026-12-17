@@ -2,6 +2,7 @@
 
 export * from './hooks/keys';
 export * from './hooks/search';
+export * from './hooks/conversations';
 export * from './hooks/auth';
 export * from './hooks/access';
 export * from './hooks/settings';

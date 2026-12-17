@@ -112,6 +112,48 @@
   font-variant-numeric: tabular-nums;
 }
 
+.group-title {
+  margin: 0;
+  font: inherit;
+}
+
+/* Show all sits level with the head's words, a quiet link until it is pointed at. */
+.group-action {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--colour-text-secondary);
+  cursor: pointer;
+  transition: color var(--duration-quick) var(--easing-out);
+}
+
+/* A full touch target, wider than the words. */
+.group-action::after {
+  content: "";
+  position: absolute;
+  inset: calc((var(--size-touch) - 1lh) / -2) calc(var(--space-12) * -1);
+}
+
+.group-action:focus-visible {
+  border-radius: var(--radius-item);
+  outline: var(--focus-ring);
+  outline-offset: var(--space-4);
+}
+
+@media (hover: hover) {
+  .group-action:hover {
+    color: var(--colour-text-strong);
+  }
+}
+
+.group-more {
+  margin-top: var(--space-12);
+}
+
+
 .list {
   margin: 0;
   padding: 0;
@@ -267,6 +309,7 @@
 
   .row,
   .last,
+  .group-action,
   .row-note,
   .row-arrow,
   .list li::before {
@@ -325,6 +368,10 @@
   .row-arrow {
     display: none;
   }
+
+  .group-more {
+    width: 100%;
+  }
 }
 
 .setup {
@@ -341,4 +388,23 @@
 
 .setup a:hover {
   color: var(--colour-text-primary);
+}
+
+/* A conversation's row keeps its Rename and Delete at its end. */
+.conversation {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0 calc(var(--space-12) * -1);
+}
+
+.conversation .row {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  margin: 0;
+}
+
+.renaming {
+  padding: var(--space-8) 0;
 }

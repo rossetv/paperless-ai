@@ -33,8 +33,9 @@
   contain: size;
   align-self: stretch;
 
-  /* On a short window the cap wins over the least height, so the rail never runs past the follow-up field. */
-  --rail-cap: calc(100dvh - var(--safe-top) - var(--space-96) - var(--safe-bottom) - var(--space-28) - var(--size-bar) - var(--space-16));
+  /* On a short window the cap wins over the least height, so the rail never runs past the follow-up field;
+     a turn set further down the page by a line above it (--rail-lead) keeps that much more room. */
+  --rail-cap: calc(100dvh - var(--safe-top) - var(--space-96) - var(--rail-lead, 0px) - var(--safe-bottom) - var(--space-28) - var(--size-bar) - var(--space-16));
 
   min-height: min(calc(var(--space-128) * 3), var(--rail-cap));
   max-height: var(--rail-cap);

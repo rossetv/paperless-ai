@@ -33,6 +33,7 @@ function buildParams(
   filters: FilterRequest,
   documentIds: readonly number[],
   aboutIds: readonly number[] | null = null,
+  conversationId: string | null = null,
 ): URLSearchParams {
   const params = new URLSearchParams();
   if (query !== '') params.set('q', query);
@@ -54,7 +55,13 @@ function buildParams(
       for (const id of next) params.append('about', String(id));
     }
   }
+  if (conversationId !== null) params.set('c', conversationId);
   return params;
+}
+
+/** The Ask path that opens a stored conversation, as `/?c=…`. */
+export function conversationPath(id: string): string {
+  return `/?${new URLSearchParams({ c: id }).toString()}`;
 }
 
 /** The Ask path for a question, as `/?q=…`. */
@@ -70,6 +77,8 @@ export interface SetQueryOptions {
   documentIds?: readonly number[];
   /** The documents the next question is kept to, when not the ones asked about; none when omitted. */
   aboutIds?: readonly number[];
+  /** The stored conversation the thread is, null for none; the current one when omitted. */
+  conversationId?: string | null;
   /** Replaces the history entry instead of adding one, as a follow-up in the same thread does. */
   replace?: boolean;
 }
@@ -81,6 +90,8 @@ export interface SearchUrlState {
   documentIds: number[];
   /** The scope set for the next question, which the answer on screen was not asked under; null when unset. */
   aboutIds: number[] | null;
+  /** The stored conversation on screen, from `c`; null when none. */
+  conversationId: string | null;
   /** Trims the query and keeps the current filters. */
   setQuery: (next: string, options?: SetQueryOptions) => void;
   /** Keeps the current query and document scope. */
@@ -102,21 +113,25 @@ export function useSearchUrlState(): SearchUrlState {
   const documentIds = useMemo(() => documentIdsOf(searchParams), [searchParams]);
 
   const aboutIds = useMemo(() => aboutIdsOf(searchParams), [searchParams]);
+  const conversation = searchParams.get('c');
+  const conversationId = conversation === null || conversation === '' ? null : conversation;
 
   const setQuery = useCallback(
     (next: string, options: SetQueryOptions = {}) => {
-      setSearchParams(buildParams(next.trim(), options.filters ?? filters, options.documentIds ?? documentIds, options.aboutIds ?? null), {
-        replace: options.replace === true,
-      });
+      const conversationOption = options.conversationId === undefined ? conversationId : options.conversationId;
+      setSearchParams(
+        buildParams(next.trim(), options.filters ?? filters, options.documentIds ?? documentIds, options.aboutIds ?? null, conversationOption),
+        { replace: options.replace === true },
+      );
     },
-    [setSearchParams, filters, documentIds],
+    [setSearchParams, filters, documentIds, conversationId],
   );
 
   const setFilters = useCallback(
     (next: FilterRequest) => {
-      setSearchParams(buildParams(query, next, documentIds, aboutIds));
+      setSearchParams(buildParams(query, next, documentIds, aboutIds, conversationId));
     },
-    [setSearchParams, query, documentIds, aboutIds],
+    [setSearchParams, query, documentIds, aboutIds, conversationId],
   );
 
   const searchString = searchParams.toString();
@@ -125,6 +140,7 @@ export function useSearchUrlState(): SearchUrlState {
     filters,
     documentIds,
     aboutIds,
+    conversationId,
     setQuery,
     setFilters,
     searchString: searchString === '' ? '' : `?${searchString}`,

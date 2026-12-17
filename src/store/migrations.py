@@ -78,16 +78,8 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
 ]
 
 
-def run_migrations(conn: sqlite3.Connection) -> None:
-    """Apply all pending migrations to *conn* and advance schema_version.
-
-    Raises:
-        StoreError: The stored schema_version is newer than any known migration,
-            i.e. the database was written by a newer version of the code.
-    """
-    current_version = _read_schema_version(conn)
-    max_known_version = MIGRATIONS[-1][0]
-
+def _check_known(current_version: int, max_known_version: int) -> None:
+    """Raise StoreError when the stored version is newer than any migration."""
     if current_version > max_known_version:
         raise StoreError(
             f"Database schema_version {current_version} is higher than the "
@@ -96,19 +88,51 @@ def run_migrations(conn: sqlite3.Connection) -> None:
             "Upgrade the application before using this database."
         )
 
-    pending = [(v, fn) for v, fn in MIGRATIONS if v > current_version]
 
-    for version, migration_fn in pending:
-        log.info(
-            "store.migration_applied",
-            version=version,
-            previous_version=current_version,
-        )
-        # Explicit BEGIN: under sqlite3's legacy transaction handling DDL opens
-        # no implicit transaction, so each statement would autocommit and a
-        # failure would leave the schema half-applied.
-        conn.execute("BEGIN")
+def run_migrations(conn: sqlite3.Connection) -> None:
+    """Apply all pending migrations to *conn* and advance schema_version.
+
+    Each migration runs in its own transaction together with its version bump,
+    and a pending migration is applied after re-reading the version under the
+    write lock, so when several processes open the store at once each is
+    applied by one of them only; the others wait (up to the connection's busy
+    timeout) and find it done. An up-to-date database takes no lock.
+
+    Raises:
+        StoreError: The stored schema_version is newer than any known migration,
+            i.e. the database was written by a newer version of the code.
+    """
+    max_known_version = MIGRATIONS[-1][0]
+    while True:
+        # An up-to-date database is the common case (every settings load calls
+        # this), so it is recognised without the write lock and never queues
+        # behind another writer.
+        current_version = _read_schema_version(conn)
+        _check_known(current_version, max_known_version)
+        if current_version == max_known_version:
+            return
+        # BEGIN IMMEDIATE takes the write lock, and the version is read again
+        # under it, so no other process can apply the same migration in
+        # between. An explicit BEGIN is needed anyway: under the sqlite3
+        # module's legacy transaction handling a DDL statement triggers no
+        # implicit BEGIN, so each statement would autocommit and a failure
+        # would leave the schema half-applied.
+        conn.execute("BEGIN IMMEDIATE")
         try:
+            current_version = _read_schema_version(conn)
+            _check_known(current_version, max_known_version)
+            pending = next(
+                ((v, fn) for v, fn in MIGRATIONS if v > current_version), None
+            )
+            if pending is None:
+                conn.rollback()
+                return
+            version, migration_fn = pending
+            log.info(
+                "store.migration_applied",
+                version=version,
+                previous_version=current_version,
+            )
             migration_fn(conn)
             # Same transaction, so a crash rolls back the version with the DDL.
             conn.execute(
@@ -117,9 +141,9 @@ def run_migrations(conn: sqlite3.Connection) -> None:
             )
             conn.commit()
         except BaseException:
-            conn.rollback()
+            if conn.in_transaction:
+                conn.rollback()
             raise
-        current_version = version
 
 
 # Second keyword index over the same chunk text, with the porter stemmer over

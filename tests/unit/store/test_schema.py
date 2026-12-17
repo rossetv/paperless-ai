@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -311,3 +312,22 @@ class TestDataclassImmutability:
         )
         with pytest.raises(FrozenInstanceError):
             obj.document_count = 1  # type: ignore[misc]
+
+
+def test_connect_waits_for_a_writer_on_a_brand_new_file(tmp_path) -> None:
+    # Processes opening a new index at once: switching it to WAL while another
+    # holds the write lock must wait, not fail.
+    path = str(tmp_path / "index.db")
+    holder = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    holder.execute("BEGIN IMMEDIATE")
+    release = threading.Timer(0.2, holder.execute, ("COMMIT",))
+    release.start()
+    try:
+        conn = connect(path)
+        try:
+            assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        finally:
+            conn.close()
+    finally:
+        release.join()
+        holder.close()

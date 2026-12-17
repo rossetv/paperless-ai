@@ -239,7 +239,13 @@ def test_a_rename_wins_over_a_later_title_and_keeps_the_version(tmp_path) -> Non
     assert conversations.rename(conn, cid, ALICE, "My lease") is True
     # An answer written meanwhile still saves into the same conversation.
     assert conversations.save(
-        conn, cid, ALICE, [], [], title="Model title", expected_version=before.version
+        conn,
+        cid,
+        ALICE,
+        [],
+        before.turns,
+        title="Model title",
+        expected_version=before.version,
     )
 
     found = conversations.summary(conn, cid, ALICE)
@@ -277,6 +283,19 @@ def test_summaries_are_the_accounts_own_newest_first_with_a_fallback_title(
     assert [s.id for s in conversations.summaries(conn, ALICE, limit=1, offset=1)] == [
         older
     ]
+
+
+def test_a_conversation_never_saved_is_neither_listed_nor_summarised(
+    tmp_path,
+) -> None:
+    conn = _db(tmp_path)
+    unsaved = conversations.create(conn, ALICE, now=_NOON)
+    saved = conversations.create(conn, ALICE, now=_NOON)
+    conversations.save(conn, saved, ALICE, [], [{"question": "Q?", "answer": "a"}])
+
+    assert [s.id for s in conversations.summaries(conn, ALICE, limit=10)] == [saved]
+    assert conversations.summary(conn, unsaved, ALICE) is None
+    assert conversations.summary(conn, saved, ALICE) is not None
 
 
 def test_rename_delete_and_turns_refuse_another_accounts_conversation(
