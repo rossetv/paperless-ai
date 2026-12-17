@@ -454,7 +454,7 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
           {
             key: 'CONVERSATION_RETENTION_DAYS',
             label: 'Delete conversations not used for',
-            hint: "Deleted conversations can't be recovered. Your documents are never touched.",
+            hint: "Deleted conversations can't be recovered. Your documents are never touched. Each account keeps at most its newest 200.",
             control: {
               kind: 'select',
               fallback: 7,

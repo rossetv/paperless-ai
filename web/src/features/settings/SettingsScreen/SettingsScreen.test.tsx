@@ -304,13 +304,14 @@ describe('SettingsScreen', () => {
 
   it('choosing a conversation retention sends it as a string', async () => {
     mockFetchSequence([
-      { status: 200, body: toSettingsBody(SETTINGS) },
+      { status: 200, body: toSettingsBody({ ...SETTINGS, CONVERSATION_RETENTION_DAYS: 30 }) },
       { status: 200, body: toSettingsBody({ ...SETTINGS, CONVERSATION_RETENTION_DAYS: 90 }) },
     ]);
     renderScreen();
     const select = await screen.findByRole('combobox', { name: 'Delete conversations not used for' });
-    expect(select).toHaveValue('7');
+    expect(select).toHaveValue('30');
     await userEvent.selectOptions(select, '90 days');
+    expect(select).toHaveValue('90');
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await waitFor(() => {
       const calls = (fetch as ReturnType<typeof vi.fn>).mock.calls;
