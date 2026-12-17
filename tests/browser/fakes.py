@@ -544,7 +544,9 @@ def embed(text: str, dims: int = DEFAULT_DIMENSIONS) -> list[float]:
 
 
 _MONTH = re.compile(r"\b(?:from|in) ([A-Z][a-z]+) (\d{4})\b")
-_TODAY_LINE = re.compile(r"\AToday's date is [^\n]*\n\n")
+_TODAY_LINE = re.compile(
+    r"\AToday's date is [^\n]*\n(?:The person asking is [^\n]*\n)?\n"
+)
 _DOC_MARK = re.compile(r"\[(\d+)\]")
 
 # One model turn the fake plays: its text and the tool calls it makes.
@@ -603,7 +605,7 @@ def _play(
 
 
 def _question(text: str) -> str:
-    """The question of a user message: the text after its date line."""
+    """The question of a user message: the text after its date and asker lines."""
     return _TODAY_LINE.sub("", text, count=1).strip()
 
 

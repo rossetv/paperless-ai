@@ -14,6 +14,7 @@ import anthropic
 import openai
 import pytest
 
+from search.agent_prompt import user_message
 from search.blocks import validate_agent_blocks
 from tests.browser.fakes import (
     ANTHROPIC_KEY,
@@ -161,6 +162,15 @@ _TODAY = "Today's date is 2026-12-15.\n\n"
 @pytest.fixture(autouse=True)
 def _quick_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fakes, "READ_DELAY", 0)
+
+
+@pytest.mark.parametrize("asker", [None, "Alex Example"])
+def test_the_fake_reads_the_question_after_the_date_and_asker_lines(
+    asker: str | None,
+) -> None:
+    question = "How much was the electricity bill in March 2026?"
+
+    assert fakes._question(user_message(question, "2026-12-15", asker)) == question
 
 
 def _row(ident: int, title: str, created: str = "2026-01-01") -> dict:
