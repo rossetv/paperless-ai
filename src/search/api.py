@@ -47,6 +47,7 @@ from search.api_key_routes import build_api_key_router
 from search.appdb_setup import open_app_db
 from search.appstate import AppState, attach_app_state
 from search.body_limit import BodyLimitMiddleware
+from search.conversation_routes import build_conversation_router
 from search.deps import get_current_user, require_api_scope, require_api_scope_member
 from search.document_routes import build_document_router
 from search.fetch_site import FetchSiteMiddleware
@@ -413,6 +414,7 @@ def create_app(
     app.include_router(build_account_router(settings, store_reader))
     app.include_router(build_settings_router(settings))
     app.include_router(build_api_key_router())
+    app.include_router(build_conversation_router())
     app.include_router(
         build_document_router(
             current_settings,
