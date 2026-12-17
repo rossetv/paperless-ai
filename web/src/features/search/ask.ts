@@ -289,6 +289,9 @@ function readInline(text: string, numberOf: ReadonlyMap<number, number>, dropUnk
       } else if (!dropUnknown && !/doc/i.test(match[0])) {
         // A bare [2024] may be a year; the agent's own [doc N] is never text.
         addText(match[0], run.bold);
+      } else if (/^[,.;:!?)]/.test(run.value.slice(last))) {
+        // Dropped: the punctuation after it closes up to the word before.
+        spaced = false;
       }
     }
     addText(run.value.slice(last), run.bold);

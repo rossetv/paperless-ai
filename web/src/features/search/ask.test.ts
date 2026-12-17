@@ -132,6 +132,10 @@ describe('readAnswer', () => {
     expect(plainAnswer('See [doc 42] and [doc 42, doc 43] here', sources)).toBe('See and here');
   });
 
+  it('leaves no space before the punctuation after a dropped citation', () => {
+    expect(plainAnswer('Paid in May [doc 42]. Again [doc 42, doc 43], twice.', sources)).toBe('Paid in May. Again, twice.');
+  });
+
   it('keeps a marker naming no source as text, or drops it when asked', () => {
     expect(plainAnswer('See [42] here', sources)).toBe('See [42] here');
     expect(plainAnswer('See [42] here', sources, true)).toBe('See here');
