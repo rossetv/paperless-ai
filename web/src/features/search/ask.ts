@@ -185,9 +185,9 @@ function lineKind(line: string): LineKind {
 /**
  * Splits an answer into paragraphs, headings, lists and pipe tables of words
  * and citations, as the model writes them; anything else stays paragraph text.
- * `[id]` markers become numbered citations of the source with that id; one
- * for a document not among the sources stays as text, unless `dropUnknown`,
- * which drops it.
+ * `[id]` markers become numbered citations of the sources with those ids,
+ * any other id in them dropped. A marker naming no source is dropped when it
+ * is the agent's `[doc id]` or when `dropUnknown`; a bare `[id]` stays text.
  */
 export function readAnswer(
   answer: string,
@@ -277,15 +277,17 @@ function readInline(text: string, numberOf: ReadonlyMap<number, number>, dropUnk
       addText(run.value.slice(last, match.index), run.bold);
       last = match.index + match[0].length;
       const ids = (match[1] ?? '').split(',').map((id) => Number.parseInt(id.replace(/\D/g, ''), 10));
-      const known = ids.map((id) => numberOf.get(id));
-      if (known.every((n) => n !== undefined)) {
+      const known = ids.flatMap((id) => numberOf.get(id) ?? []);
+      if (known.length > 0) {
+        // The documents it names that are sources; any other is dropped.
         const cites = known.map((n) => ({ kind: 'cite', n }) as Cite);
         // A citation sits after the word before it, whatever space came between.
         const host = units[units.length - 1];
         if (host !== undefined) host.cites.push(...cites);
         else units.push({ word: null, cites, spaced: false });
         spaced = false;
-      } else if (!dropUnknown) {
+      } else if (!dropUnknown && !/doc/i.test(match[0])) {
+        // A bare [2024] may be a year; the agent's own [doc N] is never text.
         addText(match[0], run.bold);
       }
     }

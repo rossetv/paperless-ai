@@ -123,6 +123,15 @@ describe('readAnswer', () => {
     expect(plainAnswer('See [doc 42] here', sources, true)).toBe('See here');
   });
 
+  it('cites the known documents of a group and drops the unknown ones silently', () => {
+    expect(plainAnswer('Both agree [doc 42, doc 9] here', sources)).toBe('Both agree [2] here');
+    expect(plainAnswer('Both agree [7, 42] here', sources)).toBe('Both agree [1] here');
+  });
+
+  it('never shows an agent citation of an unknown document as text', () => {
+    expect(plainAnswer('See [doc 42] and [doc 42, doc 43] here', sources)).toBe('See and here');
+  });
+
   it('keeps a marker naming no source as text, or drops it when asked', () => {
     expect(plainAnswer('See [42] here', sources)).toBe('See [42] here');
     expect(plainAnswer('See [42] here', sources, true)).toBe('See here');
