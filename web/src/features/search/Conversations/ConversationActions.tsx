@@ -56,6 +56,7 @@ export function ConversationActions({ conversation, onRename, onDeleted, autoFoc
       <Menu
         label={`Actions for ${conversation.title}`}
         items={ITEMS}
+        className={confirming ? styles['menu-gone'] : undefined}
         onSelect={(id) => (id === 'rename' ? onRename() : setConfirming(true))}
         renderTrigger={({ ref, ...props }) => (
           <button
