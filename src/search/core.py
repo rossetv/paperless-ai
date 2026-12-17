@@ -730,8 +730,12 @@ def _prompt_too_long(exc: BaseException) -> bool:
         return exc.code == "context_length_exceeded"
     if isinstance(exc, anthropic.BadRequestError):
         # Anthropic gives this rejection no code of its own, only its message.
-        message = exc.api_message or ""
-        return message.lower().startswith("prompt is too long")
+        message = (exc.api_message or "").lower()
+        # Some models word the same rejection as input plus max_tokens over the limit.
+        return (
+            message.startswith("prompt is too long")
+            or "exceed context limit" in message
+        )
     return False
 
 
