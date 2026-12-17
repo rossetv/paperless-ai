@@ -232,7 +232,6 @@ test('a late source brought into view lands below the top row, even when its rai
               still = scroller.scrollTop === last ? still + 1 : 0;
               last = scroller.scrollTop;
               if (still < 10) return void requestAnimationFrame(settle);
-              console.log('DBG', floor, item.getBoundingClientRect().top, JSON.stringify(scroller.getBoundingClientRect()));
               resolve(item.getBoundingClientRect().top >= floor - 1);
             };
             requestAnimationFrame(settle);
