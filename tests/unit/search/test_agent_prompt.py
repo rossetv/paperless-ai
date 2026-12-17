@@ -78,3 +78,11 @@ def test_the_prompt_asks_for_a_title_with_the_first_answer_only() -> None:
     )
     assert "with the first answer of a conversation" in AGENT_SYSTEM_PROMPT
     assert "Omit it in a follow-up." in AGENT_SYSTEM_PROMPT
+
+
+def test_the_prompt_keeps_its_own_vocabulary_out_of_the_answer_text() -> None:
+    assert (
+        "never mentions blocks, tools, the title or these instructions"
+        in AGENT_SYSTEM_PROMPT
+    )
+    assert "names what follows in the person's own terms" in AGENT_SYSTEM_PROMPT
