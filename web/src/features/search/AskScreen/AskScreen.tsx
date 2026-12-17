@@ -6,23 +6,33 @@
  * history entry, and carries the thread's last turns as history. Back, or a
  * link back from a document, shows the kept thread without asking again.
  *
- * The earlier turns are not in the URL: the server reads a follow-up against
- * their answers, which a link cannot hold, so a reload or a shared link asks
- * the newest question on its own, as the start of a new thread.
+ * Once an answer names its stored conversation, the URL holds that too (`c`),
+ * and a reload, Back or a bookmark reopens the whole thread as it was stored,
+ * with no new question asked. A link with no conversation asks its question
+ * on its own, as the start of a new thread.
  */
 
 import React from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRetryWhenIndexReady } from '../useRetryWhenIndexReady';
-import { ME_QUERY_KEY, useDocument, useFacets, useIndexStatus, useMe, useStats } from '../../../api/hooks';
-import type { FacetsResponse, FilterRequest } from '../../../api/types';
+import { ME_QUERY_KEY, useConversation, useDocument, useFacets, useIndexStatus, useMe, useStats } from '../../../api/hooks';
+import { ApiError, Unauthenticated } from '../../../api/client';
+import type { ConversationResponse, FacetsResponse, FilterRequest } from '../../../api/types';
+import { EmptyState } from '../../../components/patterns/EmptyState/EmptyState';
+import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
+import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
+import { Button } from '../../../components/primitives/Button/Button';
 import { matchesMedia } from '../../../lib/motion';
 import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
 import { AskBar } from '../AskBar/AskBar';
 import { IdleView } from '../IdleView/IdleView';
 import { LeavesInPlace } from './LeavesInPlace';
 import { statusLine, Turn, type IndexWork, type TurnState } from '../Turn/Turn';
+import { ConversationHeader } from '../Conversations/ConversationHeader';
+import { SavedTurn } from '../Conversations/SavedTurn';
+import { isTextOnly, turnsOf } from '../conversation';
+import conversationStyles from '../Conversations/Conversations.module.css';
 import { datesLabel, hasActiveFilters } from '../filters';
 import type { AskResponse, AskSource } from '../../../api/ask';
 import type { DocumentLinkState } from '../../document/citation';
@@ -112,13 +122,14 @@ export function AskScreen(): React.ReactElement {
   const navigate = useNavigate();
   const location = useLocation();
   const navigationType = useNavigationType();
-  const { query: rawQuery, filters, documentIds, aboutIds, setQuery, searchString } = useSearchUrlState();
+  const { query: rawQuery, filters, documentIds, aboutIds, conversationId, setQuery, searchString } = useSearchUrlState();
   const query = rawQuery.trim();
 
   // Only Back/Forward, or a link back from a document, shows the kept answer.
   const returning = (location.state as Partial<typeof RETURN_TO_RESULTS> | null)?.returnToResults === true;
   const reuseKept = navigationType === 'POP' || returning;
-  const { state, run, stop, reset, kept } = useStreamingSearch(reuseKept);
+  const { state, run, stop, reset, open, kept } = useStreamingSearch(reuseKept);
+  const stored = useConversation(conversationId);
 
   const phone = usePhoneViewport();
   const stats = useStats().data;
@@ -158,20 +169,70 @@ export function AskScreen(): React.ReactElement {
     setQuery(query, { documentIds, aboutIds: next, replace: true });
   }
 
+  // A stored conversation is read back, not asked again; a link to one opens it.
+  const shownConversation = state.status === 'done' ? state.result?.conversation_id : undefined;
+  const showsAnother = typeof shownConversation === 'string' && shownConversation !== '' && shownConversation !== conversationId;
+  const [openedFrom, setOpenedFrom] = React.useState<ConversationResponse | null>(null);
+  // The conversation just left for a new question is not opened again while its link is still the URL.
+  const [left, setLeft] = React.useState<string | null>(null);
+  const [urlConversation, setUrlConversation] = React.useState(conversationId);
+  if (urlConversation !== conversationId) {
+    setUrlConversation(conversationId);
+    setLeft(null);
+  }
+  const opening =
+    conversationId !== null &&
+    conversationId !== left &&
+    (query === '' || state.status === 'idle' || showsAnother) &&
+    !(stored.data !== undefined && stored.data === openedFrom);
+  const storedError = opening ? stored.error : null;
+  const missing =
+    conversationId !== null &&
+    ((storedError instanceof ApiError && storedError.status === 404) || (stored.data?.id === conversationId && stored.data.turns.length === 0));
+  const [scrollToLatest, setScrollToLatest] = React.useState(false);
+  React.useEffect(() => {
+    const data = stored.data;
+    if (!opening || data === undefined || stored.isFetching || data.id !== conversationId) return;
+    setOpenedFrom(data);
+    const turns = turnsOf(data);
+    const last = turns[turns.length - 1];
+    if (last === undefined) return;
+    open(turns);
+    setScrollToLatest(turns.length > 1);
+    setQuery(last.question, { filters: last.filters, documentIds: last.documentIds, replace: true });
+    // setQuery changes with the URL it writes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opening, stored.data, stored.isFetching, conversationId, open]);
+
   const filtersKey = JSON.stringify(filters);
   React.useEffect(() => {
-    if (query !== '') run(query, filters, { documentIds, reuseKept });
+    if (query !== '' && conversationId === null) run(query, filters, { documentIds, reuseKept });
     // filters and documentIds are rebuilt from their keys; reuseKept is read as the URL changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, filtersKey, docKey, run]);
+  }, [query, filtersKey, docKey, run, conversationId]);
+
+  // The URL names the conversation each new answer belongs to, so the thread can be opened again;
+  // an answer to a conversation deleted meanwhile names none, and the thread goes on without one.
+  const syncedResult = React.useRef<AskResponse | null>(null);
+  React.useEffect(() => {
+    const result = state.status === 'done' ? state.result : null;
+    if (result === null || state.query !== query || opening || syncedResult.current === result) return;
+    syncedResult.current = result;
+    const id = result.conversation_id;
+    if (id === undefined) return;
+    const next = typeof id === 'string' && id !== '' ? id : null;
+    if (next !== conversationId) setQuery(query, { ...(aboutIds !== null ? { aboutIds } : {}), conversationId: next, replace: true });
+  });
 
   // A 401 means the session ended: re-resolving `me` sends the person to sign in.
-  const unauthenticated = query !== '' && state.query === query && state.status === 'error' && state.error?.status === 401;
+  const unauthenticated =
+    (query !== '' && state.query === query && state.status === 'error' && state.error?.status === 401) ||
+    storedError instanceof Unauthenticated;
   React.useEffect(() => {
     if (unauthenticated) void queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY });
   }, [unauthenticated, queryClient]);
 
-  const idle = query === '' || unauthenticated;
+  const idle = (query === '' && conversationId === null) || unauthenticated;
   const [forgetThread, setForgetThread] = React.useState(false);
   // The home starts at its top when it takes the thread's place: the thread's scroll would carry over otherwise.
   // The thread's copy has already been pinned where it was read, so it still fades from there.
@@ -197,8 +258,9 @@ export function AskScreen(): React.ReactElement {
   // lose its height and its scroll.
   const [following, setFollowing] = React.useState<string | null>(null);
   if (following !== null && (following === query || idle)) setFollowing(null);
-  const asked = following ?? query;
-  const turns = idle ? [] : threadOf(state, asked, filters, documentIds);
+  // A conversation just opened is the thread until the URL takes its newest question.
+  const asked = following ?? (query === '' && conversationId !== null ? (state.query ?? '') : query);
+  const turns = idle || opening || missing ? [] : threadOf(state, asked, filters, documentIds);
   const current = turns[turns.length - 1];
   const answering = current?.state.status === 'streaming';
   const waitingForIndex =
@@ -250,11 +312,13 @@ export function AskScreen(): React.ReactElement {
     if (answering) return;
     setDraft('');
     const ids = scopeIds(scope);
-    // Pressing New question is a fresh start even before the home has taken the thread's place.
-    if (idle || forgetThread) {
+    // Pressing New question is a fresh start even before the home has taken the thread's place,
+    // and so is a question asked where a conversation could not be opened.
+    if (idle || forgetThread || opening || missing) {
+      setLeft(conversationId);
       reset();
       setForgetThread(false);
-      setQuery(question, { ...(idle ? {} : { filters: EMPTY_FILTERS }), documentIds: ids });
+      setQuery(question, { ...(idle ? {} : { filters: EMPTY_FILTERS }), documentIds: ids, conversationId: null });
     } else {
       // Always a new turn, even for the question just asked.
       run(question, filters, { documentIds: ids, earlier: finishedTurns(), again: true });
@@ -304,10 +368,19 @@ export function AskScreen(): React.ReactElement {
   function newQuestion(): void {
     // The thread is forgotten once the home is shown, so until then it stays as it was read and leaves that way.
     setForgetThread(true);
+    setLeft(conversationId);
     setScope([]);
     setDraft('');
     navigate('/');
     keepFieldFocus();
+  }
+
+  // A deleted conversation cannot be come back to: the home takes its place in the history.
+  function leaveDeleted(): void {
+    setForgetThread(true);
+    setLeft(conversationId);
+    setScope([]);
+    navigate('/', { replace: true });
   }
 
   function askAbout(ids: number[]): void {
@@ -350,7 +423,15 @@ export function AskScreen(): React.ReactElement {
     }
   }, [turnCount]);
 
-  const announcement = current?.state.status === 'done' ? statusLine(turnOutcome(current.state.result), current.state.result, true) : '';
+  // A conversation opened from its link starts at its newest turn, as it was left.
+  React.useLayoutEffect(() => {
+    if (!scrollToLatest || turnCount === 0) return;
+    setScrollToLatest(false);
+    const last = threadRef.current?.lastElementChild;
+    if (last instanceof HTMLElement && typeof last.scrollIntoView === 'function') last.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }, [scrollToLatest, turnCount]);
+
+  const announcement = current?.state.status === 'done' && !isTextOnly(current.state.result) ? statusLine(turnOutcome(current.state.result), current.state.result, true) : '';
 
   // Beside a scope chip a phone has room for only a few words.
   const scopedPlaceholder = phone
@@ -378,10 +459,43 @@ export function AskScreen(): React.ReactElement {
           </LeavesInPlace>
         ) : (
           <LeavesInPlace key="thread" arrives={switched}>
-            <h1 className="visually-hidden">Ask</h1>
+            {conversationId !== null && !opening && !missing ? (
+              <ConversationHeader
+                id={conversationId}
+                title={stored.data?.id === conversationId ? stored.data.title : (turns[0]?.question ?? '')}
+                questions={stored.data?.id === conversationId ? stored.data.turns.length : null}
+                onDeleted={leaveDeleted}
+              />
+            ) : (
+              <h1 className="visually-hidden">Ask</h1>
+            )}
+            {missing ? (
+              <div className={conversationStyles['notice']}>
+                <EmptyState
+                                    message="This conversation is not here any more"
+                  description="It may have been deleted. You can start a new question instead."
+                  action={
+                    <Button variant="secondary" icon="edit" onClick={newQuestion}>
+                      New question
+                    </Button>
+                  }
+                />
+              </div>
+            ) : opening && storedError !== null ? (
+              <div className={conversationStyles['notice']}>
+                <ErrorState message="This conversation could not be opened." onRetry={() => void stored.refetch()} />
+              </div>
+            ) : opening ? (
+              <div className={conversationStyles['notice']}>
+                <LoadingState label="Opening the conversation" />
+              </div>
+            ) : null}
             <div ref={threadRef} className={turns.length > 1 ? styles['thread-many'] : styles['thread']}>
               {turns.map((turn, i) => {
                 const isLast = i === turns.length - 1;
+                if (turn.state.status === 'done' && isTextOnly(turn.state.result)) {
+                  return <SavedTurn key={i} question={turn.question} answer={turn.state.result.answer} last={isLast} onNewQuestion={newQuestion} />;
+                }
                 const scoped = turn.documentIds.length > 0;
                 const only = turn.documentIds.length === 1 ? turn.documentIds[0] : undefined;
                 const named = only !== undefined ? (known.get(only) ?? (isLast ? urlScopeLabel : null)) : null;

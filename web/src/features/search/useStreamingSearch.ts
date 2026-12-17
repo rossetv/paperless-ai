@@ -216,6 +216,8 @@ export interface UseStreamingSearch {
   stop: () => void;
   /** Cancels any search and forgets the thread, for a new question. The kept search stays. */
   reset: () => void;
+  /** Cancels any search and shows these finished turns as the thread, as a stored conversation is reopened. */
+  open: (turns: AskTurn[]) => void;
   /** The signed-in user's last finished search, which Back or a link back shows again; null when none. */
   kept: StreamingSearchState | null;
 }
@@ -355,10 +357,11 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
               break;
             case 'result':
               dispatch({ type: 'result', result: event.result as AskResponse });
-              // The server records the search; refresh the idle screen's list.
+              // The server records the search and its conversation; refresh the lists that show them.
               void queryClient.invalidateQueries({
                 queryKey: queryKeys.recentSearches(),
               });
+              void queryClient.invalidateQueries({ queryKey: queryKeys.conversations() });
               return;
             case 'error':
               dispatch({
@@ -412,6 +415,26 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
     dispatch({ type: 'replace', state: INITIAL_STATE });
   }, []);
 
+  const open = useCallback((turns: AskTurn[]): void => {
+    const last = turns[turns.length - 1];
+    if (last === undefined) return;
+    controllerRef.current?.abort();
+    runIdRef.current += 1;
+    keyRef.current = searchKey(last.question, last.filters, last.documentIds, null);
+    dispatch({
+      type: 'replace',
+      state: {
+        ...INITIAL_STATE,
+        status: 'done',
+        query: last.question,
+        filters: last.filters,
+        documentIds: last.documentIds,
+        earlier: turns.slice(0, -1),
+        result: last.result,
+      },
+    });
+  }, []);
+
   // Abort on unmount so a late frame can't dispatch and the request is released.
   useEffect(() => {
     return () => {
@@ -420,5 +443,5 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
   }, []);
 
   const kept = keptEntry !== undefined && keptEntry.userId === currentUserId() ? keptEntry.state : null;
-  return { state, run, stop, reset, kept };
+  return { state, run, stop, reset, open, kept };
 }

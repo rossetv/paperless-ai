@@ -1,14 +1,18 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Icon } from '../../../components/primitives/Icon/Icon';
-import { useIndexStatus, useMe, useRecentSearches, useStats } from '../../../api/hooks';
-import type { IndexStatusResponse } from '../../../api/types';
+import { Button } from '../../../components/primitives/Button/Button';
+import { useConversationPages, useConversations, useIndexStatus, useMe, useStats } from '../../../api/hooks';
+import type { ConversationSummary, IndexStatusResponse } from '../../../api/types';
 import { cn } from '../../../lib/cn';
 import { relativeTime } from '../../../lib/relativeTime';
 import { plural } from '../ask';
 import { archiveIdeas, scopedIdeas } from '../ideas';
 import { useSuggestions } from '../../../api/ask';
 import { useRefreshWhenIndexReady } from '../useRefreshWhenIndexReady';
+import { conversationPath } from '../useSearchUrlState';
+import { ConversationActions } from '../Conversations/ConversationActions';
+import { RenameField } from '../Conversations/RenameField';
 import { openItems, useReadiness, type Readiness } from '../../../api/readiness';
 import styles from './IdleView.module.css';
 
@@ -24,7 +28,10 @@ export interface IdleViewProps {
   scopeCount: number;
 }
 
-const RECENT_SHOWN = 3;
+/** How many conversations the home shows before Show all. */
+const CONVERSATIONS_SHOWN = 5;
+/** How many more each Show more brings. */
+const CONVERSATION_PAGE = 20;
 
 // These two fail whenever a configured Paperless does not answer; setup cannot fix that.
 const CONNECTION_KEYS = new Set(['paperless_reachable', 'pipeline_tags']);
@@ -64,6 +71,38 @@ function enterAt(index: number): React.CSSProperties {
   return { '--enter-index': index } as React.CSSProperties;
 }
 
+/** One conversation: its name opens it, and its Rename and Delete sit beside it. */
+function ConversationRow({ conversation, style }: { conversation: ConversationSummary; style: React.CSSProperties }): React.ReactElement {
+  const [renaming, setRenaming] = React.useState(false);
+  const [renamed, setRenamed] = React.useState(false);
+  return (
+    <li style={style}>
+      {renaming ? (
+        <RenameField
+          id={conversation.id}
+          title={conversation.title}
+          className={styles['renaming']}
+          onDone={() => {
+            setRenaming(false);
+            setRenamed(true);
+          }}
+        />
+      ) : (
+        <div className={styles['conversation']}>
+          <Link to={conversationPath(conversation.id)} className={styles['row']}>
+            <span className={styles['row-text']}>{conversation.title}</span>
+            <span className={styles['row-note']}>
+              {`${plural(conversation.questions, 'question')} · ${relativeTime(conversation.updated_at)}`}
+            </span>
+            <Icon name="arrow-up" size="small" className={styles['row-arrow']} />
+          </Link>
+          <ConversationActions conversation={conversation} onRename={() => setRenaming(true)} autoFocus={renamed} />
+        </div>
+      )}
+    </li>
+  );
+}
+
 /**
  * The quiet start of Ask: one heading, the field, and questions drawn from
  * the archive itself, with the person's recent ones below.
@@ -72,7 +111,11 @@ export function IdleView({ onAsk, lastQuestion, onOpenLast, slotRef, scopeCount 
   useRefreshWhenIndexReady();
   const stats = useStats().data;
   const suggestions = useSuggestions().data?.suggestions ?? [];
-  const recent = (useRecentSearches().data?.searches ?? []).slice(0, RECENT_SHOWN);
+  // One more than is shown says whether there are more to show.
+  const latest = useConversations(CONVERSATIONS_SHOWN + 1).data?.conversations ?? [];
+  const [showAll, setShowAll] = React.useState(false);
+  const pages = useConversationPages(CONVERSATION_PAGE, showAll);
+  const conversations = showAll && pages.data !== undefined ? pages.data.pages.flatMap((page) => page.conversations) : latest.slice(0, CONVERSATIONS_SHOWN);
   const line = archiveLine(stats?.document_count, stats?.last_reconcile_at, useIndexStatus().data);
   const admin = useMe().data?.user?.role === 'admin';
   const setupLeft = setupCanFix(useReadiness({ enabled: admin }).data);
@@ -123,22 +166,29 @@ export function IdleView({ onAsk, lastQuestion, onOpenLast, slotRef, scopeCount 
           </section>
         )}
 
-        {recent.length > 0 && (
-          <section aria-labelledby="ask-recent" className={styles['group']}>
-            <h2 id="ask-recent" className={styles['group-head']}>
-              <span>Asked before</span>
-            </h2>
+        {conversations.length > 0 && (
+          <section aria-labelledby="ask-conversations" className={styles['group']}>
+            <div className={styles['group-head']}>
+              <h2 id="ask-conversations" className={styles['group-title']}>
+                Conversations
+              </h2>
+              {(showAll || latest.length > CONVERSATIONS_SHOWN) && (
+                <button type="button" className={styles['group-action']} aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
+                  {showAll ? 'Show fewer' : 'Show all'}
+                </button>
+              )}
+            </div>
             <ul className={styles['list']}>
-              {recent.map((search) => (
-                <li key={`${search.query}-${search.created_at}`} style={enterAt(next())}>
-                  <button type="button" className={styles['row']} onClick={() => onAsk(search.query)}>
-                    <span className={styles['row-text']}>{search.query}</span>
-                    <span className={styles['row-note']}>{relativeTime(search.created_at)}</span>
-                    <Icon name="arrow-up" size="small" className={styles['row-arrow']} />
-                  </button>
-                </li>
+              {conversations.map((conversation, i) => (
+                // Rows brought in by Show all or Show more rise together, not one by one down a long list.
+                <ConversationRow key={conversation.id} conversation={conversation} style={enterAt(i < CONVERSATIONS_SHOWN ? next() : 0)} />
               ))}
             </ul>
+            {showAll && pages.hasNextPage && (
+              <Button variant="secondary" size="small" className={styles['group-more']} disabled={pages.isFetchingNextPage} onClick={() => void pages.fetchNextPage()}>
+                {pages.isFetchingNextPage ? 'Loading…' : 'Show more'}
+              </Button>
+            )}
           </section>
         )}
       </div>

@@ -1,0 +1,198 @@
+/* ---------- the open conversation's name, over its thread ---------- */
+
+/* In the answer's column, as each turn's question is. */
+.header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, var(--width-column)) minmax(0, 1fr);
+  padding: var(--space-24) var(--space-24) 0;
+}
+
+.header-main {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+  min-height: var(--size-touch);
+  padding-bottom: var(--space-12);
+  border-bottom: var(--space-1) solid var(--colour-line);
+}
+
+.header-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-semibold);
+  color: var(--colour-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- Rename or delete ---------- */
+
+.more {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: var(--size-control);
+  height: var(--size-control);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-circle);
+  background: transparent;
+  color: var(--colour-text-tertiary);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-quick) var(--easing-out),
+    color var(--duration-quick) var(--easing-out);
+}
+
+/* The hit area is a full touch target, wider than the circle drawn. */
+.more::after {
+  content: "";
+  position: absolute;
+  inset: min(0%, calc((100% - var(--size-touch)) / 2));
+}
+
+.more:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--space-2) * -1);
+}
+
+.more[aria-expanded="true"] {
+  background-color: var(--colour-fill-strong);
+  color: var(--colour-text-primary);
+}
+
+@media (hover: hover) {
+  .more:hover {
+    background-color: var(--colour-fill-strong);
+    color: var(--colour-text-primary);
+  }
+}
+
+.rename {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.rename-field {
+  flex: 1 1 calc(var(--space-128) * 2);
+  min-width: 0;
+}
+
+.rename-actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-4);
+  padding-top: var(--space-2);
+}
+
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  color: var(--colour-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.confirm-title {
+  font-weight: var(--font-weight-semibold);
+  color: var(--colour-text-primary);
+}
+
+.confirm-error {
+  margin: var(--space-12) 0 0;
+  padding: var(--space-8) var(--space-12);
+  border-radius: var(--radius-field);
+  background-color: var(--colour-bad-wash);
+  font-size: var(--font-size-callout);
+  color: var(--colour-bad);
+}
+
+/* ---------- opening one, or one that is gone ---------- */
+
+.notice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, var(--width-column)) minmax(0, 1fr);
+  padding: var(--space-96) var(--space-24);
+}
+
+.notice > * {
+  grid-column: 2;
+}
+
+/* ---------- a turn kept as text only ---------- */
+
+.saved {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, var(--width-column)) minmax(0, 1fr);
+  align-items: start;
+  scroll-margin-top: calc(var(--safe-top) + var(--space-96) + var(--space-32));
+}
+
+.saved-main {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.saved-question {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--font-size-title-1);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-title);
+  letter-spacing: var(--letter-spacing-title);
+  color: var(--colour-text-strong);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.saved-answer {
+  margin-top: var(--space-20);
+}
+
+.saved-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin-top: var(--space-28);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .more {
+    transition: none;
+  }
+}
+
+@media (width < 700px) {
+  .header {
+    padding: var(--space-8) var(--space-20) 0;
+  }
+
+  .notice {
+    padding: var(--space-56) var(--space-20);
+  }
+
+  .saved {
+    scroll-margin-top: calc(var(--safe-top) + var(--space-64) + var(--space-8));
+  }
+
+  .saved-question {
+    font-size: var(--font-size-title-1-phone);
+  }
+
+  .saved-actions > * {
+    flex: 1 1 auto;
+  }
+}
