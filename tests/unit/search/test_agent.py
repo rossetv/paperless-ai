@@ -303,7 +303,7 @@ def test_the_new_question_names_the_person_asking(tools, monkeypatch) -> None:
 
     assert model.requests[0]["items"][-1]["text"] == (
         "Today's date is 2031-04-09.\n"
-        "The person asking is Alex Example.\n\n"
+        'The person asking is "Alex Example".\n\n'
         "What did the last letter ask for?"
     )
 

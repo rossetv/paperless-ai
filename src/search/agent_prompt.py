@@ -117,5 +117,5 @@ def user_message(question: str, today: str, asker: str | None = None) -> str:
 
     *asker* is the already sanitised, single-line display name.
     """
-    who = f"\nThe person asking is {asker}." if asker else ""
+    who = f'\nThe person asking is "{asker}".' if asker else ""
     return f"Today's date is {today}.{who}\n\n{question}"

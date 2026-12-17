@@ -723,7 +723,7 @@ def test_a_cached_answer_kept_in_a_new_conversation_names_who_asked(
     fresh = _ask(core, app_db, "my passport", asker="Alice")
 
     question = _stored(app_db, fresh.conversation_id).items[0]["text"]
-    assert "The person asking is Alice." in question
+    assert 'The person asking is "Alice".' in question
 
 
 def test_a_zero_cache_lifetime_always_asks_the_agent(app_db, monkeypatch) -> None:
