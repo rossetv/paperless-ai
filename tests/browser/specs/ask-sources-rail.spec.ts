@@ -215,9 +215,10 @@ test('a late source brought into view lands below the top row, even when its rai
   await expect
     .poll(async () => {
       await rail.evaluate((r, to) => window.scrollBy({ top: r.getBoundingClientRect().bottom - to, behavior: 'instant' }), barBottom + 130);
-      return Math.round((await rail.boundingBox())?.y ?? Number.NaN) + Math.round((await rail.boundingBox())?.height ?? Number.NaN);
+      const box = await rail.boundingBox();
+      return Math.abs((box?.y ?? Number.NaN) + (box?.height ?? Number.NaN) - (barBottom + 130));
     })
-    .toBe(Math.round(barBottom + 130));
+    .toBeLessThanOrEqual(1);
   await turn.locator('[aria-label^="Source 24:"]').evaluate((b) => b.focus({ preventScroll: true }));
   const card = turn.getByRole('region', { name: 'Sources' }).getByRole('listitem').nth(23);
   await expect
