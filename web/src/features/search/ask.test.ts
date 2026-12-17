@@ -3,7 +3,6 @@ import type { PhaseRecord } from '../../api/types';
 import {
   buildAskRequest,
   conversationIdOf,
-  traceRecords,
   historyOf,
   answerUnits,
   plainAnswer,
@@ -336,16 +335,6 @@ describe('follow-ups continue the conversation', () => {
     expect(conversationIdOf([first, second])).toBe('c-2');
     expect(conversationIdOf([])).toBeUndefined();
     expect(conversationIdOf([turn('q', 'a')])).toBeUndefined();
-  });
-});
-
-describe('traceRecords', () => {
-  it('prefers the agent steps and falls back to the old trace', () => {
-    const old = [record('plan')];
-    expect(traceRecords(result({ trace: { phases: old } }))).toBe(old);
-    const steps = traceRecords(result({ steps: [{ phase: 'semantic_search', detail: { query: 'x', results: 2 } }, {}] }));
-    expect(steps).toHaveLength(1);
-    expect(steps[0]).toMatchObject({ phase: 'semantic_search', detail: { query: 'x', results: 2 }, tokens: null });
   });
 });
 

@@ -200,8 +200,11 @@
   display: none;
 }
 
-.trace {
-  margin-top: var(--space-20);
+.usage {
+  margin: var(--space-20) 0 0;
+  font-size: var(--font-size-footnote);
+  font-variant-numeric: tabular-nums;
+  color: var(--colour-text-tertiary);
 }
 
 /* Shown once the last word of a new answer is in. */

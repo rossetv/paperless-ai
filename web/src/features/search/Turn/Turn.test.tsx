@@ -45,7 +45,6 @@ function done(overrides: Partial<AskResponse> = {}): TurnState {
 function renderTurn(props: Partial<TurnProps> = {}) {
   const handlers = {
     onOpenSource: vi.fn(),
-    onOpenDocument: vi.fn(),
     onRetry: vi.fn(),
     onNewQuestion: vi.fn(),
     onAskAbout: vi.fn(),
@@ -455,7 +454,6 @@ describe('Turn', () => {
                 narrowed={false}
                 admin
                 onOpenSource={vi.fn()}
-                onOpenDocument={vi.fn()}
                 onRetry={vi.fn()}
                 onNewQuestion={vi.fn()}
                 onAskAbout={vi.fn()}
@@ -510,7 +508,6 @@ describe('Turn', () => {
                   narrowed={false}
                   admin
                   onOpenSource={vi.fn()}
-                  onOpenDocument={vi.fn()}
                   onRetry={vi.fn()}
                   onNewQuestion={vi.fn()}
                   onAskAbout={vi.fn()}
@@ -608,24 +605,22 @@ describe('Turn', () => {
     expect(screen.queryByText(/a date, a sender or a kind of document/)).toBeNull();
   });
 
-  it('opens a document the relevance check looked at from the trace', async () => {
-    const judge = {
-      phase: 'judge',
-      label: 'Judging relevance',
-      detail: { verdicts: [{ doc_id: 9, title: 'Deposit receipt', keep: true, reason: 'yes', score: 0.8 }] },
-      tokens: null,
-      cost: null,
-      ms: 3,
-    } as unknown as PhaseRecord;
-    const { onOpenDocument } = renderTurn({ state: done({ trace: { phases: [judge] } }) });
-    const user = userEvent.setup();
-    await user.click(screen.getByText('How this was found'));
-    await user.click(screen.getByText('Judging relevance'));
-    expect(screen.getByText('Kept')).toBeInTheDocument();
-    await act(async () => {
-      await user.click(screen.getByRole('button', { name: 'Deposit receipt' }));
+  it('shows the tokens, cost and caching saving under an answer, with no step list', () => {
+    const judge = { phase: 'judge', label: 'Judging relevance', detail: {}, tokens: null, cost: null, ms: 3 } as unknown as PhaseRecord;
+    renderTurn({
+      state: done({
+        trace: { phases: [judge] },
+        cost: { tokens: { prompt: 40_000, completion: 5_500, reasoning: 0, total: 45_500 }, usd: 0.0653, local: false, llm_calls: 2, cache_saved_usd: 0.0323 },
+      }),
     });
-    expect(onOpenDocument).toHaveBeenCalledWith(9);
+    expect(screen.getByText('45.5k tokens · $0.0653 · caching saved $0.0323')).toBeInTheDocument();
+    expect(screen.queryByText('How this was found')).toBeNull();
+    expect(screen.queryByText('Judging relevance')).toBeNull();
+  });
+
+  it('shows no usage line for an answer that made no model call', () => {
+    renderTurn({ state: done({ cost: { tokens: { prompt: 0, completion: 0, reasoning: 0, total: 0 }, usd: 0, local: false, llm_calls: 0 } }) });
+    expect(screen.queryByText(/tokens/)).toBeNull();
   });
 
   it('brings the actions of a long new answer in fully within a moment, not as the last word lands', () => {

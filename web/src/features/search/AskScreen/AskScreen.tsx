@@ -402,7 +402,6 @@ export function AskScreen(): React.ReactElement {
                     asksAgain={isLast && !retrySpent}
                     admin={admin}
                     onOpenSource={openSource}
-                    onOpenDocument={(id) => openDocument(id)}
                     onRetry={isLast ? retry : () => askAgain(turn)}
                     onReadRest={isLast ? readRest : (readLimit) => askAgain(turn, readLimit)}
                     holdHeight={isLast ? heldHeight : null}

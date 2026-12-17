@@ -51,17 +51,6 @@ export function conversationIdOf(turns: AskTurn[]): string | undefined {
   return typeof id === 'string' && id !== '' ? id : undefined;
 }
 
-/** The steps a finished answer shows: the agent's own list, else the old trace's phases. */
-export function traceRecords(result: AskResponse): PhaseRecord[] {
-  const steps = result.steps;
-  if (!Array.isArray(steps) || steps.length === 0) return result.trace.phases;
-  return steps.flatMap((step) =>
-    typeof step.phase === 'string'
-      ? [{ label: step.phase, detail: {}, tokens: null, cost: null, ms: 0, ...step, phase: step.phase } as PhaseRecord]
-      : [],
-  );
-}
-
 /** The last turns, bounded as the server accepts them, for a follow-up to be read against. */
 export function historyOf(turns: AskTurn[]): HistoryTurn[] {
   return turns

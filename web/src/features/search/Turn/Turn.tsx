@@ -12,13 +12,12 @@ import { AnswerText, revealStep } from '../AnswerText/AnswerText';
 import { readBlocks } from '../blocks';
 import { IndexNotReadyScreen } from '../IndexNotReadyScreen/IndexNotReadyScreen';
 import { SourceNotes } from '../SourceNotes/SourceNotes';
-import { TracePanel } from '../TracePanel/TracePanel';
+import { formatSummaryCostLabel } from '../trace/costFormat';
 import {
   answerUnits,
   plainAnswer,
   plural,
   progressSteps,
-  traceRecords,
   readAnswer,
   shownSources,
   turnOutcome,
@@ -57,7 +56,6 @@ export interface TurnProps {
   /** An admin can open the AI settings when the AI account is out of credit. */
   admin?: boolean;
   onOpenSource: (source: AskSource, n: number) => void;
-  onOpenDocument: (documentId: number) => void;
   onRetry: () => void;
   /** Reads more of the matching documents, sending this read limit; absent where it is not offered. */
   onReadRest?: (readLimit: number) => void;
@@ -227,7 +225,6 @@ export function Turn({
   asksAgain = false,
   admin = false,
   onOpenSource,
-  onOpenDocument,
   onRetry,
   onReadRest,
   holdHeight = null,
@@ -443,7 +440,7 @@ export function Turn({
     );
   }
 
-  const phases = state.status === 'done' ? traceRecords(state.result) : state.status === 'streaming' ? [] : state.phaseRecords;
+  const usage = result?.cost != null ? formatSummaryCostLabel(result.cost) : undefined;
 
   return (
     <article
@@ -457,11 +454,7 @@ export function Turn({
           {question}
         </h2>
         {body()}
-        {phases.length > 0 && (
-          <div className={cn(styles['trace'], live && styles['settle'])}>
-            <TracePanel phases={phases} {...(result !== null ? { cost: result.cost } : {})} onOpenDocument={onOpenDocument} />
-          </div>
-        )}
+        {usage !== undefined && <p className={cn(styles['usage'], live && styles['settle'])}>{usage}</p>}
       </div>
       {sources.length > 0 && (
         <div className={styles['notes']}>

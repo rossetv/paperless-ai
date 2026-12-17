@@ -283,18 +283,15 @@ async function conversationOf(response: Response): Promise<string | undefined> {
   return result?.result?.conversation_id;
 }
 
-test('the answer shows each search and read the agent made, in plain words', async ({ page }, testInfo) => {
+test('the answer shows its tokens and cost in one line, with no step list', async ({ page }, testInfo) => {
   await ask(page, fresh(ASK.insurance, testInfo));
   const turn = answers(page);
   await expect(turn.getByText('Answered from 2 documents')).toBeVisible();
 
-  await turn.getByText('How this was found').click();
-  await expect(turn.getByText(/^Searched '.+' · [\d,]+ results?$/).first()).toBeVisible();
-  await expect(turn.getByText(/^Read [\d,]+ documents? · [\d,]+(k characters| characters?)$/).first()).toBeVisible();
-  await expect(turn.getByText('Wrote the answer').first()).toBeVisible();
-  await expect(turn.getByText(/^[\d.]+k? tokens · /).first()).toBeVisible();
+  await expect(turn.getByText(/^[\d.]+k? tokens · /)).toHaveCount(1);
+  await expect(turn.getByText('How this was found')).toHaveCount(0);
   await expectNoSidewaysScroll(page);
-  await capture(page, testInfo, 'tool steps');
+  await capture(page, testInfo, 'usage line');
 });
 
 test('a follow-up carries on the conversation its first question started', async ({ page }, testInfo) => {
