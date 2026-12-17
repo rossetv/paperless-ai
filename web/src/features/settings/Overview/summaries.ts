@@ -73,7 +73,7 @@ export function useSummaries({ values, catalogue, connections }: PageProps): Sum
     }),
     reading: firstModel(values, 'ocr', catalogue),
     sorting: limit > 0 ? `Up to ${plural(limit, 'tag', 'tags')}` : 'No tags added',
-    search: `${plural(topK, 'document', 'documents')} per answer`,
+    search: `${plural(topK, 'result', 'results')} per search`,
     users: users.data?.users.length,
     keys: liveKeys,
     index: index.isError ? undefined : indexState(index.data),

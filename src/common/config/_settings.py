@@ -101,10 +101,11 @@ def default_models_for(
             ocr_models=["gemma3:27b", "gemma3:12b"],
             classify_models=["gemma3:27b", "gemma3:12b"],
             planner_model="gemma3:12b",
-            answer_model="gemma3:27b",
+            # gemma3 cannot call tools, which the answering agent needs.
+            answer_model="qwen3:30b",
             judge_model="gemma3:12b",
             reader_model="gemma3:27b",
-            # A local install runs the models it has pulled: the answer's.
+            # A local install runs the models it has pulled.
             notes_model="gemma3:27b",
         )
     if provider == "anthropic":

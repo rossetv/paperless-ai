@@ -43,7 +43,7 @@ Each step can use its own provider: `openai`, `anthropic` or `ollama`. A step's 
 | `OPENAI_FLEX_TIER` | `true` | Run OCR and classification on OpenAI's Flex tier: about half price, slower. Search always uses the standard tier. Steps on Anthropic ignore it. |
 | `OCR_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain, tried in order. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b,gemma3:12b`. |
 | `CLASSIFY_MODELS` | `gpt-6-luna,gpt-6.1-terra` | Fallback chain. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b,gemma3:12b`. |
-| `SEARCH_ANSWER_MODEL` | `gpt-6.1-terra` | The answering agent: the one model that searches, reads and writes every answer. Anthropic: `claude-sonnet-5-5`. Ollama: `gemma3:27b`, which must support tool calls. |
+| `SEARCH_ANSWER_MODEL` | `gpt-6.1-terra` | The answering agent: the one model that searches, reads and writes every answer. Anthropic: `claude-sonnet-5-5`. Ollama: `qwen3:30b`, which must support tool calls (`gemma3` does not). |
 | `OCR_REASONING_EFFORT` | `none` | Each effort is one of `none`, `low`, `medium`, `high`, `xhigh`, or `max` (Anthropic only). Models that don't take the parameter ignore it. On Claude, `none` means low effort with thinking off. |
 | `CLASSIFY_REASONING_EFFORT` | `low` | |
 | `SEARCH_ANSWER_REASONING_EFFORT` | `medium` | |
@@ -124,18 +124,18 @@ Changing the embedding provider or model, or the chunk size or overlap, needs a 
 | `SEARCH_TLS_KEY_FILE` | unset | Environment only. The unencrypted PEM private key for `SEARCH_TLS_CERT_FILE`. The server will not start if only one of the two is set, or if either file cannot be read. |
 | `SEARCH_SESSION_TTL` | `604800` | Seconds a "keep me signed in" session lasts. Other sessions last 8 hours. |
 | `SEARCH_MAX_CONCURRENT` | `4` | Searches answered at once. |
-| `SEARCH_KEY_DAILY_TOKEN_QUOTA` | `0` | LLM tokens one API key may spend per UTC day on answered searches (`/api/search` and the MCP `deep_search` tool). `0`, the default, is no limit: a lookup notes up to 50 documents, so any fixed default would cut a key off mid-day. A key that never had a value set is now unlimited; one set by hand keeps its value. A question about a whole set reads up to 300 documents at about 800 tokens each, so about 250,000 tokens. When reading would pass what the key has left today, it stops and answers from what it read. Signed-in users are never limited. |
+| `SEARCH_KEY_DAILY_TOKEN_QUOTA` | `0` | LLM tokens one API key may spend per UTC day on answered searches (`/api/search` and the MCP `deep_search` tool). `0`, the default, is no limit. A key that never had a value set is unlimited; one set by hand keeps its value. The agent checks the allowance after each turn; once spent, it stops searching and writes its answer, so one answer can run a little past the quota. Signed-in users are never limited. |
 | `SEARCH_CACHE_TTL_SECONDS` | `14400` | How long answers stay in memory; `0` turns answer caching off. Answers are also saved, so a repeat question is answered after a restart, until the index or an answer setting changes (or 30 days pass). |
-| `SEARCH_TOP_K` | `10` | Documents the answer is written from. |
+| `SEARCH_TOP_K` | `10` | Most documents one search call (`semantic_search` or `keyword_search`) returns to the agent. It is not a cap on the documents an answer uses. |
 | `SEARCH_IDENTITY_AWARE` | `true` | Tell the models who is asking, so "my passport" means yours. |
 | `SEARCH_MIN_QUERY_CHARS` | `2` | Shorter queries are rejected before any LLM call. |
-| `SEARCH_RELEVANCE_MIN_SIMILARITY` | `0.60` | Similarity below which, with no keyword hit, nothing counts as close. |
+| `SEARCH_RELEVANCE_MIN_SIMILARITY` | `0.60` | Unused by answering; still accepted. |
 | `SEARCH_JUDGE_*`, `SEARCH_GATE_JUDGE`, `SEARCH_GATE_RELEVANCE`, `SEARCH_PLANNER_*`, `SEARCH_READER_*`, `SEARCH_NOTES_*`, `SEARCH_LOOKUP_*`, `SEARCH_MAX_REFINEMENTS`, `SEARCH_SKIP_PLANNER_FOR_TRIVIAL`, `SEARCH_GATE_ADEQUACY` | | No longer used and not shown in Settings. A value still set is accepted and ignored: one agent answers every question, no cheap step removes a document, and a weak match never ends a search by itself. |
-| `SEARCH_RELEVANCE_TIER_STRONG` | `0.70` | Similarity for a "Strong match" badge. |
-| `SEARCH_RELEVANCE_TIER_GOOD` | `0.66` | Similarity for "Good match". |
-| `SEARCH_RELEVANCE_TIER_PARTIAL` | `0.60` | Similarity for "Partial match"; below it, "Weak match". |
-| `SEARCH_PER_SPEC_K` | `SEARCH_TOP_K` | Chunks retrieved per sub-query. |
-| `SEARCH_MAX_CHUNKS_PER_DOC` | `3` | Most chunks one document may contribute to an answer. |
+| `SEARCH_RELEVANCE_TIER_STRONG` | `0.70` | Vector similarity at or above which `semantic_search` labels a result `relevance_tier: strong`. Not on the Settings page; set in `.env` or the API. |
+| `SEARCH_RELEVANCE_TIER_GOOD` | `0.66` | Vector similarity at or above which `semantic_search` labels a result `good`. A keyword-only hit has no similarity and is always labelled `good`. Not on the Settings page; set in `.env` or the API. |
+| `SEARCH_RELEVANCE_TIER_PARTIAL` | `0.60` | Vector similarity at or above which `semantic_search` labels a result `partial`; below it, `weak`. Not on the Settings page; set in `.env` or the API. |
+| `SEARCH_PER_SPEC_K` | `SEARCH_TOP_K` | Documents' worth read per pass: each pass (semantic, keyword) fetches this many × `SEARCH_MAX_CHUNKS_PER_DOC` chunks. |
+| `SEARCH_MAX_CHUNKS_PER_DOC` | `3` | Most chunks one document may contribute to one search call. |
 | `SEARCH_AGENT_MAX_STEPS` | `30` | Most tool calls the agent makes for one question. Past it, it answers from what it found. |
 | `SEARCH_AGENT_MAX_TOOL_CHARS` | `600000` | Most characters of tool results the agent reads for one question. Past it, it answers from what it found. |
 | `SEARCH_AGENT_MAX_SECONDS` | `240` | Most seconds the agent spends searching before it writes its answer. |

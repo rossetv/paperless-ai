@@ -402,26 +402,14 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
     groups: [
       {
         id: 'retrieval',
-        title: 'Which documents are used',
-        subtitle: 'How many documents an answer draws on, and how close a match must be.',
+        title: 'What each search returns',
+        subtitle: 'How many results the answer gets back each time it searches your documents.',
         fields: [
           {
             key: 'SEARCH_TOP_K',
-            label: 'Documents per answer',
-            hint: 'The most documents an answer is written from.',
+            label: 'Results per search',
+            hint: 'The most results one search returns. An answer may search several times and read more documents than this.',
             control: { kind: 'number', min: 1, max: 100 },
-          },
-          {
-            key: 'SEARCH_RELEVANCE_MIN_SIMILARITY',
-            label: 'Closest match needed',
-            hint: 'When nothing is this close, the answer is told the match is weak and looks at fewer documents; it still decides for itself whether any answers. Default 0.60.',
-            control: { kind: 'number', min: 0, max: 1, step: 0.01 },
-          },
-          {
-            key: 'SEARCH_RELEVANCE_TIER_STRONG',
-            label: 'Strong match from',
-            hint: 'A result this close or closer is marked "Strong match". Default 0.70.',
-            control: { kind: 'number', min: 0, max: 1, step: 0.01 },
           },
         ],
       },
@@ -455,18 +443,6 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
             label: 'Longest an answer may take',
             hint: `${AGENT_LIMIT_HINT} Default 4 minutes.`,
             control: { kind: 'duration', min: 30, max: 900, units: ['seconds', 'minutes'] },
-          },
-          {
-            key: 'SEARCH_RELEVANCE_TIER_GOOD',
-            label: 'Good match from',
-            hint: 'Marked "Good match" from here. Between the partial and strong values. Default 0.66.',
-            control: { kind: 'number', min: 0, max: 1, step: 0.01 },
-          },
-          {
-            key: 'SEARCH_RELEVANCE_TIER_PARTIAL',
-            label: 'Partial match from',
-            hint: 'Marked "Partial match" from here; anything lower is a "Weak match". Default 0.60.',
-            control: { kind: 'number', min: 0, max: 1, step: 0.01 },
           },
         ],
       },

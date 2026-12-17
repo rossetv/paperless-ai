@@ -115,7 +115,7 @@ class TestDefaults:
         ol = default_models_for("ollama")
         assert (ol.ocr_models, ol.answer_model) == (
             ["gemma3:27b", "gemma3:12b"],
-            "gemma3:27b",
+            "qwen3:30b",
         )
 
     @pytest.mark.parametrize("provider", ["openai", "ollama", "anthropic"])

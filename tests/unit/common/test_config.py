@@ -1010,7 +1010,7 @@ class TestPerStepProviders:
                 "OLLAMA_BASE_URL": _OLLAMA_URL,
             },
         )
-        assert s.SEARCH_ANSWER_MODEL == "gemma3:27b"
+        assert s.SEARCH_ANSWER_MODEL == "qwen3:30b"
         assert s.SEARCH_PLANNER_MODEL == "gpt-6.1-terra"
 
     def test_invalid_value_rejected_naming_the_key(self, mocker):
