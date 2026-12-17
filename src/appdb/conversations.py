@@ -1,8 +1,8 @@
 """Agent conversations kept across requests, the ``conversations`` table.
 
 A conversation belongs to one account; another account's id reads as absent.
-The model items and the turns are opaque JSON to this module, except that a
-turn's ``question`` names an untitled conversation.
+The model items and the turns are opaque JSON to this module, except that the
+first turn's ``question`` names an untitled conversation.
 """
 
 from __future__ import annotations
@@ -45,8 +45,8 @@ class Summary:
 
 
 _SUMMARY_COLUMNS = (
-    "id, COALESCE(title, json_extract(turns_json, '$[0].question'), '') AS title, "
-    "json_array_length(turns_json) AS questions, created_at, updated_at"
+    "id, COALESCE(title, first_question, '') AS title, questions, "
+    "created_at, updated_at"
 )
 
 
@@ -116,12 +116,15 @@ def save(
         when += timedelta(microseconds=1)
     sql = (
         "UPDATE conversations SET items_json = ?, turns_json = ?, updated_at = ?, "
-        "title = COALESCE(title, ?) WHERE id = ? AND user_id = ?"
+        "questions = ?, first_question = ?, title = COALESCE(title, ?) "
+        "WHERE id = ? AND user_id = ?"
     )
     params: list[Any] = [
         json.dumps(items),
         json.dumps(turns),
         when.isoformat(),
+        len(turns),
+        str(turns[0].get("question", "")) if turns else None,
         title,
         conversation_id,
         user_id,

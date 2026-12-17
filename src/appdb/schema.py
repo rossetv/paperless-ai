@@ -291,11 +291,20 @@ CREATE INDEX IF NOT EXISTS idx_conversations_asker_updated
 
 
 # v15: a conversation's title, written by the model with its first answer or
-# by a rename, and the account it belongs to. user_id is set from the legacy
+# by a rename; its question count and first question, so a list need not
+# read the turns; and the account it belongs to. user_id is set from the legacy
 # "user:<id>" asker; a conversation whose account is gone is deleted, since a
 # new account can be given the same id. asker is no longer read.
 SCHEMA_V15: str = """
 ALTER TABLE conversations ADD COLUMN title TEXT;
+
+ALTER TABLE conversations ADD COLUMN questions INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE conversations ADD COLUMN first_question TEXT;
+
+UPDATE conversations SET
+    questions = json_array_length(turns_json),
+    first_question = json_extract(turns_json, '$[0].question');
 
 ALTER TABLE conversations ADD COLUMN user_id INTEGER
     REFERENCES users(id) ON DELETE CASCADE;

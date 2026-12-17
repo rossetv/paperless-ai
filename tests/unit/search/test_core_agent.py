@@ -25,6 +25,7 @@ from search.cache import (
     reset_search_result_cache,
     settings_fingerprint,
 )
+from search import core as search_core
 from search.core import SearchCore
 from search.models import CostSummary, PhaseRecord, TokenUsage
 from search.offload import LazySemaphore
@@ -1133,7 +1134,7 @@ def test_only_the_newest_turns_keep_their_full_result(
     cid = conversations.create(conn, OWNER)
     earlier = [
         {"question": f"Q{n}?", "answer": f"A{n}.", "result": {"answer": f"A{n}."}}
-        for n in range(50)
+        for n in range(search_core._STORED_RESULTS)
     ]
     conversations.save(conn, cid, OWNER, [], earlier)
     conn.close()
@@ -1141,7 +1142,7 @@ def test_only_the_newest_turns_keep_their_full_result(
     _ask(core, app_db, "Latest?", conversation_id=cid)
 
     turns = _stored(app_db, cid).turns
-    assert len(turns) == 51
+    assert len(turns) == search_core._STORED_RESULTS + 1
     assert "result" not in turns[0] and turns[0]["answer"] == "A0."
     assert all("result" in t for t in turns[1:])
 
@@ -1195,3 +1196,43 @@ async def test_the_plain_and_the_streamed_search_both_keep_the_full_turn(
 
     turns = _stored(app_db, plain.conversation_id).turns
     assert [t["result"]["answer"] for t in turns] == ["Plain.", "Streamed."]
+
+
+def test_a_conversation_deleted_while_its_answer_is_written_stays_deleted(
+    core, app_db, monkeypatch
+) -> None:
+    _fake(monkeypatch, "First.")
+    first = _ask(core, app_db, "First question?")
+
+    def delete() -> None:
+        conn = connect(app_db)
+        try:
+            conversations.delete(conn, first.conversation_id, OWNER)
+        finally:
+            conn.close()
+
+    _fake(monkeypatch, "Second.", during=delete)
+    again = _ask(core, app_db, "And then?", conversation_id=first.conversation_id)
+
+    assert again.answer == "Second."
+    assert again.conversation_id is None
+    conn = connect(app_db)
+    try:
+        assert conversations.summaries(conn, OWNER, limit=10) == []
+    finally:
+        conn.close()
+
+
+def test_an_answer_kept_for_nobody_is_not_turned_into_a_stored_turn(
+    core, app_db, monkeypatch
+) -> None:
+    _fake(monkeypatch, "Alone.")
+
+    def refuse(_result: object) -> None:
+        raise AssertionError("a turn was built with nowhere to keep it")
+
+    monkeypatch.setattr(search_core, "to_search_response", refuse)
+
+    result = _ask(core, app_db, "Alone?", owner=None)
+
+    assert result.answer == "Alone." and result.conversation_id is None

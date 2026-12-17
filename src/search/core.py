@@ -127,7 +127,7 @@ _TOO_LONG = (
 # Each kept turn holds its full result so a conversation can be shown again;
 # only the newest keep it, and none larger than this, so a long conversation
 # stays a reasonable size.
-_STORED_RESULTS = 50
+_STORED_RESULTS = 20
 _MAX_STORED_RESULT_CHARS = 200_000
 
 AnswerFailure = Literal["turned_down", "refused", "busy", "too_long"]
@@ -289,6 +289,7 @@ class SearchCore:
         # is not ready instead of running an agent whose every tool fails.
         index_version = self._index_version(not_ready_raises=True)
         thread = _open_thread(app_db_path, owner, conversation_id, history)
+        keeps = bool(app_db_path) and owner is not None
         prior, prior_items = thread.turns, thread.items
         repeat = bool(prior) and _same_question(str(prior[-1]["question"]), query)
         if repeat:
@@ -320,7 +321,7 @@ class SearchCore:
                 if on_cache_hit is not None:
                     on_cache_hit()
                 kept_id = thread.id
-                if not repeat:
+                if keeps and not repeat:
                     items: list[dict[str, Any]] = [
                         *thread.items,
                         {
@@ -442,6 +443,8 @@ class SearchCore:
             )
         ):
             cache.put(cache_key, result)
+        if not keeps:
+            return replace(result, conversation_id=None)
         kept_id = _save_thread(
             app_db_path,
             owner,
@@ -742,11 +745,11 @@ def _save_thread(
     title: str | None = None,
 ) -> str | None:
     """Store the conversation and return its id: a new one when it had none,
-    its row is gone, or it is no longer at the *loaded_version* it was read
-    at (another tab saved to it meanwhile, whose turn is kept). *title* is
-    kept only while the conversation has none. None when nothing is kept; a
-    database fault is logged, never raised, since the answer is already
-    written."""
+    or it is no longer at the *loaded_version* it was read at (another tab
+    saved to it meanwhile, whose turn is kept). *title* is kept only while
+    the conversation has none. None when nothing is kept, as when the
+    conversation was deleted while this answer was written; a database fault
+    is logged, never raised, since the answer is already written."""
     if not app_db_path or owner is None:
         return None
     turns = _bounded(turns)
@@ -762,6 +765,11 @@ def _save_thread(
                 title=title,
                 expected_version=loaded_version,
             ):
+                if (
+                    conversation_id is not None
+                    and conversations.summary(conn, conversation_id, owner) is None
+                ):
+                    return None
                 conversations.prune(conn)
                 conversation_id = conversations.create(conn, owner)
                 conversations.save(

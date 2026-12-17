@@ -213,6 +213,7 @@ def test_upgrade_to_v15_keeps_each_accounts_rows_and_drops_those_of_gone_account
     assert _ids(conn) == {"kept"}
     found = conversations.summary(conn, "kept", owner)
     assert found is not None and found.title == "Where is the lease?"
+    assert found.questions == 1
     # A new account given the gone account's id sees nothing of it.
     assert conversations.summaries(conn, 99, limit=10) == []
 
