@@ -135,6 +135,17 @@ describe('readAnswer', () => {
     expect(plainAnswer('Paid in May [doc 42]. Again [doc 42, doc 43], twice.', sources)).toBe('Paid in May. Again, twice.');
   });
 
+  it('reads the unusual citation forms the agent may write, never printing them raw', () => {
+    expect(plainAnswer('A [ doc 7 ] B [doc 7; doc 9] C [docs 9, 7] D [Doc #9] E [DOC 7 ;9]', sources)).toBe(
+      'A [1] B [1] [2] C [2] [1] D [2] E [1] [2]',
+    );
+    expect(plainAnswer('Unknown [docs 42; 43] here', sources)).toBe('Unknown here');
+  });
+
+  it('keeps a bracketed year with no "doc" as text', () => {
+    expect(plainAnswer('In [2024] and [ 2025 ] it rose', sources)).toBe('In [2024] and [ 2025 ] it rose');
+  });
+
   it('keeps a marker naming no source as text, or drops it when asked', () => {
     expect(plainAnswer('See [42] here', sources)).toBe('See [42] here');
     expect(plainAnswer('See [42] here', sources, true)).toBe('See here');

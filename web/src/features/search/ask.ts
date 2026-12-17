@@ -125,8 +125,11 @@ export type TextBlock =
 
 type ListBlock = Extract<TextBlock, { kind: 'list' }>;
 
-/** `[7]`, `[7, 9]`, and the agent's own `[doc 7]` and `[doc 7, doc 9]`. */
-const MARKER = /\[((?:doc\s*)?\d+(?:\s*,\s*(?:doc\s*)?\d+)*)\]/gi;
+/**
+ * `[7]`, `[7, 9]`, and the agent's own `[doc 7]`, `[doc 7, doc 9]`, `[docs 7; 9]`
+ * and `[Doc #7]`, spaces allowed inside; the server reads the same forms.
+ */
+const MARKER = /\[\s*((?:docs?\s*)?#?\d+(?:\s*[,;]\s*(?:docs?\s*)?#?\d+)*)\s*\]/gi;
 
 const HEADING = /^#{1,3}\s+(.*)$/;
 const BULLET = /^\s*[-*]\s+(.*)$/;
@@ -268,7 +271,7 @@ function readInline(text: string, numberOf: ReadonlyMap<number, number>, dropUnk
     for (const match of run.value.matchAll(MARKER)) {
       addText(run.value.slice(last, match.index), run.bold);
       last = match.index + match[0].length;
-      const ids = (match[1] ?? '').split(',').map((id) => Number.parseInt(id.replace(/\D/g, ''), 10));
+      const ids = (match[1] ?? '').split(/[,;]/).map((id) => Number.parseInt(id.replace(/\D/g, ''), 10));
       const known = ids.flatMap((id) => numberOf.get(id) ?? []);
       if (known.length > 0) {
         // The documents it names that are sources; any other is dropped.
