@@ -136,12 +136,12 @@
   margin-top: var(--space-6);
 }
 
-/* Notes for an answer that has just arrived come in one after another. */
+/* Notes for an answer that has just arrived come in one after another; only the first few wait, so a long list is all there within half a second. */
 .reveal {
   animation:
     note-fade var(--duration-standard) var(--easing-out) both,
     note-rise var(--duration-sheet) var(--easing-spring) both;
-  animation-delay: calc(var(--i, 0) * var(--duration-quick) / 2);
+  animation-delay: calc(min(var(--i, 0), 3) * var(--duration-quick) / 2);
 }
 
 @keyframes note-fade {
@@ -160,6 +160,6 @@
 @media (prefers-reduced-motion: reduce) {
   .reveal {
     animation: note-fade var(--duration-standard) var(--easing-out) both;
-    animation-delay: calc(var(--i, 0) * var(--duration-quick) / 2);
+    animation-delay: calc(min(var(--i, 0), 3) * var(--duration-quick) / 2);
   }
 }

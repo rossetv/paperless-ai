@@ -119,3 +119,19 @@ test('pointing at a late citation brings its source into view beside the answer'
   await card.evaluate((item) => Promise.all(item.getAnimations().map((animation) => animation.finished)));
   await capture(page, testInfo, 'late source in view');
 });
+
+test('every source of a new answer is fading in within half a second, however many there are', async ({ page }, testInfo) => {
+  test.skip(isPhone(testInfo), 'the sources sit beside the answer only on a wide screen');
+  await answerFromMany(page);
+  await page.goto(askUrl(ASK.insurance));
+  const turn = page.getByRole('article').first();
+  await expect(turn.getByText(`Answered from ${MANY} documents`)).toBeVisible();
+
+  const last = turn.getByRole('region', { name: 'Sources' }).getByRole('listitem').nth(MANY - 1);
+  const finish = await last.evaluate((item) => {
+    const fade = item.getAnimations().find((a) => (a as CSSAnimation).animationName.includes('note-fade'));
+    const timing = fade?.effect?.getComputedTiming();
+    return timing === undefined ? Number.NaN : Number(timing.delay) + Number(timing.duration);
+  });
+  expect(finish).toBeLessThan(500);
+});
