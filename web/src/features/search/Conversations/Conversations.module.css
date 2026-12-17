@@ -43,7 +43,7 @@
   border: 0;
   border-radius: var(--radius-circle);
   background: transparent;
-  color: var(--colour-text-tertiary);
+  color: var(--colour-text-secondary);
   cursor: pointer;
   transition:
     background-color var(--duration-quick) var(--easing-out),
