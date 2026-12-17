@@ -504,3 +504,49 @@ def test_a_marker_between_words_leaves_a_space_and_none_before_punctuation() -> 
         _readable({5}),
     )
     assert facts["items"][0]["value"] == "Premium paid. ok"  # type: ignore[index]
+
+
+def _part_cites(block: dict[str, object]) -> list[list[int]]:
+    key = {"table": "rows", "chart": "points", "timeline": "events", "facts": "items"}
+    return [p["cite"] for p in block[key[str(block["type"])]]]  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        _table(cite=[30]),
+        _chart(cite=[30]),
+        {**_timeline(), "cite": [30]},
+        _facts(cite=[30]),
+    ],
+    ids=["table", "chart", "timeline", "facts"],
+)
+def test_a_block_level_cite_joins_the_cite_of_every_part_after_its_own(
+    block: dict[str, object],
+) -> None:
+    [out] = validate_agent_blocks([block], _readable({11, 12, 30}))
+    cites = _part_cites(out)
+    assert cites and all(c[-1] == 30 and c.count(30) == 1 for c in cites)
+    assert all(len(c) == 2 for c in cites)
+
+
+def test_a_part_already_citing_the_block_id_is_not_cited_twice() -> None:
+    block = _facts(
+        cite=[12, 30],
+        items=[{"label": "A", "value": "1", "cite": [12]}],
+    )
+    [out] = validate_agent_blocks([block], _readable({12, 30}))
+    assert out["items"][0]["cite"] == [12, 30]  # type: ignore[index]
+
+
+def test_an_unreadable_block_level_id_is_dropped_and_a_chart_gap_stays_uncited() -> (
+    None
+):
+    points = [
+        {"label": "Jan", "value": 4},
+        {"label": "Feb", "value": None},
+        {"label": "Mar", "value": 5},
+    ]
+    block = _chart(points=points, cite=[30, 99, True, -1])
+    [out] = validate_agent_blocks([block], _readable({30}))
+    assert _part_cites(out) == [[30], [], [30]]
