@@ -76,20 +76,36 @@ const STATUS_ICON: Record<TurnOutcome, IconName> = {
   clarify: 'info',
 };
 
-function statusLine(outcome: TurnOutcome, result: AskResponse, sourceCount: number): string {
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+
+/** How many documents an answer came from: for a set answer, those its figures come from; else, or when that is none, its shown sources. */
+export function documentsAnsweredFrom(result: AskResponse): number {
+  // Read off the wire unchecked.
+  const relevant = (result.coverage as { relevant?: unknown } | null | undefined)?.relevant;
+  return isCount(relevant) && relevant > 0 ? relevant : shownSources(result).length;
+}
+
+/** What a turn that asks for more detail says it is. */
+export const NEEDS_DETAIL = 'Needs a little more detail';
+
+/** A direct reply that names no document, such as one asking what the question means, is not shown as answered. */
+const citesNothing = (outcome: TurnOutcome, result: AskResponse): boolean => outcome === 'direct' && documentsAnsweredFrom(result) === 0;
+
+/** What the screen says an answer is; `brief` leaves out the time it took and the documents left out, for a spoken line. */
+export function statusLine(outcome: TurnOutcome, result: AskResponse, brief = false): string {
   // A remembered answer takes no time, and "in 0.0 s" would read as a fault.
-  const took = result.stats.latency_ms >= 100 ? ` in ${(result.stats.latency_ms / 1000).toFixed(1)} s` : '';
-  // Read off the wire unchecked: a set answer counts the documents its figures come from.
-  const { matched, read, relevant, unconfirmed, excluded, excluded_as: excludedAs } = (result.coverage ?? {}) as Record<string, unknown>;
-  const count = isCount(relevant) ? relevant : sourceCount;
+  const took = brief ? '' : result.stats.latency_ms >= 100 ? ` in ${(result.stats.latency_ms / 1000).toFixed(1)} s` : '';
+  // Read off the wire unchecked.
+  const { matched, read, unconfirmed, excluded, excluded_as: excludedAs } = (result.coverage ?? {}) as Record<string, unknown>;
+  const count = documentsAnsweredFrom(result);
   // Documents read and left out are always said, so the count above never looks like the whole find.
   const left =
-    isCount(excluded) && excluded > 0
+    !brief && isCount(excluded) && excluded > 0
       ? ` · ${excluded.toLocaleString('en-GB')} judged not to ${typeof excludedAs === 'string' && excludedAs.trim() ? `be ${excludedAs.trim()}` : 'count'}`
       : '';
   switch (outcome) {
     case 'direct':
-      return count > 0 ? `Answered from ${plural(count, 'document')}${took}${left}` : `Answered${took}${left}`;
+      return count > 0 ? `Answered from ${plural(count, 'document')}${took}${left}` : `Replied${took} · no documents cited${left}`;
     case 'partial': {
       // Model-written text off the wire: anything but a non-blank string says nothing.
       const reason = typeof result.status_reason === 'string' ? result.status_reason.trim().replace(/\.$/, '') : '';
@@ -102,7 +118,7 @@ function statusLine(outcome: TurnOutcome, result: AskResponse, sourceCount: numb
     case 'not_found':
       return result.no_match_reason === 'index_building' ? 'Not searchable yet' : 'Not found in your documents';
     case 'clarify':
-      return 'Needs a little more detail';
+      return NEEDS_DETAIL;
   }
 }
 
@@ -117,8 +133,6 @@ const STOPPED_BY: Record<ContinuationReason, string> = {
 
 /** The most documents one set question reads, over every "Read the rest". */
 const MOST_READ = 2000;
-
-const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
 /**
  * How much of the matching set a partial answer read, or null when every match
@@ -268,11 +282,11 @@ export function Turn({
             Stopped
           </p>
           <div className={styles['actions']}>
-            <Button variant="secondary" icon="arrows-rotate" onClick={onRetry}>
+            <Button className={styles['action']} variant="secondary" icon="arrows-rotate" onClick={onRetry}>
               Ask again
             </Button>
             {last && (
-              <Button variant="secondary" icon="edit" onClick={onNewQuestion}>
+              <Button className={styles['action']} variant="secondary" icon="edit" onClick={onNewQuestion}>
                 New question
               </Button>
             )}
@@ -299,10 +313,10 @@ export function Turn({
           <>
             <ErrorState message="The search did not finish." detail={state.error.message} className={styles['error']} />
             <div className={cn(styles['actions'], styles['error-actions'])}>
-              <Button variant="secondary" onClick={onRetry}>
+              <Button className={styles['action']} variant="secondary" onClick={onRetry}>
                 Try again
               </Button>
-              <Button variant="secondary" icon="settings" onClick={() => navigate('/settings/ai')}>
+              <Button className={styles['action']} variant="secondary" icon="settings" onClick={() => navigate('/settings/ai')}>
                 Open AI settings
               </Button>
             </div>
@@ -319,8 +333,8 @@ export function Turn({
     return (
       <>
         <p className={cn(styles['status'], styles[kind])}>
-          <Icon name={STATUS_ICON[kind]} size="small" />
-          {statusLine(kind, done, sources.length)}
+          <Icon name={citesNothing(kind, done) ? 'info' : STATUS_ICON[kind]} size="small" />
+          {statusLine(kind, done)}
         </p>
         {(coverage !== null || more !== null) && (
           <div className={styles['coverage']}>
@@ -360,24 +374,24 @@ export function Turn({
         )}
         {kind === 'clarify' && !ASKS_FOR_DETAIL.test(done.answer) && <p className={styles['hint']}>Ask again with a date, a sender or a kind of document in the question.</p>}
         <div className={cn(styles['actions'], live && styles['settle'])}>
-          {(kind === 'direct' || kind === 'partial') && <CopyButton text={plainAnswer(done.answer, sources)} />}
+          {(kind === 'direct' || kind === 'partial') && <CopyButton className={styles['action']} text={plainAnswer(done.answer, sources)} />}
           {done.no_match_reason === 'index_building' && (
-            <Button variant="secondary" icon="arrows-rotate" onClick={onRetry}>
+            <Button className={styles['action']} variant="secondary" icon="arrows-rotate" onClick={onRetry}>
               Ask again
             </Button>
           )}
           {kind === 'not_found' && narrowed && (
-            <Button variant="secondary" icon="search" onClick={onAskEverything}>
+            <Button className={styles['action']} variant="secondary" icon="search" onClick={onAskEverything}>
               Ask every document
             </Button>
           )}
           {sources.length > 0 && (
-            <Button variant="secondary" icon="document" onClick={() => onAskAbout(sources.map((s) => s.document_id))}>
+            <Button className={styles['action']} variant="secondary" icon="document" onClick={() => onAskAbout(sources.map((s) => s.document_id))}>
               {sources.length === 1 ? 'Ask about this' : 'Ask about these'}
             </Button>
           )}
           {last && (
-            <Button variant="secondary" icon="edit" onClick={onNewQuestion}>
+            <Button className={styles['action']} variant="secondary" icon="edit" onClick={onNewQuestion}>
               New question
             </Button>
           )}

@@ -67,6 +67,17 @@ test('a document shows its text in one tap, copies it, and opens the next on the
   await expect(page).toHaveURL(/\/library$/);
 });
 
+test('on a phone a short text sits on a sheet that fits it, not on a full empty page', async ({ page }, testInfo) => {
+  test.skip(!isPhone(testInfo), 'the sheet keeps its page shape on wider screens');
+  await openFromLibrary(page, 'Eye test results');
+  await page.getByRole('radio', { name: 'Text' }).click();
+  const sheet = page.locator('article');
+  await expect(sheet).toContainText('Clearview Opticians. Eye test on');
+  const box = await sheet.boundingBox();
+  expect(box).not.toBeNull();
+  if (box) expect(box.height).toBeLessThan(box.width * 1.4142 * 0.7);
+});
+
 test('on a touch screen each of the document’s controls takes a fingertip', async ({ page }, testInfo) => {
   test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'A mouse needs no fingertip targets.');
   await openFromLibrary(page, 'Home insurance policy renewal');
@@ -261,7 +272,7 @@ async function box(of: Locator): Promise<{ x: number; y: number; width: number; 
   return found ?? { x: 0, y: 0, width: 0, height: 0 };
 }
 
-test('switching between Page and Text leaves the switch and the sheet where they were', async ({ page }) => {
+test('switching between Page and Text leaves the switch and the sheet where they were', async ({ page }, testInfo) => {
   await slowDownText(page);
   await openFromLibrary(page, 'Eye test results');
   const pill = page.getByRole('radiogroup');
@@ -285,7 +296,8 @@ test('switching between Page and Text leaves the switch and the sheet where they
     expect(Math.abs(then.pillX - onPage.pillX)).toBeLessThan(1);
     expect(Math.abs(then.pillY - onPage.pillY)).toBeLessThan(1);
     expect(Math.abs(then.top - onPage.top)).toBeLessThan(1);
-    expect(Math.abs(then.height - onPage.height)).toBeLessThan(2);
+    // A phone's text sheet is as tall as its text, so only a wider screen keeps the page's height.
+    if (!isPhone(testInfo)) expect(Math.abs(then.height - onPage.height)).toBeLessThan(2);
   }
 });
 

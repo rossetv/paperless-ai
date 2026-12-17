@@ -252,4 +252,10 @@
   .note {
     font-size: var(--font-size-headline);
   }
+
+  /* The actions rarely all fit across a phone: each row they wrap into is filled edge to edge, so none is left on its own beside a gap. */
+  .actions .action,
+  .actions > :has(> .action) {
+    flex: 1 1 auto;
+  }
 }

@@ -41,7 +41,7 @@ test('no screen of the app scrolls sideways, whoever looks and however much it h
   await signIn(page, populated, user(populated, 'admin'));
 
   await fits(page, `${populated.url}/`, () => expect(page.getByRole('heading', { name: 'Ask your documents' })).toBeVisible());
-  await fits(page, askUrl(ASK.insurance), () => expect(page.getByText('Answered from 2 documents')).toBeVisible());
+  await fits(page, askUrl(ASK.insurance), () => expect(page.getByRole('article').getByText('Answered from 2 documents')).toBeVisible());
   await fits(page, `${populated.url}/library`, () => expect(page.getByText('2,424 documents')).toBeVisible());
   await fits(page, `${populated.url}/library?view=grid`, () => expect(page.getByText('2,424 documents')).toBeVisible());
   await fits(page, `${populated.url}/library?sort=title&desc=1`, () => expect(page.getByText('2,424 documents')).toBeVisible());
@@ -108,7 +108,7 @@ test('with reduced motion nothing moves on a screen change, and the answer is th
   }
 
   await page.goto(askUrl(ASK.electricity));
-  await expect(page.getByText('Answered from 1 document')).toBeVisible();
+  await expect(page.getByRole('article').getByText('Answered from 1 document')).toBeVisible();
   // The whole answer is there at once instead of arriving word by word.
   await expect(page.getByRole('article')).toContainText('came to 120.00 EUR, paid by direct debit by 28 March');
   expect(await movement(), 'the answer arriving').toEqual([]);

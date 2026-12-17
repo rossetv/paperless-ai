@@ -284,6 +284,6 @@ describe('progressSteps for the agent', () => {
 
   it('shows a running first tool and never crashes on an unknown one', () => {
     expect(progressSteps([], 'keyword_search', 10).map((s) => s.label)).toEqual(['Looking up keywords']);
-    expect(progressSteps([record('mystery')], null, 10).map((s) => s.label)).toEqual(['Used mystery']);
+    expect(progressSteps([record('mystery')], null, 10).map((s) => s.label)).toEqual(['Looked something up']);
   });
 });

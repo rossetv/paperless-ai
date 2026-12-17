@@ -21,7 +21,7 @@ describe('toolStepSummary', () => {
 
   it('words the filter listing and the answer', () => {
     expect(toolStepSummary('list_filters', {})).toBe('Listed filters');
-    expect(toolStepSummary('answer', { chars: 10 })).toBe('Writing the answer');
+    expect(toolStepSummary('answer', { chars: 10 })).toBe('Wrote the answer');
   });
 
   it('says plainly that a step the limit stopped did not run', () => {
@@ -32,7 +32,7 @@ describe('toolStepSummary', () => {
   });
 
   it('renders an unknown tool generically and survives bad detail', () => {
-    expect(toolStepSummary('weigh_things', {})).toBe('Used weigh_things');
+    expect(toolStepSummary('weigh_things', {})).toBe('Looked something up');
     expect(toolStepSummary('semantic_search', { query: 5, results: 'many' } as never)).toBe('Searched the archive');
   });
 });
@@ -42,7 +42,7 @@ describe('toolStepRunning', () => {
     expect(toolStepRunning('semantic_search')).toBe('Searching your documents');
     expect(toolStepRunning('fetch_documents')).toBe('Reading documents');
     expect(toolStepRunning('answer')).toBe('Writing the answer');
-    expect(toolStepRunning('weigh_things')).toBe('Using weigh_things');
+    expect(toolStepRunning('weigh_things')).toBe('Looking something up');
   });
 });
 

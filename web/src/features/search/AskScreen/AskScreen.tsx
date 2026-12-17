@@ -22,11 +22,11 @@ import { usePhoneViewport } from '../../../hooks/usePhoneViewport';
 import { AskBar } from '../AskBar/AskBar';
 import { IdleView } from '../IdleView/IdleView';
 import { LeavesInPlace } from './LeavesInPlace';
-import { Turn, type IndexWork, type TurnState } from '../Turn/Turn';
+import { statusLine, Turn, type IndexWork, type TurnState } from '../Turn/Turn';
 import { datesLabel, hasActiveFilters } from '../filters';
 import type { AskResponse, AskSource } from '../../../api/ask';
 import type { DocumentLinkState } from '../../document/citation';
-import { plural, scopeIds, shownSources, turnOutcome, type AskTurn } from '../ask';
+import { plural, scopeIds, turnOutcome, type AskTurn } from '../ask';
 import { RETURN_TO_RESULTS, useStreamingSearch, type StreamingSearchState } from '../useStreamingSearch';
 import { askPath, EMPTY_FILTERS, useSearchUrlState } from '../useSearchUrlState';
 import styles from './AskScreen.module.css';
@@ -55,7 +55,7 @@ function indexWorkOf(result: AskResponse, now: IndexWork | null): IndexWork {
 function threadOf(state: StreamingSearchState, query: string, filters: FilterRequest, documentIds: number[]): ThreadTurn[] {
   // Until the run for a new question starts, the state still holds the last
   // one; it stands in as a search starting, never as a stale answer.
-  if (state.query !== query || state.status === 'idle') {
+  if (state.query !== query || state.status === 'idle' || state.query === null) {
     return [{ question: query, documentIds, filters, state: { status: 'streaming', phaseRecords: [], activePhase: null } }];
   }
   const current: TurnState =
@@ -73,7 +73,7 @@ function threadOf(state: StreamingSearchState, query: string, filters: FilterReq
       filters: turn.filters,
       state: { status: 'done', result: turn.result } as TurnState,
     })),
-    { question: query, documentIds: state.documentIds, filters: state.filters ?? filters, state: current },
+    { question: state.query, documentIds: state.documentIds, filters: state.filters ?? filters, state: current },
   ];
 }
 
@@ -192,7 +192,13 @@ export function AskScreen(): React.ReactElement {
     setShownIdle(idle);
     setSwitched(true);
   }
-  const turns = idle ? [] : threadOf(state, query, filters, documentIds);
+  // A follow-up's run starts before the URL takes its question, and an answer remembered from earlier
+  // in the day can finish first; until the URL catches up the thread stays whole, or the page would
+  // lose its height and its scroll.
+  const [following, setFollowing] = React.useState<string | null>(null);
+  if (following !== null && (following === query || idle)) setFollowing(null);
+  const asked = following ?? query;
+  const turns = idle ? [] : threadOf(state, asked, filters, documentIds);
   const current = turns[turns.length - 1];
   const answering = current?.state.status === 'streaming';
   const waitingForIndex =
@@ -219,10 +225,10 @@ export function AskScreen(): React.ReactElement {
   const urlScopeLabel = useScopeLabel(documentIds, known);
 
   function finishedTurns(): AskTurn[] {
-    if (state.query !== query || state.status !== 'done' || state.result === null) return state.earlier;
+    if (state.query !== asked || state.status !== 'done' || state.result === null) return state.earlier;
     return [
       ...state.earlier,
-      { question: query, documentIds: state.documentIds, filters: state.filters ?? filters, result: state.result },
+      { question: asked, documentIds: state.documentIds, filters: state.filters ?? filters, result: state.result },
     ];
   }
 
@@ -252,6 +258,7 @@ export function AskScreen(): React.ReactElement {
     } else {
       // Always a new turn, even for the question just asked.
       run(question, filters, { documentIds: ids, earlier: finishedTurns(), again: true });
+      setFollowing(question);
       setQuery(question, { documentIds: ids, replace: true });
     }
     keepFieldFocus();
@@ -284,6 +291,7 @@ export function AskScreen(): React.ReactElement {
   function askAgain(turn: ThreadTurn, readLimit?: number): void {
     if (answering) return;
     run(turn.question, turn.filters, { documentIds: turn.documentIds, earlier: finishedTurns(), again: true, ...readLimitOf(readLimit) });
+    setFollowing(turn.question);
     setQuery(turn.question, { filters: turn.filters, documentIds: turn.documentIds, aboutIds: scopeIds(scope), replace: true });
   }
 
@@ -342,18 +350,7 @@ export function AskScreen(): React.ReactElement {
     }
   }, [turnCount]);
 
-  const announcement =
-    current?.state.status === 'done'
-      ? (() => {
-          const result = current.state.result;
-          const outcome = turnOutcome(result);
-          if (outcome === 'not_found') {
-            return result.no_match_reason === 'index_building' ? 'Not searchable yet' : 'Not found in your documents';
-          }
-          if (outcome === 'clarify') return 'The question needs more detail';
-          return `Answer ready, ${plural(shownSources(result).length, 'source')}`;
-        })()
-      : '';
+  const announcement = current?.state.status === 'done' ? statusLine(turnOutcome(current.state.result), current.state.result, true) : '';
 
   // Beside a scope chip a phone has room for only a few words.
   const scopedPlaceholder = phone

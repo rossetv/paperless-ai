@@ -495,6 +495,20 @@ describe('Turn', () => {
     expect(screen.queryByRole('region', { name: 'Sources' })).toBeNull();
   });
 
+  it('does not mark a reply that cites no document as answered', () => {
+    renderTurn({ state: done({ answer: 'That is too broad to search for. Say what kind of document you mean.', sources: [] }) });
+    const status = screen.getByText(/no documents cited/);
+    expect(status).toHaveTextContent(/^Replied · no documents cited$/);
+    expect(status.querySelector('[data-icon="check"]')).toBeNull();
+  });
+
+  it('does not say a reply cites no document while it shows its sources, whatever the count says', () => {
+    renderTurn({ state: done({ coverage: { matched: 2, read: 2, basis: 'mixed', relevant: 0, unconfirmed: 0 } }) });
+    expect(screen.queryByText(/no documents cited/)).toBeNull();
+    expect(screen.getByText('Answered from 2 documents')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Sources' })).toBeInTheDocument();
+  });
+
   it('does not repeat the hint when the answer already asks for a sender, a type or a date', () => {
     const answer = 'Too broad. Add a detail or two, such as the sender, the document type or a date.';
     renderTurn({ state: done({ outcome_kind: 'clarify', answer }) });
