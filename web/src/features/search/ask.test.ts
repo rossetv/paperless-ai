@@ -110,7 +110,16 @@ describe('readAnswer', () => {
     expect(items('- \n- first\n* \n- second')).toBe(2);
     const numbered = readAnswer('1. first\n2. \n3. third', []);
     expect(numbered.every((b) => b.kind === 'list' && b.items.every((i) => i.length > 0))).toBe(true);
+    expect(numbered.map((b) => b.kind === 'list' && [b.start, b.items.length])).toEqual([
+      [1, 1],
+      [3, 1],
+    ]);
     expect(readAnswer('- ', [])).toEqual([]);
+  });
+
+  it('ends the paragraph at an empty item but keeps a bulleted list going through one', () => {
+    expect(readAnswer('para one\n- \npara two', []).map((b) => b.kind)).toEqual(['paragraph', 'paragraph']);
+    expect(readAnswer('- a\n- \n- b', []).map((b) => b.kind === 'list' && b.items.length)).toEqual([2]);
   });
 
   const sources = [source(7), source(9)];

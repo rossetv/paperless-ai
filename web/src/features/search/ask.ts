@@ -225,8 +225,11 @@ export function readAnswer(answer: string, sources: readonly SourceDocument[]): 
     } else if (kind.kind === 'item') {
       // Read through a fresh name: the closure above resets it, which narrowing cannot see.
       const units = read(kind.text);
-      // An empty item draws an empty bullet; leave it out.
-      if (units.length === 0) continue;
+      // An empty item draws no bullet, but still ends the paragraph above it; an open list stays open.
+      if (units.length === 0) {
+        paragraph = null;
+        continue;
+      }
       const open: ListBlock | null = list;
       // A number that does not count on starts a list of its own, so every item keeps the number written.
       const follows = open !== null && (!kind.ordered || kind.number === open.start + open.items.length);
