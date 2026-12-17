@@ -83,9 +83,10 @@ _EARLIER_RESULTS_CHARS = 200_000
 # dropped down to a quarter, so each new turn keeps room to read.
 _CONTEXT_CHARS = 560_000
 _SUMMARY_QUERY_CHARS = 80
-# ``[doc 7]``, and a group such as ``[doc 7, doc 9]`` or ``[doc 7, 9]``.
+# ``[doc 7]``, ``[Doc #7]``, and a group such as ``[doc 7, doc 9]``,
+# ``[doc 7; 9]`` or ``[docs 7, 9]``: the forms the web app reads as citations.
 _DOC_CITE = re.compile(
-    r"\[\s*doc\s*(\d+(?:\s*,\s*(?:doc\s*)?\d+)*)\s*\]", re.IGNORECASE
+    r"\[\s*docs?\s*#?(\d+(?:\s*[,;]\s*(?:docs?\s*)?#?\d+)*)\s*\]", re.IGNORECASE
 )
 
 FINAL_ANSWER_TOOL = ToolDef(

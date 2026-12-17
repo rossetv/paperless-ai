@@ -367,6 +367,26 @@ def test_every_id_of_a_grouped_citation_is_a_source(tools, monkeypatch) -> None:
     assert result.source_ids == [8, 7, 5]
 
 
+def test_the_unusual_citation_forms_count_as_sources(tools, monkeypatch) -> None:
+    model = FakeModel(
+        _turn("", [_call("semantic_search", "a", query="letter")]),
+        _turn("", [_call("fetch_documents", "b", document_ids=[5])]),
+        _turn(
+            "",
+            [
+                _call(
+                    "final_answer",
+                    "f",
+                    answer="It rose [ doc 8 ] in [2024] [docs 5; 7] and [Doc #8].",
+                )
+            ],
+        ),
+    )
+    result = _run(model, monkeypatch)
+
+    assert result.source_ids == [8, 5, 7]
+
+
 def test_final_answer_beside_other_calls_ends_without_running_them(
     tools, monkeypatch
 ) -> None:
