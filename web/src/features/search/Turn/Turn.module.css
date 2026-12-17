@@ -23,6 +23,22 @@
   padding: var(--space-8) 0 0 var(--space-40);
 }
 
+/* A long list keeps to the answer's height (or a few sources, if the answer is shorter) and scrolls
+   on its own, so the next question follows the answer; its foot fades over a margin left for it. */
+.many {
+  contain: size;
+  align-self: stretch;
+  min-height: calc(var(--space-128) * 3);
+  overflow-y: auto;
+  padding: var(--space-8) var(--space-10) var(--space-40) var(--space-40);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--space-40)), transparent);
+}
+
+/* Shown only where the sources follow the answer. */
+.notes .more {
+  display: none;
+}
+
 .scope {
   margin: 0 0 var(--space-8);
   font-size: var(--font-size-body);
@@ -243,6 +259,23 @@
     max-width: none;
     margin-top: var(--space-40);
     padding: 0;
+  }
+
+  .many {
+    contain: none;
+    min-height: 0;
+    overflow-y: visible;
+    mask-image: none;
+  }
+
+  /* Past the first five (FOLD in Turn.tsx), the sources wait for the person to ask for them. */
+  .many:not(.all) ol > li:nth-child(n + 6) {
+    display: none;
+  }
+
+  .notes .more {
+    display: inline-flex;
+    margin-top: var(--space-12);
   }
 }
 
