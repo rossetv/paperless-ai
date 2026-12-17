@@ -316,6 +316,41 @@ def test_an_agent_block_needs_no_known_source_but_keeps_only_plain_ids() -> None
     assert facts["items"] == [{"label": "Policy", "value": "NWM-4471", "cite": [7]}]
 
 
+def test_an_items_own_sources_survive_the_blocks_overlapping_cite() -> None:
+    (facts,) = validate_agent_blocks(
+        [
+            _facts(
+                cite=list(range(1, 16)),
+                items=[
+                    {"label": "a", "value": "x", "cite": list(range(1, 13))},
+                    {"label": "b", "value": "y"},
+                ],
+            )
+        ]
+    )
+
+    first, second = facts["items"]
+    assert first["cite"] == list(range(1, 16))
+    assert second["cite"] == list(range(1, 16))
+
+
+def test_a_cite_list_is_capped_at_twenty_distinct_sources() -> None:
+    (facts,) = validate_agent_blocks(
+        [_facts(items=[{"label": "a", "value": "x", "cite": list(range(1, 31))}])]
+    )
+
+    assert facts["items"][0]["cite"] == list(range(1, 21))
+
+
+def test_invalid_cite_entries_do_not_use_up_the_cap() -> None:
+    junk: list[object] = [True, -3, "x", 0, 1.5] * 5
+    (facts,) = validate_agent_blocks(
+        [_facts(items=[{"label": "a", "value": "x", "cite": [*junk, *range(1, 21)]}])]
+    )
+
+    assert facts["items"][0]["cite"] == list(range(1, 21))
+
+
 def test_an_svg_block_named_by_kind_reads_as_its_type() -> None:
     block = _svg_block()
     del block["type"]

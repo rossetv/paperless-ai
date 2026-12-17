@@ -423,12 +423,8 @@ def _cite_any(value: object) -> list[int]:
     """The distinct positive document ids of a ``cite`` list, capped."""
     if not isinstance(value, list):
         return []
-    ids = [
-        n
-        for n in value[:_MAX_CITES]
-        if isinstance(n, int) and not isinstance(n, bool) and n > 0
-    ]
-    return list(dict.fromkeys(ids))
+    ids = [n for n in value if isinstance(n, int) and not isinstance(n, bool) and n > 0]
+    return list(dict.fromkeys(ids))[:_MAX_CITES]
 
 
 def validate_agent_blocks(
