@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING, Any, Literal
 
+import anthropic
 import structlog
 
 from common.tool_chat import AssistantTurn, ToolCall, ToolDef, run_turn
@@ -56,7 +57,6 @@ LAST_TURN_TEXT = (
 )
 SHORTENED_TEXT = "Earlier result shortened; call the tool again if you need it."
 CUT_TEXT = "\n[Cut here: the most this answer may read was reached.]"
-_SOURCE_PART_CHARS = 200
 _ANSWERED_TEXT = "Answer received."
 _NOT_RUN_TEXT = "Not run: the answer was already given."
 
@@ -172,6 +172,7 @@ class _Run:
     chars: int = 0
     steps: list[AgentStep] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
+    thinking_dropped: bool = False
 
     def over(self) -> bool:
         return (
@@ -448,7 +449,11 @@ def _shorten_earlier_results(items: list[dict[str, Any]]) -> list[dict[str, Any]
     shortened: list[dict[str, Any]] = []
     first = len(items)
     for index, item in enumerate(items):
-        if total > _EARLIER_RESULTS_CHARS // 2 and item.get("role") == "tool":
+        if (
+            total > _EARLIER_RESULTS_CHARS // 2
+            and item.get("role") == "tool"
+            and item["content"] != SHORTENED_TEXT
+        ):
             total -= len(item["content"]) - len(SHORTENED_TEXT)
             item = {**item, "content": SHORTENED_TEXT}
             first = min(first, index)
@@ -482,7 +487,11 @@ def _drop_oldest_turns(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     kept: list[dict[str, Any]] = []
     first = 0 if start else len(items)
     for index, item in enumerate(items[start:]):
-        if total > _CONTEXT_CHARS // 4 and item.get("role") == "tool":
+        if (
+            total > _CONTEXT_CHARS // 4
+            and item.get("role") == "tool"
+            and item["content"] != SHORTENED_TEXT
+        ):
             total -= _sent_chars(item) - len(SHORTENED_TEXT)
             item = {**item, "content": SHORTENED_TEXT}
             first = min(first, index)
@@ -554,6 +563,11 @@ def _turn(
 
     A full context window is not: more room to write would not help. Nor is a
     turn that spent the token allowance, which leaves no room for another.
+
+    Claude binds its thinking to the system prompt and tools it was written
+    under, so once either changes it rejects a conversation saved before.
+    Then every thinking block is taken out of *convo*, which is also what is
+    saved, and the call is sent once more.
     """
 
     def send(max_tokens: int) -> AssistantTurn:
@@ -570,10 +584,24 @@ def _turn(
             usage_sink=run.records,
         )
 
-    turn = send(_MAX_TOKENS)
+    try:
+        turn = send(_MAX_TOKENS)
+    except anthropic.BadRequestError as error:
+        if run.thinking_dropped or not _stale_thinking(error):
+            raise
+        log.warning("search.agent_stale_thinking_dropped")
+        run.thinking_dropped = True
+        convo[:] = _without_thinking(convo, 0)
+        turn = send(_MAX_TOKENS)
     if turn.stop == "length" and not run.out_of_tokens():
         return send(_LONG_MAX_TOKENS)
     return turn
+
+
+def _stale_thinking(error: anthropic.BadRequestError) -> bool:
+    """Whether Claude refused a thinking block it cannot verify for this request."""
+    message = (error.api_message or "").replace("`", "").lower()
+    return "invalid signature in thinking block" in message
 
 
 def _call_tool(
@@ -663,25 +691,14 @@ def answered_item(answer: str, sources: Sequence[SourceDocument]) -> dict[str, A
     """The item that records *answer* given without a run, such as from the cache.
 
     It is plain assistant text, which every provider takes back without the
-    thinking a tool call would need, ending with a list of its *sources* as a
-    run's results would have named them. Their passages are kept beside it,
-    never sent, so a follow-up may cite them as it could after that run.
+    thinking a tool call would need. Its *sources* are kept beside it, never
+    sent, so a follow-up may cite them as it could after that run, and the
+    model is not shown an answer that lists its sources in the text.
     """
-    lines = [
-        " · ".join(
-            [f"- [doc {s.document_id}]"]
-            + [
-                " ".join(part.split())[:_SOURCE_PART_CHARS]
-                for part in (s.title, s.correspondent, (s.created or "")[:10])
-                if part and part.strip()
-            ]
-        )
-        for s in sources
-    ]
     found = [{"document_id": s.document_id, "snippet": s.snippet} for s in sources]
     return {
         "role": "assistant",
-        "text": "\n".join([answer, "", "Sources:", *lines]) if lines else answer,
+        "text": answer,
         "tool_calls": [],
         "raw": None,
         "sources": dumps_untrusted({"sources": found}, ("sources",)),
