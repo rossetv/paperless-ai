@@ -349,9 +349,7 @@ def test_sources_keep_only_ids_a_tool_returned(tools, monkeypatch) -> None:
     assert result.source_ids == [8]
 
 
-def test_an_id_cited_in_the_text_but_missing_from_the_given_list_is_a_source(
-    tools, monkeypatch
-) -> None:
+def test_an_unreadable_id_cited_in_the_text_is_not_a_source(tools, monkeypatch) -> None:
     model = FakeModel(
         _turn("", [_call("semantic_search", "a", query="letter")]),
         _turn("", [_call("fetch_documents", "b", document_ids=[5])]),
