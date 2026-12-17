@@ -451,6 +451,26 @@ def test_a_list_of_markers_cites_each_and_an_unread_id_is_dropped_from_text_and_
     assert facts["items"] == [{"label": "A", "value": "5 today", "cite": [7]}]  # type: ignore[index]
 
 
+@pytest.mark.parametrize(
+    "marker",
+    ["[docs 7; 9]", "[ doc 7 , doc #9 ]", "[Doc #7, 9]", "[DOCS 7, 9]"],
+)
+def test_block_text_lifts_every_citation_form_answer_text_accepts(marker: str) -> None:
+    [facts] = validate_agent_blocks(
+        [_facts(items=[{"label": "A", "value": f"5 {marker} today", "cite": []}])],
+        _readable({7, 9}),
+    )
+    assert facts["items"] == [{"label": "A", "value": "5 today", "cite": [7, 9]}]  # type: ignore[index]
+
+
+def test_a_bare_year_in_block_text_stays_text() -> None:
+    [facts] = validate_agent_blocks(
+        [_facts(items=[{"label": "A", "value": "Paid [2024]", "cite": []}])],
+        _readable({7}),
+    )
+    assert facts["items"][0]["value"] == "Paid [2024]"  # type: ignore[index]
+
+
 def test_a_text_cell_that_is_only_a_marker_is_left_empty_not_dropped_with_its_table() -> (
     None
 ):

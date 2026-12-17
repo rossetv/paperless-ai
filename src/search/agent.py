@@ -29,7 +29,7 @@ from search.agent_tools import (
     _within_ui_filters,
     dumps_untrusted,
 )
-from search.blocks import validate_agent_blocks
+from search.blocks import DOC_CITE, validate_agent_blocks
 from search.sources import snippet_for
 from search.trace import _Telemetry
 
@@ -83,12 +83,6 @@ _EARLIER_RESULTS_CHARS = 200_000
 # dropped down to a quarter, so each new turn keeps room to read.
 _CONTEXT_CHARS = 560_000
 _SUMMARY_QUERY_CHARS = 80
-# ``[doc 7]``, ``[Doc #7]``, and a group such as ``[doc 7, doc 9]``,
-# ``[doc 7; 9]`` or ``[docs 7, 9]``: the forms the web app reads as citations.
-_DOC_CITE = re.compile(
-    r"\[\s*docs?\s*#?(\d+(?:\s*[,;]\s*(?:docs?\s*)?#?\d+)*)\s*\]", re.IGNORECASE
-)
-
 FINAL_ANSWER_TOOL = ToolDef(
     name=FINAL_ANSWER,
     description=(
@@ -749,7 +743,7 @@ def _source_ids(
     else:
         wanted = [
             int(n)
-            for group in _DOC_CITE.findall(answer)
+            for group in DOC_CITE.findall(answer)
             for n in re.findall(r"\d+", group)
         ]
     readable = _readable_ids(run, list(dict.fromkeys(wanted)))
