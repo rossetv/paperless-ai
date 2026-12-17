@@ -425,3 +425,80 @@ test('a row\'s arrow shows only once its note has moved out of the way', async (
   expect(clashes, 'the note and arrow were caught moving').not.toBeNull();
   expect(clashes, 'moments the arrow shows over the note').toEqual([]);
 });
+
+for (const size of [
+  { width: 1288, height: 667 },
+  { width: 1355, height: 719 },
+  { width: 1288, height: 440 },
+]) {
+  test(`on a ${size.width}x${size.height} window the home bar scrolls with the page and stays under the nav`, async ({ page }, testInfo) => {
+    test.skip(isPhone(testInfo), 'a phone keeps the bar at the foot');
+    await page.setViewportSize(size);
+    // A question asked puts the last answer and the questions asked before on the home, so it outgrows the window.
+    await threadOf(page, 0);
+    await page.goBack();
+    await expect(page.getByRole('heading', { name: 'Ask your documents' })).toBeVisible();
+    await expect(rows(page).first()).toBeVisible();
+    await field(page).blur();
+    await settled(page);
+    const title = page.getByRole('heading', { name: 'Ask your documents' });
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    const place = await box(page.locator('h1 ~ div[aria-hidden="true"]'));
+    expect(Math.abs((await box(bar(page))).y - place.y), 'the bar rests over its place in the column').toBeLessThanOrEqual(1);
+    const room = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+    expect(room, 'the home is taller than the window').toBeGreaterThan(40);
+
+    for (const by of [Math.round(room / 2), room]) {
+      // Read in the same task as the scroll: anything placed by a scroll listener has not moved yet.
+      const seen = await page.evaluate(
+        ({ to }) => {
+          const top = (selector: string): number => (document.querySelector(selector) as Element).getBoundingClientRect().top;
+          window.scrollTo(0, 0);
+          const before = { bar: top('form[role="search"]'), title: top('h1') };
+          window.scrollTo(0, to);
+          return { scrolled: window.scrollY, bar: top('form[role="search"]') - before.bar, title: top('h1') - before.title };
+        },
+        { to: by },
+      );
+      expect(Math.abs(seen.title + seen.scrolled), 'the heading scrolls with the page').toBeLessThanOrEqual(1);
+      expect(Math.abs(seen.bar - seen.title), `the bar moves with the heading, scrolled ${seen.scrolled}px`).toBeLessThanOrEqual(1);
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const titleBox = await box(title);
+      const barBox = await box(bar(page));
+      expect(barBox.y, 'the bar stays clear of the heading').toBeGreaterThan(titleBox.y + titleBox.height);
+      // Where the bar reaches the nav, the nav is drawn over it.
+      const navBox = await box(nav);
+      const left = Math.max(barBox.x, navBox.x);
+      const right = Math.min(barBox.x + barBox.width, navBox.x + navBox.width);
+      const top = Math.max(barBox.y, navBox.y);
+      const bottom = Math.min(barBox.y + barBox.height, navBox.y + navBox.height);
+      if (left < right && top < bottom) {
+        const onTop = await page.evaluate(
+          ({ x, y }) => document.elementFromPoint(x, y)?.closest('form[role="search"]') === null,
+          { x: (left + right) / 2, y: (top + bottom) / 2 },
+        );
+        expect(onTop, 'the nav is not covered by the bar').toBe(true);
+      }
+    }
+    await page.evaluate(() => window.scrollTo(0, Math.round((document.documentElement.scrollHeight - window.innerHeight) / 2)));
+    await capture(page, testInfo, `home scrolled halfway ${size.width}x${size.height}`);
+
+    // Asked from a scrolled home, the bar sets off from where it was on screen.
+    test.skip(reduced(testInfo), 'under reduced motion the bar docks at once');
+    const seen = await box(bar(page));
+    await rows(page).first().click();
+    await page.evaluate(() => {
+      for (const animation of document.getAnimations()) {
+        animation.pause();
+        animation.currentTime = 0;
+      }
+    });
+    const start = await box(bar(page));
+    expect(Math.abs(start.y - seen.y), 'the bar starts docking where it was seen').toBeLessThanOrEqual(3);
+    await capture(page, testInfo, `just asked ${size.width}x${size.height}`);
+    await page.evaluate(() => {
+      for (const animation of document.getAnimations()) animation.play();
+    });
+    await expect(page.getByRole('article')).toHaveCount(1);
+  });
+}

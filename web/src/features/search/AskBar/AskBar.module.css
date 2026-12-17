@@ -43,6 +43,14 @@
   box-shadow: var(--glass-edge), var(--edge-field-focus), var(--elevation-lifted);
 }
 
+/* Resting in the idle column it scrolls with the page, under the fade and the nav like the rest of it. */
+.in-page {
+  position: absolute;
+  top: 0;
+  bottom: auto;
+  z-index: var(--z-base);
+}
+
 /* Docking down from the idle column, or rising back into it. */
 .moving {
   transition:

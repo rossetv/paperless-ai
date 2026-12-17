@@ -2,7 +2,7 @@ import React from 'react';
 import { Icon } from '../../../components/primitives/Icon/Icon';
 import { IconButton } from '../../../components/primitives/IconButton/IconButton';
 import { cn } from '../../../lib/cn';
-import { readDurationToken } from '../../../lib/motion';
+import { prefersReducedMotion, readDurationToken } from '../../../lib/motion';
 import glass from '../../../styles/glass.module.css';
 import styles from './AskBar.module.css';
 
@@ -33,12 +33,14 @@ export interface AskBarProps {
   onStop?: (() => void) | undefined;
 }
 
-/** The distance from where the bar rests at the foot of the screen up to `anchor`. */
-function liftTo(bar: HTMLElement, anchor: HTMLElement | null): number {
-  if (anchor === null || anchor.getClientRects().length === 0) return 0;
+/** Where the top of the bar fixed at the foot of the screen sits. */
+function footOf(bar: HTMLElement): number {
   const bottom = Number.parseFloat(getComputedStyle(bar).bottom) || 0;
-  const rest = window.innerHeight - bottom - bar.offsetHeight;
-  return Math.round(anchor.getBoundingClientRect().top - rest);
+  return window.innerHeight - bottom - bar.offsetHeight;
+}
+
+function laidOut(anchor: HTMLElement | null): anchor is HTMLElement {
+  return anchor !== null && anchor.getClientRects().length > 0;
 }
 
 /**
@@ -61,35 +63,68 @@ export function AskBar({
 }: AskBarProps): React.ReactElement {
   const waitingId = React.useId();
   const barRef = React.useRef<HTMLFormElement>(null);
+  // Fixed, the distance from the foot of the screen up to `anchor`; in the page, the anchor's top in the bar's containing block.
   const [lift, setLift] = React.useState(0);
   const [moving, setMoving] = React.useState(false);
+  const [anchored, setAnchored] = React.useState(false);
+  // Resting in the column it is part of the page and scrolls with it; travelling or docked it is fixed to the screen.
+  const inPage = anchored && !docked && !moving;
+  // The bar's top in the document while it rests in the page, so docking can start from where it was seen.
+  const restTop = React.useRef<number | null>(null);
   const wasDocked = React.useRef(docked);
+
+  // Only asking or clearing a question travels; the resting place appearing, a resize or a scroll follows at once.
+  React.useLayoutEffect(() => {
+    if (wasDocked.current === docked) return undefined;
+    wasDocked.current = docked;
+    // Under reduced motion it is in its new place at once, and so back in the page at once.
+    if (prefersReducedMotion()) return undefined;
+    const bar = barRef.current;
+    if (docked && bar !== null && restTop.current !== null) {
+      // Fixed from this commit on: place it where the page showed it, and flush that, so the travel starts there.
+      bar.style.setProperty('--lift', `${Math.round(restTop.current - window.scrollY - footOf(bar))}px`);
+      void getComputedStyle(bar).translate;
+    }
+    setMoving(true);
+    const settle = window.setTimeout(() => setMoving(false), readDurationToken('--duration-sheet', 350) + 50);
+    return () => window.clearTimeout(settle);
+  }, [docked]);
 
   React.useLayoutEffect(() => {
     const bar = barRef.current;
     if (bar === null) return undefined;
-    // Only asking or clearing a question travels; the resting place appearing, a resize or a scroll follows at once.
-    let settle: number | undefined;
-    if (wasDocked.current !== docked) {
-      wasDocked.current = docked;
-      setMoving(true);
-      settle = window.setTimeout(() => setMoving(false), readDurationToken('--duration-sheet', 350) + 50);
-    }
-    const measure = (): void => setLift(liftTo(bar, anchor));
+    const measure = (): void => {
+      const shown = laidOut(anchor);
+      setAnchored(shown);
+      if (!shown) {
+        restTop.current = null;
+        setLift(0);
+        return;
+      }
+      const top = anchor.getBoundingClientRect().top;
+      if (inPage) {
+        restTop.current = top + window.scrollY;
+        const origin = (bar.offsetParent ?? document.body).getBoundingClientRect().top;
+        setLift(Math.round(top - origin));
+      } else {
+        restTop.current = null;
+        setLift(Math.round(top - footOf(bar)));
+      }
+    };
     measure();
     window.addEventListener('resize', measure);
-    window.addEventListener('scroll', measure, { passive: true });
+    // Fixed while it travels home, it follows the page's scroll; in the page it needs nothing.
+    if (!inPage) window.addEventListener('scroll', measure, { passive: true });
     // The resting place moves when the column around it grows, as when suggestions arrive.
     const column = anchor?.parentElement;
     const observer = column != null && typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
     if (column != null) observer?.observe(column);
     return () => {
       observer?.disconnect();
-      window.clearTimeout(settle);
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', measure);
     };
-  }, [anchor, docked]);
+  }, [anchor, inPage]);
 
   const trimmed = value.trim();
 
@@ -103,7 +138,7 @@ export function AskBar({
       ref={barRef}
       role="search"
       aria-label="Ask"
-      className={cn(glass['glass'], glass['regular'], styles['bar'], moving && styles['moving'])}
+      className={cn(glass['glass'], glass['regular'], styles['bar'], inPage && styles['in-page'], moving && styles['moving'])}
       style={{ '--lift': `${lift}px` } as React.CSSProperties}
       onSubmit={submit}
       autoComplete="off"
