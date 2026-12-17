@@ -14,7 +14,18 @@
   min-height: calc(100dvh - var(--safe-top) - var(--space-96) - var(--space-96) - var(--safe-bottom) - var(--space-56));
 }
 
+/* Focus brought to a source stops above the follow-up field, never behind it. */
+:root:has(.thread),
+:root:has(.thread-many) {
+  scroll-padding-bottom: calc(var(--safe-bottom) + var(--space-28) + var(--size-bar) + var(--space-16));
+}
+
 @media (width < 700px) {
+  :root:has(.thread),
+  :root:has(.thread-many) {
+    scroll-padding-bottom: calc(var(--bar-top) + var(--space-16));
+  }
+
   .thread,
   .thread-many {
     gap: var(--space-44);

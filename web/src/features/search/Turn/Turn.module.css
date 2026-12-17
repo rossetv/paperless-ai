@@ -32,8 +32,12 @@
   top: calc(var(--safe-top) + var(--space-96));
   contain: size;
   align-self: stretch;
-  min-height: calc(var(--space-128) * 3);
-  max-height: calc(100dvh - var(--safe-top) - var(--space-96) - var(--safe-bottom) - var(--space-28) - var(--size-bar) - var(--space-16));
+
+  /* On a short window the cap wins over the least height, so the rail never runs past the follow-up field. */
+  --rail-cap: calc(100dvh - var(--safe-top) - var(--space-96) - var(--safe-bottom) - var(--space-28) - var(--size-bar) - var(--space-16));
+
+  min-height: min(calc(var(--space-128) * 3), var(--rail-cap));
+  max-height: var(--rail-cap);
   overflow-y: auto;
   padding: var(--space-8) var(--space-10) var(--space-40) var(--space-40);
   mask-image: linear-gradient(to bottom, #000 calc(100% - var(--space-40)), transparent);
