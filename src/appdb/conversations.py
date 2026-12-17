@@ -44,9 +44,14 @@ class Summary:
     updated_at: str
 
 
-_SUMMARY_COLUMNS = (
-    "id, COALESCE(title, first_question, '') AS title, questions, "
-    "created_at, updated_at"
+_LIST_SQL = (
+    "SELECT id, COALESCE(title, first_question, '') AS title, questions, "
+    "created_at, updated_at FROM conversations WHERE user_id = ? "
+    "ORDER BY updated_at DESC, rowid DESC LIMIT ? OFFSET ?"
+)
+_SUMMARY_SQL = (
+    "SELECT id, COALESCE(title, first_question, '') AS title, questions, "
+    "created_at, updated_at FROM conversations WHERE id = ? AND user_id = ?"
 )
 
 
@@ -142,8 +147,7 @@ def summaries(
 ) -> list[Summary]:
     """*user_id*'s conversations, the most recently active first."""
     rows = conn.execute(
-        f"SELECT {_SUMMARY_COLUMNS} FROM conversations WHERE user_id = ? "  # noqa: S608
-        "ORDER BY updated_at DESC, rowid DESC LIMIT ? OFFSET ?",
+        _LIST_SQL,
         (user_id, limit, offset),
     ).fetchall()
     return [_summary(row) for row in rows]
@@ -154,8 +158,7 @@ def summary(
 ) -> Summary | None:
     """One conversation's summary, or None when unknown or another account's."""
     row = conn.execute(
-        f"SELECT {_SUMMARY_COLUMNS} FROM conversations "  # noqa: S608
-        "WHERE id = ? AND user_id = ?",
+        _SUMMARY_SQL,
         (conversation_id, user_id),
     ).fetchone()
     return None if row is None else _summary(row)
