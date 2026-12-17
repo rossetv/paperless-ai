@@ -249,8 +249,9 @@ class SearchCore:
         question, and adds no turn.
 
         Args:
-            asker: Sanitised display name of the requester; part of the cache
-                key so users never share each other's answers.
+            asker: Sanitised display name of the requester; told to the agent
+                with the question, and part of the cache key so users never
+                share each other's answers.
             on_event: Fed a :class:`~search.trace.PhaseStart` and a
                 :class:`~search.models.PhaseRecord` per agent step, the phase
                 being the tool's name or ``"answer"``. A cache hit emits a
@@ -315,7 +316,9 @@ class SearchCore:
                         *thread.items,
                         {
                             "role": "user",
-                            "text": user_message(query, date.today().isoformat()),
+                            "text": user_message(
+                                query, date.today().isoformat(), asker
+                            ),
                         },
                         agent.answered_item(cached.answer, cached.sources),
                     ]
@@ -352,6 +355,7 @@ class SearchCore:
                 max_seconds=max_seconds,
                 answer_seconds=answer_seconds,
                 token_allowance=token_allowance,
+                asker=asker,
             )
         except ModelRefusal:
             log.warning("search.answer_model_refused", exc_info=True)

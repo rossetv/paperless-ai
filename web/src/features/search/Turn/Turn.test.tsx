@@ -29,7 +29,7 @@ function done(overrides: Partial<AskResponse> = {}): TurnState {
   return {
     status: 'done',
     result: {
-      answer: 'The **deposit** is 900 EUR [9] and the lease runs a year [7].',
+      answer: 'The **deposit** is 900 EUR [doc 9] and the lease runs a year [doc 7].',
       sources: [LEASE, DEPOSIT],
       plan: { specs: [] },
       stats: { llm_calls: 1, latency_ms: 40, refined: false },
@@ -45,7 +45,6 @@ function done(overrides: Partial<AskResponse> = {}): TurnState {
 function renderTurn(props: Partial<TurnProps> = {}) {
   const handlers = {
     onOpenSource: vi.fn(),
-    onOpenDocument: vi.fn(),
     onRetry: vi.fn(),
     onNewQuestion: vi.fn(),
     onAskAbout: vi.fn(),
@@ -77,7 +76,7 @@ describe('Turn', () => {
 
   it('offers to try again after a failure', async () => {
     const { onRetry } = renderTurn({
-      state: { status: 'error', error: { message: 'The server stopped.', status: 500 }, phaseRecords: [] },
+      state: { status: 'error', error: { message: 'The server stopped.', status: 500 } },
     });
     expect(screen.getByText('The search did not finish.')).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: /Try again/ }));
@@ -437,7 +436,6 @@ describe('Turn', () => {
     const state: TurnState = {
       status: 'error',
       error: { kind: 'provider', message: 'The AI provider refused the request: your account is out of credit.' },
-      phaseRecords: [],
     };
     render(
       <MemoryRouter>
@@ -455,7 +453,6 @@ describe('Turn', () => {
                 narrowed={false}
                 admin
                 onOpenSource={vi.fn()}
-                onOpenDocument={vi.fn()}
                 onRetry={vi.fn()}
                 onNewQuestion={vi.fn()}
                 onAskAbout={vi.fn()}
@@ -476,7 +473,7 @@ describe('Turn', () => {
 
   it('shows a member no link to Connections when the provider is out of credit', () => {
     renderTurn({
-      state: { status: 'error', error: { kind: 'provider', message: 'out of credit' }, phaseRecords: [] },
+      state: { status: 'error', error: { kind: 'provider', message: 'out of credit' } },
       admin: false,
     });
     expect(screen.queryByRole('button', { name: 'Open AI settings' })).toBeNull();
@@ -490,7 +487,6 @@ describe('Turn', () => {
     const failed = (reason?: string): TurnState => ({
       status: 'error',
       error: { ...how, message: 'Error code: 400 - invalid_request_error', ...(reason !== undefined ? { reason } : {}) },
-      phaseRecords: [],
     });
 
     it('points an admin to the AI settings when the AI service turned the request down', async () => {
@@ -510,7 +506,6 @@ describe('Turn', () => {
                   narrowed={false}
                   admin
                   onOpenSource={vi.fn()}
-                  onOpenDocument={vi.fn()}
                   onRetry={vi.fn()}
                   onNewQuestion={vi.fn()}
                   onAskAbout={vi.fn()}
@@ -581,7 +576,7 @@ describe('Turn', () => {
   });
 
   it('asks for more detail when the question was too broad', () => {
-    renderTurn({ state: done({ outcome_kind: 'clarify', answer: 'Too broad [7].' }) });
+    renderTurn({ state: done({ outcome_kind: 'clarify', answer: 'Too broad [doc 7].' }) });
     expect(screen.getByText('Needs a little more detail')).toBeInTheDocument();
     expect(screen.getByText(/a date, a sender or a kind of document/)).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Sources' })).toBeNull();
@@ -608,29 +603,27 @@ describe('Turn', () => {
     expect(screen.queryByText(/a date, a sender or a kind of document/)).toBeNull();
   });
 
-  it('opens a document the relevance check looked at from the trace', async () => {
-    const judge = {
-      phase: 'judge',
-      label: 'Judging relevance',
-      detail: { verdicts: [{ doc_id: 9, title: 'Deposit receipt', keep: true, reason: 'yes', score: 0.8 }] },
-      tokens: null,
-      cost: null,
-      ms: 3,
-    } as unknown as PhaseRecord;
-    const { onOpenDocument } = renderTurn({ state: done({ trace: { phases: [judge] } }) });
-    const user = userEvent.setup();
-    await user.click(screen.getByText('How this was found'));
-    await user.click(screen.getByText('Judging relevance'));
-    expect(screen.getByText('Kept')).toBeInTheDocument();
-    await act(async () => {
-      await user.click(screen.getByRole('button', { name: 'Deposit receipt' }));
+  it('shows the tokens, cost and caching saving under an answer, with no step list', () => {
+    const judge = { phase: 'judge', label: 'Judging relevance', detail: {}, tokens: null, cost: null, ms: 3 } as unknown as PhaseRecord;
+    renderTurn({
+      state: done({
+        trace: { phases: [judge] },
+        cost: { tokens: { prompt: 40_000, completion: 5_500, reasoning: 0, total: 45_500 }, usd: 0.0653, local: false, llm_calls: 2, cache_saved_usd: 0.0323 },
+      }),
     });
-    expect(onOpenDocument).toHaveBeenCalledWith(9);
+    expect(screen.getByText('45.5k tokens · $0.0653 · caching saved $0.0323')).toBeInTheDocument();
+    expect(screen.queryByText('How this was found')).toBeNull();
+    expect(screen.queryByText('Judging relevance')).toBeNull();
+  });
+
+  it('shows no usage line for an answer that made no model call', () => {
+    renderTurn({ state: done({ cost: { tokens: { prompt: 0, completion: 0, reasoning: 0, total: 0 }, usd: 0, local: false, llm_calls: 0 } }) });
+    expect(screen.queryByText(/tokens/)).toBeNull();
   });
 
   it('brings the actions of a long new answer in fully within a moment, not as the last word lands', () => {
     const long = Array.from({ length: 400 }, (_, i) => `word${i}`).join(' ');
-    renderTurn({ state: done({ answer: `${long} [9].` }), live: true });
+    renderTurn({ state: done({ answer: `${long} [doc 9].` }), live: true });
     const settle = Number.parseInt(screen.getByRole('article').style.getPropertyValue('--settle'), 10);
     // The fade itself takes the standard 240 ms; both together stay within 400 ms.
     expect(settle + 240).toBeLessThanOrEqual(400);

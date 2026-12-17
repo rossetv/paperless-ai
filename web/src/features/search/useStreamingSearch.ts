@@ -124,7 +124,6 @@ function reducer(
         result: action.result,
       };
     case 'error':
-      // Keep phaseRecords so the partial trace shows what ran before the failure.
       return {
         ...state,
         status: 'error',

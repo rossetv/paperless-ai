@@ -297,6 +297,17 @@ def test_a_follow_up_passes_earlier_items_through_unchanged(tools, monkeypatch) 
     assert result.source_ids == [3]
 
 
+def test_the_new_question_names_the_person_asking(tools, monkeypatch) -> None:
+    model = FakeModel(_turn("", [_call("final_answer", "f", answer="Done.")]))
+    _run(model, monkeypatch, asker="Alex Example")
+
+    assert model.requests[0]["items"][-1]["text"] == (
+        "Today's date is 2031-04-09.\n"
+        'The person asking is "Alex Example".\n\n'
+        "What did the last letter ask for?"
+    )
+
+
 def test_the_new_turn_keeps_the_models_raw_content(tools, monkeypatch) -> None:
     turn = _turn("", [_call("final_answer", "f", answer="Done.")])
     result = _run(FakeModel(turn), monkeypatch)
@@ -334,6 +345,46 @@ def test_sources_keep_only_ids_a_tool_returned(tools, monkeypatch) -> None:
     result = _run(model, monkeypatch)
 
     assert result.source_ids == [8]
+
+
+def test_every_id_of_a_grouped_citation_is_a_source(tools, monkeypatch) -> None:
+    model = FakeModel(
+        _turn("", [_call("semantic_search", "a", query="letter")]),
+        _turn("", [_call("fetch_documents", "b", document_ids=[5])]),
+        _turn(
+            "",
+            [
+                _call(
+                    "final_answer",
+                    "f",
+                    answer="Both agree [doc 8, doc 7] and [doc 5, 7].",
+                )
+            ],
+        ),
+    )
+    result = _run(model, monkeypatch)
+
+    assert result.source_ids == [8, 7, 5]
+
+
+def test_the_unusual_citation_forms_count_as_sources(tools, monkeypatch) -> None:
+    model = FakeModel(
+        _turn("", [_call("semantic_search", "a", query="letter")]),
+        _turn("", [_call("fetch_documents", "b", document_ids=[5])]),
+        _turn(
+            "",
+            [
+                _call(
+                    "final_answer",
+                    "f",
+                    answer="It rose [ doc 8 ] in [2024] [docs 5; 7] and [Doc #8].",
+                )
+            ],
+        ),
+    )
+    result = _run(model, monkeypatch)
+
+    assert result.source_ids == [8, 5, 7]
 
 
 def test_final_answer_beside_other_calls_ends_without_running_them(

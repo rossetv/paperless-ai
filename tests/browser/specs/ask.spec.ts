@@ -283,18 +283,15 @@ async function conversationOf(response: Response): Promise<string | undefined> {
   return result?.result?.conversation_id;
 }
 
-test('the answer shows each search and read the agent made, in plain words', async ({ page }, testInfo) => {
+test('the answer shows its tokens and cost in one line, with no step list', async ({ page }, testInfo) => {
   await ask(page, fresh(ASK.insurance, testInfo));
   const turn = answers(page);
   await expect(turn.getByText('Answered from 2 documents')).toBeVisible();
 
-  await turn.getByText('How this was found').click();
-  await expect(turn.getByText(/^Searched '.+' · [\d,]+ results?$/).first()).toBeVisible();
-  await expect(turn.getByText(/^Read [\d,]+ documents? · [\d,]+(k characters| characters?)$/).first()).toBeVisible();
-  await expect(turn.getByText('Wrote the answer').first()).toBeVisible();
-  await expect(turn.getByText(/^[\d.]+k? tokens · /).first()).toBeVisible();
+  await expect(turn.getByText(/^[\d.]+k? tokens · /)).toHaveCount(1);
+  await expect(turn.getByText('How this was found')).toHaveCount(0);
   await expectNoSidewaysScroll(page);
-  await capture(page, testInfo, 'tool steps');
+  await capture(page, testInfo, 'usage line');
 });
 
 test('a follow-up carries on the conversation its first question started', async ({ page }, testInfo) => {
@@ -519,6 +516,24 @@ test('on a phone, where a table becomes cards, each row names its first value to
   const cell = answers(page).getByRole('region', { name: 'Your policies' }).locator('td', { hasText: 'Car' }).first();
   await expect(cell).toBeVisible();
   expect(await cell.evaluate((el) => getComputedStyle(el, '::before').content)).toBe('"Policy"');
+});
+
+test('a wide table written in the answer scrolls in its own box, never the page', async ({ page }, testInfo) => {
+  await page.goto(askUrl('Compare my home and car insurance policies in detail'));
+  const table = answers(page).getByRole('table');
+  await expect(table.getByRole('cell', { name: /^Buildings and contents/ })).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  const box = await table.evaluate((el) => {
+    const parent = el.parentElement as HTMLElement;
+    return { right: parent.getBoundingClientRect().right, view: innerWidth, overflow: getComputedStyle(parent).overflowX };
+  });
+  expect(box.right).toBeLessThanOrEqual(box.view);
+  expect(box.overflow).toBe('auto');
+  const last = table.getByRole('cell', { name: /^Renews each September/ });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 0.9 });
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'written-table');
 });
 
 test('on a touch phone each of two citations side by side opens its own source', async ({ page }) => {

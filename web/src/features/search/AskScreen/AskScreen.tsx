@@ -62,9 +62,9 @@ function threadOf(state: StreamingSearchState, query: string, filters: FilterReq
     state.status === 'done' && state.result !== null
       ? { status: 'done', result: state.result }
       : state.status === 'error' && state.error !== null
-        ? { status: 'error', error: state.error, phaseRecords: state.phaseRecords }
+        ? { status: 'error', error: state.error }
         : state.status === 'stopped'
-          ? { status: 'stopped', phaseRecords: state.phaseRecords }
+          ? { status: 'stopped' }
           : { status: 'streaming', phaseRecords: state.phaseRecords, activePhase: state.activePhase, progress: state.progress };
   return [
     ...state.earlier.map((turn) => ({
@@ -402,7 +402,6 @@ export function AskScreen(): React.ReactElement {
                     asksAgain={isLast && !retrySpent}
                     admin={admin}
                     onOpenSource={openSource}
-                    onOpenDocument={(id) => openDocument(id)}
                     onRetry={isLast ? retry : () => askAgain(turn)}
                     onReadRest={isLast ? readRest : (readLimit) => askAgain(turn, readLimit)}
                     holdHeight={isLast ? heldHeight : null}

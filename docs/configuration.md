@@ -50,7 +50,7 @@ Each step can use its own provider: `openai`, `anthropic` or `ollama`. A step's 
 
 Any Claude model id can be entered in a model field; the Anthropic entries above are the defaults.
 
-**Prompt caching** is on for both cloud providers. Anthropic requests mark the stable start (instructions, response format, taxonomy) for caching; OpenAI requests send a stable `prompt_cache_key` per step. The search trace shows tokens served from cache and what caching saved, and costs use cache prices. The daily per-key cap (`SEARCH_KEY_DAILY_TOKEN_QUOTA`) counts every processed token, cached ones included.
+**Prompt caching** is on for both cloud providers. Anthropic requests mark the stable start (instructions, response format, taxonomy) for caching; OpenAI requests send a stable `prompt_cache_key` per step. The line under an answer shows what caching saved, and costs use cache prices. The daily per-key cap (`SEARCH_KEY_DAILY_TOKEN_QUOTA`) counts every processed token, cached ones included.
 
 ## Pipeline tags
 

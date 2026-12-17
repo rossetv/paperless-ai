@@ -26,14 +26,15 @@ def sanitise_display_name(name: str | None) -> str | None:
     """Return a prompt-safe single-line display name, or None.
 
     Collapses all whitespace (including newlines) to single spaces, removes the
-    angle-bracket fence markers the synthesiser data fence uses, and caps the
-    length. Returns None for an absent, empty, or whitespace-only name (and when
+    angle-bracket fence markers the synthesiser data fence uses and the double
+    quotes the prompt wraps the name in, and caps the length. Returns None for an absent, empty, or whitespace-only name (and when
     sanitising leaves nothing), so callers treat "no usable name" uniformly.
     """
     if name is None:
         return None
     collapsed = " ".join(name.split())
-    collapsed = collapsed.replace("<<<", "").replace(">>>", "").strip()
+    collapsed = collapsed.replace("<<<", "").replace(">>>", "").replace('"', "")
+    collapsed = collapsed.strip()
     if not collapsed:
         return None
     return collapsed[:_MAX_ASKER_CHARS].strip()

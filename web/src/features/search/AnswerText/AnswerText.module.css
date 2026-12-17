@@ -10,8 +10,69 @@
   margin: 0;
 }
 
-.answer p + p {
+.answer > * {
+  margin: 0;
+}
+
+.answer > * + * {
   margin-top: var(--space-16);
+}
+
+.heading {
+  font-size: inherit;
+  font-weight: var(--font-weight-semibold);
+  line-height: inherit;
+  color: var(--colour-text-strong);
+}
+
+.list {
+  padding-left: var(--space-24);
+}
+
+.list li + li {
+  margin-top: var(--space-4);
+}
+
+/* As the answer's table blocks, but cells wrap: these hold sentences. */
+.table-box {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.table th,
+.table td {
+  padding: var(--space-10) var(--space-16) var(--space-10) 0;
+  text-align: left;
+  vertical-align: baseline;
+}
+
+.table thead th {
+  padding-top: 0;
+  border-bottom: var(--space-1) solid var(--colour-line-strong);
+  font-size: var(--font-size-footnote);
+  font-weight: var(--font-weight-medium);
+  color: var(--colour-text-tertiary);
+}
+
+.table tbody td {
+  border-bottom: var(--space-1) solid var(--colour-line);
+  color: var(--colour-text-primary);
+}
+
+.table tbody td:first-child {
+  color: var(--colour-text-strong);
+}
+
+.table thead th:last-child,
+.table tbody td:last-child {
+  padding-right: 0;
 }
 
 .answer strong {

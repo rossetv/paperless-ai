@@ -29,7 +29,7 @@ from search.agent_tools import (
     _within_ui_filters,
     dumps_untrusted,
 )
-from search.blocks import validate_agent_blocks
+from search.blocks import DOC_CITE, validate_agent_blocks
 from search.sources import snippet_for
 from search.trace import _Telemetry
 
@@ -83,12 +83,10 @@ _EARLIER_RESULTS_CHARS = 200_000
 # dropped down to a quarter, so each new turn keeps room to read.
 _CONTEXT_CHARS = 560_000
 _SUMMARY_QUERY_CHARS = 80
-_DOC_CITE = re.compile(r"\[doc\s+(\d+)\]", re.IGNORECASE)
-
 FINAL_ANSWER_TOOL = ToolDef(
     name=FINAL_ANSWER,
     description=(
-        "Give the final answer and end. 'answer' is markdown that cites "
+        "Give the final answer and end. 'answer' is the text that cites "
         "documents as [doc <id>]; 'blocks' are optional display blocks; "
         "'sources' are the ids of the documents the answer relies on; "
         "'status' is not_found when the archive does not hold what was asked."
@@ -96,7 +94,10 @@ FINAL_ANSWER_TOOL = ToolDef(
     input_schema={
         "type": "object",
         "properties": {
-            "answer": {"type": "string", "description": "The answer, in markdown."},
+            "answer": {
+                "type": "string",
+                "description": "The answer text, formatted as the instructions allow.",
+            },
             "blocks": {"type": "array", "items": {"type": "object"}},
             "sources": {"type": "array", "items": {"type": "integer"}},
             "status": {
@@ -206,6 +207,7 @@ def run_agent(
     max_seconds: float | None = None,
     answer_seconds: float | None = None,
     token_allowance: int | None = None,
+    asker: str | None = None,
 ) -> AgentResult:
     """Answer *question*, continuing the conversation in *items*.
 
@@ -220,6 +222,8 @@ def run_agent(
     turns that write the answer, for a caller that cannot wait as long.
     *token_allowance* is the most tokens the run's model calls may spend, as
     their usage counts them; reaching it ends the run like the other limits.
+    *asker*, the sanitised name of the person asking, is told to the model
+    with the question, so "my" in it means that person.
 
     Raises:
         ToolsUnsupported: the answer model cannot call tools.
@@ -227,7 +231,7 @@ def run_agent(
     started = time.monotonic()
     convo: list[dict[str, Any]] = [
         *_drop_oldest_turns(_shorten_earlier_results(items)),
-        {"role": "user", "text": user_message(question, _today())},
+        {"role": "user", "text": user_message(question, _today(), asker)},
     ]
     records: list[LlmCallUsage] = usage_sink if usage_sink is not None else []
     earlier = _earlier_results(items)
@@ -737,7 +741,11 @@ def _source_ids(
     if isinstance(raw, list) and raw:
         wanted = [i for i in raw if isinstance(i, int) and not isinstance(i, bool)]
     else:
-        wanted = [int(m) for m in _DOC_CITE.findall(answer)]
+        wanted = [
+            int(n)
+            for group in DOC_CITE.findall(answer)
+            for n in re.findall(r"\d+", group)
+        ]
     readable = _readable_ids(run, list(dict.fromkeys(wanted)))
     return [i for i in dict.fromkeys(wanted) if i in readable]
 

@@ -51,17 +51,6 @@ export function conversationIdOf(turns: AskTurn[]): string | undefined {
   return typeof id === 'string' && id !== '' ? id : undefined;
 }
 
-/** The steps a finished answer shows: the agent's own list, else the old trace's phases. */
-export function traceRecords(result: AskResponse): PhaseRecord[] {
-  const steps = result.steps;
-  if (!Array.isArray(steps) || steps.length === 0) return result.trace.phases;
-  return steps.flatMap((step) =>
-    typeof step.phase === 'string'
-      ? [{ label: step.phase, detail: {}, tokens: null, cost: null, ms: 0, ...step, phase: step.phase } as PhaseRecord]
-      : [],
-  );
-}
-
 /** The last turns, bounded as the server accepts them, for a follow-up to be read against. */
 export function historyOf(turns: AskTurn[]): HistoryTurn[] {
   return turns
@@ -124,82 +113,242 @@ export interface Unit {
   spaced: boolean;
 }
 
-export type Paragraph = Unit[];
+/** One run of the answer text, laid out as the model wrote it. */
+export type TextBlock =
+  /** Lines of words, a single newline ending each. */
+  | { kind: 'paragraph'; lines: Unit[][] }
+  | { kind: 'heading'; units: Unit[] }
+  /** One unit list per item; a numbered list counts on from `start`. */
+  | { kind: 'list'; ordered: boolean; start: number; items: Unit[][] }
+  /** One unit list per cell; the head and every row are as wide as the widest row. */
+  | { kind: 'table'; head: Unit[][]; rows: Unit[][][] };
 
-/** `[7]`, `[7, 9]`, and the agent's own `[doc 7]` and `[doc 7, doc 9]`. */
-const MARKER = /\[((?:doc\s*)?\d+(?:\s*,\s*(?:doc\s*)?\d+)*)\]/gi;
+type ListBlock = Extract<TextBlock, { kind: 'list' }>;
+type ParagraphBlock = Extract<TextBlock, { kind: 'paragraph' }>;
+
+/**
+ * The agent's `[doc 7]`, `[doc 7, doc 9]`, `[docs 7; 9]` and `[Doc #7]`, spaces
+ * allowed inside; the server counts the same forms as sources. A bare `[7]` or
+ * `[2024]` is no citation and stays text.
+ */
+const MARKER = /\[\s*docs?\s*#?(\d+(?:\s*[,;]\s*(?:docs?\s*)?#?\d+)*)\s*\]/gi;
+
+const HEADING = /^#{1,3}\s+(.*)$/;
+const BULLET = /^\s*[-*]\s+(.*)$/;
+const NUMBERED = /^\s*(\d{1,9})[.)]\s+(.*)$/;
+const SEPARATOR_CELL = /^:?-+:?$/;
 
 /** Plain and `**bold**` runs; an unpaired marker stays text. */
 function boldRuns(text: string): { bold: boolean; value: string }[] {
   return text.split(/\*\*(\S(?:[^]*?\S)?)\*\*/).map((value, i) => ({ bold: i % 2 === 1, value }));
 }
 
+/** The cells of a pipe row, outer pipes dropped; `\|` is a pipe inside a cell. Null when it is no row. */
+function pipeCells(line: string): string[] | null {
+  const text = line.trim();
+  if (!text.includes('|')) return null;
+  return text
+    .replace(/^\|/, '')
+    .replace(/(?<!\\)\|$/, '')
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.replace(/\\\|/g, '|').trim());
+}
+
+function isSeparator(cells: string[] | null, width: number): boolean {
+  return cells !== null && cells.length === width && cells.every((cell) => SEPARATOR_CELL.test(cell));
+}
+
+/** What one line of the answer is. */
+type LineKind =
+  | { kind: 'blank' }
+  | { kind: 'heading'; text: string }
+  | { kind: 'item'; ordered: boolean; number: number; text: string }
+  | { kind: 'text'; text: string };
+
+function lineKind(line: string): LineKind {
+  if (line.trim() === '') return { kind: 'blank' };
+  const heading = HEADING.exec(line.trim());
+  if (heading) return { kind: 'heading', text: heading[1] ?? '' };
+  const bullet = BULLET.exec(line);
+  if (bullet) return { kind: 'item', ordered: false, number: 1, text: bullet[1] ?? '' };
+  const numbered = NUMBERED.exec(line);
+  if (numbered) return { kind: 'item', ordered: true, number: Number(numbered[1]), text: numbered[2] ?? '' };
+  return { kind: 'text', text: line.trim() };
+}
+
 /**
- * Splits an answer into paragraphs of words and citations. `[id]` markers
- * become numbered citations of the source with that id; one for a document
- * not among the sources stays as text, unless `dropUnknown`, which drops it.
+ * Splits an answer into paragraphs, headings, lists and pipe tables of words
+ * and citations, as the model writes them; anything else stays paragraph text.
+ * `[doc id]` markers become numbered citations of the sources with those ids,
+ * any other id in them dropped; a marker naming no source is dropped.
  */
-export function readAnswer(
-  answer: string,
-  sources: readonly SourceDocument[],
-  dropUnknown = false,
-): Paragraph[] {
+export function readAnswer(answer: string, sources: readonly SourceDocument[]): TextBlock[] {
   const numberOf = new Map(sources.map((s, i) => [s.document_id, i + 1]));
-  return answer
-    .split(/\n\s*\n/)
-    .map((block) => block.trim())
-    .filter((block) => block !== '')
-    .map((block) => {
-      const units: Unit[] = [];
-      let spaced = false;
-      const addText = (value: string, bold: boolean): void => {
-        for (const part of value.split(/(\s+)/)) {
-          if (part === '') continue;
-          if (/^\s+$/.test(part)) {
-            spaced = units.length > 0;
-            continue;
-          }
-          units.push({ word: { kind: 'word', text: part, bold }, cites: [], spaced });
-          spaced = false;
-        }
-      };
-      for (const run of boldRuns(block)) {
-        let last = 0;
-        for (const match of run.value.matchAll(MARKER)) {
-          addText(run.value.slice(last, match.index), run.bold);
-          last = match.index + match[0].length;
-          const ids = (match[1] ?? '').split(',').map((id) => Number.parseInt(id.replace(/\D/g, ''), 10));
-          const known = ids.map((id) => numberOf.get(id));
-          if (known.every((n) => n !== undefined)) {
-            const cites = known.map((n) => ({ kind: 'cite', n }) as Cite);
-            // A citation sits after the word before it, whatever space came between.
-            const host = units[units.length - 1];
-            if (host !== undefined) host.cites.push(...cites);
-            else units.push({ word: null, cites, spaced: false });
-            spaced = false;
-          } else if (!dropUnknown) {
-            addText(match[0], run.bold);
-          }
-        }
-        addText(run.value.slice(last), run.bold);
+  const read = (text: string): Unit[] => readRuns(boldRuns(text), numberOf);
+  const lines = answer.split(/\r?\n/);
+  const blocks: TextBlock[] = [];
+  let paragraph: { texts: string[]; block: ParagraphBlock } | null = null;
+  let list: ListBlock | null = null;
+
+  const push = (block: TextBlock): void => {
+    paragraph = null;
+    list = null;
+    blocks.push(block);
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? '';
+    // A table: a pipe row with a separator row of as many cells under it.
+    const head = pipeCells(line);
+    if (head !== null && isSeparator(pipeCells(lines[i + 1] ?? ''), head.length)) {
+      const cellRows: string[][] = [];
+      i += 2;
+      for (; i < lines.length; i++) {
+        const cells = lines[i]?.trim() === '' ? null : pipeCells(lines[i] ?? '');
+        if (cells === null) break;
+        cellRows.push(cells);
       }
-      return units;
+      i--;
+      // As wide as its widest row, so a row longer than the head loses none of its words.
+      const width = Math.max(head.length, ...cellRows.map((cells) => cells.length));
+      const widen = (cells: string[]): Unit[][] => Array.from({ length: width }, (_, c) => read(cells[c] ?? ''));
+      push({ kind: 'table', head: widen(head), rows: cellRows.map(widen) });
+      continue;
+    }
+    const kind = lineKind(line);
+    if (kind.kind === 'blank') {
+      paragraph = null;
+      list = null;
+    } else if (kind.kind === 'heading') {
+      const units = read(kind.text);
+      if (units.length > 0) push({ kind: 'heading', units });
+    } else if (kind.kind === 'item') {
+      // Read through a fresh name: the closure above resets it, which narrowing cannot see.
+      const open: ListBlock | null = list;
+      // A number that does not count on starts a list of its own, so every item keeps the number written.
+      const follows = open !== null && (!kind.ordered || kind.number === open.start + open.items.length);
+      if (open !== null && open.ordered === kind.ordered && follows) {
+        open.items.push(read(kind.text));
+      } else {
+        const made: ListBlock = { kind: 'list', ordered: kind.ordered, start: kind.number, items: [read(kind.text)] };
+        push(made);
+        list = made;
+      }
+    } else {
+      const open: { texts: string[]; block: ParagraphBlock } | null = paragraph;
+      if (open !== null) {
+        open.texts.push(kind.text);
+        open.block.lines = readLines(open.texts, numberOf);
+      } else {
+        const units = read(kind.text);
+        if (units.length === 0) continue;
+        const made: ParagraphBlock = { kind: 'paragraph', lines: [units] };
+        push(made);
+        paragraph = { texts: [kind.text], block: made };
+      }
+    }
+  }
+  return blocks.filter((block) => block.kind !== 'list' || block.items.some((item) => item.length > 0));
+}
+
+/** The lines of one paragraph, read together so a bold pair may span them; a line left empty is dropped. */
+function readLines(texts: readonly string[], numberOf: ReadonlyMap<number, number>): Unit[][] {
+  const lineRuns: { bold: boolean; value: string }[][] = [[]];
+  for (const run of boldRuns(texts.join('\n'))) {
+    run.value.split('\n').forEach((value, i) => {
+      if (i > 0) lineRuns.push([]);
+      lineRuns[lineRuns.length - 1]?.push({ bold: run.bold, value });
+    });
+  }
+  return lineRuns.map((runs) => readRuns(runs, numberOf)).filter((units) => units.length > 0);
+}
+
+/** Words and citations of one line, list item or cell, from its bold and plain runs. */
+function readRuns(
+  runs: readonly { bold: boolean; value: string }[],
+  numberOf: ReadonlyMap<number, number>,
+): Unit[] {
+  const units: Unit[] = [];
+  let spaced = false;
+  const addText = (value: string, bold: boolean): void => {
+    for (const part of value.split(/(\s+)/)) {
+      if (part === '') continue;
+      if (/^\s+$/.test(part)) {
+        spaced = units.length > 0;
+        continue;
+      }
+      units.push({ word: { kind: 'word', text: part, bold }, cites: [], spaced });
+      spaced = false;
+    }
+  };
+  for (const run of runs) {
+    let last = 0;
+    for (const match of run.value.matchAll(MARKER)) {
+      addText(run.value.slice(last, match.index), run.bold);
+      last = match.index + match[0].length;
+      const ids = (match[1] ?? '').split(/[,;]/).map((id) => Number.parseInt(id.replace(/\D/g, ''), 10));
+      const known = ids.flatMap((id) => numberOf.get(id) ?? []);
+      if (known.length > 0) {
+        // The documents it names that are sources; any other is dropped.
+        const cites = known.map((n) => ({ kind: 'cite', n }) as Cite);
+        // A citation sits after the word before it, whatever space came between.
+        const host = units[units.length - 1];
+        if (host !== undefined) host.cites.push(...cites);
+        else units.push({ word: null, cites, spaced: false });
+        spaced = false;
+      } else if (/^[,.;:!?)]/.test(run.value.slice(last))) {
+        // Dropped: the punctuation after it closes up to the word before.
+        spaced = false;
+      }
+    }
+    addText(run.value.slice(last), run.bold);
+  }
+  return units;
+}
+
+/** Every unit of the answer, in reading order. */
+export function answerUnits(blocks: readonly TextBlock[]): Unit[] {
+  return blocks.flatMap((block) => {
+    switch (block.kind) {
+      case 'paragraph':
+        return block.lines.flat();
+      case 'heading':
+        return block.units;
+      case 'list':
+        return block.items.flat();
+      case 'table':
+        return [...block.head.flat(), ...block.rows.flat(2)];
+    }
+  });
+}
+
+function plainUnits(units: readonly Unit[]): string {
+  return units
+    .map((unit) => {
+      const cites = unit.cites.map((cite) => ` [${cite.n}]`).join('');
+      return `${unit.spaced ? ' ' : ''}${unit.word?.text ?? ''}${cites}`;
     })
-    .filter((units) => units.length > 0);
+    .join('')
+    .trim();
 }
 
 /** The answer as plain text for the clipboard: bold marks gone, citations as their numbers. */
-export function plainAnswer(answer: string, sources: readonly SourceDocument[], dropUnknown = false): string {
-  return readAnswer(answer, sources, dropUnknown)
-    .map((units) =>
-      units
-        .map((unit) => {
-          const cites = unit.cites.map((cite) => ` [${cite.n}]`).join('');
-          return `${unit.spaced ? ' ' : ''}${unit.word?.text ?? ''}${cites}`;
-        })
-        .join('')
-        .trim(),
-    )
+export function plainAnswer(answer: string, sources: readonly SourceDocument[]): string {
+  return readAnswer(answer, sources)
+    .map((block) => {
+      switch (block.kind) {
+        case 'paragraph':
+          return block.lines.map(plainUnits).join('\n');
+        case 'heading':
+          return plainUnits(block.units);
+        case 'list':
+          return block.items
+            .map((item, i) => `${block.ordered ? `${block.start + i}.` : '-'} ${plainUnits(item)}`)
+            .join('\n');
+        case 'table':
+          return [block.head, ...block.rows].map((row) => row.map(plainUnits).join(' | ')).join('\n');
+      }
+    })
     .join('\n\n');
 }
 

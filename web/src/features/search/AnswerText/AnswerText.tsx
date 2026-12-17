@@ -1,7 +1,7 @@
 import React from 'react';
 import type { SourceDocument } from '../../../api/types';
 import { cn } from '../../../lib/cn';
-import { readAnswer, type Unit } from '../ask';
+import { answerUnits, readAnswer, type TextBlock, type Unit } from '../ask';
 import styles from './AnswerText.module.css';
 
 // The whole answer is in view within this, however long it is.
@@ -15,10 +15,8 @@ export function revealStep(words: number): number {
 
 export interface AnswerTextProps {
   answer: string;
-  /** In citation order: a `[id]` marker becomes the number of that source here. */
+  /** In citation order: a `[doc id]` marker becomes the number of that source here. */
   sources: readonly SourceDocument[];
-  /** Drops markers instead of showing them, for an answer whose sources are not shown. */
-  dropCitations?: boolean;
   /** Brings the words in one after another, for an answer that has just arrived. */
   reveal?: boolean;
   /** Opens the cited source. */
@@ -28,19 +26,19 @@ export interface AnswerTextProps {
 }
 
 /**
- * The answer as prose: paragraphs, bold runs and numbered citations. A
- * citation stays on the line of the word before it.
+ * The answer as prose: paragraphs, headings, lists and tables of words, bold
+ * runs and numbered citations. A citation stays on the line of the word
+ * before it. Every word is a text node; nothing in the answer becomes markup.
  */
 export function AnswerText({
   answer,
   sources,
-  dropCitations = false,
   reveal = false,
   onCite,
   onPointCite,
 }: AnswerTextProps): React.ReactElement {
-  const paragraphs = React.useMemo(() => readAnswer(answer, sources, dropCitations), [answer, sources, dropCitations]);
-  const total = paragraphs.reduce((sum, units) => sum + units.length, 0);
+  const blocks = React.useMemo(() => readAnswer(answer, sources), [answer, sources]);
+  const total = answerUnits(blocks).length;
   const step = revealStep(total);
   let index = 0;
 
@@ -80,14 +78,72 @@ export function AnswerText({
     );
   }
 
+  // Called in reading order, so each word's place in the reveal follows the text.
+  function renderBlock(block: TextBlock, key: number): React.ReactNode {
+    switch (block.kind) {
+      case 'paragraph':
+        return (
+          <p key={key}>
+            {block.lines.map((units, l) => (
+              <React.Fragment key={l}>
+                {l > 0 && <br />}
+                {units.map(renderUnit)}
+              </React.Fragment>
+            ))}
+          </p>
+        );
+      case 'heading':
+        return (
+          <h3 key={key} className={styles['heading']}>
+            {block.units.map(renderUnit)}
+          </h3>
+        );
+      case 'list': {
+        const items = block.items.map((units, i) => <li key={i}>{units.map(renderUnit)}</li>);
+        return block.ordered ? (
+          <ol key={key} className={styles['list']} start={block.start}>
+            {items}
+          </ol>
+        ) : (
+          <ul key={key} className={styles['list']}>
+            {items}
+          </ul>
+        );
+      }
+      case 'table':
+        return (
+          <div key={key} className={styles['table-box']}>
+            <table className={styles['table']}>
+              <thead>
+                <tr>
+                  {block.head.map((units, c) => (
+                    <th key={c} scope="col">
+                      {units.map(renderUnit)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {block.rows.map((row, r) => (
+                  <tr key={r}>
+                    {row.map((units, c) => (
+                      <td key={c}>{units.map(renderUnit)}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+    }
+  }
+
   return (
     <div
       className={cn(styles['answer'], reveal && styles['reveal'])}
       style={reveal ? ({ '--step': `${step}ms` } as React.CSSProperties) : undefined}
     >
-      {paragraphs.map((units, p) => (
-        <p key={p}>{units.map(renderUnit)}</p>
-      ))}
+      {blocks.map(renderBlock)}
     </div>
   );
 }

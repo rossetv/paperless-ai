@@ -12,12 +12,12 @@ import { AnswerText, revealStep } from '../AnswerText/AnswerText';
 import { readBlocks } from '../blocks';
 import { IndexNotReadyScreen } from '../IndexNotReadyScreen/IndexNotReadyScreen';
 import { SourceNotes } from '../SourceNotes/SourceNotes';
-import { TracePanel } from '../TracePanel/TracePanel';
+import { formatSummaryCostLabel } from '../trace/costFormat';
 import {
+  answerUnits,
   plainAnswer,
   plural,
   progressSteps,
-  traceRecords,
   readAnswer,
   shownSources,
   turnOutcome,
@@ -30,8 +30,8 @@ import styles from './Turn.module.css';
 export type TurnState =
   | { status: 'streaming'; phaseRecords: PhaseRecord[]; activePhase: SearchPhase | null; progress?: PhaseProgress | null }
   | { status: 'done'; result: AskResponse }
-  | { status: 'error'; error: StreamFailure; phaseRecords: PhaseRecord[] }
-  | { status: 'stopped'; phaseRecords: PhaseRecord[] };
+  | { status: 'error'; error: StreamFailure }
+  | { status: 'stopped' };
 
 /** What the index was doing when a search found it not ready: its first read of the archive, a rebuild, or a sync catching up. */
 export type IndexWork = 'first-read' | 'rebuild' | 'update';
@@ -56,7 +56,6 @@ export interface TurnProps {
   /** An admin can open the AI settings when the AI account is out of credit. */
   admin?: boolean;
   onOpenSource: (source: AskSource, n: number) => void;
-  onOpenDocument: (documentId: number) => void;
   onRetry: () => void;
   /** Reads more of the matching documents, sending this read limit; absent where it is not offered. */
   onReadRest?: (readLimit: number) => void;
@@ -226,7 +225,6 @@ export function Turn({
   asksAgain = false,
   admin = false,
   onOpenSource,
-  onOpenDocument,
   onRetry,
   onReadRest,
   holdHeight = null,
@@ -248,7 +246,7 @@ export function Turn({
   const figure = blocks.find((block) => block.type === 'figure');
 
   // The actions wait until the answer is in, so nothing moves under the reader.
-  const words = result !== null && live ? readAnswer(result.answer, sources).reduce((n, units) => n + units.length, 0) : 0;
+  const words = result !== null && live ? answerUnits(readAnswer(result.answer, sources)).length : 0;
   const proseMs = Math.round(words * revealStep(words));
   const fade = readDurationToken('--duration-standard', 240);
   const lastBlock = lastBlockDelay(blocks, proseMs);
@@ -400,7 +398,6 @@ export function Turn({
             <AnswerText
               answer={done.answer}
               sources={sources}
-              dropCitations={kind === 'not_found' || kind === 'clarify'}
               reveal={live}
               onCite={openCite}
               onPointCite={setPointed}
@@ -442,7 +439,7 @@ export function Turn({
     );
   }
 
-  const phases = state.status === 'done' ? traceRecords(state.result) : state.status === 'streaming' ? [] : state.phaseRecords;
+  const usage = result?.cost != null ? formatSummaryCostLabel(result.cost) : undefined;
 
   return (
     <article
@@ -456,11 +453,7 @@ export function Turn({
           {question}
         </h2>
         {body()}
-        {phases.length > 0 && (
-          <div className={cn(styles['trace'], live && styles['settle'])}>
-            <TracePanel phases={phases} {...(result !== null ? { cost: result.cost } : {})} onOpenDocument={onOpenDocument} />
-          </div>
-        )}
+        {usage !== undefined && <p className={cn(styles['usage'], live && styles['settle'])}>{usage}</p>}
       </div>
       {sources.length > 0 && (
         <div className={styles['notes']}>

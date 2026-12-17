@@ -707,6 +707,25 @@ def test_another_asker_does_not_get_the_first_askers_cached_answer(
     assert bob.answer == "For Bob."
 
 
+def test_the_agent_is_told_who_is_asking(core, app_db, monkeypatch) -> None:
+    fake = _fake(monkeypatch, "Yours.")
+
+    _ask(core, app_db, "my passport", asker="Alice")
+
+    assert fake.calls[0]["asker"] == "Alice"
+
+
+def test_a_cached_answer_kept_in_a_new_conversation_names_who_asked(
+    core, app_db, monkeypatch
+) -> None:
+    _fake(monkeypatch, "Yours.")
+    _ask(core, app_db, "my passport", asker="Alice")
+    fresh = _ask(core, app_db, "my passport", asker="Alice")
+
+    question = _stored(app_db, fresh.conversation_id).items[0]["text"]
+    assert 'The person asking is "Alice".' in question
+
+
 def test_a_zero_cache_lifetime_always_asks_the_agent(app_db, monkeypatch) -> None:
     reset_search_result_cache()
     fake = _fake(monkeypatch, "One.", "Two.")

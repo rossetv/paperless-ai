@@ -46,10 +46,13 @@ _UNSAFE = re.compile(
     r"|\]\(",
     re.IGNORECASE,
 )
-# Only the ``doc`` forms: a bare ``[2024]`` in a cell is a year, not a source.
-_MARKER = re.compile(
-    r"\s*\[\s*doc\s*(\d+(?:\s*,\s*(?:doc\s*)?\d+)*)\s*\]", re.IGNORECASE
+# ``[doc 7]``, ``[Doc #7]``, and a group such as ``[doc 7, doc 9]``,
+# ``[doc 7; 9]`` or ``[docs 7, 9]``: the forms the web app reads as citations.
+# A bare ``[2024]`` is a year, not a source.
+DOC_CITE = re.compile(
+    r"\[\s*docs?\s*#?(\d+(?:\s*[,;]\s*(?:docs?\s*)?#?\d+)*)\s*\]", re.IGNORECASE
 )
+_MARKER = re.compile(r"\s*" + DOC_CITE.pattern, re.IGNORECASE)
 _PART_LISTS = ("rows", "items", "events", "points")
 _COLUMN_KINDS = ("text", "date", "money", "number")
 _TONES = ("up", "down", "flat")
