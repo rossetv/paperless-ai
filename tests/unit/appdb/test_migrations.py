@@ -399,3 +399,18 @@ def test_reconcile_activity_kind_check_rejects_a_bad_kind(tmp_path) -> None:
             )
     finally:
         conn.close()
+
+
+def test_up_to_date_database_is_not_blocked_by_another_writer(tmp_path) -> None:
+    db_path = str(tmp_path / "app.db")
+    first = connect(db_path)
+    run_migrations(first)
+    first.execute("PRAGMA busy_timeout=200")
+    writer = connect(db_path)
+    writer.execute("BEGIN IMMEDIATE")
+    try:
+        run_migrations(first)
+    finally:
+        writer.rollback()
+        writer.close()
+        first.close()
