@@ -265,8 +265,6 @@ export interface SearchResponse {
   candidate_count?: number | null;
   /** Send it back with a follow-up; absent from servers without an agent. */
   conversation_id?: string | null;
-  /** The agent's steps in order; each carries the same `detail` as its stream frames. Absent from older servers. */
-  steps?: Partial<PhaseRecord>[] | null;
 }
 
 /** Response body for GET /api/facets. */

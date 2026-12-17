@@ -224,13 +224,16 @@ export function readAnswer(answer: string, sources: readonly SourceDocument[]): 
       if (units.length > 0) push({ kind: 'heading', units });
     } else if (kind.kind === 'item') {
       // Read through a fresh name: the closure above resets it, which narrowing cannot see.
+      const units = read(kind.text);
+      // An empty item draws an empty bullet; leave it out.
+      if (units.length === 0) continue;
       const open: ListBlock | null = list;
       // A number that does not count on starts a list of its own, so every item keeps the number written.
       const follows = open !== null && (!kind.ordered || kind.number === open.start + open.items.length);
       if (open !== null && open.ordered === kind.ordered && follows) {
-        open.items.push(read(kind.text));
+        open.items.push(units);
       } else {
-        const made: ListBlock = { kind: 'list', ordered: kind.ordered, start: kind.number, items: [read(kind.text)] };
+        const made: ListBlock = { kind: 'list', ordered: kind.ordered, start: kind.number, items: [units] };
         push(made);
         list = made;
       }
@@ -248,7 +251,7 @@ export function readAnswer(answer: string, sources: readonly SourceDocument[]): 
       }
     }
   }
-  return blocks.filter((block) => block.kind !== 'list' || block.items.some((item) => item.length > 0));
+  return blocks;
 }
 
 /** The lines of one paragraph, read together so a bold pair may span them; a line left empty is dropped. */

@@ -102,6 +102,17 @@ describe('shownSources', () => {
 });
 
 describe('readAnswer', () => {
+  it('draws no empty item beside real ones, in a bulleted or a numbered list', () => {
+    const items = (text: string) => {
+      const list = readAnswer(text, [])[0];
+      return list?.kind === 'list' ? list.items.length : -1;
+    };
+    expect(items('- \n- first\n* \n- second')).toBe(2);
+    const numbered = readAnswer('1. first\n2. \n3. third', []);
+    expect(numbered.every((b) => b.kind === 'list' && b.items.every((i) => i.length > 0))).toBe(true);
+    expect(readAnswer('- ', [])).toEqual([]);
+  });
+
   const sources = [source(7), source(9)];
 
   it('numbers a citation by its source and hangs it on the word before it', () => {
