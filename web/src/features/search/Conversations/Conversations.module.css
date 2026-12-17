@@ -57,6 +57,11 @@
   inset: min(0%, calc((100% - var(--size-touch)) / 2));
 }
 
+/* Kept at the end of the line when the title is not shown there. */
+.header-main .more {
+  margin-inline-start: auto;
+}
+
 .more:focus-visible {
   outline: var(--focus-ring);
   outline-offset: calc(var(--space-2) * -1);

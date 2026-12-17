@@ -767,6 +767,16 @@ describe('AskScreen', () => {
     expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Answered from 1 document');
   });
 
+  it('does not show a conversation named by its first question twice, and still names it to assistive tech', async () => {
+    mockConversation.mockResolvedValue({ ...storedThread(), title: 'Who insures the house?' });
+    renderAsk('/?c=c-9');
+    const [first] = await screen.findAllByRole('article');
+    const shown = screen.getAllByText('Who insures the house?').filter((text) => text.closest('.visually-hidden') === null);
+    expect(shown).toEqual([within(first as HTMLElement).getByText('Who insures the house?')]);
+    expect(screen.getByRole('heading', { level: 1, name: 'Who insures the house?' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rename or delete “Who insures the house?”' })).toBeInTheDocument();
+  });
+
   it('continues an opened conversation with a follow-up', async () => {
     answers(answer({ conversation_id: 'c-9' }));
     renderAsk('/?c=c-9');

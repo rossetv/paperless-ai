@@ -465,6 +465,7 @@ export function AskScreen(): React.ReactElement {
               <ConversationHeader
                 id={conversationId}
                 title={stored.data?.id === conversationId ? stored.data.title : (turns[0]?.question ?? '')}
+                firstQuestion={turns[0]?.question ?? ''}
                 questions={stored.data?.id === conversationId ? stored.data.turns.length : null}
                 onDeleted={leaveDeleted}
               />
