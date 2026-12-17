@@ -353,6 +353,9 @@ class SearchResult:
     steps: tuple[PhaseRecord, ...] = ()
     """The answering agent's steps in order: each tool call, then the answer
     with the run's tokens and cost."""
+    title: str | None = None
+    """The conversation's title the model gave with this answer; kept for a
+    conversation that has none yet, and sent to no client."""
 
 
 @dataclass(frozen=True, slots=True)

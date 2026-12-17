@@ -187,6 +187,13 @@ def _migrate_v14(conn: sqlite3.Connection) -> None:
     _apply_schema_string(conn, SCHEMA_V14)
 
 
+def _migrate_v15(conn: sqlite3.Connection) -> None:
+    """Apply the v15 schema: a conversation's title and owning account."""
+    from appdb.schema import SCHEMA_V15  # noqa: PLC0415
+
+    _apply_schema_string(conn, SCHEMA_V15)
+
+
 # (schema_version, migration) pairs in strictly ascending order; the runner
 # relies on it.
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
@@ -204,6 +211,7 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (12, _migrate_v12),
     (13, _migrate_v13),
     (14, _migrate_v14),
+    (15, _migrate_v15),
 ]
 
 

@@ -29,6 +29,15 @@ from search.wire.api_keys import (
     UpdateApiKeyRequest,
     to_api_key_response,
 )
+from search.wire.conversations import (
+    ConversationListResponse,
+    ConversationResponse,
+    ConversationSummaryResponse,
+    ConversationTurnResponse,
+    RenameConversationRequest,
+    to_conversation_summary,
+    to_conversation_turn,
+)
 from search.wire.facets import (
     FacetsResponse,
     PublicStatsResponse,
@@ -123,6 +132,10 @@ __all__ = [
     "ApiKeyResponse",
     "BrowseSort",
     "ChangeOwnPasswordRequest",
+    "ConversationListResponse",
+    "ConversationResponse",
+    "ConversationSummaryResponse",
+    "ConversationTurnResponse",
     "CostResponse",
     "CostSummaryResponse",
     "CreateApiKeyRequest",
@@ -157,6 +170,7 @@ __all__ = [
     "RebuildResponse",
     "RecentSearchEntry",
     "RecentSearchesResponse",
+    "RenameConversationRequest",
     "ReconcileCycleResponse",
     "RetryResponse",
     "SearchRequest",
@@ -189,6 +203,8 @@ __all__ = [
     "normalise_query",
     "paperless_item_to_response",
     "to_api_key_response",
+    "to_conversation_summary",
+    "to_conversation_turn",
     "to_document_browse_query",
     "to_document_list_response",
     "to_document_summary_response",
