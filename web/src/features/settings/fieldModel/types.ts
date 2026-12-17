@@ -51,6 +51,13 @@ export interface SegmentedOptionModel {
   label: string;
 }
 
+/** A dropdown of whole-number choices; `fallback` is shown while the setting is unset. */
+export interface SelectControl {
+  kind: 'select';
+  options: { value: number; label: string }[];
+  fallback: number;
+}
+
 /** A comma-separated text field whose value is a `string[]`. */
 export interface ListControl {
   kind: 'list';
@@ -69,6 +76,7 @@ export type FieldControl =
   | SecretControl
   | ToggleControl
   | SegmentedControl
+  | SelectControl
   | ListControl;
 
 /** One editable configuration field. */

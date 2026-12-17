@@ -7,6 +7,7 @@ answers go to a real ``app.db`` in a temporary folder.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -1174,6 +1175,46 @@ def test_a_follow_up_to_a_deleted_conversation_starts_a_new_one(
     assert [t["question"] for t in _stored(app_db, again.conversation_id).turns] == [
         "And then?"
     ]
+
+
+def _idle_for(app_db: str, conversation_id: str, days: int) -> None:
+    when = datetime.now(timezone.utc) - timedelta(days=days)
+    conn = connect(app_db)
+    with conn:
+        conn.execute(
+            "UPDATE conversations SET updated_at = ? WHERE id = ?",
+            (when.isoformat(), conversation_id),
+        )
+    conn.close()
+
+
+def test_a_follow_up_to_a_conversation_past_its_age_starts_a_new_one(
+    core, app_db, monkeypatch
+) -> None:
+    fake = _fake(monkeypatch, "First.", "Fresh.")
+    first = _ask(core, app_db, "First question?")
+    _idle_for(app_db, first.conversation_id, 8)
+
+    again = _ask(core, app_db, "And then?", conversation_id=first.conversation_id)
+
+    assert fake.calls[1]["items"] == []
+    assert again.conversation_id not in (None, first.conversation_id)
+    assert _stored(app_db, first.conversation_id) is None
+
+
+def test_starting_a_conversation_deletes_others_past_their_age(
+    core, app_db, monkeypatch
+) -> None:
+    _fake(monkeypatch, "Old.", "Kept.", "New.")
+    old = _ask(core, app_db, "Old question?", owner=OTHER)
+    kept = _ask(core, app_db, "Kept question?", owner=OTHER)
+    _idle_for(app_db, old.conversation_id, 8)
+    _idle_for(app_db, kept.conversation_id, 6)
+
+    _ask(core, app_db, "New question?")
+
+    assert _stored(app_db, old.conversation_id, OTHER) is None
+    assert _stored(app_db, kept.conversation_id, OTHER) is not None
 
 
 @pytest.mark.anyio

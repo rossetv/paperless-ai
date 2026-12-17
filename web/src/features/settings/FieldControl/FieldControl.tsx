@@ -6,6 +6,7 @@ import React from 'react';
 import { TextField } from '../controls/TextField';
 import { ListField } from '../controls/ListField';
 import { TagField } from '../controls/TagField';
+import { SelectField } from '../controls/SelectField';
 import { NumberField } from '../controls/NumberField';
 import { DurationField } from '../controls/DurationField';
 import { Toggle } from '../../../components/primitives/Toggle/Toggle';
@@ -94,6 +95,17 @@ export function FieldControl({
         />
       );
     }
+
+    case 'select':
+      return (
+        <SelectField
+          id={controlId ?? `setting-${field.key}`}
+          label={field.label}
+          value={String(typeof value === 'number' ? value : control.fallback)}
+          options={control.options.map((o) => ({ value: String(o.value), label: o.label }))}
+          onChange={(next) => onChange(field.key, Number(next))}
+        />
+      );
 
     case 'tag':
       return (

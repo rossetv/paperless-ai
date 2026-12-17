@@ -325,6 +325,7 @@ def make_search_settings(**overrides: Any) -> Any:
         "SEARCH_ANSWER_MODEL": "gpt-5.4",
         "CLASSIFY_MODELS": ["gpt-5.4-mini", "gpt-5.4"],
         "SEARCH_SESSION_TTL": 3600,
+        "CONVERSATION_RETENTION_DAYS": 7,
         # 0 = unlimited, so non-quota tests do no quota I/O.
         "SEARCH_KEY_DAILY_TOKEN_QUOTA": 0,
         # Keep the planner and synthesiser ``@retry`` decorators well-formed.

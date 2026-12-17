@@ -459,6 +459,42 @@ def test_put_settings_rejects_a_session_lifetime_above_ten_years(admin_client) -
     assert config_store.get(app_db, "SEARCH_SESSION_TTL") is None
 
 
+def test_the_conversation_age_reads_as_a_whole_number_of_days(admin_client) -> None:
+    client, _ = admin_client
+    client.put("/api/settings", json={"changes": {"CONVERSATION_RETENTION_DAYS": "30"}})
+    response = client.get("/api/settings")
+    item = next(
+        i
+        for i in response.json()["settings"]
+        if i["key"] == "CONVERSATION_RETENTION_DAYS"
+    )
+    assert item["value"] == "30"
+    assert item["default_value"] == "7"
+
+
+@pytest.mark.parametrize("value", ["14", "-1", "forever"])
+def test_put_settings_rejects_a_conversation_age_not_offered(
+    admin_client, value
+) -> None:
+    client, app_db = admin_client
+    response = client.put(
+        "/api/settings", json={"changes": {"CONVERSATION_RETENTION_DAYS": value}}
+    )
+    assert response.status_code == 400
+    assert "CONVERSATION_RETENTION_DAYS" in response.json()["detail"]
+    assert config_store.get(app_db, "CONVERSATION_RETENTION_DAYS") is None
+
+
+@pytest.mark.parametrize("value", ["0", "7", "30", "90", "365"])
+def test_put_settings_saves_each_conversation_age_offered(admin_client, value) -> None:
+    client, app_db = admin_client
+    response = client.put(
+        "/api/settings", json={"changes": {"CONVERSATION_RETENTION_DAYS": value}}
+    )
+    assert response.status_code == 200
+    assert config_store.get(app_db, "CONVERSATION_RETENTION_DAYS") == value
+
+
 def test_put_settings_checks_the_caller_before_reading_the_body(admin_client) -> None:
     client, _ = admin_client
     client.cookies.clear()

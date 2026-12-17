@@ -5,11 +5,13 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
+from functools import partial
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from appdb import config as config_store
 from appdb import conversations
 from appdb.connection import connect
 from appdb.schema import ensure_schema
@@ -45,6 +47,16 @@ _RESULT = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _clock(monkeypatch) -> None:
+    """The routes read the age at an hour past noon."""
+    monkeypatch.setattr(
+        conversations,
+        "expire",
+        partial(conversations.expire, now=_NOON + timedelta(hours=1)),
+    )
+
+
 @pytest.fixture()
 def db(tmp_path) -> Iterator[tuple[str, object]]:
     path = str(tmp_path / "app.db")
@@ -65,8 +77,10 @@ def _client(path: str, conn, username: str) -> tuple[TestClient, int]:
     return client, user.id
 
 
-def _conversation(conn, user_id: int, *, minutes: int = 0, title=None) -> str:
-    cid = conversations.create(conn, user_id, now=_NOON)
+def _conversation(
+    conn, user_id: int, *, minutes: int = 0, title=None, days_ago: int = 0
+) -> str:
+    cid = conversations.create(conn, user_id, now=_NOON - timedelta(days=days_ago))
     turns = [
         {"question": "How many letters?", "answer": "Three.", "result": _RESULT},
         {"question": "From whom?", "answer": "The council."},
@@ -78,7 +92,7 @@ def _conversation(conn, user_id: int, *, minutes: int = 0, title=None) -> str:
         ["model items"],
         turns,
         title=title,
-        now=_NOON + timedelta(minutes=minutes),
+        now=_NOON + timedelta(minutes=minutes) - timedelta(days=days_ago),
     )
     return cid
 
@@ -190,3 +204,39 @@ def test_the_routes_need_a_signed_in_caller(db) -> None:
     assert client.get("/api/conversations").status_code == 401
     assert client.get(f"/api/conversations/{cid}").status_code == 401
     assert client.delete(f"/api/conversations/{cid}").status_code == 401
+
+
+def test_the_list_leaves_out_and_deletes_conversations_past_their_age(db) -> None:
+    path, conn = db
+    client, me = _client(path, conn, "alice")
+    _, other = _client(path, conn, "bob")
+    kept = _conversation(conn, me, days_ago=6)
+    _conversation(conn, me, days_ago=8)
+    _conversation(conn, other, days_ago=8)
+
+    response = client.get("/api/conversations")
+
+    assert [c["id"] for c in response.json()["conversations"]] == [kept]
+    assert [r[0] for r in conn.execute("SELECT id FROM conversations")] == [kept]
+
+
+def test_a_conversation_past_its_age_is_not_found(db) -> None:
+    path, conn = db
+    client, me = _client(path, conn, "alice")
+    cid = _conversation(conn, me, days_ago=8)
+
+    assert client.get(f"/api/conversations/{cid}").status_code == 404
+    assert conversations.load(conn, cid, me) is None
+
+
+def test_a_saved_age_applies_to_the_next_request(db) -> None:
+    path, conn = db
+    client, me = _client(path, conn, "alice")
+    cid = _conversation(conn, me, days_ago=40)
+    config_store.set_value(conn, "CONVERSATION_RETENTION_DAYS", "0")
+    assert client.get(f"/api/conversations/{cid}").status_code == 200
+
+    config_store.set_value(conn, "CONVERSATION_RETENTION_DAYS", "30")
+
+    assert client.get("/api/conversations").json()["conversations"] == []
+    assert client.get(f"/api/conversations/{cid}").status_code == 404
