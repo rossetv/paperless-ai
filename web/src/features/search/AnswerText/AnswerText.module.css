@@ -25,8 +25,24 @@
   color: var(--colour-text-strong);
 }
 
+/* The global reset strips markers; an answer's lists need them back. */
 .list {
   padding-left: var(--space-24);
+  list-style: disc outside;
+}
+
+ol.list {
+  list-style-type: decimal;
+}
+
+.list li {
+  list-style: inherit;
+  padding-left: var(--space-4);
+}
+
+.list li::marker {
+  color: var(--colour-text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 
 .list li + li {
