@@ -366,9 +366,6 @@ test('a reply that asks for more detail and cites nothing is not marked answered
   await expect(turn.getByText(/no documents cited/)).toBeVisible();
   await expect(turn.getByText(/^Answered/)).toHaveCount(0);
   await expect(turn.locator('[data-icon="check"]')).toHaveCount(0);
-  // Once the reply has revealed, its actions are in the picture.
-  await expect(turn.getByRole('button', { name: 'New question' })).toBeVisible();
-  await expect.poll(() => turn.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length)).toBe(0);
   await capture(page, testInfo, 'cites nothing');
 });
 
@@ -377,6 +374,8 @@ test('on a phone the answer actions fill each row they wrap into, leaving none o
   await page.goto(askUrl(BROADBAND));
   const turn = answers(page);
   await expect(turn.getByRole('button', { name: 'New question' })).toBeVisible();
+  // Once the reply has revealed, its actions are in the picture.
+  await expect.poll(() => turn.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length)).toBe(0);
   // Each row's actions run from the row's left edge to its right edge.
   const rows = await turn.getByRole('button', { name: 'New question' }).evaluate((button) => {
     const row = button.parentElement as HTMLElement;
@@ -392,6 +391,8 @@ test('on a phone the answer actions fill each row they wrap into, leaving none o
   });
   expect(rows.length).toBeGreaterThan(0);
   for (const [left, right] of rows) expect([left, right]).toEqual([0, 0]);
+  // The shot is the screen as it stands: bring the actions up clear of the Ask box.
+  await turn.getByRole('button', { name: 'New question' }).evaluate((b) => b.scrollIntoView({ block: 'center' }));
   await capture(page, testInfo, 'actions');
 });
 

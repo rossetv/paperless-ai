@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter, useLocation, useNavigate } from 'react-router-dom';
@@ -145,6 +145,9 @@ async function ask(question: string, field = 'Ask a question'): Promise<void> {
   const user = userEvent.setup();
   await user.type(screen.getByRole('textbox', { name: field }), `${question}{Enter}`);
 }
+
+// The live region says what the screen says, so text queries read the screen, not it.
+configure({ defaultIgnore: 'script, style, [aria-live]' });
 
 beforeEach(() => {
   indexedDocuments = 2421;
@@ -632,14 +635,14 @@ describe('AskScreen', () => {
     answers(answer({ answer: 'That is too broad to search for.', sources: [] }));
     const { container } = renderAsk();
     await ask('stuff');
-    await waitFor(() => expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Reply ready, no documents cited'));
+    await waitFor(() => expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Replied · no documents cited'));
   });
 
   it('announces a reply with sources as an answer even when its count says none', async () => {
     answers(answer({ coverage: { matched: 1, read: 1, basis: 'mixed', relevant: 0, unconfirmed: 0 } }));
     const { container } = renderAsk();
     await ask('stuff');
-    await waitFor(() => expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Answer ready, from 1 document'));
+    await waitFor(() => expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Answered from 1 document'));
   });
 
   it('announces as many documents as the screen says the answer came from, when none is shown as a source', async () => {
@@ -647,7 +650,23 @@ describe('AskScreen', () => {
     const { container } = renderAsk();
     await ask('What did the receipts come to?');
     expect(await screen.findByText(/Answered from 5 documents/)).toBeInTheDocument();
-    expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Answer ready, from 5 documents');
+    expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Answered from 5 documents');
+  });
+
+  it('announces a partial answer that cites documents as the screen shows it', async () => {
+    answers(answer({ answer_status: 'partial', coverage: { matched: 9, read: 9, basis: 'filters' } }));
+    const { container } = renderAsk();
+    await ask('the bills');
+    expect(await screen.findByText(/^Partly answered from 1 document/)).toBeInTheDocument();
+    expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Partly answered from 1 document');
+  });
+
+  it('announces a partial answer that read nothing as not answered yet, as the screen shows it', async () => {
+    answers(answer({ answer_status: 'partial', sources: [], coverage: { matched: 9, read: 0, basis: 'filters' } }));
+    const { container } = renderAsk();
+    await ask('the bills');
+    expect(await screen.findByText('Not answered yet')).toBeInTheDocument();
+    expect(container.querySelector('p[aria-live="polite"]')).toHaveTextContent('Not answered yet');
   });
 
   it('announces a question that needs more detail in the words the screen shows', async () => {
