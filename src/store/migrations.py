@@ -78,13 +78,25 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
 ]
 
 
+def _check_known(current_version: int, max_known_version: int) -> None:
+    """Raise StoreError when the stored version is newer than any migration."""
+    if current_version > max_known_version:
+        raise StoreError(
+            f"Database schema_version {current_version} is higher than the "
+            f"maximum known migration version {max_known_version}. "
+            "This database was written by a newer version of the code. "
+            "Upgrade the application before using this database."
+        )
+
+
 def run_migrations(conn: sqlite3.Connection) -> None:
     """Apply all pending migrations to *conn* and advance schema_version.
 
     Each migration runs in its own transaction together with its version bump,
-    and the version is read under the write lock, so when several processes
-    open the store at once each migration is applied by one of them only; the
-    others wait (up to the connection's busy timeout) and find it done.
+    and a pending migration is applied after re-reading the version under the
+    write lock, so when several processes open the store at once each is
+    applied by one of them only; the others wait (up to the connection's busy
+    timeout) and find it done. An up-to-date database takes no lock.
 
     Raises:
         StoreError: The stored schema_version is newer than any known migration,
@@ -92,21 +104,23 @@ def run_migrations(conn: sqlite3.Connection) -> None:
     """
     max_known_version = MIGRATIONS[-1][0]
     while True:
-        # BEGIN IMMEDIATE takes the write lock before the version is read, so
-        # no other process can apply the same migration in between. An explicit
-        # BEGIN is needed anyway: under sqlite3's legacy transaction handling
-        # DDL opens no implicit transaction, so each statement would autocommit
-        # and a failure would leave the schema half-applied.
+        # An up-to-date database is the common case (every settings load calls
+        # this), so it is recognised without the write lock and never queues
+        # behind another writer.
+        current_version = _read_schema_version(conn)
+        _check_known(current_version, max_known_version)
+        if current_version == max_known_version:
+            return
+        # BEGIN IMMEDIATE takes the write lock, and the version is read again
+        # under it, so no other process can apply the same migration in
+        # between. An explicit BEGIN is needed anyway: under the sqlite3
+        # module's legacy transaction handling a DDL statement triggers no
+        # implicit BEGIN, so each statement would autocommit and a failure
+        # would leave the schema half-applied.
         conn.execute("BEGIN IMMEDIATE")
         try:
             current_version = _read_schema_version(conn)
-            if current_version > max_known_version:
-                raise StoreError(
-                    f"Database schema_version {current_version} is higher than the "
-                    f"maximum known migration version {max_known_version}. "
-                    "This database was written by a newer version of the code. "
-                    "Upgrade the application before using this database."
-                )
+            _check_known(current_version, max_known_version)
             pending = next(
                 ((v, fn) for v, fn in MIGRATIONS if v > current_version), None
             )

@@ -87,6 +87,7 @@ class TestConnect:
         conn = connect(db_path)
         try:
             conn.execute("CREATE TABLE t (x INTEGER)")  # materialise page 1
+            assert conn.execute("PRAGMA page_size").fetchone()[0] == 8192
         finally:
             conn.close()
 
