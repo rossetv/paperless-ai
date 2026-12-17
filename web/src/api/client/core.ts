@@ -31,19 +31,34 @@ export class Unauthenticated extends Error {
  *
  * Carries the HTTP status code for the caller to inspect. When the body held a
  * FastAPI `detail`, `detail` and `message` are that text; otherwise `detail`
- * is undefined and `message` is the generic one.
+ * is undefined and `message` is the generic one. `reason` is the body's
+ * machine code for why an AI call failed, as a search's 502 gives it.
  */
 export class ApiError extends Error {
   readonly status: number;
   readonly detail: string | undefined;
+  readonly reason: string | undefined;
 
-  constructor(status: number, message?: string, detail?: string) {
+  constructor(status: number, message?: string, detail?: string, reason?: string) {
     super(detail ?? message ?? `API error ${status}`);
     this.name = 'ApiError';
     this.status = status;
     this.detail = detail;
+    this.reason = reason;
     Object.setPrototypeOf(this, new.target.prototype);
   }
+}
+
+/** The `ApiError` for a failed response, with its body's `detail` and `reason`. */
+export async function apiErrorOf(response: Response): Promise<ApiError> {
+  let body: unknown;
+  try {
+    body = JSON.parse(await response.text());
+  } catch {
+    return new ApiError(response.status);
+  }
+  const reason = (body as { reason?: unknown } | null)?.reason;
+  return new ApiError(response.status, undefined, detailOf(body), typeof reason === 'string' ? reason : undefined);
 }
 
 /**
@@ -55,17 +70,11 @@ export function errorDetail(error: unknown, fallback: string): string {
 }
 
 /**
- * Read the FastAPI `{"detail": ...}` of a failed response: a string as is, a
+ * The FastAPI `{"detail": ...}` of a failed response's body: a string as is, a
  * 422 list of `{loc, msg, type}` joined from each `msg`. Anything else
- * (non-JSON body, no usable detail) is `undefined`.
+ * (no usable detail) is `undefined`.
  */
-export async function readErrorDetail(response: Response): Promise<string | undefined> {
-  let body: unknown;
-  try {
-    body = JSON.parse(await response.text());
-  } catch {
-    return undefined;
-  }
+function detailOf(body: unknown): string | undefined {
   const detail = (body as { detail?: unknown } | null)?.detail;
   if (typeof detail === 'string') {
     return detail.trim() === '' ? undefined : detail;
@@ -96,7 +105,7 @@ export async function request<T>(url: string, init: RequestInit): Promise<T> {
     if (response.status === 401) {
       throw new Unauthenticated();
     }
-    throw new ApiError(response.status, undefined, await readErrorDetail(response));
+    throw await apiErrorOf(response);
   }
 
   if (response.status === 202 || response.status === 204) {

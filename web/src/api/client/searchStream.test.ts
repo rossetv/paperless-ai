@@ -150,6 +150,19 @@ describe('streamSearch', () => {
     expect((err as ApiError).message).toBe('Field required');
   });
 
+  it('carries why the AI call failed from a 502 body', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 502,
+        text: () => Promise.resolve(JSON.stringify({ detail: 'declined', reason: 'refused' })),
+      }),
+    );
+    const err = await streamSearch({ query: 'q' }).catch((e) => e);
+    expect((err as ApiError).reason).toBe('refused');
+  });
+
   it('throws ApiError on any other non-OK status', async () => {
     mockFetch(500, null);
     const err = await streamSearch({ query: 'q' }).catch((e) => e);
