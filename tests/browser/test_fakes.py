@@ -14,6 +14,7 @@ import anthropic
 import openai
 import pytest
 
+from search.agent import _TITLE_REMINDER
 from search.agent_prompt import user_message
 from search.blocks import validate_agent_blocks
 from tests.browser.fakes import (
@@ -175,12 +176,15 @@ def test_the_fake_reads_the_question_after_the_date_and_asker_lines(
 
 def test_the_fake_reads_a_first_question_that_ends_with_the_title_reminder() -> None:
     question = "How much was the electricity bill in March 2026?"
-    reminder = (
-        "\n\nThis is the start of a conversation: include `title` (a short "
-        "title for it, in the language of the question) in your final_answer call."
+
+    assert (
+        fakes._question(user_message(question, "2026-12-15") + _TITLE_REMINDER)
+        == question
     )
 
-    assert fakes._question(user_message(question, "2026-12-15") + reminder) == question
+
+def test_the_fakes_marker_still_opens_the_apps_title_reminder() -> None:
+    assert _TITLE_REMINDER.startswith(fakes.TITLE_REMINDER_MARKER)
 
 
 def _row(ident: int, title: str, created: str = "2026-01-01") -> dict:

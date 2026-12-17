@@ -544,6 +544,9 @@ def embed(text: str, dims: int = DEFAULT_DIMENSIONS) -> list[float]:
 
 
 _MONTH = re.compile(r"\b(?:from|in) ([A-Z][a-z]+) (\d{4})\b")
+# The stage cannot import the app's title reminder, so it cuts at its opening;
+# test_fakes checks the app's reminder still starts with this.
+TITLE_REMINDER_MARKER = "\n\nThis is the start of a conversation:"
 _TODAY_LINE = re.compile(
     r"\AToday's date is [^\n]*\n(?:The person asking is [^\n]*\n)?\n"
 )
@@ -606,8 +609,7 @@ def _play(
 
 def _question(text: str) -> str:
     """The question of a user message: the text after its date and asker lines."""
-    # The stage cannot import the app's title reminder, so cut at its opening.
-    text = text.split("\n\nThis is the start of a conversation:", 1)[0]
+    text = text.split(TITLE_REMINDER_MARKER, 1)[0]
     return _TODAY_LINE.sub("", text, count=1).strip()
 
 
