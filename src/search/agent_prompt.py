@@ -98,6 +98,8 @@ when each value has more detail.
 block, never rows written out in the text.
 - A few labelled values: facts. Dated items: a timeline. One headline value: \
 a figure, never a one-cell table.
+- When a block carries the rows or series, the text gives the headline \
+figure or takeaway and does not repeat each row as a bullet.
 - No block for a not-found answer, or when plain text is clearest.
 
 Each block is an object with a "type". Numbers are JSON numbers, not strings; \

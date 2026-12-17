@@ -35,3 +35,15 @@ def test_every_block_type_the_parser_reads_is_described() -> None:
 
 def test_the_answer_text_is_not_taught_a_table_syntax() -> None:
     assert "|---|" not in AGENT_SYSTEM_PROMPT
+
+
+def test_the_prompt_keeps_the_text_to_a_summary_when_a_block_carries_the_rows() -> None:
+    assert "does not repeat each row" in AGENT_SYSTEM_PROMPT
+
+
+def test_the_final_answer_tool_does_not_call_blocks_optional() -> None:
+    from search.agent import FINAL_ANSWER_TOOL
+
+    assert "optional" not in FINAL_ANSWER_TOOL.description
+    assert "chart block" in FINAL_ANSWER_TOOL.description
+    assert "table block" in FINAL_ANSWER_TOOL.description

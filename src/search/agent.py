@@ -87,8 +87,13 @@ FINAL_ANSWER_TOOL = ToolDef(
     name=FINAL_ANSWER,
     description=(
         "Give the final answer and end. 'answer' is the text that cites "
-        "documents as [doc <id>]; 'blocks' are optional display blocks; "
-        "'sources' are the ids of the documents the answer relies on; "
+        "documents as [doc <id>]; 'blocks' are the display blocks the system "
+        "prompt describes: a chart block when a chart is asked for or a "
+        "series or comparison is the heart of the answer, a table block for "
+        "rows sharing columns; "
+        "'sources' are the ids of the documents the answer relies on, and "
+        "document ids go only there and in [doc <id>] citations, never listed "
+        "in the text; "
         "'status' is not_found when the archive does not hold what was asked."
     ),
     input_schema={
