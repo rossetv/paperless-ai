@@ -372,6 +372,7 @@ class SearchCore:
                 answer_seconds=answer_seconds,
                 token_allowance=token_allowance,
                 asker=asker,
+                wants_title=keeps,
             )
         except ModelRefusal:
             log.warning("search.answer_model_refused", exc_info=True)

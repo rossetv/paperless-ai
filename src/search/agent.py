@@ -235,6 +235,7 @@ def run_agent(
     answer_seconds: float | None = None,
     token_allowance: int | None = None,
     asker: str | None = None,
+    wants_title: bool = False,
 ) -> AgentResult:
     """Answer *question*, continuing the conversation in *items*.
 
@@ -250,7 +251,8 @@ def run_agent(
     *token_allowance* is the most tokens the run's model calls may spend, as
     their usage counts them; reaching it ends the run like the other limits.
     *asker*, the sanitised name of the person asking, is told to the model
-    with the question, so "my" in it means that person.
+    with the question, so "my" in it means that person. *wants_title* asks
+    the model to title a new conversation, for an answer that is stored.
 
     Raises:
         ToolsUnsupported: the answer model cannot call tools.
@@ -261,7 +263,7 @@ def run_agent(
         {
             "role": "user",
             "text": user_message(question, _today(), asker)
-            + ("" if items else _TITLE_REMINDER),
+            + (_TITLE_REMINDER if wants_title and not items else ""),
         },
     ]
     records: list[LlmCallUsage] = usage_sink if usage_sink is not None else []

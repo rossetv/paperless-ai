@@ -303,11 +303,32 @@ def test_the_new_question_names_the_person_asking(tools, monkeypatch) -> None:
     model = FakeModel(_turn("", [_call("final_answer", "f", answer="Done.")]))
     _run(model, monkeypatch, asker="Alex Example")
 
-    assert model.requests[0]["items"][-1]["text"].startswith(
+    assert model.requests[0]["items"][-1]["text"] == (
         "Today's date is 2031-04-09.\n"
         'The person asking is "Alex Example".\n\n'
         "What did the last letter ask for?"
     )
+
+
+def test_a_stored_conversations_first_question_asks_for_a_title(
+    tools, monkeypatch
+) -> None:
+    model = FakeModel(_turn("", [_call("final_answer", "f", answer="Done.")]))
+    _run(model, monkeypatch, wants_title=True)
+
+    assert model.requests[0]["items"][-1]["text"] == (
+        "Today's date is 2031-04-09.\n\n"
+        "What did the last letter ask for?" + agent._TITLE_REMINDER
+    )
+
+
+def test_a_question_with_no_stored_conversation_is_not_asked_for_a_title(
+    tools, monkeypatch
+) -> None:
+    model = FakeModel(_turn("", [_call("final_answer", "f", answer="Done.")]))
+    _run(model, monkeypatch)
+
+    assert "title" not in model.requests[0]["items"][-1]["text"]
 
 
 def test_the_new_turn_keeps_the_models_raw_content(tools, monkeypatch) -> None:
@@ -797,13 +818,13 @@ def test_only_the_first_turn_asks_for_a_title_and_the_cached_prefix_is_unchanged
 ) -> None:
     done = _turn("", [_call("final_answer", "f", answer="Yes.")])
     first = FakeModel(done)
-    _run(first, monkeypatch)
+    _run(first, monkeypatch, wants_title=True)
     prior = [
         {"role": "user", "text": "Today's date is 2031-04-01.\n\nFirst"},
         {"role": "assistant", "text": "First answer.", "tool_calls": [], "raw": None},
     ]
     follow = FakeModel(done)
-    _run(follow, monkeypatch, items=prior)
+    _run(follow, monkeypatch, items=prior, wants_title=True)
 
     assert "title" in first.requests[0]["items"][-1]["text"]
     assert "title" not in follow.requests[0]["items"][-1]["text"]

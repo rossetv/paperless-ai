@@ -173,6 +173,16 @@ def test_the_fake_reads_the_question_after_the_date_and_asker_lines(
     assert fakes._question(user_message(question, "2026-12-15", asker)) == question
 
 
+def test_the_fake_reads_a_first_question_that_ends_with_the_title_reminder() -> None:
+    question = "How much was the electricity bill in March 2026?"
+    reminder = (
+        "\n\nThis is the start of a conversation: include `title` (a short "
+        "title for it, in the language of the question) in your final_answer call."
+    )
+
+    assert fakes._question(user_message(question, "2026-12-15") + reminder) == question
+
+
 def _row(ident: int, title: str, created: str = "2026-01-01") -> dict:
     return {"document_id": ident, "title": title, "created": created}
 
