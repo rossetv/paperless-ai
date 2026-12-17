@@ -185,6 +185,8 @@ test('deleting asks first in the app, and deleting the open conversation goes ho
   const dialog = page.getByRole('dialog', { name: 'Delete conversation' });
   await expect(dialog).toContainText('This conversation and its 2 questions will be deleted.');
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  // Not fading out behind the dialog: the menu is gone the moment the dialog is up.
+  expect(await page.getByRole('menu').isVisible()).toBe(false);
   await capture(page, testInfo, 'delete confirm');
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();

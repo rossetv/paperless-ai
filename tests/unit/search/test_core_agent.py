@@ -181,6 +181,17 @@ def _stored(app_db: str, conversation_id: str, owner: int = OWNER):
         conn.close()
 
 
+def test_only_an_answer_that_is_stored_asks_the_model_for_a_title(
+    core, app_db, monkeypatch
+) -> None:
+    fake = _fake(monkeypatch, "One.", "Two.")
+
+    _ask(core, app_db, "Stored question?")
+    core.answer("Unstored question?")
+
+    assert [call["wants_title"] for call in fake.calls] == [True, False]
+
+
 def test_an_answer_carries_the_agents_text_sources_steps_and_cost(
     core, app_db, monkeypatch
 ) -> None:

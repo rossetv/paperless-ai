@@ -50,6 +50,12 @@
     color var(--duration-quick) var(--easing-out);
 }
 
+/* The menu does not fade out behind the delete confirmation: it is gone at once. */
+.menu-gone,
+div:has(> [data-sheet].menu-gone) {
+  display: none;
+}
+
 /* The hit area is a full touch target, wider than the circle drawn. */
 .more::after {
   content: "";

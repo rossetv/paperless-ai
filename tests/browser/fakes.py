@@ -606,6 +606,8 @@ def _play(
 
 def _question(text: str) -> str:
     """The question of a user message: the text after its date and asker lines."""
+    # The stage cannot import the app's title reminder, so cut at its opening.
+    text = text.split("\n\nThis is the start of a conversation:", 1)[0]
     return _TODAY_LINE.sub("", text, count=1).strip()
 
 
