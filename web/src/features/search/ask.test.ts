@@ -5,6 +5,7 @@ import {
   conversationIdOf,
   traceRecords,
   historyOf,
+  answerUnits,
   plainAnswer,
   progressSteps,
   readAnswer,
@@ -105,14 +106,14 @@ describe('readAnswer', () => {
   const sources = [source(7), source(9)];
 
   it('numbers a citation by its source and hangs it on the word before it', () => {
-    const [units] = readAnswer('Total due 120 EUR [9].', sources);
+    const units = answerUnits(readAnswer('Total due 120 EUR [9].', sources));
     const eur = units?.find((u) => u.word?.text === 'EUR');
     expect(eur?.cites.map((c) => c.n)).toEqual([2]);
     expect(units?.some((u) => u.word?.text.includes('['))).toBe(false);
   });
 
   it('reads a marker that cites several sources at once', () => {
-    const [units] = readAnswer('Both say so [7, 9]', sources);
+    const units = answerUnits(readAnswer('Both say so [7, 9]', sources));
     expect(units?.at(-1)?.cites.map((c) => c.n)).toEqual([1, 2]);
   });
 
@@ -128,12 +129,81 @@ describe('readAnswer', () => {
   });
 
   it('marks the words inside double asterisks as bold', () => {
-    const [units] = readAnswer('The **total due** is', sources);
+    const units = answerUnits(readAnswer('The **total due** is', sources));
     expect(units?.filter((u) => u.word?.bold).map((u) => u.word?.text)).toEqual(['total', 'due']);
   });
 
   it('splits paragraphs on blank lines', () => {
     expect(readAnswer('One.\n\nTwo.', sources)).toHaveLength(2);
+  });
+
+  it('ends a line at a single newline inside a paragraph', () => {
+    const blocks = readAnswer('Paid on 3 May.\nDue again in June.', sources);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]?.kind === 'paragraph' && blocks[0].lines.length).toBe(2);
+    expect(plainAnswer('Paid on 3 May.\nDue again in June.', sources)).toBe('Paid on 3 May.\nDue again in June.');
+  });
+
+  it('reads bulleted lines as a list, even straight after a line of text', () => {
+    const blocks = readAnswer('Two letters:\n- **First:** asks for a reply [doc 7]\n* Second: a reminder', sources);
+    expect(blocks.map((b) => b.kind)).toEqual(['paragraph', 'list']);
+    const list = blocks[1];
+    expect(list?.kind === 'list' && list.ordered).toBe(false);
+    const items = list?.kind === 'list' ? list.items : [];
+    expect(items).toHaveLength(2);
+    expect(items[0]?.filter((u) => u.word?.bold).map((u) => u.word?.text)).toEqual(['First:']);
+    expect(items[0]?.at(-1)?.cites.map((c) => c.n)).toEqual([1]);
+    expect(items[1]?.[0]?.word?.text).toBe('Second:');
+  });
+
+  it('reads numbered lines as a numbered list that keeps its first number', () => {
+    const [list] = readAnswer('3. Call the office\n4. Send the form', sources);
+    expect(list).toMatchObject({ kind: 'list', ordered: true, start: 3 });
+    expect(plainAnswer('3. Call the office\n4. Send the form', sources)).toBe('3. Call the office\n4. Send the form');
+  });
+
+  it('keeps a line that only starts with bold, a sign or a hash as text', () => {
+    for (const text of ['**Total:** 5 EUR', '-5 EUR was refunded', '#123 is the reference']) {
+      expect(readAnswer(text, sources).map((b) => b.kind)).toEqual(['paragraph']);
+    }
+  });
+
+  it('reads a heading line as a heading', () => {
+    const blocks = readAnswer('## In **short**\nIt was paid.', sources);
+    expect(blocks.map((b) => b.kind)).toEqual(['heading', 'paragraph']);
+    expect(blocks[0]?.kind === 'heading' && blocks[0].units.map((u) => [u.word?.text, u.word?.bold])).toEqual([
+      ['In', false],
+      ['short', true],
+    ]);
+  });
+
+  it('reads a pipe table: header, separator, then rows padded or cut to the header', () => {
+    const text = 'The totals:\n| Year | Total |\n|---|--:|\n| 2029 | 40 EUR [doc 7] |\n| 2030 |\n| 2031 | 9 | extra |';
+    const blocks = readAnswer(text, sources);
+    expect(blocks.map((b) => b.kind)).toEqual(['paragraph', 'table']);
+    const table = blocks[1];
+    if (table?.kind !== 'table') throw new Error('no table');
+    expect(table.head.map((cell) => cell.map((u) => u.word?.text).join(' '))).toEqual(['Year', 'Total']);
+    expect(table.rows.map((row) => row.length)).toEqual([2, 2, 2]);
+    expect(table.rows[0]?.[1]?.at(-1)?.cites.map((c) => c.n)).toEqual([1]);
+    expect(table.rows[1]?.[1]).toEqual([]);
+  });
+
+  it('keeps pipe lines with no separator row under them as text', () => {
+    const blocks = readAnswer('| Year | Total |\n| 2029 | 40 |', sources);
+    expect(blocks.map((b) => b.kind)).toEqual(['paragraph']);
+    expect(answerUnits(blocks)[0]?.word?.text).toBe('|');
+  });
+
+  it('never pairs bold marks across two list items', () => {
+    const units = answerUnits(readAnswer('- **one\n- two**', sources));
+    expect(units.some((u) => u.word?.bold)).toBe(false);
+  });
+
+  it('copies lists and tables as plain lines', () => {
+    expect(plainAnswer('- **A** [doc 7]\n- B\n\n| Year | Total |\n| --- | --- |\n| 2029 | 40 |', sources)).toBe(
+      '- A [1]\n- B\n\nYear | Total\n2029 | 40',
+    );
   });
 });
 

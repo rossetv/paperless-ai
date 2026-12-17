@@ -14,6 +14,7 @@ import { IndexNotReadyScreen } from '../IndexNotReadyScreen/IndexNotReadyScreen'
 import { SourceNotes } from '../SourceNotes/SourceNotes';
 import { TracePanel } from '../TracePanel/TracePanel';
 import {
+  answerUnits,
   plainAnswer,
   plural,
   progressSteps,
@@ -248,7 +249,7 @@ export function Turn({
   const figure = blocks.find((block) => block.type === 'figure');
 
   // The actions wait until the answer is in, so nothing moves under the reader.
-  const words = result !== null && live ? readAnswer(result.answer, sources).reduce((n, units) => n + units.length, 0) : 0;
+  const words = result !== null && live ? answerUnits(readAnswer(result.answer, sources)).length : 0;
   const proseMs = Math.round(words * revealStep(words));
   const fade = readDurationToken('--duration-standard', 240);
   const lastBlock = lastBlockDelay(blocks, proseMs);
