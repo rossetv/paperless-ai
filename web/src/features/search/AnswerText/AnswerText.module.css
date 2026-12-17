@@ -6,10 +6,6 @@
   overflow-wrap: break-word;
 }
 
-.answer p {
-  margin: 0;
-}
-
 .answer > * {
   margin: 0;
 }

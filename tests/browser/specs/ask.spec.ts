@@ -573,4 +573,6 @@ test('lists in an answer show bullets and numbers', async ({ page }) => {
   expect(await style(bullets.locator('li').first(), 'list-style-type')).toBe('disc');
   expect(await style(numbers, 'list-style-type')).toBe('decimal');
   await expect(numbers).toHaveAttribute('start', '3');
+  const after = turn.locator('p', { hasText: 'Then, in order:' });
+  expect(await style(after, 'margin-top')).not.toBe('0px');
 });
