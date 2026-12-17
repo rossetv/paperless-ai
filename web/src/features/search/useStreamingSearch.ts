@@ -33,6 +33,8 @@ export interface StreamFailure {
   status?: number;
   /** The kind of an in-stream error frame, e.g. `provider` when the AI account is out of credit. */
   kind?: string;
+  /** Why an AI call failed, from a `model` error frame or a 502 body; any value, as the server sent it. */
+  reason?: string;
   message: string;
 }
 
@@ -158,7 +160,11 @@ function toFailure(err: unknown): StreamFailure {
   if (err instanceof ApiError) {
     // Without a server detail, a 5xx or a non-JSON 2xx has only generic text.
     const generic = err.detail === undefined && (err.status >= 500 || err.status < 400);
-    return { status: err.status, message: generic ? UNAVAILABLE : err.message };
+    return {
+      status: err.status,
+      ...(err.reason !== undefined ? { reason: err.reason } : {}),
+      message: generic ? UNAVAILABLE : err.message,
+    };
   }
   if (err instanceof RequestNotSent) {
     return { message: UNAVAILABLE };
@@ -362,6 +368,7 @@ export function useStreamingSearch(restore = false): UseStreamingSearch {
                   // Same state as a 503 on the initial response.
                   ...(event.kind === 'index_not_ready' ? { status: 503 } : {}),
                   kind: event.kind,
+                  ...(typeof event.reason === 'string' ? { reason: event.reason } : {}),
                   message: event.message,
                 },
               });

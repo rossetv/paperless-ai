@@ -225,6 +225,8 @@ export interface ErrorEvent {
   seq: number;
   kind: string;
   message: string;
+  /** Why a `model` failure happened: `turned_down`, `refused`, `busy` or `too_long`; absent from older servers. */
+  reason?: string;
 }
 
 /** One decoded NDJSON frame from the search stream. Branch on `type`. */
