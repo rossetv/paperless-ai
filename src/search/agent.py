@@ -432,32 +432,35 @@ def _shorten_earlier_results(items: list[dict[str, Any]]) -> list[dict[str, Any]
     """*items* with the oldest tool results shortened once they pass the budget.
 
     Past it they are shortened, oldest first, to half of it. Each call keeps
-    its result item, and every other item is passed through as it is, so the
-    conversation stays well formed. Within the budget nothing changes, so a
-    follow-up still reuses the cached prompt.
+    its result item, and every other item is passed through as it is but for
+    its thinking after the first shortened result (see
+    :func:`_without_thinking`), so the conversation stays well formed. Within
+    the budget nothing changes, so a follow-up still reuses the cached prompt.
     """
     total = sum(len(i["content"]) for i in items if i.get("role") == "tool")
     if total <= _EARLIER_RESULTS_CHARS:
         return items
     shortened: list[dict[str, Any]] = []
-    for item in items:
+    first = len(items)
+    for index, item in enumerate(items):
         if total > _EARLIER_RESULTS_CHARS // 2 and item.get("role") == "tool":
             total -= len(item["content"]) - len(SHORTENED_TEXT)
             item = {**item, "content": SHORTENED_TEXT}
+            first = min(first, index)
         shortened.append(item)
-    return shortened
+    return _without_thinking(shortened, first)
 
 
 def _drop_oldest_turns(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """*items* without their oldest whole turns once they pass half the context.
 
     A turn is a question with every item after it up to the next one, so no
-    tool call loses its result and a kept turn keeps its thinking. They are
-    dropped down to a quarter of the context at once, so the kept history,
-    and the cached prompt with it, stays the same for the next few follow-ups.
-    The latest turn is always kept, so a follow-up never loses what it follows:
-    when it alone is past the quarter, its tool results are shortened, oldest
-    first, and its thinking, which must go back as it was, is left whole.
+    tool call loses its result. They are dropped down to a quarter of the
+    context at once, so the kept history, and the cached prompt with it, stays
+    the same for the next few follow-ups. The latest turn is always kept, so a
+    follow-up never loses what it follows: when it alone is past the quarter,
+    its tool results are shortened, oldest first. Thinking is taken out of
+    whatever follows the first change (see :func:`_without_thinking`).
     """
     total = sum(_sent_chars(i) for i in items)
     if total <= _CONTEXT_CHARS // 2:
@@ -472,12 +475,47 @@ def _drop_oldest_turns(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             break
         total -= _sent_chars(item)
     kept: list[dict[str, Any]] = []
-    for item in items[start:]:
+    first = 0 if start else len(items)
+    for index, item in enumerate(items[start:]):
         if total > _CONTEXT_CHARS // 4 and item.get("role") == "tool":
             total -= _sent_chars(item) - len(SHORTENED_TEXT)
             item = {**item, "content": SHORTENED_TEXT}
+            first = min(first, index)
         kept.append(item)
-    return kept
+    return _without_thinking(kept, first)
+
+
+def _without_thinking(items: list[dict[str, Any]], first: int) -> list[dict[str, Any]]:
+    """*items* with the thinking blocks of Claude's turns from *first* on taken out.
+
+    Claude signs its thinking over the whole conversation before it, and
+    rejects it once anything there has changed, so thinking after a shortened
+    or dropped item cannot go back. Its text and calls are kept; a turn left
+    with no raw content is sent from its text and calls instead.
+    """
+    return [*items[:first], *(_thinking_removed(item) for item in items[first:])]
+
+
+def _thinking_removed(item: dict[str, Any]) -> dict[str, Any]:
+    raw = item.get("raw")
+    if (
+        item.get("role") != "assistant"
+        or not isinstance(raw, dict)
+        or raw.get("provider") != "anthropic"
+        or not isinstance(raw.get("content"), list)
+    ):
+        return item
+    content = [
+        block
+        for block in raw["content"]
+        if not (
+            isinstance(block, dict)
+            and block.get("type") in ("thinking", "redacted_thinking")
+        )
+    ]
+    if len(content) == len(raw["content"]):
+        return item
+    return {**item, "raw": {**raw, "content": content}}
 
 
 def _sent_chars(item: dict[str, Any]) -> int:

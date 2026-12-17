@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from common import tool_chat
 from common.llm import LlmCallUsage
 from common.tool_chat import AssistantTurn, ToolCall, Usage
 from search import agent
@@ -583,9 +584,9 @@ def test_heavy_earlier_results_are_shortened_oldest_first(tools, monkeypatch) ->
         agent.SHORTENED_TEXT,
         snapshot[10]["content"],
     ]
-    # Every result keeps its item, pairs and thinking kept.
-    assert [i for i in sent if i["role"] != "tool"] == [
-        i for i in snapshot if i["role"] != "tool"
+    # Every result keeps its item and every call its pair.
+    assert [i.get("text") for i in sent if i["role"] != "tool"] == [
+        i.get("text") for i in snapshot if i["role"] != "tool"
     ]
     assert [r["call_id"] for r in results] == ["x", "y", "z"]
     # A document read before it was shortened may still be cited.
@@ -603,6 +604,66 @@ def test_earlier_results_within_the_budget_are_sent_unchanged(
     _run(model, monkeypatch, items=prior)
 
     assert model.requests[0]["items"][: len(prior)] == snapshot
+
+
+def _thinking_turn(call_id: str, chars: int) -> list[dict[str, Any]]:
+    """An earlier turn whose call came with signed and redacted thinking."""
+    turn = _earlier_turn(call_id, 3, chars)
+    turn[1]["raw"]["content"] = [
+        {"type": "thinking", "thinking": "hmm", "signature": f"sig-{call_id}"},
+        {"type": "redacted_thinking", "data": f"enc-{call_id}"},
+        {"type": "tool_use", "id": call_id, "name": "fetch_documents", "input": {}},
+    ]
+    return turn
+
+
+def _thinking_blocks(messages: list[dict[str, Any]]) -> list[int]:
+    """Indexes of the messages that hold a thinking block of either kind."""
+    return [
+        n
+        for n, m in enumerate(messages)
+        if any(b.get("type") in ("thinking", "redacted_thinking") for b in m["content"])
+    ]
+
+
+def test_shortened_history_sends_no_thinking_after_the_first_shortened_result(
+    tools, monkeypatch
+) -> None:
+    # Thinking is signed over everything before it, so once an earlier result
+    # changes, thinking after it would be rejected as from another conversation.
+    monkeypatch.setattr(agent, "_EARLIER_RESULTS_CHARS", 2_500)
+    prior = [*_thinking_turn("x", 1_000), *_thinking_turn("y", 1_000)]
+    prior += _thinking_turn("z", 1_000)
+    this_turn = _turn("", [_call("fetch_documents", "r", document_ids=[3])])
+    this_turn.raw["content"] = [
+        {"type": "thinking", "signature": "now"},
+        {"type": "tool_use", "id": "r", "name": "fetch_documents", "input": {}},
+    ]
+    model = FakeModel(
+        this_turn, _turn("", [_call("final_answer", "f", answer="Done.")])
+    )
+    _run(model, monkeypatch, items=prior)
+
+    messages = tool_chat._anthropic_messages(model.requests[1]["items"])
+    # Only x's call, before the first shortened result, and this turn's own
+    # call keep their thinking; every call keeps its tool_use.
+    assert _thinking_blocks(messages) == [1, len(messages) - 2]
+    calls = [b["id"] for m in messages for b in m["content"] if b["type"] == "tool_use"]
+    assert calls == ["x", "y", "z", "r"]
+    assert messages[1]["content"] == prior[1]["raw"]["content"]
+
+
+def test_dropped_turns_leave_no_thinking_in_the_kept_history(monkeypatch) -> None:
+    monkeypatch.setattr(agent, "_CONTEXT_CHARS", 8_000)
+    prior = [item for n in range(5) for item in _talky_turn(f"t{n}", 500)]
+
+    model = _read_one_long_document(monkeypatch, prior)
+
+    kept = model.requests[0]["items"][:-1]
+    assert 0 < len(kept) < len(prior)
+    messages = tool_chat._anthropic_messages(kept)
+    assert _thinking_blocks(messages) == []
+    assert [b["type"] for b in messages[1]["content"]] == ["tool_use"]
 
 
 def test_a_person_who_goes_away_stops_the_model_calls(tools, monkeypatch) -> None:
@@ -987,10 +1048,11 @@ def test_a_long_conversation_drops_its_oldest_whole_turns_and_keeps_room_to_read
     model = _read_one_long_document(monkeypatch, prior)
 
     kept = model.requests[0]["items"][:-1]
-    # Whole turns from the oldest, each tool call with its result and its
-    # thinking as it was.
+    # Whole turns from the oldest, each tool call with its result.
     assert 0 < len(kept) < len(prior)
-    assert kept == prior[len(prior) - len(kept) :]
+    assert [i.get("text") for i in kept] == [
+        i.get("text") for i in prior[len(prior) - len(kept) :]
+    ]
     assert kept[0]["role"] == "user"
     read = model.requests[1]["items"][-1]["content"]
     assert len(read) - len(agent.CUT_TEXT) >= 4_000
@@ -1039,9 +1101,9 @@ def test_a_follow_up_keeps_the_last_turn_even_when_it_alone_is_heavy(
 
     kept = model.requests[0]["items"][:-1]
     assert [i["text"] for i in kept if i["role"] == "user"] == ["Question b"]
-    # Its thinking goes back as it was, its call keeps a result, and only that
-    # result's text is shortened.
-    assert kept[:2] == latest[:2]
+    # Its call keeps a result, and only that result's text is shortened.
+    assert kept[0] == latest[0]
+    assert kept[1]["tool_calls"] == latest[1]["tool_calls"]
     assert kept[2]["call_id"] == "b"
     assert len(kept[2]["content"]) < 1_000
     assert sum(agent._sent_chars(i) for i in kept) <= agent._CONTEXT_CHARS // 4
