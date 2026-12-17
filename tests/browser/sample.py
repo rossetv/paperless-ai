@@ -246,6 +246,16 @@ KNOWN_ANSWERS: dict[str, KnownAnswer] = {
             },
         ),
     ),
+    # Prose with a bulleted and a numbered list, the numbered one starting at 3.
+    "what should i do before the boiler warranty ends": KnownAnswer(
+        "Before the warranty ends:\n\n"
+        "- Book the annual service [{0}].\n"
+        "- Keep the engineer's receipt.\n\n"
+        "Then, in order:\n\n"
+        "3. Send the receipt to Hartley Plumbing.\n"
+        "4. File the confirmation.",
+        ("Boiler service and warranty",),
+    ),
     # A lookup that finds the renewal notice but not the receipt it was asked for.
     "did i pay the home insurance renewal in 2025": KnownAnswer(
         "The home insurance renewal notice shows **312.50 EUR** due on 1 March 2026 "

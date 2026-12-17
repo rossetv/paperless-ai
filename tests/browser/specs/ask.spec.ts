@@ -561,3 +561,18 @@ test('on a touch phone each of two citations side by side opens its own source',
   await first.tap();
   await expect(page).toHaveURL(new RegExp(`cite=${/^Source (\d+)/.exec(label)?.[1]}`));
 });
+
+test('lists in an answer show bullets and numbers', async ({ page }) => {
+  await ask(page, 'What should I do before the boiler warranty ends?');
+  const turn = answers(page);
+  await expect(turn).toContainText('Book the annual service');
+  const style = (list: Locator, property: string) => list.evaluate((el, name) => getComputedStyle(el).getPropertyValue(name), property);
+  const bullets = turn.locator('ul', { hasText: 'Book the annual service' });
+  const numbers = turn.locator('ol', { hasText: 'Send the receipt' });
+  expect(await style(bullets, 'list-style-type')).toBe('disc');
+  expect(await style(bullets.locator('li').first(), 'list-style-type')).toBe('disc');
+  expect(await style(numbers, 'list-style-type')).toBe('decimal');
+  await expect(numbers).toHaveAttribute('start', '3');
+  const after = turn.locator('p', { hasText: 'Then, in order:' });
+  expect(await style(after, 'margin-top')).not.toBe('0px');
+});
