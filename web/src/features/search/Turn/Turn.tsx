@@ -319,26 +319,31 @@ export function Turn({
         );
       }
       if (reason === 'refused') {
-        // The same words would be declined again, so the way on is a new question rather than a retry.
+        // The Ask bar stays available, and retyping there keeps the conversation as context.
         return (
           <ErrorState
             message="The AI declined to answer this question."
-            detail="Try asking it in other words."
-            onRetry={onNewQuestion}
-            retryLabel="New question"
+            detail="Try asking it in other words below."
             className={styles['error']}
           />
         );
       }
       if (reason === 'too_long') {
         return (
-          <ErrorState
-            message="This conversation has grown too long to go on."
-            detail="Start a new question to keep asking."
-            onRetry={onNewQuestion}
-            retryLabel="Start a new question"
-            className={styles['error']}
-          />
+          <>
+            <ErrorState
+              message="This was more than the AI can read in one go."
+              detail="Start a new question, or ask about something narrower."
+              className={styles['error']}
+            />
+            {last && (
+              <div className={cn(styles['actions'], styles['error-actions'])}>
+                <Button className={styles['action']} variant="secondary" icon="edit" onClick={onNewQuestion}>
+                  Start a new question
+                </Button>
+              </div>
+            )}
+          </>
         );
       }
       if (admin && (turnedDown || state.error.kind === 'provider')) {

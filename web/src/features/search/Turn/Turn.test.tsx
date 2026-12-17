@@ -534,22 +534,28 @@ describe('Turn', () => {
       expect(screen.queryByRole('button', { name: 'Open AI settings' })).toBeNull();
     });
 
-    it('asks for the question in other words when the AI declined it, without resending it', async () => {
+    it('points a declined question to the Ask bar and keeps the thread, with no new-question button', () => {
       const { onRetry, onNewQuestion } = renderTurn({ state: failed('refused') });
       expect(screen.getByRole('alert')).toHaveTextContent(/declined/);
-      expect(screen.getByRole('alert')).toHaveTextContent(/other words/);
-      expect(screen.queryByRole('button', { name: /Try again|Ask again/ })).toBeNull();
-      await userEvent.setup().click(screen.getByRole('button', { name: 'New question' }));
-      expect(onNewQuestion).toHaveBeenCalled();
+      expect(screen.getByRole('alert')).toHaveTextContent(/other words below/);
+      expect(screen.queryByRole('button')).toBeNull();
+      expect(onNewQuestion).not.toHaveBeenCalled();
       expect(onRetry).not.toHaveBeenCalled();
     });
 
-    it('offers a new question when the conversation grew too long, without resending it', async () => {
+    it('words a too-long failure so it fits a first question, and offers a new question on the last turn', async () => {
       const { onNewQuestion } = renderTurn({ state: failed('too_long') });
-      expect(screen.getByRole('alert')).toHaveTextContent(/too long/);
+      expect(screen.getByRole('alert')).toHaveTextContent('This was more than the AI can read in one go.');
+      expect(screen.getByRole('alert')).not.toHaveTextContent(/conversation/);
       expect(screen.queryByRole('button', { name: /Try again|Ask again/ })).toBeNull();
       await userEvent.setup().click(screen.getByRole('button', { name: 'Start a new question' }));
       expect(onNewQuestion).toHaveBeenCalled();
+    });
+
+    it('offers no new question on an earlier too-long turn, which would clear the thread', () => {
+      renderTurn({ state: failed('too_long'), last: false });
+      expect(screen.getByRole('alert')).toHaveTextContent(/more than the AI can read/);
+      expect(screen.queryByRole('button')).toBeNull();
     });
 
     it.each([['busy'], [undefined], ['melted']])('keeps the plain failure and its retry for reason %s', async (reason) => {
