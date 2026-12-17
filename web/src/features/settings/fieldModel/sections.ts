@@ -447,6 +447,29 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
         ],
       },
       {
+        id: 'conversations',
+        title: 'Conversations',
+        subtitle: 'How long a saved conversation is kept.',
+        fields: [
+          {
+            key: 'CONVERSATION_RETENTION_DAYS',
+            label: 'Delete conversations not used for',
+            hint: "Deleted conversations can't be recovered. Your documents are never touched.",
+            control: {
+              kind: 'select',
+              fallback: 7,
+              options: [
+                { value: 0, label: 'Never' },
+                { value: 7, label: '7 days' },
+                { value: 30, label: '30 days' },
+                { value: 90, label: '90 days' },
+                { value: 365, label: '1 year' },
+              ],
+            },
+          },
+        ],
+      },
+      {
         id: 'index',
         title: 'Search index',
         subtitle: 'How text is cut into pieces for search, and how often the library is checked.',

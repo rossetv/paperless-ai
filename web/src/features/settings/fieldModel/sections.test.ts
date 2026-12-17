@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { SETTINGS_PAGES, pageById, pageKeys } from './sections';
-import { fieldByKey } from './helpers';
+import { fieldByKey, parseValue } from './helpers';
 
 /** Where each key lives: every key editable in the app has exactly one page. */
 const HOMES: Record<string, string[]> = {
@@ -27,7 +27,7 @@ const HOMES: Record<string, string[]> = {
   ],
   search: [
     'SEARCH_TOP_K', 'SEARCH_IDENTITY_AWARE',
-    'SEARCH_AGENT_MAX_STEPS', 'SEARCH_AGENT_MAX_TOOL_CHARS', 'SEARCH_AGENT_MAX_SECONDS',
+    'SEARCH_AGENT_MAX_STEPS', 'SEARCH_AGENT_MAX_TOOL_CHARS', 'SEARCH_AGENT_MAX_SECONDS', 'CONVERSATION_RETENTION_DAYS',
     'CHUNK_SIZE', 'CHUNK_OVERLAP', 'RECONCILE_INTERVAL', 'DELETION_SWEEP_INTERVAL', 'EMBEDDING_MAX_CONCURRENT',
   ],
   system: [
@@ -38,12 +38,12 @@ const HOMES: Record<string, string[]> = {
 };
 
 describe('settings pages', () => {
-  it('give each of the 69 keys exactly the page it belongs on', () => {
+  it('give each of the 70 keys exactly the page it belongs on', () => {
     expect(SETTINGS_PAGES.map((page) => page.id)).toEqual(Object.keys(HOMES));
     for (const page of SETTINGS_PAGES) {
       expect([...pageKeys(page)].sort()).toEqual([...(HOMES[page.id] ?? [])].sort());
     }
-    expect(SETTINGS_PAGES.flatMap(pageKeys)).toHaveLength(69);
+    expect(SETTINGS_PAGES.flatMap(pageKeys)).toHaveLength(70);
   });
 
   it('keep every provider, model and thinking choice on the AI page', () => {
@@ -56,6 +56,13 @@ describe('settings pages', () => {
   it('offer the self-hosted TLS floor as a 1.2/1.3 choice', () => {
     const control = fieldByKey('SELF_HOSTED_TLS_MIN_VERSION')!.control;
     expect(control.kind === 'segmented' && control.options.map((o) => o.value)).toEqual(['1.2', '1.3']);
+  });
+
+  it('offer conversation retention as never, 7, 30, 90 days or a year, 7 when unset', () => {
+    const field = fieldByKey('CONVERSATION_RETENTION_DAYS')!;
+    expect(field.control.kind === 'select' && field.control.options.map((o) => o.value)).toEqual([0, 7, 30, 90, 365]);
+    expect(parseValue(field, null)).toBe(7);
+    expect(parseValue(field, '30')).toBe(30);
   });
 
   it('take the page and size limits as plain numbers where 0 is off', () => {

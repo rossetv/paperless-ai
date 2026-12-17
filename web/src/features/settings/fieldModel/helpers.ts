@@ -72,6 +72,10 @@ export function parseValue(field: SettingsField, raw: string | null): ConfigValu
     const n = raw === null ? NaN : Number(raw);
     return Number.isFinite(n) ? n : 0;
   }
+  if (control.kind === 'select') {
+    const n = raw === null ? NaN : Number(raw);
+    return Number.isFinite(n) ? n : control.fallback;
+  }
   if (control.kind === 'toggle') {
     return raw === 'true' || raw === 'True' || raw === '1';
   }

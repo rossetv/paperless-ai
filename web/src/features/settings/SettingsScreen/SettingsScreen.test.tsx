@@ -69,6 +69,7 @@ const SETTINGS = {
   REQUEST_TIMEOUT: 180,
   MAX_RETRIES: 20,
   MAX_RETRY_BACKOFF_SECONDS: 30,
+  CONVERSATION_RETENTION_DAYS: 7,
   SELF_HOSTED_TLS_MIN_VERSION: '1.2',
   ALLOW_INSECURE_HTTP: false,
   OPENAI_FLEX_TIER: false,
@@ -299,6 +300,25 @@ describe('SettingsScreen', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     expect(screen.getByText(/1 unsaved change/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^save/i })).toBeEnabled();
+  });
+
+  it('choosing a conversation retention sends it as a string', async () => {
+    mockFetchSequence([
+      { status: 200, body: toSettingsBody(SETTINGS) },
+      { status: 200, body: toSettingsBody({ ...SETTINGS, CONVERSATION_RETENTION_DAYS: 90 }) },
+    ]);
+    renderScreen();
+    const select = await screen.findByRole('combobox', { name: 'Delete conversations not used for' });
+    expect(select).toHaveValue('7');
+    await userEvent.selectOptions(select, '90 days');
+    await userEvent.click(screen.getByRole('button', { name: /^save/i }));
+    await waitFor(() => {
+      const calls = (fetch as ReturnType<typeof vi.fn>).mock.calls;
+      const put = calls.find((c) => (c[1] as RequestInit).method === 'PUT');
+      expect(JSON.parse((put![1] as RequestInit).body as string)).toEqual({
+        changes: { CONVERSATION_RETENTION_DAYS: '90' },
+      });
+    });
   });
 
   it('Discard reverts every edit', async () => {
@@ -1499,7 +1519,7 @@ describe('SettingsScreen', () => {
       expect([...shown].sort()).toEqual([...pageKeys(page)].sort());
       for (const key of shown) homes.set(key, [...(homes.get(key) ?? []), page.id]);
     }
-    expect(homes.size).toBe(69);
+    expect(homes.size).toBe(70);
     for (const [key, pages] of homes) {
       expect(pages, key).toHaveLength(1);
       if (/^(OCR|CLASSIFY|SEARCH_[A-Z]+|EMBEDDING)_(PROVIDER|MODELS?|REASONING_EFFORT)$/.test(key)) expect(pages).toEqual(['ai']);
