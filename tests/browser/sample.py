@@ -255,6 +255,21 @@ KNOWN_ANSWERS: dict[str, KnownAnswer] = {
         partial_reason="no receipt found for the 2025 renewal",
         tags=("Insurance",),
     ),
+    # A wide table written in the prose, its cells long sentences.
+    "compare my home and car insurance policies in detail": KnownAnswer(
+        "Both policies side by side:\n\n"
+        "| Policy | Insurer | Policy number | What it covers | Excess | Renewal |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+        "| Home | Northgate Mutual Household Insurance | HX-77310-COMBINED-BUILDINGS "
+        "| Buildings and contents, accidental damage, and alternative accommodation "
+        "for up to twelve months after an insured event | 250 EUR | Renews on "
+        "1 March 2026 unless cancelled in writing thirty days before [{0}] |\n"
+        "| Car | Fairway Motor Insurance Company | MX-20817-COMPREHENSIVE-PLUS "
+        "| Comprehensive cover with a courtesy car, windscreen repair and European "
+        "driving for up to ninety days a year | 400 EUR | Renews each September "
+        "with a reminder sent six weeks before [{1}] |",
+        ("Home insurance policy renewal", "Car insurance certificate"),
+    ),
     "what is the excess on the car insurance": KnownAnswer(
         "The car insurance excess is **400 EUR**; the annual premium is 540.00 EUR [{0}].",
         ("Car insurance certificate",),

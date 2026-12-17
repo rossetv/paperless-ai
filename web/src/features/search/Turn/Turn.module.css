@@ -232,6 +232,9 @@
 @media (width < 1280px) {
   .turn {
     display: block;
+
+    /* Auto margins stop the thread stretching it, so a wide table would size it instead. */
+    width: 100%;
     max-width: var(--width-column);
     margin-inline: auto;
   }

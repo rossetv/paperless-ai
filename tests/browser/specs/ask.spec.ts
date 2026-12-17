@@ -518,6 +518,24 @@ test('on a phone, where a table becomes cards, each row names its first value to
   expect(await cell.evaluate((el) => getComputedStyle(el, '::before').content)).toBe('"Policy"');
 });
 
+test('a wide table written in the answer scrolls in its own box, never the page', async ({ page }, testInfo) => {
+  await page.goto(askUrl('Compare my home and car insurance policies in detail'));
+  const table = answers(page).getByRole('table');
+  await expect(table.getByRole('cell', { name: /^Buildings and contents/ })).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  const box = await table.evaluate((el) => {
+    const parent = el.parentElement as HTMLElement;
+    return { right: parent.getBoundingClientRect().right, view: innerWidth, overflow: getComputedStyle(parent).overflowX };
+  });
+  expect(box.right).toBeLessThanOrEqual(box.view);
+  expect(box.overflow).toBe('auto');
+  const last = table.getByRole('cell', { name: /^Renews each September/ });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 0.9 });
+  await expectNoSidewaysScroll(page);
+  await capture(page, testInfo, 'written-table');
+});
+
 test('on a touch phone each of two citations side by side opens its own source', async ({ page }) => {
   test.skip(!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)), 'a mouse needs no wider target');
   await page.goto(askUrl(BROADBAND));
