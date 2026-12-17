@@ -237,7 +237,7 @@ describe('SettingsScreen', () => {
       expect(within(documents).getAllByRole('link').map((link) => link.textContent)).toEqual([
         'Reading scansgpt-5.4-mini',
         'Sorting and taggingUp to 5 tags',
-        'Search and answers10 documents per answer',
+        'Search and answers10 results per search',
       ]);
       expect(within(screen.getByRole('region', { name: 'Connections' })).getByRole('link', { name: /^AI/ })).toHaveTextContent('OpenAI for everything');
       expect(within(screen.getByRole('region', { name: 'System' })).getByRole('link', { name: /^System/ })).toHaveTextContent('Logs: Info');
@@ -266,25 +266,25 @@ describe('SettingsScreen', () => {
     ]);
     const client = newClient();
     renderScreen('/settings/search', client);
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
     await client.invalidateQueries();
     await waitFor(() =>
       expect(client.getQueryCache().findAll().some((q) => q.state.status === 'error')).toBe(true),
     );
     expect(screen.queryByText(/could not load/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('spinbutton', { name: 'Documents per answer' })).toBeInTheDocument();
+    expect(screen.getByRole('spinbutton', { name: 'Results per search' })).toBeInTheDocument();
   });
 
   it('binds a field to its fetched value', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    expect(await screen.findByRole('spinbutton', { name: 'Documents per answer' })).toHaveValue(10);
+    expect(await screen.findByRole('spinbutton', { name: 'Results per search' })).toHaveValue(10);
   });
 
   it('shows no unsaved-changes count and a hidden SaveBar initially', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
     // The SaveBar stays in the DOM, hidden via inert + CSS transform.
     const message = screen.queryByText(/unsaved change/i);
     if (message !== null) {
@@ -295,8 +295,8 @@ describe('SettingsScreen', () => {
   it('shows an unsaved-changes count in the SaveBar after an edit', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     expect(screen.getByText(/1 unsaved change/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^save/i })).toBeEnabled();
   });
@@ -304,8 +304,8 @@ describe('SettingsScreen', () => {
   it('Discard reverts every edit', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    const topK = await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    const topK = await screen.findByRole('spinbutton', { name: 'Results per search' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     await userEvent.click(screen.getByRole('button', { name: /discard/i }));
     expect(topK).toHaveValue(10);
     const message = screen.queryByText(/unsaved change/i);
@@ -320,8 +320,8 @@ describe('SettingsScreen', () => {
       { status: 200, body: toSettingsBody({ ...SETTINGS, SEARCH_TOP_K: 11 }) },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await waitFor(() => {
       const calls = (fetch as ReturnType<typeof vi.fn>).mock.calls;
@@ -339,8 +339,8 @@ describe('SettingsScreen', () => {
       { status: 200, body: toSettingsBody({ ...SETTINGS, SEARCH_TOP_K: 11 }) },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await waitFor(() => {
       const message = screen.queryByText(/unsaved change/i);
@@ -362,8 +362,8 @@ describe('SettingsScreen', () => {
       },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     // Match the toast-only phrase, not the per-field "re-indexes on save" notes.
     expect(
@@ -398,11 +398,11 @@ describe('SettingsScreen', () => {
       { status: 200, body: toSettingsBody({ ...SETTINGS, SEARCH_TOP_K: 11 }) },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     await saveWithKeyboard();
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Increase Documents per answer' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Increase Results per search' })).toHaveFocus();
   });
 
   it('puts focus on the heading, not the field, after a pointer save so no keyboard opens', async () => {
@@ -411,8 +411,8 @@ describe('SettingsScreen', () => {
       { status: 200, body: toSettingsBody({ ...SETTINGS, SEARCH_TOP_K: 11 }) },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByText('Settings saved.');
     expect(screen.getByRole('heading', { level: 1, name: 'Search and answers' })).toHaveFocus();
@@ -425,9 +425,9 @@ describe('SettingsScreen', () => {
     ]);
     const focus = vi.spyOn(HTMLElement.prototype, 'focus');
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
     // fireEvent does not move focus, so no field is remembered and focus rests on the body.
-    fireEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     fireEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByText('Settings saved.');
     const heading = screen.getByRole('heading', { level: 1, name: 'Search and answers' });
@@ -440,8 +440,8 @@ describe('SettingsScreen', () => {
   it('keeps focus on Save while a save is pending and sends only one request', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     let resolvePut: (value: object) => void = () => {};
     const put = new Promise((resolve) => {
       resolvePut = resolve;
@@ -469,8 +469,8 @@ describe('SettingsScreen', () => {
   it('keeps focus on an enabled Save while the save runs and after it fails', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     let rejectPut: (value: object) => void = () => {};
     const put = new Promise((resolve) => {
       rejectPut = resolve;
@@ -499,18 +499,18 @@ describe('SettingsScreen', () => {
       },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     await saveWithKeyboard();
     await screen.findByText(/re-indexing every document/i);
-    expect(screen.getByRole('button', { name: 'Increase Documents per answer' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Increase Results per search' })).toHaveFocus();
   });
 
   it('leaves focus on an element outside the settings the person moved to while a slow save finishes', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     const finish = holdSave();
     await saveWithKeyboard();
     await screen.findByText('Saving…');
@@ -526,8 +526,8 @@ describe('SettingsScreen', () => {
   it('falls back to the heading when the remembered field is disabled before the save finishes', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    const increase = screen.getByRole('button', { name: 'Increase Documents per answer' });
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
+    const increase = screen.getByRole('button', { name: 'Increase Results per search' });
     await userEvent.click(increase);
     const finish = holdSave();
     await saveWithKeyboard();
@@ -544,14 +544,14 @@ describe('SettingsScreen', () => {
       { status: 200, body: toSettingsBody({ ...SETTINGS, SEARCH_TOP_K: 11 }) },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByText('Settings saved.');
     (fetch as ReturnType<typeof vi.fn>).mockImplementation((url: string) =>
       Promise.resolve(sideResponse(url) ?? mockResponse({ status: 422, body: { detail: 'SEARCH_TOP_K is out of range' } })),
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByRole('alert');
     expect(screen.queryByText('Settings saved.')).not.toBeInTheDocument();
@@ -566,14 +566,14 @@ describe('SettingsScreen', () => {
       },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByText(/re-indexing every document/i);
     (fetch as ReturnType<typeof vi.fn>).mockImplementation((url: string) =>
       Promise.resolve(sideResponse(url) ?? mockResponse({ status: 200, body: toSettingsBody({ ...SETTINGS, SEARCH_TOP_K: 12 }) })),
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await screen.findByText('Settings saved.');
     expect(screen.queryByText(/re-indexing every document/i)).not.toBeInTheDocument();
@@ -582,8 +582,8 @@ describe('SettingsScreen', () => {
   it('shows the server error in a toast and keeps the edit when the save fails', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    const topK = await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    const topK = await screen.findByRole('spinbutton', { name: 'Results per search' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     // Later calls (the PUT) fail; the first (GET) already resolved.
     (fetch as ReturnType<typeof vi.fn>).mockImplementation((url: string) =>
       Promise.resolve(sideResponse(url) ?? mockResponse({ status: 422, body: { detail: 'SEARCH_TOP_K is out of range' } })),
@@ -596,11 +596,11 @@ describe('SettingsScreen', () => {
   it('warns before unload only while there are unsaved changes', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
     const fire = (): boolean =>
       window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
     expect(fire()).toBe(true);
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     expect(fire()).toBe(false);
     await userEvent.click(screen.getByRole('button', { name: /discard/i }));
     expect(fire()).toBe(true);
@@ -609,27 +609,26 @@ describe('SettingsScreen', () => {
   it('saves nothing while a number is out of its range, and takes the person to it', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await userEvent.click(await screen.findByRole('button', { name: 'Increase Documents per answer' }));
-    const closest = screen.getByRole('spinbutton', { name: 'Closest match needed' });
+    const closest = await screen.findByRole('spinbutton', { name: 'Results per search' });
     await userEvent.clear(closest);
-    await userEvent.type(closest, '5');
+    await userEvent.type(closest, '500');
     (document.activeElement as HTMLElement | null)?.blur();
     expect(screen.queryByRole('button', { name: /^save/i })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Fix number' }));
     expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
     await waitFor(() => expect(closest).toHaveFocus());
     await userEvent.clear(closest);
-    await userEvent.type(closest, '0.5');
+    await userEvent.type(closest, '50');
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await waitFor(() =>
       expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === 'PUT')).toBe(true),
     );
   });
 
-  it('refuses a number of documents per answer far past any sane count, saying the range', async () => {
+  it('refuses a number of results per search far past any sane count, saying the range', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen('/settings/search');
-    const topK = await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    const topK = await screen.findByRole('spinbutton', { name: 'Results per search' });
     await userEvent.clear(topK);
     await userEvent.type(topK, '9999');
     expect(topK).toHaveAccessibleDescription(/from 1 to 100/);
@@ -639,18 +638,18 @@ describe('SettingsScreen', () => {
   it('never saves a number typed out of range from another page, and leads back to it', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     const router = renderScreen();
-    const closest = await screen.findByRole('spinbutton', { name: 'Closest match needed' });
+    const closest = await screen.findByRole('spinbutton', { name: 'Results per search' });
     await userEvent.clear(closest);
-    await userEvent.type(closest, '1.5');
+    await userEvent.type(closest, '150');
     await act(() => router.navigate('/settings/reading'));
     await screen.findByRole('spinbutton', { name: 'Scan resolution' });
     expect(screen.getByText(saveBarMessage(/^Number out of range$/))).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^save/i })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Fix number' }));
     expect(router.state.location.pathname).toBe('/settings/search');
-    const back = await screen.findByRole('spinbutton', { name: 'Closest match needed' });
+    const back = await screen.findByRole('spinbutton', { name: 'Results per search' });
     await waitFor(() => expect(back).toHaveFocus());
-    expect(back).toHaveValue(1.5);
+    expect(back).toHaveValue(150);
     expect(back).toHaveAttribute('aria-invalid', 'true');
     expect((fetch as ReturnType<typeof vi.fn>).mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === 'PUT')).toBe(false);
   });
@@ -658,8 +657,8 @@ describe('SettingsScreen', () => {
   it('opens the folded More to reach a number out of range', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    const good = await screen.findByRole('spinbutton', { name: 'Good match from', hidden: true });
-    fireEvent.change(good, { target: { value: '5' } });
+    const good = await screen.findByRole('spinbutton', { name: 'Most searches and reads per answer', hidden: true });
+    fireEvent.change(good, { target: { value: '500' } });
     const more = good.closest('details');
     expect(more).not.toBeNull();
     expect(more).not.toHaveAttribute('open');
@@ -671,8 +670,8 @@ describe('SettingsScreen', () => {
   it('asks before leaving while a number is out of range', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     const router = renderScreen();
-    const closest = await screen.findByRole('spinbutton', { name: 'Closest match needed' });
-    fireEvent.change(closest, { target: { value: '5' } });
+    const closest = await screen.findByRole('spinbutton', { name: 'Results per search' });
+    fireEvent.change(closest, { target: { value: '500' } });
     await act(() => router.navigate('/library'));
     expect(await screen.findByRole('dialog', { name: 'Leave without saving?' })).toBeInTheDocument();
   });
@@ -680,11 +679,10 @@ describe('SettingsScreen', () => {
   it('Discard clears a number typed out of range, so leaving no longer asks', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     const router = renderScreen();
-    const closest = await screen.findByRole('spinbutton', { name: 'Closest match needed' });
-    fireEvent.change(closest, { target: { value: '5' } });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    const closest = await screen.findByRole('spinbutton', { name: 'Results per search' });
+    fireEvent.change(closest, { target: { value: '500' } });
     await userEvent.click(screen.getByRole('button', { name: /discard/i }));
-    expect(closest).toHaveValue(0.6);
+    expect(closest).toHaveValue(10);
     expect(closest).not.toHaveAttribute('aria-invalid');
     await act(() => router.navigate('/library'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -693,8 +691,8 @@ describe('SettingsScreen', () => {
 
   describe('leaving with unsaved changes', () => {
     async function editTopK(): Promise<HTMLElement> {
-      const topK = await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-      await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+      const topK = await screen.findByRole('spinbutton', { name: 'Results per search' });
+      await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
       return topK;
     }
 
@@ -798,8 +796,8 @@ describe('SettingsScreen', () => {
       },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     await userEvent.click(screen.getByRole('button', { name: /^save/i }));
     await waitFor(() => {
       const put = (fetch as ReturnType<typeof vi.fn>).mock.calls.find(
@@ -828,7 +826,7 @@ describe('SettingsScreen', () => {
       },
     ]);
     renderScreen();
-    expect(await screen.findByRole('spinbutton', { name: 'Documents per answer' })).toHaveValue(10);
+    expect(await screen.findByRole('spinbutton', { name: 'Results per search' })).toHaveValue(10);
   });
 
   it('shows a default badge on a key whose source is default', async () => {
@@ -842,7 +840,7 @@ describe('SettingsScreen', () => {
       },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
     expect(screen.getByText('Default')).toBeInTheDocument();
   });
 
@@ -853,7 +851,7 @@ describe('SettingsScreen', () => {
     );
     mockFetchSequence([{ status: 200, body }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
     expect(screen.getByText('Default')).toBeInTheDocument();
   });
 
@@ -868,10 +866,10 @@ describe('SettingsScreen', () => {
       },
     ]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     expect(screen.queryByText('Default')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Decrease Documents per answer' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Decrease Results per search' }));
     expect(screen.getByText('Default')).toBeInTheDocument();
   });
 
@@ -882,9 +880,9 @@ describe('SettingsScreen', () => {
     );
     mockFetchSequence([{ status: 200, body }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
     expect(screen.queryByText('Default')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Decrease Documents per answer' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Decrease Results per search' }));
     expect(screen.getByText('Default')).toBeInTheDocument();
   });
 
@@ -902,8 +900,8 @@ describe('SettingsScreen', () => {
   it('gives no re-index warning when only a non-reindex key is edited', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     renderScreen();
-    await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-    await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+    await screen.findByRole('spinbutton', { name: 'Results per search' });
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
     const saveBar = document.querySelector('[data-save-bar]') as HTMLElement;
     expect(saveBar.textContent).not.toMatch(/re-index/i);
     expect(within(saveBar).getByRole('button', { name: 'Save' })).toBeInTheDocument();
@@ -1103,7 +1101,7 @@ describe('SettingsScreen', () => {
       expect(select).toHaveValue('claude-opus-5-5');
       await userEvent.click(within(answer).getByRole('radio', { name: 'Ollama' }));
       // An Ollama that lists nothing: the id is typed.
-      expect(within(answer).getByRole('textbox', { name: 'Answering agent model' })).toHaveValue('gemma3:27b');
+      expect(within(answer).getByRole('textbox', { name: 'Answering agent model' })).toHaveValue('qwen3:30b');
     });
 
     it('lets the owner type any model id under Other model', async () => {
@@ -1486,7 +1484,7 @@ describe('SettingsScreen', () => {
     });
   });
 
-  it('renders each of the 73 keys on exactly one page, and every AI choice on the AI page alone', async () => {
+  it('renders each of the 69 keys on exactly one page, and every AI choice on the AI page alone', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     const router = renderScreen('/settings');
     await screen.findByRole('heading', { level: 1, name: 'Overview' });
@@ -1501,7 +1499,7 @@ describe('SettingsScreen', () => {
       expect([...shown].sort()).toEqual([...pageKeys(page)].sort());
       for (const key of shown) homes.set(key, [...(homes.get(key) ?? []), page.id]);
     }
-    expect(homes.size).toBe(73);
+    expect(homes.size).toBe(69);
     for (const [key, pages] of homes) {
       expect(pages, key).toHaveLength(1);
       if (/^(OCR|CLASSIFY|SEARCH_[A-Z]+|EMBEDDING)_(PROVIDER|MODELS?|REASONING_EFFORT)$/.test(key)) expect(pages).toEqual(['ai']);
@@ -1533,8 +1531,8 @@ describe('SettingsScreen', () => {
     it('holds the sign-out and asks, with Stay focused', async () => {
       mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
       renderScreen();
-      await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-      await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+      await screen.findByRole('spinbutton', { name: 'Results per search' });
+      await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
       const signOut = vi.fn();
       act(() => requestSignOut(signOut));
       const dialog = await screen.findByRole('dialog', { name: 'Sign out without saving?' });
@@ -1546,8 +1544,8 @@ describe('SettingsScreen', () => {
     it('keeps the edits on Stay and signs out on Sign out', async () => {
       mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
       renderScreen();
-      const topK = await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-      await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+      const topK = await screen.findByRole('spinbutton', { name: 'Results per search' });
+      await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
       const signOut = vi.fn();
       act(() => requestSignOut(signOut));
       await userEvent.click(await screen.findByRole('button', { name: 'Stay' }));
@@ -1561,7 +1559,7 @@ describe('SettingsScreen', () => {
     it('lets a sign-out straight through when nothing is unsaved', async () => {
       mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
       renderScreen();
-      await screen.findByRole('spinbutton', { name: 'Documents per answer' });
+      await screen.findByRole('spinbutton', { name: 'Results per search' });
       const signOut = vi.fn();
       act(() => requestSignOut(signOut));
       expect(signOut).toHaveBeenCalledTimes(1);
@@ -1593,8 +1591,8 @@ describe('SettingsScreen', () => {
     it('stops a save while jobs still run on that provider, and Fix leads to the key from any page', async () => {
       mockFetchSequence([{ status: 200, body: withClearedOpenAiKey() }]);
       const router = renderScreen('/settings/search');
-      await screen.findByRole('spinbutton', { name: 'Documents per answer' });
-      await userEvent.click(screen.getByRole('button', { name: 'Increase Documents per answer' }));
+      await screen.findByRole('spinbutton', { name: 'Results per search' });
+      await userEvent.click(screen.getByRole('button', { name: 'Increase Results per search' }));
       expect(screen.queryByRole('button', { name: /^save/i })).toBeNull();
       expect(screen.getByText('OpenAI needs a key')).toBeInTheDocument();
       await userEvent.click(screen.getByRole('button', { name: 'Add key' }));

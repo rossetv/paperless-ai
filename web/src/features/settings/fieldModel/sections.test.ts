@@ -26,9 +26,7 @@ const HOMES: Record<string, string[]> = {
     'CLASSIFY_PERSON_FIELD_ID',
   ],
   search: [
-    'SEARCH_TOP_K', 'SEARCH_RELEVANCE_MIN_SIMILARITY', 'SEARCH_RELEVANCE_TIER_STRONG',
-    'SEARCH_IDENTITY_AWARE', 'SEARCH_RELEVANCE_TIER_GOOD',
-    'SEARCH_RELEVANCE_TIER_PARTIAL',
+    'SEARCH_TOP_K', 'SEARCH_IDENTITY_AWARE',
     'SEARCH_AGENT_MAX_STEPS', 'SEARCH_AGENT_MAX_TOOL_CHARS', 'SEARCH_AGENT_MAX_SECONDS',
     'CHUNK_SIZE', 'CHUNK_OVERLAP', 'RECONCILE_INTERVAL', 'DELETION_SWEEP_INTERVAL', 'EMBEDDING_MAX_CONCURRENT',
   ],
@@ -40,12 +38,12 @@ const HOMES: Record<string, string[]> = {
 };
 
 describe('settings pages', () => {
-  it('give each of the 73 keys exactly the page it belongs on', () => {
+  it('give each of the 69 keys exactly the page it belongs on', () => {
     expect(SETTINGS_PAGES.map((page) => page.id)).toEqual(Object.keys(HOMES));
     for (const page of SETTINGS_PAGES) {
       expect([...pageKeys(page)].sort()).toEqual([...(HOMES[page.id] ?? [])].sort());
     }
-    expect(SETTINGS_PAGES.flatMap(pageKeys)).toHaveLength(73);
+    expect(SETTINGS_PAGES.flatMap(pageKeys)).toHaveLength(69);
   });
 
   it('keep every provider, model and thinking choice on the AI page', () => {

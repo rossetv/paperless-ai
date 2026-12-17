@@ -191,10 +191,10 @@ test('Fix in the save bar lands on the key that is missing, from another setting
 
 test('a number typed out of range is never saved from another page, and Fix number leads back to it', async ({ page }, testInfo) => {
   await openSettings(page, 'populated', '/settings/search');
-  const closest = page.getByRole('spinbutton', { name: 'Closest match needed' });
+  const closest = page.getByRole('spinbutton', { name: 'Results per search' });
   const original = await closest.inputValue();
   await closest.selectText();
-  await closest.pressSequentially('1.5');
+  await closest.pressSequentially('150');
   await expect(closest).toHaveAttribute('aria-invalid', 'true');
   await expect(page.getByText('Number out of range', { exact: true })).toBeVisible();
 
@@ -210,7 +210,7 @@ test('a number typed out of range is never saved from another page, and Fix numb
   await page.getByRole('button', { name: 'Fix number' }).click();
   await expect(page).toHaveURL(/\/settings\/search/);
   await expect(closest).toBeFocused();
-  await expect(closest).toHaveValue('1.5');
+  await expect(closest).toHaveValue('150');
 
   await page.getByRole('button', { name: 'Discard' }).click();
   await expect(closest).toHaveValue(original);
@@ -221,9 +221,9 @@ test('a number typed out of range is never saved from another page, and Fix numb
 test('on a 320 px phone the save bar says a number is out of range in full beside both buttons', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 700 });
   await openSettings(page, 'populated', '/settings/search');
-  const closest = page.getByRole('spinbutton', { name: 'Closest match needed' });
+  const closest = page.getByRole('spinbutton', { name: 'Results per search' });
   await closest.selectText();
-  await closest.pressSequentially('1.5');
+  await closest.pressSequentially('150');
   const message = page.locator('[data-save-bar="shown"]').getByText('Number out of range', { exact: true });
   await expect(message).toBeVisible();
   // Cut off would mean ellipsed text (wider inside than shown) or a box too short for its lines.
@@ -411,7 +411,7 @@ test('a number box refuses a value far past its range, saying the range, and Fix
 
 test('a number box emptied and left shows its number again', async ({ page }, testInfo) => {
   await openSettings(page, 'populated', '/settings/search');
-  const box = page.getByRole('spinbutton', { name: 'Documents per answer' });
+  const box = page.getByRole('spinbutton', { name: 'Results per search' });
   const before = await box.inputValue();
   await box.click();
   await box.selectText();
@@ -428,7 +428,7 @@ test('a number box emptied and left shows its number again', async ({ page }, te
 
 test('the save bar rising never hides the number box being typed in, nor its range line', async ({ page }) => {
   await openSettings(page, 'populated', '/settings/search');
-  const box = page.getByRole('spinbutton', { name: 'Documents per answer' });
+  const box = page.getByRole('spinbutton', { name: 'Results per search' });
   // Put the box near the foot of the window, where the bar comes up.
   await box.evaluate((el) => {
     const r = el.getBoundingClientRect();
