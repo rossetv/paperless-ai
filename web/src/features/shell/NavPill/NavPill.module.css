@@ -67,6 +67,13 @@
 }
 
 @media (width < 700px) {
+  /* A field tabbed or scrolled to stops above the floating nav, never behind it. */
+  :root {
+    scroll-padding-bottom: calc(
+      var(--safe-bottom) + var(--space-10) + var(--size-touch) + var(--space-16) + var(--space-16)
+    );
+  }
+
   .nav {
     inset: auto var(--space-12) calc(var(--safe-bottom) + var(--space-10));
     height: calc(var(--size-touch) + var(--space-16));
