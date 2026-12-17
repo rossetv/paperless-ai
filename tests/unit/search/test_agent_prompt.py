@@ -37,8 +37,11 @@ def test_the_answer_text_is_not_taught_a_table_syntax() -> None:
     assert "|---|" not in AGENT_SYSTEM_PROMPT
 
 
-def test_the_prompt_keeps_the_text_to_a_summary_when_a_block_carries_the_rows() -> None:
-    assert "does not repeat each row" in AGENT_SYSTEM_PROMPT
+def test_the_prompt_limits_only_the_text_about_the_rows_a_block_carries() -> None:
+    assert "About the rows or series a block carries" in AGENT_SYSTEM_PROMPT
+    assert "does not walk through those rows again in any form" in AGENT_SYSTEM_PROMPT
+    assert "The rest of the answer" in AGENT_SYSTEM_PROMPT
+    assert "in at most a few sentences" not in AGENT_SYSTEM_PROMPT
 
 
 def test_the_final_answer_tool_does_not_call_blocks_optional() -> None:

@@ -102,6 +102,13 @@ describe('Turn', () => {
     expect(note.className).toMatch(/pointed/);
   });
 
+  it('moves focus to the first source it shows when all sources are asked for', async () => {
+    const many = Array.from({ length: 7 }, (_, i) => source(100 + i, `Seed receipt ${i + 1}`));
+    renderTurn({ state: done({ sources: many, answer: 'Seeds were bought [doc 100].' }) });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Show all 7 sources' }));
+    expect(within(screen.getByRole('region', { name: 'Sources' })).getByRole('button', { name: /Seed receipt 6/ })).toHaveFocus();
+  });
+
   it('copies the answer as plain text with its citation numbers', async () => {
     const user = userEvent.setup();
     const writeText = vi.spyOn(navigator.clipboard, 'writeText');

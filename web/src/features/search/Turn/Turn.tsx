@@ -6,7 +6,7 @@ import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
 import { CopyButton } from '../../../components/patterns/CopyButton/CopyButton';
 import type { PhaseProgress, PhaseRecord, SearchPhase } from '../../../api/types';
 import { cn } from '../../../lib/cn';
-import { readDurationToken } from '../../../lib/motion';
+import { prefersReducedMotion, readDurationToken } from '../../../lib/motion';
 import { AnswerBlocks, AnswerFigure, lastBlockDelay } from '../AnswerBlocks/AnswerBlocks';
 import { AnswerText, revealStep } from '../AnswerText/AnswerText';
 import { readBlocks } from '../blocks';
@@ -170,6 +170,9 @@ function readMore(result: AskResponse): { readLimit: number; label: string; agai
 
 const TURNED_DOWN = 'The AI service turned this request down.';
 
+/** How many sources show before the rest are folded away (below the answer) or scrolled to (beside it). */
+const FOLD = 5;
+
 /** By when a new answer's actions are fully in, however long the answer takes to reveal. */
 const ACTIONS_IN_MS = 400;
 
@@ -234,6 +237,8 @@ export function Turn({
 }: TurnProps): React.ReactElement {
   const navigate = useNavigate();
   const [pointed, setPointed] = React.useState<number | null>(null);
+  const [allSources, setAllSources] = React.useState(false);
+  const notesRef = React.useRef<HTMLDivElement>(null);
   const headingId = React.useId();
 
   const result = state.status === 'done' ? state.result : null;
@@ -253,6 +258,25 @@ export function Turn({
   // Prose alone: a long answer would otherwise hold them back so long they read as disabled.
   const settle = lastBlock !== null ? lastBlock + fade : Math.min(proseMs, ACTIONS_IN_MS - fade);
   const settleStyle = live ? ({ '--settle': `${Math.max(0, Math.round(settle))}ms` } as React.CSSProperties) : undefined;
+
+  // A long rail scrolls on its own beside the answer: a citation pointed at brings its source into the rail's view, never moving the page.
+  React.useEffect(() => {
+    const rail = notesRef.current;
+    const card = pointed !== null ? rail?.querySelectorAll('li')[pointed - 1] : undefined;
+    if (rail == null || card === undefined || rail.scrollHeight <= rail.clientHeight) return;
+    // Only the part of the rail on screen counts: a card in its box but past the screen's edge is not in view.
+    const rect = rail.getBoundingClientRect();
+    const top = Math.max(rect.top, 0);
+    const bottom = Math.min(rect.bottom, window.innerHeight);
+    const box = card.getBoundingClientRect();
+    if (box.top >= top && box.bottom <= bottom) return;
+    rail.scrollTo({ top: rail.scrollTop + box.top - top - (bottom - top - box.height) / 2, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  }, [pointed]);
+
+  // The button that showed the rest is gone, so focus moves on to the first source it showed.
+  React.useEffect(() => {
+    if (allSources) notesRef.current?.querySelectorAll<HTMLElement>('li button')[FOLD]?.focus();
+  }, [allSources]);
 
   const openCite = (n: number): void => {
     const source = sources[n - 1];
@@ -456,8 +480,13 @@ export function Turn({
         {usage !== undefined && <p className={cn(styles['usage'], live && styles['settle'])}>{usage}</p>}
       </div>
       {sources.length > 0 && (
-        <div className={styles['notes']}>
+        <div ref={notesRef} className={cn(styles['notes'], sources.length > FOLD && styles['many'], allSources && styles['all'])}>
           <SourceNotes sources={sources} pointed={pointed} reveal={live} onOpen={(n) => onOpenSource(sources[n - 1] as AskSource, n)} />
+          {sources.length > FOLD && !allSources && (
+            <Button className={styles['more']} variant="secondary" size="small" onClick={() => setAllSources(true)}>
+              {`Show all ${sources.length} sources`}
+            </Button>
+          )}
         </div>
       )}
     </article>
