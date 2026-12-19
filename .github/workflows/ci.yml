@@ -404,6 +404,7 @@ jobs:
           docker buildx imagetools create \
             -t "${REGISTRY_IMAGE}:latest" \
             -t "${REGISTRY_IMAGE}:sha-${GITHUB_SHA}" \
+            -t "${REGISTRY_IMAGE}:$(date -u +%Y.%m.%d)" \
             $(printf "${REGISTRY_IMAGE}@sha256:%s " *)
 
       - name: Inspect manifest
