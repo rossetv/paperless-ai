@@ -4,7 +4,7 @@
 
 **Reads your scans, files them for you, and answers questions about them.**
 
-[![Docker Hub](https://img.shields.io/docker/pulls/rossetv/paperless-ai?label=Docker%20Hub)](https://hub.docker.com/r/rossetv/paperless-ai)
+[![GitHub Container Registry](https://img.shields.io/badge/image-ghcr.io%2Frossetv%2Fpaperless--ai-blue)](https://github.com/rossetv/paperless-ai/pkgs/container/paperless-ai)
 [![CI](https://img.shields.io/github/actions/workflow/status/rossetv/paperless-ai/ci.yml?branch=main&label=CI)](https://github.com/rossetv/paperless-ai/actions)
 
 <img src="docs/how-it-works.svg" width="830" alt="A blurry scan with no title or tags is read and filed as 'March electricity bill' from City Power, then the question 'How much was my last electricity bill?' is answered with a link to that document.">
@@ -102,12 +102,12 @@ The search server is an [MCP](https://modelcontextprotocol.io) server at `https:
 Images are built from `main` on every push, and rebuilt from its latest commit every Monday to pick up Debian security fixes, so `:latest` and that commit's `sha-` tag can move to a new digest with the same code. They are signed by digest with [Sigstore cosign](https://docs.sigstore.dev/) keyless signing, tied to this repository's CI workflow. Tags published before signing was added are unsigned, so the check below fails for them. To check an image, [install cosign](https://docs.sigstore.dev/cosign/system_config/installation/) v3 or later (older versions look for signatures in the legacy location and report none), then run:
 
 ```bash
-cosign verify rossetv/paperless-ai:latest \
+cosign verify ghcr.io/rossetv/paperless-ai:latest \
   --certificate-identity-regexp '^https://github\.com/rossetv/paperless-ai/\.github/workflows/ci\.yml@refs/heads/main$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-Each architecture's image also carries a signed SPDX SBOM. Find its digest with `docker buildx imagetools inspect rossetv/paperless-ai:latest`, then run the same command with `cosign verify-attestation --type spdxjson` against `rossetv/paperless-ai@sha256:<digest>`.
+Each architecture's image also carries a signed SPDX SBOM. Find its digest with `docker buildx imagetools inspect ghcr.io/rossetv/paperless-ai:latest`, then run the same command with `cosign verify-attestation --type spdxjson` against `ghcr.io/rossetv/paperless-ai@sha256:<digest>`.
 
 The signatures are ECDSA today, which is not quantum-safe. The aim is to have the signing pipeline in place, ready to move to ML-DSA once Sigstore supports it.
 

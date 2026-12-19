@@ -210,7 +210,7 @@ openssl rand -base64 32
 
 ```yaml
 x-paperless-ai: &paperless-ai
-  image: rossetv/paperless-ai:latest
+  image: ghcr.io/rossetv/paperless-ai:latest
   environment:
     APP_SECRET_KEY: ${APP_SECRET_KEY}
     # ...the rest as before
@@ -220,7 +220,7 @@ Or as a Docker secret (the file must be readable by the container's user):
 
 ```yaml
 x-paperless-ai: &paperless-ai
-  image: rossetv/paperless-ai:latest
+  image: ghcr.io/rossetv/paperless-ai:latest
   environment:
     APP_SECRET_KEY_FILE: /run/secrets/paperless_ai_key
     # ...the rest as before
