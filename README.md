@@ -99,7 +99,7 @@ The search server is an [MCP](https://modelcontextprotocol.io) server at `https:
 
 ## Verifying the image
 
-Images are built from `main` on every push, and rebuilt from its latest commit every Monday to pick up Debian security fixes, so `:latest` and that commit's `sha-` tag can move to a new digest with the same code. They are signed by digest with [Sigstore cosign](https://docs.sigstore.dev/) keyless signing, tied to this repository's CI workflow. Tags published before signing was added are unsigned, so the check below fails for them. To check an image, [install cosign](https://docs.sigstore.dev/cosign/system_config/installation/) v3 or later (older versions look for signatures in the legacy location and report none), then run:
+Images are built from `main` on every push, and rebuilt from its latest commit every Monday to pick up Debian security fixes, so `:latest`, its UTC date tag (`YYYY.MM.DD`) and that commit's `sha-` tag can move to a new digest with the same code. They are signed by digest with [Sigstore cosign](https://docs.sigstore.dev/) keyless signing, tied to this repository's CI workflow. Tags published before signing was added are unsigned, so the check below fails for them. To check an image, [install cosign](https://docs.sigstore.dev/cosign/system_config/installation/) v3 or later (older versions look for signatures in the legacy location and report none), then run:
 
 ```bash
 cosign verify ghcr.io/rossetv/paperless-ai:latest \
