@@ -2,7 +2,7 @@
 # in .env (see .env.example) fills in the first start instead; a blank value
 # counts as unset.
 x-paperless-ai: &paperless-ai
-  image: rossetv/paperless-ai:latest
+  image: ghcr.io/rossetv/paperless-ai:latest
   restart: unless-stopped
   volumes:
     - paperless-ai-data:/data
