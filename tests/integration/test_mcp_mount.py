@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import structlog.testing
 from fastapi.testclient import TestClient
 
@@ -25,6 +26,7 @@ from tests.integration.accounts_helpers import (
     seed_store,
     seed_user,
 )
+from tests.helpers.factories import make_search_settings
 from tests.helpers.search import mint_api_key
 
 # The streamable-HTTP transport requires the client to accept both media types;
@@ -42,6 +44,19 @@ _INITIALIZE = {
 }
 
 
+@pytest.fixture()
+def api_keys_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Switch on API keys at /mcp (off by default) with sign-in through Access off."""
+    keys_on = make_search_settings(
+        SEARCH_CF_ACCESS_ISSUER=None, SEARCH_MCP_API_KEYS_ENABLED=True
+    )
+    monkeypatch.setattr(
+        "search.mcp_server.current_settings_or_placeholder",
+        lambda _path=None: (keys_on, []),
+    )
+
+
+@pytest.mark.usefixtures("api_keys_enabled")
 def test_mcp_initialize_succeeds_through_the_real_mount(tmp_path: Path) -> None:
     """An authenticated ``initialize`` POST to ``/mcp`` returns 200, not 404/405/500."""
     settings = make_settings(tmp_path)
@@ -81,6 +96,7 @@ def test_mcp_initialize_succeeds_through_the_real_mount(tmp_path: Path) -> None:
     assert "paperless-search" in response.text
 
 
+@pytest.mark.usefixtures("api_keys_enabled")
 def test_a_tool_call_with_an_api_key_is_logged_under_that_key_and_counted(
     tmp_path: Path,
 ) -> None:
