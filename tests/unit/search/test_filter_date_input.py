@@ -84,7 +84,7 @@ def test_library_still_accepts_every_readable_date_form(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("tool", ["semantic_search", "deep_search", "keyword_search"])
+@pytest.mark.parametrize("tool", ["semantic_search", "keyword_search"])
 @pytest.mark.parametrize("field", ["date_from", "date_to"])
 async def test_mcp_search_tools_reject_an_unreadable_date(
     tool: str, field: str
@@ -94,7 +94,7 @@ async def test_mcp_search_tools_reject_an_unreadable_date(
     app = build_mcp_app(lambda _p: core, "unused", search_semaphore=LazySemaphore(0))
     args: dict = {"filters": {field: "2024-13-45"}}
     if tool != "keyword_search":
-        args["question" if tool == "deep_search" else "query"] = "gas bill"
+        args["query"] = "gas bill"
 
     async with connect_client(app._server) as client:
         result = await client.call_tool(tool, args)

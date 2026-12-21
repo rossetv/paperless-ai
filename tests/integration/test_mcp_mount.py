@@ -96,9 +96,9 @@ def test_a_tool_call_with_an_api_key_is_logged_under_that_key_and_counted(
     finally:
         app_db.close()
 
-    app = create_app(
-        settings, core=make_mock_core(), store_reader=StoreReader(settings)
-    )
+    core = make_mock_core()
+    core.retrieve.return_value = core.answer.return_value
+    app = create_app(settings, core=core, store_reader=StoreReader(settings))
 
     with TestClient(
         app, raise_server_exceptions=False, base_url="https://testserver"
@@ -115,8 +115,8 @@ def test_a_tool_call_with_an_api_key_is_logged_under_that_key_and_counted(
                     "id": 1,
                     "method": "tools/call",
                     "params": {
-                        "name": "deep_search",
-                        "arguments": {"question": "gas bill"},
+                        "name": "semantic_search",
+                        "arguments": {"query": "gas bill"},
                     },
                 },
             )
@@ -127,7 +127,7 @@ def test_a_tool_call_with_an_api_key_is_logged_under_that_key_and_counted(
         {
             "event": "mcp.tool_completed",
             "log_level": "info",
-            "tool": "deep_search",
+            "tool": "semantic_search",
             "api_key_id": key_id,
             "result_count": 1,
             "document_ids": [100],

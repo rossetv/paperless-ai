@@ -7,7 +7,6 @@ transport with a stubbed core.
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from typing import Any
 from unittest.mock import MagicMock
@@ -323,10 +322,7 @@ async def test_fetch_documents_logs_the_key_and_the_ids_whose_text_it_returned(
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("tool", "arguments"),
-    [
-        ("semantic_search", {"query": f"{PRIVATE} invoice"}),
-        ("deep_search", {"question": f"{PRIVATE} invoice"}),
-    ],
+    [("semantic_search", {"query": f"{PRIVATE} invoice"})],
 )
 async def test_a_search_tool_logs_the_documents_it_returned_but_not_the_query(
     as_api_key: None, tool: str, arguments: dict[str, Any]
@@ -347,38 +343,6 @@ def _answer_citing_one_of_three_documents() -> SearchResult:
         sources=(make_source_document(document_id=3, title=PRIVATE, snippet=PRIVATE),),
         synthesised_document_ids=(3, 8, 12),
     )
-
-
-@pytest.mark.anyio
-async def test_deep_search_logs_every_document_its_answer_was_written_from(
-    as_api_key: None,
-) -> None:
-    """The count stays the number of sources returned; the ids go beyond them."""
-    core = _make_core()
-    core.answer.return_value = _answer_citing_one_of_three_documents()
-
-    result, logs = await _call(core, "deep_search", {"question": PRIVATE})
-
-    assert result.isError is False
-    assert _completed(logs) == [
-        _completed_event("deep_search", result_count=1, document_ids=[3, 8, 12])
-    ]
-    assert PRIVATE not in repr(logs)
-
-
-@pytest.mark.anyio
-async def test_deep_search_returns_only_its_sources_to_the_caller(
-    as_api_key: None,
-) -> None:
-    """The ids of the uncited documents are for the log, not the result."""
-    core = _make_core()
-    core.answer.return_value = _answer_citing_one_of_three_documents()
-
-    result, _logs = await _call(core, "deep_search", {"question": PRIVATE})
-
-    payload = json.loads(result.content[0].text)
-    assert "synthesised_document_ids" not in payload
-    assert [source["document_id"] for source in payload["sources"]] == [3]
 
 
 @pytest.mark.anyio
