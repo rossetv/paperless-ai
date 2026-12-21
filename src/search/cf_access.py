@@ -26,6 +26,7 @@ from jwt.algorithms import RSAAlgorithm
 log = structlog.get_logger(__name__)
 
 KEY_TTL_SECONDS = 3600.0
+KEY_GRACE_SECONDS = 24 * 3600.0
 REFETCH_MIN_INTERVAL_SECONDS = 10.0
 LEEWAY_SECONDS = 30
 FETCH_TIMEOUT_SECONDS = 10.0
@@ -101,18 +102,27 @@ class AccessVerifier:
             raise AccessTokenError("token has no email")
         return email.strip().translate(_ASCII_LOWER)
 
-    def _cached(self, kid: str) -> Any:
+    def _cached(self, kid: str, max_age: float) -> Any:
         cache = self._cache
-        if cache is not None and self._clock() - cache[0] < KEY_TTL_SECONDS:
+        if cache is not None and self._clock() - cache[0] < max_age:
             return cache[1].get(kid)
         return None
 
     def _key_for(self, kid: str) -> Any:
-        key = self._cached(kid)
+        key = self._cached(kid, KEY_TTL_SECONDS)
         if key is not None:
             return key
-        with self._fetch_lock:
-            key = self._cached(kid)  # another thread may have just fetched it
+        # Past the TTL the last good set still vouches for its own kids for a while,
+        # so a failed or in-flight refresh does not lock everyone out.
+        stale = self._cached(kid, KEY_GRACE_SECONDS)
+        if stale is not None:
+            if not self._fetch_lock.acquire(blocking=False):
+                return stale  # another thread is refreshing
+        else:
+            self._fetch_lock.acquire()
+        try:
+            # Another thread may have just fetched.
+            key = self._cached(kid, KEY_TTL_SECONDS)
             if key is not None:
                 return key
             now = self._clock()
@@ -120,11 +130,23 @@ class AccessVerifier:
                 self._last_attempt is not None
                 and now - self._last_attempt < REFETCH_MIN_INTERVAL_SECONDS
             ):
-                raise AccessTokenError("signing key unknown")
-            self._last_attempt = now
-            keys = self._fetch_keys()
-            self._cache = (now, keys)
-            key = keys.get(kid)
+                keys = None
+            else:
+                self._last_attempt = now
+                try:
+                    keys = self._fetch_keys()
+                except AccessTokenError:
+                    if stale is None:
+                        raise
+                    return stale
+                self._cache = (now, keys)
+        finally:
+            self._fetch_lock.release()
+        if keys is None:
+            if stale is not None:
+                return stale
+            raise AccessTokenError("signing key unknown")
+        key = keys.get(kid)
         if key is None:
             raise AccessTokenError("signing key unknown")
         return key
@@ -135,6 +157,7 @@ class AccessVerifier:
                 httpx.Client(
                     timeout=FETCH_TIMEOUT_SECONDS,
                     follow_redirects=False,
+                    # The server reaches Cloudflare only through the outbound proxy.
                     trust_env=True,
                     transport=self._transport,
                 ) as client,
