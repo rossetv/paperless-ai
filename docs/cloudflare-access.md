@@ -42,7 +42,7 @@ It must pass the `Cf-Access-Jwt-Assertion` header to paperless-ai, and should no
 
 | You see | Cause |
 |:---|:---|
-| "not set up for this Google sign-in" | The email does not match exactly one active user. Check the spelling, that the user is active, and that no other user has it. |
+| "This Google account isn't set up" | The email does not match exactly one active user. Check the spelling, that the user is active, and that no other user has it. |
 | Everyone is refused | The container cannot reach the certs address above, or the audience tag is wrong. |
 | The server will not start | Only one of the team domain and audiences is set, or MCP audiences are set alone. |
 | Claude connects but `/mcp` returns 401 | The tag of the `/mcp` application is missing from `SEARCH_CF_ACCESS_MCP_AUDIENCES` (or `SEARCH_CF_ACCESS_AUDIENCES`). |

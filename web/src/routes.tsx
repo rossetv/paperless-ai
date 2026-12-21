@@ -411,7 +411,8 @@ function RootRoute(): React.ReactElement {
   if (setupQuery.isLoading) {
     return <FullPageLoading />;
   }
-  if (setupQuery.data?.needed === true) {
+  // Under single sign-on /setup bounces back here, so the notice shows instead.
+  if (setupQuery.data?.needed === true && setupQuery.data.sso?.enabled !== true) {
     return <Navigate to="/setup" replace />;
   }
   return (

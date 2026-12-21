@@ -613,6 +613,15 @@ describe('AppRoutes under single sign-on', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('/library');
   });
 
+  it('shows the no-users notice at / when setup is needed, instead of looping to /setup', async () => {
+    mockUseSetupStatus.mockReturnValue(
+      setupStatusResult({ isSuccess: true, data: { ...SSO, needed: true } }),
+    );
+    refused('sso_no_users');
+    renderAt('/');
+    expect(await screen.findByRole('heading', { name: 'No users yet' }, { timeout: 1000 })).toBeInTheDocument();
+  });
+
   it('sends a visit to /login or /setup to the app', async () => {
     sso();
     mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
