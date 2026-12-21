@@ -762,11 +762,21 @@ class TestAppDbPath:
         assert s.APP_DB_PATH == "/custom/accounts.db"
 
 
-def test_bootstrap_keys_are_the_database_paths_and_tls_files() -> None:
+def test_bootstrap_keys_are_the_database_paths_tls_files_and_cloudflare_access() -> (
+    None
+):
     from common.config import BOOTSTRAP_KEYS
 
     assert BOOTSTRAP_KEYS == frozenset(
-        {"APP_DB_PATH", "INDEX_DB_PATH", "SEARCH_TLS_CERT_FILE", "SEARCH_TLS_KEY_FILE"}
+        {
+            "APP_DB_PATH",
+            "INDEX_DB_PATH",
+            "SEARCH_TLS_CERT_FILE",
+            "SEARCH_TLS_KEY_FILE",
+            "SEARCH_CF_ACCESS_TEAM_DOMAIN",
+            "SEARCH_CF_ACCESS_AUDIENCES",
+            "SEARCH_CF_ACCESS_MCP_AUDIENCES",
+        }
     )
 
 
@@ -808,10 +818,10 @@ def test_identity_aware_is_config_only() -> None:
     assert "SEARCH_IDENTITY_AWARE" not in REINDEX_KEYS
 
 
-def test_config_keys_has_one_hundred_and_six_entries() -> None:
+def test_config_keys_has_one_hundred_and_seven_entries() -> None:
     from common.config import CONFIG_KEYS
 
-    assert len(CONFIG_KEYS) == 106
+    assert len(CONFIG_KEYS) == 107
     assert "ALLOW_INSECURE_HTTP" in CONFIG_KEYS
     assert "OPENAI_FLEX_TIER" in CONFIG_KEYS
     assert "PRICING_REFRESH_URL" in CONFIG_KEYS

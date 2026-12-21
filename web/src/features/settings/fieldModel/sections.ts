@@ -424,6 +424,12 @@ export const SETTINGS_PAGES: SettingsPageModel[] = [
             hint: 'Reads "my" and "I" as the person signed in, by their display name. Needs a display name on the account. Default on.',
             control: { kind: 'toggle' },
           },
+          {
+            key: 'SEARCH_MCP_API_KEYS_ENABLED',
+            label: 'Allow API keys on /mcp',
+            hint: 'Allow API keys with the MCP scope to use /mcp. Off by default; sign-in through Cloudflare Access does not need it.',
+            control: { kind: 'toggle' },
+          },
         ],
         advanced: [
           {
