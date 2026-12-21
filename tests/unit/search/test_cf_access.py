@@ -247,11 +247,16 @@ def test_cached_key_verifies_while_a_fetch_is_in_progress() -> None:
     v = AccessVerifier(ISSUER, transport=httpx.MockTransport(handler), clock=clock)
     assert v.verify(_token(), [AUD]) == "alice@example.com"
     clock.t += 11
-    slow = threading.Thread(
-        target=lambda: pytest.raises(
-            AccessTokenError, v.verify, _token(kid="rotated"), [AUD]
-        )
-    )
+    slow_outcome: list[str] = []
+
+    def slow_call() -> None:
+        try:
+            v.verify(_token(kid="rotated"), [AUD])
+            slow_outcome.append("accepted")
+        except AccessTokenError:
+            slow_outcome.append("refused")
+
+    slow = threading.Thread(target=slow_call)
     slow.start()
     try:
         assert entered.wait(10)
@@ -259,7 +264,160 @@ def test_cached_key_verifies_while_a_fetch_is_in_progress() -> None:
         fast = threading.Thread(target=lambda: done.append(v.verify(_token(), [AUD])))
         fast.start()
         fast.join(5)
-        assert done == ["alice@example.com"]
     finally:
         gate.set()
         slow.join(10)
+    assert done == ["alice@example.com"]
+    assert slow_outcome == ["refused"]
+
+
+HOUR = 3600
+DAY = 24 * HOUR
+
+
+def _failing_after_first(clock_net=None):
+    clock = Clock()
+    net = Net()
+    state = {"down": False}
+
+    def handler(request):
+        if state["down"]:
+            raise httpx.ConnectError("proxy blip")
+        return net(request)
+
+    v = AccessVerifier(ISSUER, transport=httpx.MockTransport(handler), clock=clock)
+    return v, clock, net, state
+
+
+def test_known_kid_is_accepted_for_a_day_while_refresh_keeps_failing() -> None:
+    v, clock, _, state = _failing_after_first()
+    v.verify(_token(), [AUD])
+    state["down"] = True
+    clock.t += 2 * HOUR
+    assert v.verify(_token(), [AUD]) == "alice@example.com"
+    clock.t += 20 * HOUR
+    assert v.verify(_token(), [AUD]) == "alice@example.com"
+
+
+def test_unknown_kid_is_refused_while_refresh_fails_within_grace() -> None:
+    v, clock, _, state = _failing_after_first()
+    v.verify(_token(), [AUD])
+    state["down"] = True
+    clock.t += 2 * HOUR
+    with pytest.raises(AccessTokenError):
+        v.verify(_token(kid="rotated"), [AUD])
+
+
+def test_known_kid_is_refused_a_day_after_the_last_good_fetch() -> None:
+    v, clock, _, state = _failing_after_first()
+    v.verify(_token(), [AUD])
+    state["down"] = True
+    clock.t += DAY + 1
+    with pytest.raises(AccessTokenError):
+        v.verify(_token(), [AUD])
+
+
+def test_refresh_is_retried_after_failures_and_recovers() -> None:
+    v, clock, net, state = _failing_after_first()
+    v.verify(_token(), [AUD])
+    state["down"] = True
+    clock.t += 2 * HOUR
+    v.verify(_token(), [AUD])  # refresh fails, grace key used
+    state["down"] = False
+    net.keys = [_jwk(KEY, "k1"), _jwk(OTHER, "rotated")]
+    clock.t += 11
+    assert v.verify(_token(OTHER, kid="rotated"), [AUD]) == "alice@example.com"
+    assert net.hits == 2
+
+
+def test_failed_refresh_is_not_retried_within_the_rate_limit() -> None:
+    v, clock, net, state = _failing_after_first()
+    v.verify(_token(), [AUD])
+    state["down"] = True
+    clock.t += 2 * HOUR
+    v.verify(_token(), [AUD])
+    state["down"] = False
+    clock.t += 5
+    v.verify(_token(), [AUD])  # still on grace keys, no fetch yet
+    assert net.hits == 1
+
+
+def test_requests_during_a_refresh_use_the_grace_keys_instead_of_waiting() -> None:
+    clock = Clock()
+    gate = threading.Event()
+    entered = threading.Event()
+    net = Net()
+
+    def handler(request):
+        if net.hits >= 1:
+            entered.set()
+            assert gate.wait(10)
+        return net(request)
+
+    v = AccessVerifier(ISSUER, transport=httpx.MockTransport(handler), clock=clock)
+    v.verify(_token(), [AUD])
+    clock.t += 2 * HOUR
+    refresher = threading.Thread(target=lambda: v.verify(_token(), [AUD]))
+    refresher.start()
+    done: list[str] = []
+    try:
+        assert entered.wait(10)
+        other = threading.Thread(target=lambda: done.append(v.verify(_token(), [AUD])))
+        other.start()
+        other.join(5)
+    finally:
+        gate.set()
+        refresher.join(10)
+    assert done == ["alice@example.com"]
+
+
+def test_two_threads_after_expiry_both_succeed_on_one_fetch() -> None:
+    # Past the grace window there are no usable old keys, so the second thread
+    # can only succeed by finding the keys the first one just fetched.
+    clock = Clock()
+    gate = threading.Event()
+    entered = threading.Event()
+    net = Net()
+
+    def handler(request):
+        if net.hits >= 1:
+            entered.set()
+            assert gate.wait(10)
+        return net(request)
+
+    v = AccessVerifier(ISSUER, transport=httpx.MockTransport(handler), clock=clock)
+    v.verify(_token(), [AUD])
+    clock.t += DAY + 1
+    results: list[str] = []
+
+    def call() -> None:
+        try:
+            results.append(v.verify(_token(), [AUD]))
+        except AccessTokenError:
+            results.append("refused")
+
+    first = threading.Thread(target=call)
+    first.start()
+    assert entered.wait(10)
+    second = threading.Thread(target=call)
+    second.start()
+    second.join(0.2)  # let it queue behind the fetch lock
+    gate.set()
+    first.join(10)
+    second.join(10)
+    assert results == ["alice@example.com"] * 2
+    assert net.hits == 2
+
+
+def test_key_fetch_honours_proxy_environment_variables(monkeypatch) -> None:
+    seen: list[bool] = []
+    real = httpx.Client
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("trust_env"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", spy)
+    v, _ = _verifier()
+    v.verify(_token(), [AUD])
+    assert seen == [True]
