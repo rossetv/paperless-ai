@@ -24,6 +24,9 @@ def _setup_token(client) -> str:
     return token
 
 
+_SSO_OFF = {"enabled": False, "logoutUrl": None}
+
+
 def test_setup_status_is_needed_on_a_fresh_database(tmp_path: Path) -> None:
     settings = make_settings(tmp_path)
     seed_store(settings)
@@ -33,7 +36,7 @@ def test_setup_status_is_needed_on_a_fresh_database(tmp_path: Path) -> None:
         client = build_account_client(settings, app_db, store_reader)
         response = client.get("/api/setup/status")
         assert response.status_code == 200
-        assert response.json() == {"needed": True}
+        assert response.json() == {"needed": True, "sso": _SSO_OFF}
     finally:
         store_reader.close()
         app_db.close()
@@ -72,7 +75,10 @@ def test_setup_status_flips_after_setup(tmp_path: Path) -> None:
     store_reader = StoreReader(settings)
     try:
         client = build_account_client(settings, app_db, store_reader)
-        assert client.get("/api/setup/status").json() == {"needed": True}
+        assert client.get("/api/setup/status").json() == {
+            "needed": True,
+            "sso": _SSO_OFF,
+        }
         created = client.post(
             "/api/setup",
             json={
@@ -82,7 +88,10 @@ def test_setup_status_flips_after_setup(tmp_path: Path) -> None:
             },
         )
         assert created.status_code == 201, created.text
-        assert client.get("/api/setup/status").json() == {"needed": False}
+        assert client.get("/api/setup/status").json() == {
+            "needed": False,
+            "sso": _SSO_OFF,
+        }
     finally:
         store_reader.close()
         app_db.close()
@@ -140,7 +149,10 @@ def test_setup_with_a_wrong_token_returns_403(tmp_path: Path) -> None:
         )
         assert response.status_code == 403
         # Setup is still needed — nothing was created.
-        assert client.get("/api/setup/status").json() == {"needed": True}
+        assert client.get("/api/setup/status").json() == {
+            "needed": True,
+            "sso": _SSO_OFF,
+        }
     finally:
         store_reader.close()
         app_db.close()

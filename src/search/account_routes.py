@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Annotated, TypeVar, cast
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
+from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from appdb import users as user_store
@@ -51,7 +52,7 @@ from search.cookies import clear_session_cookie, set_session_cookie
 from search.deps import (
     Caller,
     get_app_db,
-    get_current_user,
+    access_email,
     require_admin,
     resolve_caller,
 )
@@ -71,6 +72,7 @@ from search.wire import (
     PublicStatsResponse,
     SetupRequest,
     SetupStatusResponse,
+    SsoStatus,
     UpdateUserRequest,
     UserEnvelope,
     UserListResponse,
@@ -137,13 +139,19 @@ def build_account_router(settings: Settings, store_reader: StoreReader) -> APIRo
     *store_reader* backs ``GET /api/stats/public``.
     """
     router = APIRouter()
+    issuer = settings.SEARCH_CF_ACCESS_ISSUER or None
+    sso = issuer is not None
+    sso_status = SsoStatus(
+        enabled=sso,
+        logoutUrl=f"{issuer.rstrip('/')}/cdn-cgi/access/logout" if issuer else None,
+    )
 
     @router.get("/api/setup/status")
     def setup_status(
         app_db: sqlite3.Connection = Depends(get_app_db),
     ) -> SetupStatusResponse:
-        """Report whether first-run setup is still required (public)."""
-        return SetupStatusResponse(needed=is_setup_needed(app_db))
+        """Report whether setup is still required and how sign-in works (public)."""
+        return SetupStatusResponse(needed=is_setup_needed(app_db), sso=sso_status)
 
     @router.post("/api/setup", status_code=201)
     def setup(
@@ -155,8 +163,14 @@ def build_account_router(settings: Settings, store_reader: StoreReader) -> APIRo
     ) -> UserEnvelope:
         """Create the first admin, gated by the setup token, and sign them in.
 
-        Raises 409 once any user exists, 403 on a bad setup token.
+        Raises 409 once any user exists, 403 on a bad setup token or when
+        sign-in goes through Cloudflare Access.
         """
+        if sso:
+            raise HTTPException(
+                status_code=403,
+                detail="Sign-in goes through Cloudflare Access; create users from an existing admin.",
+            )
         return _setup(body, request, response, app_db, state.setup_state)
 
     @router.post("/api/auth/login")
@@ -172,8 +186,10 @@ def build_account_router(settings: Settings, store_reader: StoreReader) -> APIRo
         401 on bad credentials; 403 when the account is suspended; 429 when
         the (client address, username) pair, the username alone or the client
         address has too many recent failures, or too many sign-ins are being
-        checked at once.
+        checked at once. 404 when sign-in goes through Cloudflare Access.
         """
+        if sso:
+            raise HTTPException(status_code=404, detail="Not found")
         return await _login(
             body,
             request,
@@ -189,20 +205,38 @@ def build_account_router(settings: Settings, store_reader: StoreReader) -> APIRo
         request: Request,
         response: Response,
         app_db: sqlite3.Connection = Depends(get_app_db),
-        _user: CurrentUser = Depends(get_current_user),
     ) -> Response:
-        """Destroy the current session and clear the cookie."""
+        """Destroy the current session and clear the cookie.
+
+        Under Cloudflare Access there is no session to end: 204, and the web
+        app goes on to the Access logout URL.
+        """
+        if sso:
+            return Response(status_code=204)
+        resolve_caller(request, app_db)
         end_session(app_db, request.cookies.get(SESSION_COOKIE_NAME))
         clear_session_cookie(response)
         return Response(status_code=204)
 
-    @router.get("/api/auth/me")
+    @router.get("/api/auth/me", response_model=UserEnvelope)
     def auth_me(
+        request: Request,
         app_db: sqlite3.Connection = Depends(get_app_db),
-        user: CurrentUser = Depends(get_current_user),
-    ) -> UserEnvelope:
-        """Return the current user (401 when unauthenticated)."""
-        return _auth_me(user, app_db)
+    ) -> UserEnvelope | JSONResponse:
+        """Return the current user (401 when unauthenticated).
+
+        Under Cloudflare Access a valid token that matches no single active
+        user gets 401 ``sso_not_set_up``, or ``sso_no_users`` when no user
+        exists at all, so the web app can say what to do.
+        """
+        try:
+            caller = resolve_caller(request, app_db)
+        except HTTPException as exc:
+            if not sso or exc.status_code != 401 or access_email(request) is None:
+                raise
+            error = "sso_no_users" if is_setup_needed(app_db) else "sso_not_set_up"
+            return JSONResponse(status_code=401, content={"error": error})
+        return _auth_me(caller.user, app_db)
 
     @router.patch("/api/auth/me")
     def update_own_account(
@@ -212,9 +246,10 @@ def build_account_router(settings: Settings, store_reader: StoreReader) -> APIRo
     ) -> UserEnvelope:
         """Change the caller's own display name or email (any role).
 
-        403 for an API key; 401 when signed out.
+        403 for an API key, or for an email change under Cloudflare Access;
+        409 when the email belongs to another user; 401 when signed out.
         """
-        return _update_own_account(body, user, app_db)
+        return _update_own_account(body, user, app_db, sso=sso)
 
     @router.post("/api/auth/me/password", status_code=204)
     async def change_password(
@@ -281,6 +316,7 @@ def build_account_router(settings: Settings, store_reader: StoreReader) -> APIRo
             admin,
             app_db,
             actor_session_token=request.cookies.get(SESSION_COOKIE_NAME),
+            sso=sso,
         )
 
     @router.delete("/api/users/{user_id}", status_code=204)
@@ -510,10 +546,45 @@ def _auth_me(user: CurrentUser, app_db: sqlite3.Connection) -> UserEnvelope:
     return UserEnvelope(user=to_user_response(row))
 
 
+def _refuse_taken_email(
+    app_db: sqlite3.Connection, email: str | None, *, excluding_id: int | None = None
+) -> None:
+    """409 when *email* already belongs to another user, whatever its case."""
+    if email and user_store.email_in_use(app_db, email, excluding_id=excluding_id):
+        raise HTTPException(
+            status_code=409, detail="That email belongs to another user."
+        )
+
+
+def _refuse_own_email_change(
+    app_db: sqlite3.Connection, user_id: int, email: str | None
+) -> None:
+    """403 when *email* would change the user's own address (``""`` clears it).
+
+    Under Cloudflare Access the address is how the user is recognised.
+    """
+    if email is None:
+        return
+    row = user_store.get_by_id(app_db, user_id)
+    current = (row.email or "") if row is not None else ""
+    if email.strip().lower() != current.strip().lower():
+        raise HTTPException(
+            status_code=403,
+            detail="Your email is managed by Cloudflare Access sign-in and cannot be changed here.",
+        )
+
+
 def _update_own_account(
-    body: UpdateOwnAccountRequest, user: CurrentUser, app_db: sqlite3.Connection
+    body: UpdateOwnAccountRequest,
+    user: CurrentUser,
+    app_db: sqlite3.Connection,
+    *,
+    sso: bool,
 ) -> UserEnvelope:
     """Apply the caller's profile change; 401 if their row has gone."""
+    if sso:
+        _refuse_own_email_change(app_db, user.id, body.email)
+    _refuse_taken_email(app_db, body.email, excluding_id=user.id)
     updated = user_store.update(
         app_db,
         user.id,
@@ -608,7 +679,8 @@ def _stats_public(store_reader: StoreReader) -> PublicStatsResponse:
 
 
 def _create_user(body: CreateUserRequest, app_db: sqlite3.Connection) -> UserEnvelope:
-    """Hash the password and insert the user; 409 when the username is taken."""
+    """Hash the password and insert the user; 409 when the username or email is taken."""
+    _refuse_taken_email(app_db, body.email)
     try:
         user = user_store.create(
             app_db,
@@ -635,6 +707,7 @@ def _update_user(
     app_db: sqlite3.Connection,
     *,
     actor_session_token: str | None,
+    sso: bool,
 ) -> UserEnvelope:
     """404 on an unknown user, else apply the guarded atomic update.
 
@@ -644,6 +717,9 @@ def _update_user(
     if user_store.get_by_id(app_db, user_id) is None:
         raise HTTPException(status_code=404, detail="User not found.")
 
+    if sso and user_id == actor.id:
+        _refuse_own_email_change(app_db, actor.id, body.email)
+    _refuse_taken_email(app_db, body.email, excluding_id=user_id)
     password_hash = hash_password(body.password) if body.password is not None else None
     # `validate_role` and `validate_status` on the wire model have already
     # rejected anything outside the Role / UserStatus enums; the casts narrow

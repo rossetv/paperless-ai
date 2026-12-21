@@ -77,7 +77,10 @@ def test_setup_is_served_while_unconfigured(client: TestClient) -> None:
     response = client.get("/api/setup/status")
 
     assert response.status_code == 200
-    assert response.json() == {"needed": True}
+    assert response.json() == {
+        "needed": True,
+        "sso": {"enabled": False, "logoutUrl": None},
+    }
 
 
 def test_saving_the_secrets_lifts_the_gate_without_a_restart(

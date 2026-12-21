@@ -16,6 +16,7 @@ import structlog
 from fastapi import Depends, HTTPException, Request
 
 from appdb import api_keys as key_store
+from appdb import users as user_store
 from appdb import sessions as session_store
 from appdb.connection import connect
 from search.api_keys import (
@@ -25,6 +26,7 @@ from search.api_keys import (
     resolve_api_key,
     should_touch,
 )
+from search.cf_access import AccessTokenError
 from search.appstate import AppState, get_app_state
 from search.auth import SESSION_COOKIE_NAME, authorise_role, extract_bearer
 from search.sessions import (
@@ -66,21 +68,74 @@ class Caller:
     api_key_id: int | None
 
 
+ACCESS_TOKEN_HEADER = "cf-access-jwt-assertion"
+
+
+def sso_enabled(request: Request) -> bool:
+    """Whether browsers sign in through Cloudflare Access on this app."""
+    return getattr(request.app.state, "cf_access_verifier", None) is not None
+
+
+def access_email(request: Request) -> str | None:
+    """The email in the request's valid Access token, or ``None``.
+
+    ``None`` when sign-in through Access is off, the token is missing, or it
+    fails the check. Only the site's own audiences count here. The check may
+    fetch signing keys, so call this from a threadpool, not the event loop.
+    """
+    verifier = getattr(request.app.state, "cf_access_verifier", None)
+    token = request.headers.get(ACCESS_TOKEN_HEADER)
+    if verifier is None or not token:
+        return None
+    audiences = getattr(request.app.state, "cf_access_audiences", ())
+    try:
+        return verifier.verify(token, audiences)
+    except AccessTokenError as exc:
+        log.warning("search.access_token_rejected", reason=str(exc))
+        return None
+
+
+def _access_caller(request: Request, app_db: sqlite3.Connection) -> Caller | None:
+    """The user the request's Access token names, as a cookie caller would be."""
+    email = access_email(request)
+    if email is None:
+        return None
+    user = user_store.get_active_by_email(app_db, email)
+    if user is None:
+        return None
+    return Caller(
+        user=CurrentUser(
+            id=user.id,
+            username=user.username,
+            role=user.role,
+            display_name=user.display_name,
+        ),
+        scopes=None,
+        api_key_id=None,
+    )
+
+
 def resolve_caller(
     request: Request,
     app_db: sqlite3.Connection = Depends(get_app_db),
 ) -> Caller:
     """Resolve the request to a :class:`Caller`, or raise ``401``.
 
-    The session cookie is tried first, then the bearer API key. Usage
-    timestamps are refreshed only when stale, so auth is not a write on every
-    request.
+    The session cookie is tried first, then the bearer API key. With sign-in
+    through Cloudflare Access on, the Access token replaces the cookie, which is
+    then neither read nor honoured; API keys still work. Usage timestamps are
+    refreshed only when stale, so auth is not a write on every request.
     """
     cookie_token = request.cookies.get(SESSION_COOKIE_NAME)
-    user = resolve_session(app_db, cookie_token)
-    if user is not None:
-        refresh_last_seen(app_db, cookie_token)
-        return Caller(user=user, scopes=None, api_key_id=None)
+    if sso_enabled(request):
+        browser = _access_caller(request, app_db)
+        if browser is not None:
+            return browser
+    else:
+        user = resolve_session(app_db, cookie_token)
+        if user is not None:
+            refresh_last_seen(app_db, cookie_token)
+            return Caller(user=user, scopes=None, api_key_id=None)
 
     bearer = extract_bearer(request.headers.get("authorization"))
     resolved = resolve_api_key(app_db, bearer)

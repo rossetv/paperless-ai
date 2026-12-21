@@ -190,6 +190,17 @@ def get_by_id(conn: sqlite3.Connection, user_id: int) -> User | None:
     return _row_to_user(row) if row is not None else None
 
 
+def email_in_use(
+    conn: sqlite3.Connection, email: str, *, excluding_id: int | None = None
+) -> bool:
+    """Whether another user already has *email*, ignoring case and outer spaces."""
+    row = conn.execute(
+        "SELECT 1 FROM users WHERE lower(email) = lower(?) AND id IS NOT ? LIMIT 1",
+        (email.strip(), excluding_id),
+    ).fetchone()
+    return row is not None
+
+
 def create_initial_admin(
     conn: sqlite3.Connection,
     *,

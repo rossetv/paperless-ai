@@ -44,6 +44,7 @@ def _login_cookie(
     attach_app_state(app.state, AppState(app_db, SetupState()))
     startup = MagicMock()
     startup.SEARCH_SESSION_TTL = startup_ttl
+    startup.SEARCH_CF_ACCESS_ISSUER = None
     app.include_router(build_account_router(startup, MagicMock()))
     response = TestClient(app).post(
         "/api/auth/login",

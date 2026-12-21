@@ -44,6 +44,7 @@ from search.pricing_book import (
 )
 from search.account_routes import build_account_router
 from search.api_key_routes import build_api_key_router
+from search.cf_access import AccessVerifier
 from search.appdb_setup import open_app_db
 from search.appstate import AppState, attach_app_state
 from search.body_limit import BodyLimitMiddleware
@@ -338,10 +339,17 @@ def create_app(
     # An attached ASGI sub-app's lifespan never runs, so the lifespan below must
     # run the MCP session manager or every /mcp request fails with "Task group
     # is not initialized".
+    # One verifier, so the web routes and /mcp share the signing-key cache.
+    cf_access_verifier = (
+        AccessVerifier(settings.SEARCH_CF_ACCESS_ISSUER)
+        if settings.SEARCH_CF_ACCESS_ISSUER
+        else None
+    )
     mcp_app = build_mcp_app(
         _resolve_search_core,
         app_db_path,
         search_semaphore=search_semaphore,
+        verifier=cf_access_verifier,
     )
 
     @asynccontextmanager
@@ -370,7 +378,7 @@ def create_app(
     if unconfigured:
         app.add_middleware(UnconfiguredMiddleware, app_db_path=app_db_path)
     app.add_middleware(BodyLimitMiddleware)
-    app.add_middleware(FetchSiteMiddleware)
+    app.add_middleware(FetchSiteMiddleware, sso=cf_access_verifier is not None)
     app.add_middleware(SecurityHeadersMiddleware)
 
     register_paperless_exception_handlers(app)
@@ -393,6 +401,8 @@ def create_app(
 
     _load_cached_price_book(app_db_path)
 
+    app.state.cf_access_verifier = cf_access_verifier
+    app.state.cf_access_audiences = tuple(settings.SEARCH_CF_ACCESS_AUDIENCES)
     attach_app_state(
         app.state,
         AppState(app_db_path=app_db_path, setup_state=setup_state),
