@@ -454,6 +454,7 @@ def test_unauthenticated_get_is_still_refused_with_401() -> None:
     assert response.status_code == 401
 
 
+@pytest.mark.usefixtures("api_keys_enabled")
 def test_initialize_reports_the_installed_mcp_version() -> None:
     """serverInfo.version is the installed mcp package version, not empty."""
     core = _make_core()
