@@ -99,7 +99,7 @@ The search server is an [MCP](https://modelcontextprotocol.io) server at `https:
 
 To use it from Claude on iPhone and Mac, put the site behind Cloudflare Access and add it as a connector: see [docs/cloudflare-access.md](docs/cloudflare-access.md).
 
-For another assistant, turn on **Allow API keys at /mcp** (`SEARCH_MCP_API_KEYS_ENABLED`) under Settings, create a key under **Settings → API keys** with the `mcp` scope and send it as `Authorization: Bearer sk-pls-…`. Never send the key to a plain `http://` address on another machine: anyone on the network could read it. With neither Cloudflare Access nor that setting on, `/mcp` has no way in.
+For another assistant, turn on **Allow API keys on /mcp** (`SEARCH_MCP_API_KEYS_ENABLED`) under Settings, create a key under **Settings → API keys** with the `mcp` scope and send it as `Authorization: Bearer sk-pls-…`. Never send the key to a plain `http://` address on another machine: anyone on the network could read it. With neither Cloudflare Access nor that setting on, `/mcp` has no way in.
 
 ## Verifying the image
 

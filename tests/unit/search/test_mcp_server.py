@@ -27,6 +27,18 @@ from tests.helpers.factories import (
 _WRONG_KEY = "sk-pls-this-key-was-never-minted"
 
 
+@pytest.fixture()
+def api_keys_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Switch on API keys at /mcp, which are off by default."""
+    keys_on = make_search_settings(
+        SEARCH_CF_ACCESS_ISSUER=None, SEARCH_MCP_API_KEYS_ENABLED=True
+    )
+    monkeypatch.setattr(
+        "search.mcp_server.current_settings_or_placeholder",
+        lambda _path=None: (keys_on, []),
+    )
+
+
 def build_mcp_app(core: object, settings: object, app_db_path: str) -> object:
     """Build the MCP app from a stub *core*, mirroring the production wiring.
 
@@ -364,6 +376,7 @@ def test_wrong_bearer_token_is_rejected_with_401() -> None:
     assert response.status_code == 401
 
 
+@pytest.mark.usefixtures("api_keys_enabled")
 def test_mcp_scoped_api_key_passes_auth_layer() -> None:
     """An MCP request with an ``mcp``-scoped API key reaches the handler (not 401)."""
     core = _make_core()
@@ -411,6 +424,7 @@ def test_api_key_without_mcp_scope_is_rejected_with_401() -> None:
     assert response.status_code == 401
 
 
+@pytest.mark.usefixtures("api_keys_enabled")
 @pytest.mark.parametrize("accept", ["text/event-stream", "*/*"])
 def test_authenticated_get_is_answered_405_with_allow_post(accept: str) -> None:
     """The endpoint is stateless, so a GET is refused at once, not held open."""

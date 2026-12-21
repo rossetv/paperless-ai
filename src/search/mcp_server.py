@@ -48,7 +48,6 @@ from search.auth import SESSION_COOKIE_NAME, extract_bearer
 from search.cf_access import AccessTokenError, AccessVerifier
 from search.deps import refresh_last_seen, touch_api_key
 from search.errors import ProviderOutOfCreditError
-from search.identity import mcp_asker
 from search.offload import LazySemaphore, run_blocking
 from search.sessions import resolve_session
 from search.spend_quota import (
@@ -140,13 +139,10 @@ class _BearerAuthMiddleware:
 
         # The tool handlers read these contextvars; reset in finally so they
         # cannot leak into the next request sharing this async context.
-        display_name = auth_result[1]
-        asker_token = mcp_asker.set(display_name)
-        key_id_token = mcp_api_key_id.set(auth_result[2])
+        key_id_token = mcp_api_key_id.set(auth_result[1])
         try:
             await self._app(scope, receive, send)
         finally:
-            mcp_asker.reset(asker_token)
             mcp_api_key_id.reset(key_id_token)
 
     def _resolve_caller(
@@ -154,11 +150,10 @@ class _BearerAuthMiddleware:
         bearer: str | None,
         cookie: str | None,
         access_token: str | None = None,
-    ) -> tuple[bool, str | None, int | None]:
-        """Return ``(authenticated, display_name, api_key_id)`` for the request.
+    ) -> tuple[bool, int | None]:
+        """Return ``(authenticated, api_key_id)`` for the request.
 
-        The display name is unsanitised; :func:`~search.identity.resolve_asker`
-        sanitises it. ``api_key_id`` is ``None`` for a signed-in or cookie
+        ``api_key_id`` is ``None`` for a signed-in or cookie
         caller, whom the spend quota never limits.
         """
         settings, _ = current_settings_or_placeholder(self._app_db_path)
@@ -172,12 +167,12 @@ class _BearerAuthMiddleware:
                 if user is not None:
                     # Otherwise MCP-only users would have a frozen last-seen time.
                     refresh_last_seen(app_db, cookie)
-                    return True, user.display_name, None
+                    return True, None
             if not settings.SEARCH_MCP_API_KEYS_ENABLED:
-                return False, None, None
+                return False, None
             resolved = resolve_api_key(app_db, bearer)
             if resolved is None:
-                return False, None, None
+                return False, None
             # As on the REST surface, a key that resolves counts as used even
             # when its scopes then refuse the request.
             try:
@@ -192,17 +187,17 @@ class _BearerAuthMiddleware:
                     error_type=type(exc).__name__,
                 )
             if SCOPE_MCP in resolved.scopes:
-                return True, resolved.owner_display_name, resolved.api_key_id
-            return False, None, None
+                return True, resolved.api_key_id
+            return False, None
         finally:
             app_db.close()
 
     def _resolve_access_token(
         self, app_db: sqlite3.Connection, settings: Settings, token: str
-    ) -> tuple[bool, str | None, int | None]:
+    ) -> tuple[bool, int | None]:
         """Resolve a Cloudflare Access token to its one active user."""
         if self._verifier is None:
-            return False, None, None
+            return False, None
         audiences = (
             *settings.SEARCH_CF_ACCESS_AUDIENCES,
             *settings.SEARCH_CF_ACCESS_MCP_AUDIENCES,
@@ -210,11 +205,11 @@ class _BearerAuthMiddleware:
         try:
             email = self._verifier.verify(token, audiences)
         except AccessTokenError:
-            return False, None, None
+            return False, None
         user = get_active_by_email(app_db, email)
         if user is None:
-            return False, None, None
-        return True, user.display_name, None
+            return False, None
+        return True, None
 
 
 class _GetNotAllowedMiddleware:

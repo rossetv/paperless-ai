@@ -17,7 +17,6 @@ from appdb.connection import connect
 from appdb.schema import ensure_schema
 from appdb.users import create as create_user
 from search.cf_access import AccessVerifier
-from search.identity import mcp_asker
 from search.mcp_server import _BearerAuthMiddleware
 from tests.helpers.factories import make_search_settings
 from tests.helpers.search import mint_api_key
@@ -42,7 +41,7 @@ def _token(key: Any = KEY, aud: str = SITE_AUD, exp: int = 4_000_000_000) -> str
 
 
 async def _inner(scope: Any, receive: Any, send: Any) -> None:
-    await Response(content=mcp_asker.get() or "", status_code=200)(scope, receive, send)
+    await Response(content="ok", status_code=200)(scope, receive, send)
 
 
 @pytest.fixture()
@@ -92,10 +91,10 @@ def _key(db: str, scopes: str = "mcp") -> str:
         conn.close()
 
 
-def test_a_valid_token_signs_in_the_user_and_names_them_as_asker(db, monkeypatch):
+def test_a_valid_token_signs_in_the_user(db, monkeypatch):
     _configure(monkeypatch, sso=True, keys=False)
     response = _post(db, **{HEADER: _token()})
-    assert (response.status_code, response.text) == (200, "Olive Owner")
+    assert (response.status_code, response.text) == (200, "ok")
 
 
 def test_a_token_for_the_mcp_audience_is_accepted(db, monkeypatch):
