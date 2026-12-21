@@ -14,7 +14,8 @@ import { BASE_URL, request } from './core';
 /**
  * GET /api/setup/status — whether first-run setup is still needed.
  *
- * Public (no auth). `needed` is true while the `users` table is empty.
+ * Public (no auth). `needed` is true while the `users` table is empty; `sso` says whether
+ * Cloudflare Access signs people in.
  */
 export async function setupStatus(): Promise<SetupStatus> {
   return request<SetupStatus>(`${BASE_URL}/api/setup/status`, { method: 'GET' });

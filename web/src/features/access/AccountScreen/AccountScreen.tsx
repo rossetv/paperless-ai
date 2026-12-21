@@ -6,7 +6,7 @@ import { Button } from '../../../components/primitives/Button/Button';
 import { ErrorState } from '../../../components/patterns/ErrorState/ErrorState';
 import { LoadingState } from '../../../components/patterns/LoadingState/LoadingState';
 import { ApiError, errorDetail } from '../../../api/client';
-import { useMe } from '../../../api/hooks';
+import { useMe, useSetupStatus } from '../../../api/hooks';
 import { cn } from '../../../lib/cn';
 import { validatePassword } from '../../../lib/credentials';
 import type { User } from '../../../api/types';
@@ -22,6 +22,8 @@ const STATUS_MS = 4000;
 function ProfileSection({ user }: { user: User }): React.ReactElement {
   const update = useUpdateOwnAccount();
   const [displayName, setDisplayName] = React.useState(user.display_name ?? '');
+  // Under single sign-on the email is what signs them in, so the server refuses a change.
+  const emailLocked = useSetupStatus().data?.sso.enabled === true;
   const [email, setEmail] = React.useState(user.email ?? '');
   const [emailError, setEmailError] = React.useState<string | undefined>();
   const [problem, setProblem] = React.useState<string | null>(null);
@@ -78,7 +80,7 @@ function ProfileSection({ user }: { user: User }): React.ReactElement {
               setSaved(false);
             }}
           />
-          <Input
+          {!emailLocked && <Input
             id="account-email"
             label="Email"
             type="email"
@@ -92,7 +94,7 @@ function ProfileSection({ user }: { user: User }): React.ReactElement {
               setEmailError(undefined);
               setSaved(false);
             }}
-          />
+          />}
         </div>
         <div className={styles['after']}>
           <Button type="submit" disabled={!dirty} aria-busy={update.isPending || undefined}>

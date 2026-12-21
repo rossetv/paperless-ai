@@ -6,6 +6,8 @@ and editing is owner-only even for an admin, unlike revoking.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from store.reader import StoreReader
@@ -102,7 +104,17 @@ def test_api_only_key_cannot_reach_the_mcp_surface(env) -> None:
     assert response.status_code == 401
 
 
-def test_mcp_scoped_key_passes_the_mcp_auth_gate(env) -> None:
+def test_mcp_scoped_key_passes_the_mcp_auth_gate(
+    env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # MCP API keys are off by default; switch them on for this test.
+    settings = make_settings(
+        Path("."), SEARCH_CF_ACCESS_ISSUER=None, SEARCH_MCP_API_KEYS_ENABLED=True
+    )
+    monkeypatch.setattr(
+        "search.mcp_server.current_settings_or_placeholder",
+        lambda _path=None: (settings, []),
+    )
     client, app_db, ids = env
     raw = _mint(app_db, owner_user_id=ids["member"], scopes="mcp")
     # A GET to /mcp with a valid MCP key passes the auth middleware; the MCP

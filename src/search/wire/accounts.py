@@ -167,10 +167,19 @@ class UserListResponse(BaseModel):
     users: list[UserResponse]
 
 
+class SsoStatus(BaseModel):
+    """Whether sign-in is delegated to Cloudflare Access, and where to sign out."""
+
+    enabled: bool
+    # camelCase on the wire, as the web client reads it.
+    logoutUrl: str | None = None  # noqa: N815
+
+
 class SetupStatusResponse(BaseModel):
     """Response body for ``GET /api/setup/status``."""
 
     needed: bool
+    sso: SsoStatus = SsoStatus(enabled=False)
 
 
 def to_user_response(user: User) -> UserResponse:

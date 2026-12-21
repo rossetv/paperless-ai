@@ -30,12 +30,18 @@ function Chrome({ user, onDocument }: { user: User; onDocument: boolean }): Reac
   const logout = useLogout();
   const navigate = useNavigate();
   const away = useNavAway(onDocument);
+  const sso = useSetupStatus().data?.sso;
 
   async function signOut(): Promise<void> {
     try {
       await logout.mutateAsync();
     } catch {
       // A failed sign-out still clears the cached user, and the gate re-resolves at /login.
+    }
+    // Under single sign-on Cloudflare's own logout ends its session too, or it would sign them straight back in.
+    if (sso?.enabled === true && sso.logoutUrl !== null) {
+      window.location.href = sso.logoutUrl;
+      return;
     }
     navigate('/login', { replace: true });
   }

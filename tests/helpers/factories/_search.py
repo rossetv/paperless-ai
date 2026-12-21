@@ -372,6 +372,10 @@ def make_search_settings(**overrides: Any) -> Any:
         # Empty URL disables the refresh thread, keeping create_app network-free.
         "PRICING_REFRESH_URL": "",
         "PRICING_REFRESH_INTERVAL_HOURS": 24,
+        # Sign-in through Cloudflare Access is off unless a test turns it on.
+        "SEARCH_CF_ACCESS_ISSUER": None,
+        "SEARCH_CF_ACCESS_AUDIENCES": (),
+        "SEARCH_CF_ACCESS_MCP_AUDIENCES": (),
     }
     defaults.update(overrides)
     settings = MagicMock()

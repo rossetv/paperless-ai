@@ -506,7 +506,7 @@ describe('SetupWizard: done', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Start using Paperless AI' }));
     expect(await screen.findByText('Home')).toBeInTheDocument();
     // The gate reads both: setup no longer needed, and this admin signed in.
-    expect(client.getQueryData(queryKeys.setupStatus())).toEqual({ needed: false });
+    expect(client.getQueryData(queryKeys.setupStatus())).toMatchObject({ needed: false });
     expect(client.getQueryData(queryKeys.me())).toEqual({ user: ADMIN });
   });
 

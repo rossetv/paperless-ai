@@ -136,7 +136,9 @@ def test_spa_does_not_swallow_an_api_route(tmp_path: Path) -> None:
         response = client.get("/api/setup/status")
         assert response.status_code == 200
         assert "id=root" not in response.text
-        assert response.json() == {"needed": True}
+        body = response.json()
+        assert body["needed"] is True
+        assert body["sso"]["enabled"] is False
     finally:
         _restore_frontend_dist()
 

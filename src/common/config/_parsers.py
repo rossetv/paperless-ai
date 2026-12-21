@@ -410,6 +410,51 @@ def _resolve_search_tls_files(
     return cert, key
 
 
+_HOST_LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
+
+
+def _resolve_cf_access(
+    source: Mapping[str, str],
+) -> tuple[str | None, tuple[str, ...], tuple[str, ...]]:
+    """Resolve the Cloudflare Access settings to ``(issuer, audiences, mcp_audiences)``.
+
+    The team domain is a bare host or an ``https://`` URL; the issuer returned
+    is ``https://<host>`` with no trailing slash. Single sign-on is on only when
+    the team domain and the site audiences are both set; a half-set group, or
+    connector audiences without both, fails at startup. Messages name the
+    variables, never their values.
+    """
+    raw = source.get("SEARCH_CF_ACCESS_TEAM_DOMAIN", "").strip()
+    audiences = tuple(_get_csv_env(source, "SEARCH_CF_ACCESS_AUDIENCES", []))
+    mcp_audiences = tuple(_get_csv_env(source, "SEARCH_CF_ACCESS_MCP_AUDIENCES", []))
+
+    if raw and not audiences:
+        raise ValueError(
+            "SEARCH_CF_ACCESS_TEAM_DOMAIN is set but SEARCH_CF_ACCESS_AUDIENCES "
+            "is missing."
+        )
+    if audiences and not raw:
+        raise ValueError(
+            "SEARCH_CF_ACCESS_AUDIENCES is set but SEARCH_CF_ACCESS_TEAM_DOMAIN "
+            "is missing."
+        )
+    if mcp_audiences and not raw:
+        raise ValueError(
+            "SEARCH_CF_ACCESS_MCP_AUDIENCES needs SEARCH_CF_ACCESS_TEAM_DOMAIN "
+            "and SEARCH_CF_ACCESS_AUDIENCES to be set."
+        )
+    if not raw:
+        return None, (), ()
+
+    host = raw.removeprefix("https://").removesuffix("/").lower()
+    if not all(_HOST_LABEL.match(label) for label in host.split(".")):
+        raise ValueError(
+            "SEARCH_CF_ACCESS_TEAM_DOMAIN must be a bare host name such as "
+            "example.cloudflareaccess.com, or an https:// URL of one."
+        )
+    return f"https://{host}", audiences, mcp_audiences
+
+
 def _resolve_pricing_refresh_url(source: Mapping[str, str]) -> str:
     """Resolve and validate ``PRICING_REFRESH_URL`` (defaults to ``""`` = disabled).
 

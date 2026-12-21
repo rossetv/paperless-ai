@@ -167,6 +167,20 @@ def get_by_username(conn: sqlite3.Connection, username: str) -> User | None:
     return None
 
 
+def get_active_by_email(conn: sqlite3.Connection, email: str) -> User | None:
+    """Return the one active user whose email is *email*, ignoring case.
+
+    ``None`` when none matches or several do: the email is not unique in the
+    table, and a sign-in must never guess between accounts.
+    """
+    rows = conn.execute(
+        f"SELECT {_USER_COLUMNS} FROM users "  # nosec B608 - _USER_COLUMNS is a module constant; email bound via ?
+        "WHERE lower(email) = lower(?) AND status = 'active' LIMIT 2",
+        (email.strip(),),
+    ).fetchall()
+    return _row_to_user(rows[0]) if len(rows) == 1 else None
+
+
 def get_by_id(conn: sqlite3.Connection, user_id: int) -> User | None:
     """Return the user with *user_id*, or ``None`` when no such user exists."""
     row = conn.execute(
@@ -174,6 +188,17 @@ def get_by_id(conn: sqlite3.Connection, user_id: int) -> User | None:
         (user_id,),
     ).fetchone()
     return _row_to_user(row) if row is not None else None
+
+
+def email_in_use(
+    conn: sqlite3.Connection, email: str, *, excluding_id: int | None = None
+) -> bool:
+    """Whether another user already has *email*, ignoring case and outer spaces."""
+    row = conn.execute(
+        "SELECT 1 FROM users WHERE lower(email) = lower(?) AND id IS NOT ? LIMIT 1",
+        (email.strip(), excluding_id),
+    ).fetchone()
+    return row is not None
 
 
 def create_initial_admin(

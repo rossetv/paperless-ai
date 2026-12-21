@@ -9,6 +9,10 @@ no session cookie: a page on another origin cannot attach a key without a CORS
 grant the app never gives. The cookie decides, whatever Authorization holds,
 because the session cookie is tried before the key. Host and Origin are not
 compared, so a reverse proxy changes nothing.
+
+With Cloudflare Access sign-in on, the browser's identity is the
+``Cf-Access-Jwt-Assertion`` header, which the browser attaches on its own like a
+cookie, so that header counts the same as the session cookie.
 """
 
 from __future__ import annotations
@@ -34,8 +38,9 @@ def _forbidden() -> JSONResponse:
 class FetchSiteMiddleware:
     """Answer 403 to an unsafe cookie-session request marked as from another site."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, *, sso: bool = False) -> None:
         self._app = app
+        self._sso = sso
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope["method"] not in _UNSAFE_METHODS:
@@ -44,15 +49,19 @@ class FetchSiteMiddleware:
 
         fetch_site = ""
         cookies: list[str] = []
+        has_access_token = False
         for name, value in scope["headers"]:
             if name == b"sec-fetch-site":
                 fetch_site = value.decode("latin-1").strip().lower()
             elif name == b"cookie":
                 cookies.append(value.decode("latin-1"))
+            elif name == b"cf-access-jwt-assertion":
+                has_access_token = True
 
-        if fetch_site in _OTHER_SITE and SESSION_COOKIE_NAME in cookie_parser(
-            "; ".join(cookies)
-        ):
+        browser_identity = SESSION_COOKIE_NAME in cookie_parser("; ".join(cookies)) or (
+            self._sso and has_access_token
+        )
+        if fetch_site in _OTHER_SITE and browser_identity:
             await _forbidden()(scope, receive, send)
             return
         await self._app(scope, receive, send)

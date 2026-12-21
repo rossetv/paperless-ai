@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
@@ -79,7 +79,9 @@ const mockUseSetupStatus = useSetupStatus as ReturnType<typeof vi.fn>;
 const mockUseMe = useMe as ReturnType<typeof vi.fn>;
 
 function setupStatusResult(
-  overrides: Partial<UseQueryResult<SetupStatus, Error>>,
+  overrides: Omit<Partial<UseQueryResult<SetupStatus, Error>>, 'data'> & {
+    data?: Omit<SetupStatus, 'sso'> & Partial<SetupStatus>;
+  },
 ): UseQueryResult<SetupStatus, Error> {
   return {
     data: undefined,
@@ -587,5 +589,73 @@ describe('AppRoutes', () => {
       await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/library?q=tax'));
       expect(button).toHaveFocus();
     });
+  });
+});
+
+describe('AppRoutes under single sign-on', () => {
+  const SSO = { needed: false, sso: { enabled: true, logoutUrl: 'https://team.example.com/logout' } };
+  function sso(): void {
+    mockUseSetupStatus.mockReturnValue(setupStatusResult({ isSuccess: true, data: SSO }));
+  }
+  function refused(code?: string): void {
+    mockUseMe.mockReturnValue(meResult({ isError: true, error: new Unauthenticated(undefined, code) }));
+  }
+
+  it.each([
+    ['sso_not_set_up', "This Google account isn't set up"],
+    ['sso_no_users', 'No users yet'],
+    [undefined, 'Not signed in'],
+  ])('shows a notice, not the login page, for %s', async (code, title) => {
+    sso();
+    refused(code);
+    renderAt('/library');
+    expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('/library');
+  });
+
+  it('shows the no-users notice at / when setup is needed, instead of looping to /setup', async () => {
+    mockUseSetupStatus.mockReturnValue(
+      setupStatusResult({ isSuccess: true, data: { ...SSO, needed: true } }),
+    );
+    refused('sso_no_users');
+    // A redirect loop re-renders without end, so it is stopped by throwing past a bound.
+    let renders = 0;
+    function LoopGuard(): null {
+      useLocation();
+      renders += 1;
+      if (renders > 50) throw new Error('redirect loop between / and /setup');
+      return null;
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/']}>
+          <AppRoutes />
+          <Where />
+          <LoopGuard />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole('heading', { name: 'No users yet' })).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('/');
+    expect(screen.getByTestId('where')).not.toHaveTextContent('/setup');
+  });
+
+  it('sends a visit to /login or /setup to the app', async () => {
+    sso();
+    mockUseMe.mockReturnValue(meResult({ isSuccess: true, data: { user: SAMPLE_USER } }));
+    renderAt('/login');
+    await waitFor(() => expect(screen.getByTestId('search-page')).toBeInTheDocument());
+    cleanup();
+    renderAt('/setup');
+    await waitFor(() => expect(screen.getByTestId('search-page')).toBeInTheDocument());
+  });
+
+  it('still sends a signed-out visit to /login when single sign-on is off', async () => {
+    mockUseSetupStatus.mockReturnValue(
+      setupStatusResult({ isSuccess: true, data: { needed: false, sso: { enabled: false, logoutUrl: null } } }),
+    );
+    refused();
+    renderAt('/library');
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/login'));
   });
 });

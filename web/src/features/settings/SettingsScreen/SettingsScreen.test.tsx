@@ -30,6 +30,7 @@ const SETTINGS = {
   SEARCH_SERVER_HOST: '0.0.0.0',
   SEARCH_SERVER_PORT: 8080,
   SEARCH_IDENTITY_AWARE: true,
+  SEARCH_MCP_API_KEYS_ENABLED: false,
   SEARCH_RELEVANCE_MIN_SIMILARITY: 0.6,
   SEARCH_RELEVANCE_TIER_STRONG: 0.7,
   SEARCH_RELEVANCE_TIER_GOOD: 0.66,
@@ -1505,7 +1506,7 @@ describe('SettingsScreen', () => {
     });
   });
 
-  it('renders each of the 69 keys on exactly one page, and every AI choice on the AI page alone', async () => {
+  it('renders each of the 70 keys on exactly one page, and every AI choice on the AI page alone', async () => {
     mockFetchSequence([{ status: 200, body: toSettingsBody(SETTINGS) }]);
     const router = renderScreen('/settings');
     await screen.findByRole('heading', { level: 1, name: 'Overview' });
@@ -1520,7 +1521,7 @@ describe('SettingsScreen', () => {
       expect([...shown].sort()).toEqual([...pageKeys(page)].sort());
       for (const key of shown) homes.set(key, [...(homes.get(key) ?? []), page.id]);
     }
-    expect(homes.size).toBe(70);
+    expect(homes.size).toBe(71);
     for (const [key, pages] of homes) {
       expect(pages, key).toHaveLength(1);
       if (/^(OCR|CLASSIFY|SEARCH_[A-Z]+|EMBEDDING)_(PROVIDER|MODELS?|REASONING_EFFORT)$/.test(key)) expect(pages).toEqual(['ai']);

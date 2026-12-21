@@ -4,9 +4,18 @@ from __future__ import annotations
 
 # Environment-only. The database paths say where the config is stored, so they
 # cannot be stored in it; the TLS files are loaded once when the search server
-# starts, so a stored value could never be hot-reloaded.
+# starts, so a stored value could never be hot-reloaded. The Cloudflare Access
+# values are deployment wiring that a signed-in user must not be able to edit.
 BOOTSTRAP_KEYS: frozenset[str] = frozenset(
-    {"APP_DB_PATH", "INDEX_DB_PATH", "SEARCH_TLS_CERT_FILE", "SEARCH_TLS_KEY_FILE"}
+    {
+        "APP_DB_PATH",
+        "INDEX_DB_PATH",
+        "SEARCH_TLS_CERT_FILE",
+        "SEARCH_TLS_KEY_FILE",
+        "SEARCH_CF_ACCESS_TEAM_DOMAIN",
+        "SEARCH_CF_ACCESS_AUDIENCES",
+        "SEARCH_CF_ACCESS_MCP_AUDIENCES",
+    }
 )
 
 # Masked by GET /api/settings unless explicitly revealed, and encrypted at rest
@@ -120,6 +129,7 @@ CONFIG_KEYS: frozenset[str] = frozenset(
         "SEARCH_JUDGE_REASONING_EFFORT",
         "SEARCH_JUDGE_RATIONALES",
         "SEARCH_IDENTITY_AWARE",
+        "SEARCH_MCP_API_KEYS_ENABLED",
         "SEARCH_PLANNER_MAX_SPECS",
         "SEARCH_PLANNER_TAXONOMY_LIMIT",
         "SEARCH_PER_SPEC_K",

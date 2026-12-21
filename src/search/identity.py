@@ -5,18 +5,9 @@ threaded into the planner and answer prompts (and the cache key) as an ``asker``
 string. Because the name is user-set input flowing into the LLM control plane,
 it is sanitised before use — a malicious name must not be able to open a
 multi-line instruction block or forge the synthesiser's data fence.
-
-The :data:`mcp_asker` ContextVar carries the resolved asker from the MCP auth
-middleware (raw ASGI, no FastAPI dependency injection) to the MCP tool handlers
-that run downstream in the same async context.
 """
 
 from __future__ import annotations
-
-from contextvars import ContextVar
-
-# The tools apply the SEARCH_IDENTITY_AWARE gate themselves, from live settings.
-mcp_asker: ContextVar[str | None] = ContextVar("mcp_asker", default=None)
 
 # Upper bound on an injected display name — a name, not a paragraph.
 _MAX_ASKER_CHARS = 80

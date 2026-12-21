@@ -152,11 +152,11 @@ async def test_mcp_keyword_search_rejects_an_out_of_range_filter_id(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("tool", ["semantic_search", "deep_search"])
+@pytest.mark.parametrize("tool", ["semantic_search"])
 async def test_mcp_search_tools_reject_an_out_of_range_filter_id(tool: str) -> None:
     core = _mcp_core()
     app = build_mcp_app(lambda _p: core, "unused", search_semaphore=LazySemaphore(0))
-    query_arg = "question" if tool == "deep_search" else "query"
+    query_arg = "query"
 
     async with connect_client(app._server) as client:
         result = await client.call_tool(

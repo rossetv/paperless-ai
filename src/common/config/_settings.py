@@ -24,6 +24,7 @@ from ._parsers import (
     _get_required_env,
     _get_str_env,
     _require_at_least_one,
+    _resolve_cf_access,
     _resolve_chunk_overlap,
     _resolve_conversation_retention_days,
     _resolve_embedding_provider,
@@ -313,6 +314,16 @@ class Settings:
     """
     SEARCH_TLS_KEY_FILE: str | None
     """Unencrypted PEM private key for :attr:`SEARCH_TLS_CERT_FILE`, or ``None``."""
+    SEARCH_CF_ACCESS_ISSUER: str | None
+    """Cloudflare Access issuer, ``https://<team host>``, or ``None``.
+
+    Environment-only (a :data:`BOOTSTRAP_KEYS` member), from
+    ``SEARCH_CF_ACCESS_TEAM_DOMAIN``; see :attr:`SEARCH_CF_ACCESS_ENABLED`.
+    """
+    SEARCH_CF_ACCESS_AUDIENCES: tuple[str, ...]
+    """Application audience tags accepted for the site; environment-only."""
+    SEARCH_CF_ACCESS_MCP_AUDIENCES: tuple[str, ...]
+    """Application audience tags accepted for ``/mcp``; environment-only, optional."""
     SEARCH_SESSION_TTL: int
     SEARCH_MAX_CONCURRENT: int
     CONVERSATION_RETENTION_DAYS: int
@@ -328,9 +339,8 @@ class Settings:
     query and simultaneous queries; neither bounds *cumulative* spend, so a
     leaked low-privilege API key can run up arbitrary cost with unbounded
     sequential queries. This caps the total LLM tokens one API key may consume
-    on the LLM search endpoints (``/api/search``, ``/api/search/stream``, and the
-    MCP ``deep_search`` tool) per UTC calendar day. The free MCP
-    ``semantic_search`` tool makes no LLM call and records no tokens.
+    on the LLM search endpoints (``/api/search`` and ``/api/search/stream``) per
+    UTC calendar day. The MCP tools make no LLM call and record no tokens.
 
     Defaults to ``0``, **unlimited**: a lookup notes dozens of documents, so no
     fixed default fits every deployment. Set a number to cap each key: an
@@ -455,6 +465,9 @@ class Settings:
     users. Set ``False`` to disable — prompts and cache key become identical to
     the pre-identity behaviour. Inert until an account has a display name.
     """
+
+    SEARCH_MCP_API_KEYS_ENABLED: bool
+    """Allow API keys with the MCP scope to use ``/mcp``. Default ``False``."""
 
     SEARCH_PER_SPEC_K: int
     """Candidate chunks pulled from the store per :class:`~search.models.RetrievalSpec`.
@@ -651,6 +664,7 @@ def _build_settings_reporting_missing(
         "SEARCH_TOP_K", _get_int_env(source, "SEARCH_TOP_K", 10)
     )
     search_tls_cert_file, search_tls_key_file = _resolve_search_tls_files(source)
+    cf_issuer, cf_audiences, cf_mcp_audiences = _resolve_cf_access(source)
 
     ocr_provider = _resolve_step_provider(source, "OCR_PROVIDER", llm_provider)
     classify_provider = _resolve_step_provider(
@@ -940,6 +954,9 @@ def _build_settings_reporting_missing(
         ),
         SEARCH_TLS_CERT_FILE=search_tls_cert_file,
         SEARCH_TLS_KEY_FILE=search_tls_key_file,
+        SEARCH_CF_ACCESS_ISSUER=cf_issuer,
+        SEARCH_CF_ACCESS_AUDIENCES=cf_audiences,
+        SEARCH_CF_ACCESS_MCP_AUDIENCES=cf_mcp_audiences,
         # Capped at 10 years so the session expiry arithmetic cannot overflow.
         SEARCH_SESSION_TTL=_require_at_least_one(
             "SEARCH_SESSION_TTL",
@@ -1005,6 +1022,9 @@ def _build_settings_reporting_missing(
             0, _get_int_env(source, "SEARCH_MIN_QUERY_CHARS", 2)
         ),
         SEARCH_IDENTITY_AWARE=_get_bool_env(source, "SEARCH_IDENTITY_AWARE", True),
+        SEARCH_MCP_API_KEYS_ENABLED=_get_bool_env(
+            source, "SEARCH_MCP_API_KEYS_ENABLED", False
+        ),
         SEARCH_PER_SPEC_K=max(
             1, _get_int_env(source, "SEARCH_PER_SPEC_K", search_top_k)
         ),

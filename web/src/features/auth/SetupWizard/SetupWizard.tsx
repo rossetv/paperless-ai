@@ -105,7 +105,11 @@ export function SetupWizard(): React.ReactElement {
   }, [step, moved]);
 
   function finish(path = '/'): void {
-    queryClient.setQueryData<SetupStatus>(queryKeys.setupStatus(), { needed: false });
+    queryClient.setQueryData<SetupStatus>(queryKeys.setupStatus(), (old) => ({
+      sso: { enabled: false, logoutUrl: null },
+      ...old,
+      needed: false,
+    }));
     if (user !== undefined) queryClient.setQueryData<MeResponse>(queryKeys.me(), { user });
     void queryClient.invalidateQueries({ queryKey: queryKeys.me() });
     navigate(path, { replace: true });

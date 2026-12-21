@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { SIGN_OUT_REQUEST } from '../../settings/signOutGuard';
@@ -29,8 +29,8 @@ function Where(): React.ReactElement {
   return <output>{useLocation().pathname}</output>;
 }
 
-function renderAt(path: string, user: object | null = USER): void {
-  (useSetupStatus as ReturnType<typeof vi.fn>).mockReturnValue({ data: { needed: false } });
+function renderAt(path: string, user: object | null = USER, sso?: object): void {
+  (useSetupStatus as ReturnType<typeof vi.fn>).mockReturnValue({ data: { needed: false, sso } });
   (useMe as ReturnType<typeof vi.fn>).mockReturnValue({ data: user === null ? undefined : { user } });
   (useLogout as ReturnType<typeof vi.fn>).mockReturnValue({ mutateAsync });
   render(
@@ -149,5 +149,24 @@ describe('AppShell', () => {
     await userEvent.click(screen.getByRole('button', { name: /account menu/ }));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Account' }));
     expect(screen.getByText('/settings/account')).toBeInTheDocument();
+  });
+
+  it('sends a single sign-on user to the Cloudflare logout, not the login page', async () => {
+    const hrefs: string[] = [];
+    const real = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { set href(v: string) { hrefs.push(v); } },
+    });
+    try {
+      mutateAsync.mockResolvedValue(undefined);
+      renderAt('/library', USER, { enabled: true, logoutUrl: 'https://team.example.com/cdn-cgi/access/logout' });
+      await userEvent.click(screen.getByRole('button', { name: /account menu/ }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+      await waitFor(() => expect(hrefs).toEqual(['https://team.example.com/cdn-cgi/access/logout']));
+      expect(screen.queryByText('/login')).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: real });
+    }
   });
 });

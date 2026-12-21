@@ -13,7 +13,9 @@ from appdb.users import (
     UsernameTakenError,
     create,
     create_initial_admin,
+    get_active_by_email,
     get_by_id,
+    email_in_use,
     get_by_username,
     update,
 )
@@ -187,3 +189,43 @@ def test_get_by_username_finds_nobody_when_only_case_variants_match(conn) -> Non
     _insert_raw(conn, "alice")
     _insert_raw(conn, "Alice")
     assert get_by_username(conn, "ALICE") is None
+
+
+def _mk(conn, name, email, status="active"):
+    u = create(conn, username=name, password_hash="h", role="member", email=email)
+    if status != "active":
+        update(conn, u.id, status=status)
+    return u
+
+
+def test_get_active_by_email_matches_ignoring_case(conn) -> None:
+    alice = _mk(conn, "alice", "Alice@Example.com")
+    found = get_active_by_email(conn, " alice@example.COM ")
+    assert found is not None and found.id == alice.id
+
+
+def test_get_active_by_email_does_not_fold_non_ascii_letters(conn) -> None:
+    _mk(conn, "karen", "karen@example.com")
+    assert get_active_by_email(conn, "\u212aaren@example.com") is None
+
+
+def test_get_active_by_email_skips_suspended_users(conn) -> None:
+    _mk(conn, "alice", "alice@example.com", status="suspended")
+    assert get_active_by_email(conn, "alice@example.com") is None
+
+
+def test_get_active_by_email_is_none_when_several_match(conn) -> None:
+    _mk(conn, "alice", "shared@example.com")
+    _mk(conn, "alice2", "SHARED@example.com")
+    assert get_active_by_email(conn, "shared@example.com") is None
+
+
+def test_get_active_by_email_is_none_when_unknown(conn) -> None:
+    assert get_active_by_email(conn, "nobody@example.com") is None
+
+
+def test_email_in_use_matches_ignoring_ascii_case_only(conn) -> None:
+    karen = _mk(conn, "karen", "Karen@Example.com")
+    assert email_in_use(conn, " karen@EXAMPLE.com ")
+    assert not email_in_use(conn, "karen@example.com", excluding_id=karen.id)
+    assert not email_in_use(conn, "\u212aaren@example.com")

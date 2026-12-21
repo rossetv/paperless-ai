@@ -64,6 +64,7 @@ import { useSetupStatus, useMe } from './api/hooks';
 import { openItems, useReadiness } from './api/readiness';
 import { ApiError, Unauthenticated } from './api/client';
 import { useRouteAnnounce } from './hooks/useRouteAnnounce';
+import { SsoNotice } from './features/auth/SsoNotice/SsoNotice';
 import { AppShell } from './features/shell/AppShell/AppShell';
 import { ScreenTransition } from './features/shell/ScreenTransition/ScreenTransition';
 
@@ -102,6 +103,7 @@ function isSignedIn(meQuery: ReturnType<typeof useMe>): boolean {
  */
 function ProtectedRoute({ children }: { children: React.ReactElement }): React.ReactElement {
   const meQuery = useMe();
+  const setupQuery = useSetupStatus();
   const location = useLocation();
   const from = location.pathname + location.search + location.hash;
   // One state object per path: a fresh one each render would make `Navigate` navigate again.
@@ -112,6 +114,14 @@ function ProtectedRoute({ children }: { children: React.ReactElement }): React.R
   }
   // A user-less or 401'd `me` never renders protected UI.
   if (!isSignedIn(meQuery)) {
+    // Which sign-in applies is the setup status's to say.
+    if (setupQuery.isLoading) return <FullPageLoading />;
+    const sso = setupQuery.data?.sso;
+    if (sso?.enabled === true) {
+      const code = meQuery.error instanceof Unauthenticated ? meQuery.error.code : undefined;
+      const problem = code === 'sso_not_set_up' || code === 'sso_no_users' ? code : undefined;
+      return <SsoNotice problem={problem} logoutUrl={sso.logoutUrl} />;
+    }
     return <Navigate to="/login" replace state={state} />;
   }
   return children;
@@ -202,6 +212,11 @@ function BootstrapGate({
   // Wait for setup-status; me may still be loading and that is fine for /setup.
   if (setupQuery.isLoading && !wizardShown.current) {
     return <FullPageLoading />;
+  }
+
+  // Cloudflare signs people in: there is no login or setup page to show.
+  if (setupQuery.data?.sso?.enabled === true) {
+    return <Navigate to="/" replace />;
   }
 
   if (setupNeeded || (intent === 'setup' && wizardShown.current)) {
@@ -396,7 +411,8 @@ function RootRoute(): React.ReactElement {
   if (setupQuery.isLoading) {
     return <FullPageLoading />;
   }
-  if (setupQuery.data?.needed === true) {
+  // Under single sign-on /setup bounces back here, so the notice shows instead.
+  if (setupQuery.data?.needed === true && setupQuery.data.sso?.enabled !== true) {
     return <Navigate to="/setup" replace />;
   }
   return (
