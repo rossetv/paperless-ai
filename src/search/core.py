@@ -5,8 +5,7 @@ archive reads. It imports neither FastAPI nor MCP.
 
 - ``answer(query, ui_filters)`` — the answering agent (:mod:`search.agent`)
   searches and reads the archive with its tools and writes the answer,
-  continuing a stored conversation. Backs ``/api/search`` and the MCP
-  ``deep_search`` tool.
+  continuing a stored conversation. Backs ``/api/search``.
 - ``retrieve(query, ui_filters)`` — hybrid retrieval on the raw query with zero
   chat LLM calls. Backs the MCP ``semantic_search`` tool and the agent's
   semantic search, where the caller does its own synthesis.

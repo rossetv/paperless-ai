@@ -41,6 +41,19 @@ from tests.helpers.search import mint_api_key
 
 API_KEY_ID = 7
 
+
+@pytest.fixture(autouse=True)
+def _api_keys_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MCP API keys are off by default; these tests exercise them switched on."""
+    settings = make_search_settings(
+        SEARCH_CF_ACCESS_ISSUER=None, SEARCH_MCP_API_KEYS_ENABLED=True
+    )
+    monkeypatch.setattr(
+        "search.mcp_server.current_settings_or_placeholder",
+        lambda _path=None: (settings, []),
+    )
+
+
 # Planted in every query and every piece of document text: no log line may
 # carry it.
 PRIVATE = "PRIVATE-MARKER"

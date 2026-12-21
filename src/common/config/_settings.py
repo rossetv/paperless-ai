@@ -339,9 +339,8 @@ class Settings:
     query and simultaneous queries; neither bounds *cumulative* spend, so a
     leaked low-privilege API key can run up arbitrary cost with unbounded
     sequential queries. This caps the total LLM tokens one API key may consume
-    on the LLM search endpoints (``/api/search``, ``/api/search/stream``, and the
-    MCP ``deep_search`` tool) per UTC calendar day. The free MCP
-    ``semantic_search`` tool makes no LLM call and records no tokens.
+    on the LLM search endpoints (``/api/search`` and ``/api/search/stream``) per
+    UTC calendar day. The MCP tools make no LLM call and record no tokens.
 
     Defaults to ``0``, **unlimited**: a lookup notes dozens of documents, so no
     fixed default fits every deployment. Set a number to cap each key: an

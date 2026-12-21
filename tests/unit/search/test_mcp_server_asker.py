@@ -21,6 +21,18 @@ from tests.helpers.factories import make_search_result, make_search_settings
 from tests.helpers.search import mint_api_key
 
 
+@pytest.fixture(autouse=True)
+def _api_keys_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MCP API keys are off by default; these tests exercise them switched on."""
+    settings = make_search_settings(
+        SEARCH_CF_ACCESS_ISSUER=None, SEARCH_MCP_API_KEYS_ENABLED=True
+    )
+    monkeypatch.setattr(
+        "search.mcp_server.current_settings_or_placeholder",
+        lambda _path=None: (settings, []),
+    )
+
+
 def build_mcp_app(core: object, settings: object, app_db_path: str) -> object:
     """Build the MCP app from a stub *core*, mirroring the production wiring.
 

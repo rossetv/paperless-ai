@@ -1,7 +1,8 @@
 """MCP endpoint for the search server, served at ``/mcp``.
 
-Four read-only tools, none of which calls the chat LLM. Every request needs a session cookie or an API key with
-the ``mcp`` scope. A request made with a key counts as a use of it, and each
+Four read-only tools, none of which calls the chat LLM. Every request needs a verified Cloudflare Access token, or, when
+Access sign-in is off, a session cookie; an API key with the ``mcp`` scope is
+accepted only while MCP API keys are enabled. A request made with a key counts as a use of it, and each
 tool call that succeeds is logged with the key's id and the ids of the
 documents it returned or wrote its answer from.
 """
@@ -11,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import importlib.metadata
 import json
+import sqlite3
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -24,6 +26,8 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from appdb.connection import connect
+from appdb.users import get_active_by_email
+from common.config import current_settings_or_placeholder
 from common.paperless import PaperlessClient
 from search.agent_tools import (
     FETCH_DOCUMENTS,
@@ -41,6 +45,7 @@ from search.agent_tools import (
 )
 from search.api_keys import SCOPE_MCP, resolve_api_key
 from search.auth import SESSION_COOKIE_NAME, extract_bearer
+from search.cf_access import AccessTokenError, AccessVerifier
 from search.deps import refresh_last_seen, touch_api_key
 from search.errors import ProviderOutOfCreditError
 from search.identity import mcp_asker
@@ -78,16 +83,29 @@ def _log_orphaned_failure(work: asyncio.Task[str]) -> None:
         log.error("mcp.tool_failed_after_cancel", exc_info=exc)
 
 
-class _BearerAuthMiddleware:
-    """Reject with 401 any request lacking a session cookie or ``mcp``-scoped key.
+_ACCESS_JWT_HEADER = "cf-access-jwt-assertion"
 
-    A failed check logs only whether a header or cookie was present, never its
-    value.
+
+class _BearerAuthMiddleware:
+    """Reject with 401 any request that does not identify a caller.
+
+    With Access sign-in on, only a valid ``Cf-Access-Jwt-Assertion`` token of a
+    known active user is accepted (an ``Authorization`` header is then
+    ignored). Without a token, or with sign-in off, a session cookie is
+    accepted when sign-in is off and an ``mcp``-scoped API key only while MCP
+    API keys are enabled. A failed check logs only whether a header or cookie
+    was present, never its value.
     """
 
-    def __init__(self, app: ASGIApp, app_db_path: str) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        app_db_path: str,
+        verifier: AccessVerifier | None = None,
+    ) -> None:
         self._app = app
         self._app_db_path = app_db_path
+        self._verifier = verifier
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):
@@ -97,15 +115,20 @@ class _BearerAuthMiddleware:
         request = Request(scope)
         bearer = extract_bearer(request.headers.get("authorization"))
         cookie = request.cookies.get(SESSION_COOKIE_NAME)
+        access_token = request.headers.get(_ACCESS_JWT_HEADER)
 
-        # Raw ASGI gets no FastAPI threadpool offload, so do it here.
-        auth_result = await run_blocking(lambda: self._resolve_caller(bearer, cookie))
+        # Raw ASGI gets no FastAPI threadpool offload, so do it here; token
+        # verification may fetch signing keys, so it runs in the worker too.
+        auth_result = await run_blocking(
+            lambda: self._resolve_caller(bearer, cookie, access_token)
+        )
 
         if not auth_result[0]:
             log.warning(
                 "mcp.auth_rejected",
                 has_auth_header=bearer is not None,
                 has_cookie=cookie is not None,
+                has_access_token=access_token is not None,
             )
             response = Response(
                 content=json.dumps({"error": "Unauthorised"}),
@@ -127,21 +150,31 @@ class _BearerAuthMiddleware:
             mcp_api_key_id.reset(key_id_token)
 
     def _resolve_caller(
-        self, bearer: str | None, cookie: str | None
+        self,
+        bearer: str | None,
+        cookie: str | None,
+        access_token: str | None = None,
     ) -> tuple[bool, str | None, int | None]:
         """Return ``(authenticated, display_name, api_key_id)`` for the request.
 
         The display name is unsanitised; :func:`~search.identity.resolve_asker`
-        sanitises it. ``api_key_id`` is ``None`` for a cookie caller, whom the
-        spend quota never limits.
+        sanitises it. ``api_key_id`` is ``None`` for a signed-in or cookie
+        caller, whom the spend quota never limits.
         """
+        settings, _ = current_settings_or_placeholder(self._app_db_path)
+        sso_on = settings.SEARCH_CF_ACCESS_ISSUER is not None
         app_db = connect(self._app_db_path)
         try:
-            user = resolve_session(app_db, cookie)
-            if user is not None:
-                # Otherwise MCP-only users would have a frozen last-seen time.
-                refresh_last_seen(app_db, cookie)
-                return True, user.display_name, None
+            if sso_on and access_token is not None:
+                return self._resolve_access_token(app_db, settings, access_token)
+            if not sso_on:
+                user = resolve_session(app_db, cookie)
+                if user is not None:
+                    # Otherwise MCP-only users would have a frozen last-seen time.
+                    refresh_last_seen(app_db, cookie)
+                    return True, user.display_name, None
+            if not settings.SEARCH_MCP_API_KEYS_ENABLED:
+                return False, None, None
             resolved = resolve_api_key(app_db, bearer)
             if resolved is None:
                 return False, None, None
@@ -163,6 +196,25 @@ class _BearerAuthMiddleware:
             return False, None, None
         finally:
             app_db.close()
+
+    def _resolve_access_token(
+        self, app_db: sqlite3.Connection, settings: Settings, token: str
+    ) -> tuple[bool, str | None, int | None]:
+        """Resolve a Cloudflare Access token to its one active user."""
+        if self._verifier is None:
+            return False, None, None
+        audiences = (
+            *settings.SEARCH_CF_ACCESS_AUDIENCES,
+            *settings.SEARCH_CF_ACCESS_MCP_AUDIENCES,
+        )
+        try:
+            email = self._verifier.verify(token, audiences)
+        except AccessTokenError:
+            return False, None, None
+        user = get_active_by_email(app_db, email)
+        if user is None:
+            return False, None, None
+        return True, user.display_name, None
 
 
 class _GetNotAllowedMiddleware:
@@ -202,6 +254,7 @@ class _McpApp:
         self,
         server: MCPServer,
         app_db_path: str,
+        verifier: AccessVerifier | None = None,
     ) -> None:
         self._server = server
         starlette_app = server.streamable_http_app(
@@ -219,7 +272,7 @@ class _McpApp:
             ),
         )
         self._asgi_app: ASGIApp = _BearerAuthMiddleware(
-            _GetNotAllowedMiddleware(starlette_app), app_db_path
+            _GetNotAllowedMiddleware(starlette_app), app_db_path, verifier
         )
 
     @property
@@ -392,8 +445,13 @@ def build_mcp_app(
     paperless_factory: Callable[
         [Settings], PaperlessClient
     ] = _default_paperless_factory,
+    verifier: AccessVerifier | None = None,
 ) -> _McpApp:
     """Build the auth-wrapped MCP ASGI application.
+
+    *verifier* checks Cloudflare Access tokens; the same instance as the web
+    side's, so the signing keys are cached once. Without one, no token is
+    accepted.
 
     *search_semaphore* is shared with the HTTP search route so
     ``SEARCH_MAX_CONCURRENT`` is one cap across both surfaces.
