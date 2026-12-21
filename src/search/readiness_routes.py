@@ -23,7 +23,7 @@ from appdb import users as user_store
 from common.config import NotConfiguredError, Settings, current_settings_or_placeholder
 from common.paperless import PAPERLESS_CALL_EXCEPTIONS, PaperlessClient
 from search.appstate import AppState, get_app_state
-from search.deps import get_app_db, require_admin, resolve_caller
+from search.deps import get_app_db, require_admin, resolve_caller, sso_enabled
 from search.setup import is_setup_needed, verify_setup_token
 from search.wire.readiness import (
     EnsureTagRequest,
@@ -65,8 +65,11 @@ def require_setup_token_or_admin(
     app_db: sqlite3.Connection = Depends(get_app_db),
     state: AppState = Depends(get_app_state),
 ) -> None:
-    """Allow the setup token while no user exists, and only an admin after."""
-    if is_setup_needed(app_db):
+    """Allow the setup token while no user exists, and only an admin after.
+
+    Under Cloudflare Access there is no setup token: only an admin gets in.
+    """
+    if is_setup_needed(app_db) and not sso_enabled(request):
         token = request.headers.get(SETUP_TOKEN_HEADER, "")
         if not verify_setup_token(state.setup_state, token):
             raise HTTPException(

@@ -11,13 +11,16 @@ from pathlib import Path
 import httpx
 import jwt
 import pytest
+from structlog.testing import capture_logs
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 from jwt.algorithms import RSAAlgorithm
 
 import search.api as api_module
 from appdb.users import create as create_user
 from appdb.users import update as update_user
+from search.appstate import get_app_state
 from search.auth import SESSION_COOKIE_NAME
 from search.cf_access import AccessVerifier
 from search.sessions import begin_session
@@ -235,6 +238,7 @@ def test_password_login_and_setup_are_closed_under_sso(sso_world: _World) -> Non
         json={"token": "t", "username": "root", "password": "long-enough-password"},
     )
     assert setup.status_code == 403
+    assert "single sign-on switched off" in setup.json()["detail"]
 
 
 def test_logout_under_sso_ends_nothing_and_answers_204(sso_world: _World) -> None:
@@ -255,7 +259,7 @@ def test_setup_status_reports_the_sso_block(
 
 
 def test_open_routes_stay_open_under_sso(sso_world: _World) -> None:
-    assert sso_world.client.get("/healthz").status_code in (200, 503)
+    assert sso_world.client.get("/api/healthz").status_code in (200, 503)
     assert sso_world.client.get("/api/setup/status").status_code == 200
 
 
@@ -307,9 +311,7 @@ def test_an_admin_cannot_edit_their_own_email_through_the_user_list(
     assert response.status_code == 403
 
 
-def test_a_duplicate_email_is_refused_in_any_case_with_sso_off(
-    plain_world: _World,
-) -> None:
+def test_a_duplicate_email_is_allowed_with_sso_off(plain_world: _World) -> None:
     admin = seed_admin(plain_world.app_db)
     update_user(plain_world.app_db, admin.id, email="boss@example.com")
     client = plain_world.client
@@ -328,28 +330,79 @@ def test_a_duplicate_email_is_refused_in_any_case_with_sso_off(
             "email": "BOSS@example.com",
         },
     )
-    assert created.status_code == 409
-    fresh = client.post(
+    assert created.status_code == 201
+    dup = created.json()["user"]["id"]
+    assert (
+        client.patch(
+            f"/api/users/{dup}", json={"email": "Boss@Example.com"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch("/api/auth/me", json={"email": "BOSS@example.com"}).status_code
+        == 200
+    )
+
+
+def test_a_duplicate_email_is_refused_in_any_case_under_sso(sso_world: _World) -> None:
+    admin = _alice(sso_world, role="admin")
+    headers = _as(_token())
+    body = {"password": "long-enough-password", "role": "member"}
+    created = sso_world.client.post(
         "/api/users",
-        json={
-            "username": "carol",
-            "password": "long-enough-password",
-            "role": "member",
-            "email": "carol@example.com",
-        },
+        json={**body, "username": "dup", "email": "ALICE@example.com"},
+        headers=headers,
+    )
+    assert created.status_code == 409
+    fresh = sso_world.client.post(
+        "/api/users",
+        json={**body, "username": "carol", "email": "carol@example.com"},
+        headers=headers,
     )
     assert fresh.status_code == 201
     carol = fresh.json()["user"]["id"]
-    edit = client.patch(f"/api/users/{carol}", json={"email": "Boss@Example.com"})
-    assert edit.status_code == 409
-    own = client.patch("/api/auth/me", json={"email": "carol@example.com"})
-    assert own.status_code == 409
-    # Keeping one's own email, or having none, is fine.
-    assert (
-        client.patch("/api/auth/me", json={"email": "boss@example.com"}).status_code
-        == 200
+    edit = sso_world.client.patch(
+        f"/api/users/{carol}", json={"email": "Alice@Example.com"}, headers=headers
     )
-    assert client.patch(f"/api/users/{carol}", json={"email": ""}).status_code == 200
+    assert edit.status_code == 409
+    assert admin.id != carol
+
+
+def test_a_non_ascii_lookalike_of_your_own_email_is_a_change(
+    sso_world: _World,
+) -> None:
+    create_user(
+        sso_world.app_db,
+        username="kay",
+        password_hash="h",
+        role="member",
+        email="kay@example.com",
+    )
+    # U+212A (Kelvin sign) lowers to "k" in Python but not in sign-in matching.
+    response = sso_world.client.patch(
+        "/api/auth/me",
+        json={"email": "\u212aay@example.com"},
+        headers=_as(_token("kay@example.com")),
+    )
+    assert response.status_code == 403
+
+
+def test_no_setup_token_is_minted_or_accepted_under_sso(sso_world: _World) -> None:
+    state = get_app_state(Request({"type": "http", "app": sso_world.client.app}))
+    assert state.setup_state.token is None
+    for path in ("/api/setup/readiness", "/api/setup/pipeline-tags"):
+        assert (
+            sso_world.client.get(path, headers={"X-Setup-Token": ""}).status_code == 401
+        )
+    forged = sso_world.client.get(
+        "/api/setup/readiness", headers={"X-Setup-Token": "anything"}
+    )
+    assert forged.status_code == 401
+
+
+def test_a_setup_token_is_still_minted_with_sso_off(plain_world: _World) -> None:
+    state = get_app_state(Request({"type": "http", "app": plain_world.client.app}))
+    assert state.setup_state.token is not None
 
 
 def test_sessions_and_login_work_as_before_with_sso_off(plain_world: _World) -> None:
@@ -364,3 +417,27 @@ def test_sessions_and_login_work_as_before_with_sso_off(plain_world: _World) -> 
     assert client.get("/api/auth/me").status_code == 401
     # A token means nothing when sign-in through Access is off.
     assert client.get("/api/auth/me", headers=_as(_token())).status_code == 401
+
+
+def test_startup_warns_with_ids_not_emails_when_users_share_an_email(
+    sso_world: _World,
+) -> None:
+    ids = [
+        create_user(
+            sso_world.app_db,
+            username=name,
+            password_hash="h",
+            role="member",
+            email=email,
+        ).id
+        for name, email in (
+            ("a", "Same@example.com"),
+            ("b", "same@EXAMPLE.com"),
+            ("c", "other@example.com"),
+        )
+    ]
+    with capture_logs() as logs:
+        api_module._warn_shared_emails(sso_world.app_db)
+    (entry,) = [e for e in logs if e["event"] == "search.sso_shared_emails"]
+    assert entry["user_ids"] == ids[:2]
+    assert "example.com" not in str(entry)

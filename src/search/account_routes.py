@@ -169,7 +169,10 @@ def build_account_router(settings: Settings, store_reader: StoreReader) -> APIRo
         if sso:
             raise HTTPException(
                 status_code=403,
-                detail="Sign-in goes through Cloudflare Access; create users from an existing admin.",
+                detail=(
+                    "Sign-in goes through Cloudflare Access; the first user must "
+                    "be created with single sign-on switched off."
+                ),
             )
         return _setup(body, request, response, app_db, state.setup_state)
 
@@ -294,7 +297,7 @@ def build_account_router(settings: Settings, store_reader: StoreReader) -> APIRo
         _admin: CurrentUser = Depends(require_admin),
     ) -> UserEnvelope:
         """Create a user (admin only). 409 when the username is taken."""
-        return _create_user(body, app_db)
+        return _create_user(body, app_db, sso=sso)
 
     @router.patch("/api/users/{user_id}")
     def update_user(
@@ -556,6 +559,14 @@ def _refuse_taken_email(
         )
 
 
+# Sign-in matches emails ASCII-only; str.lower() would also fold the Kelvin sign to "k".
+_ASCII_LOWER = {c: c + 32 for c in range(ord("A"), ord("Z") + 1)}
+
+
+def _ascii_lower(email: str) -> str:
+    return email.strip().translate(_ASCII_LOWER)
+
+
 def _refuse_own_email_change(
     app_db: sqlite3.Connection, user_id: int, email: str | None
 ) -> None:
@@ -567,7 +578,7 @@ def _refuse_own_email_change(
         return
     row = user_store.get_by_id(app_db, user_id)
     current = (row.email or "") if row is not None else ""
-    if email.strip().lower() != current.strip().lower():
+    if _ascii_lower(email) != _ascii_lower(current):
         raise HTTPException(
             status_code=403,
             detail="Your email is managed by Cloudflare Access sign-in and cannot be changed here.",
@@ -584,7 +595,7 @@ def _update_own_account(
     """Apply the caller's profile change; 401 if their row has gone."""
     if sso:
         _refuse_own_email_change(app_db, user.id, body.email)
-    _refuse_taken_email(app_db, body.email, excluding_id=user.id)
+        _refuse_taken_email(app_db, body.email, excluding_id=user.id)
     updated = user_store.update(
         app_db,
         user.id,
@@ -678,9 +689,16 @@ def _stats_public(store_reader: StoreReader) -> PublicStatsResponse:
         return PublicStatsResponse(document_count=0, chunk_count=0)
 
 
-def _create_user(body: CreateUserRequest, app_db: sqlite3.Connection) -> UserEnvelope:
-    """Hash the password and insert the user; 409 when the username or email is taken."""
-    _refuse_taken_email(app_db, body.email)
+def _create_user(
+    body: CreateUserRequest, app_db: sqlite3.Connection, *, sso: bool
+) -> UserEnvelope:
+    """Hash the password and insert the user; 409 when the username is taken.
+
+    Under Cloudflare Access an email another user has is refused too, since
+    sign-in matches on it.
+    """
+    if sso:
+        _refuse_taken_email(app_db, body.email)
     try:
         user = user_store.create(
             app_db,
@@ -719,7 +737,8 @@ def _update_user(
 
     if sso and user_id == actor.id:
         _refuse_own_email_change(app_db, actor.id, body.email)
-    _refuse_taken_email(app_db, body.email, excluding_id=user_id)
+    if sso:
+        _refuse_taken_email(app_db, body.email, excluding_id=user_id)
     password_hash = hash_password(body.password) if body.password is not None else None
     # `validate_role` and `validate_status` on the wire model have already
     # rejected anything outside the Role / UserStatus enums; the casts narrow

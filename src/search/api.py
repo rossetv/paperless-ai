@@ -302,6 +302,25 @@ def register_paperless_exception_handlers(app: FastAPI) -> None:
         )
 
 
+def _warn_shared_emails(conn: sqlite3.Connection) -> None:
+    """Warn once when active users share an email: Access sign-in refuses them."""
+    groups = conn.execute(
+        "SELECT group_concat(id) FROM users "
+        "WHERE status = 'active' AND email IS NOT NULL AND email != '' "
+        "GROUP BY lower(email) HAVING count(*) > 1"
+    ).fetchall()
+    if groups:
+        log.warning(
+            "search.sso_shared_emails",
+            message=(
+                "Active users share an email, so Cloudflare Access sign-in "
+                "refuses them until each has its own."
+            ),
+            groups=len(groups),
+            user_ids=[int(i) for g in groups for i in g[0].split(",")],
+        )
+
+
 def create_app(
     settings: Settings,
     *,
@@ -387,7 +406,9 @@ def create_app(
     setup_state = SetupState()
     startup_conn = open_app_db(app_db_path)
     try:
-        if is_setup_needed(startup_conn):
+        if cf_access_verifier is not None:
+            _warn_shared_emails(startup_conn)
+        elif is_setup_needed(startup_conn):
             setup_state.token = generate_setup_token()
             log.warning(
                 "search.setup_mode",
