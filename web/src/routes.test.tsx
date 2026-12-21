@@ -618,8 +618,26 @@ describe('AppRoutes under single sign-on', () => {
       setupStatusResult({ isSuccess: true, data: { ...SSO, needed: true } }),
     );
     refused('sso_no_users');
-    renderAt('/');
-    expect(await screen.findByRole('heading', { name: 'No users yet' }, { timeout: 1000 })).toBeInTheDocument();
+    // A redirect loop re-renders without end, so it is stopped by throwing past a bound.
+    let renders = 0;
+    function LoopGuard(): null {
+      useLocation();
+      renders += 1;
+      if (renders > 50) throw new Error('redirect loop between / and /setup');
+      return null;
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/']}>
+          <AppRoutes />
+          <Where />
+          <LoopGuard />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole('heading', { name: 'No users yet' })).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('/');
+    expect(screen.getByTestId('where')).not.toHaveTextContent('/setup');
   });
 
   it('sends a visit to /login or /setup to the app', async () => {

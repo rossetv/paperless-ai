@@ -364,11 +364,13 @@ def test_requests_during_a_refresh_use_the_grace_keys_instead_of_waiting() -> No
         assert entered.wait(10)
         other = threading.Thread(target=lambda: done.append(v.verify(_token(), [AUD])))
         other.start()
-        other.join(5)
+        other.join(2)
+        # Checked while the refresh is still held open: waiting on it would fail this.
+        assert not other.is_alive()
+        assert done == ["alice@example.com"]
     finally:
         gate.set()
         refresher.join(10)
-    assert done == ["alice@example.com"]
 
 
 def test_two_threads_after_expiry_both_succeed_on_one_fetch() -> None:
