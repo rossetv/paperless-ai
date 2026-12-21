@@ -19,6 +19,7 @@ dependencies = [
     "mcp~=2.3",
     "argon2-cffi~=25.1",
     "cryptography~=51.0",
+    "pyjwt[crypto]~=2.15",
 ]
 
 [project.scripts]
