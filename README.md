@@ -95,7 +95,11 @@ Pull `gemma3:27b` and `gemma3:12b` (OCR and classification) and `qwen3:30b` (ans
 
 ## Connect an AI assistant
 
-The search server is an [MCP](https://modelcontextprotocol.io) server at `https://search.example.com/mcp`, once it is [behind HTTPS](docs/tls.md). Create a key under **Settings → API keys** with the `mcp` scope and send it as `Authorization: Bearer sk-pls-…`. Your assistant can then search, read and filter your documents for free, or call `deep_search` to have the server write the answer. Never send the key to a plain `http://` address on another machine: anyone on the network could read it.
+The search server is an [MCP](https://modelcontextprotocol.io) server at `https://search.example.com/mcp`, once it is [behind HTTPS](docs/tls.md). It offers four free, read-only tools: `semantic_search`, `keyword_search`, `fetch_documents` and `list_filters`. `deep_search`, where the server writes the answer, is in the web UI only.
+
+To use it from Claude on iPhone and Mac, put the site behind Cloudflare Access and add it as a connector: see [docs/cloudflare-access.md](docs/cloudflare-access.md).
+
+For another assistant, turn on **Allow API keys at /mcp** (`SEARCH_MCP_API_KEYS_ENABLED`) under Settings, create a key under **Settings → API keys** with the `mcp` scope and send it as `Authorization: Bearer sk-pls-…`. Never send the key to a plain `http://` address on another machine: anyone on the network could read it. With neither Cloudflare Access nor that setting on, `/mcp` has no way in.
 
 ## Verifying the image
 
