@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 
 import httpx
 import jwt
@@ -192,7 +193,8 @@ def test_fetch_failure_refuses_and_does_not_leak_the_token() -> None:
 
 
 def test_oversized_key_response_is_refused() -> None:
-    v, _ = _verifier(Net(body=b" " * 1_000_001))
+    padded = json.dumps({"keys": [_jwk(KEY, "k1")], "pad": "x" * 1_000_001}).encode()
+    v, _ = _verifier(Net(body=padded))
     with pytest.raises(AccessTokenError):
         v.verify(_token(), [AUD])
 
@@ -211,7 +213,53 @@ def test_redirect_from_the_certs_url_is_not_followed() -> None:
 
 
 def test_non_rsa_keys_in_the_set_are_ignored() -> None:
+    # A malformed EC entry would make from_jwk raise if it were not filtered out.
+    ec = {"kty": "EC", "kid": "k2", "crv": "P-256", "x": "AA", "y": "AA"}
+    v, _ = _verifier(Net(keys=[ec, _jwk(KEY, "k1")]))
+    assert v.verify(_token(), [AUD]) == "alice@example.com"
+
+
+def test_non_rsa_key_does_not_shadow_the_rsa_key_of_the_same_kid() -> None:
     ec = {"kty": "EC", "kid": "k1", "crv": "P-256", "x": "AA", "y": "AA"}
-    v, _ = _verifier(Net(keys=[ec]))
-    with pytest.raises(AccessTokenError):
-        v.verify(_token(), [AUD])
+    v, _ = _verifier(Net(keys=[_jwk(KEY, "k1"), ec]))
+    assert v.verify(_token(), [AUD]) == "alice@example.com"
+
+
+def test_kelvin_sign_is_not_folded_into_ascii_k() -> None:
+    v, _ = _verifier()
+    got = v.verify(_token(email="\u212aaren@Example.com"), [AUD])
+    assert got != "karen@example.com"
+    assert got == "\u212aaren@example.com"
+
+
+def test_cached_key_verifies_while_a_fetch_is_in_progress() -> None:
+    clock = Clock()
+    gate = threading.Event()
+    entered = threading.Event()
+    net = Net()
+
+    def handler(request):
+        if net.hits >= 1:
+            entered.set()
+            assert gate.wait(10)
+        return net(request)
+
+    v = AccessVerifier(ISSUER, transport=httpx.MockTransport(handler), clock=clock)
+    assert v.verify(_token(), [AUD]) == "alice@example.com"
+    clock.t += 11
+    slow = threading.Thread(
+        target=lambda: pytest.raises(
+            AccessTokenError, v.verify, _token(kid="rotated"), [AUD]
+        )
+    )
+    slow.start()
+    try:
+        assert entered.wait(10)
+        done: list[str] = []
+        fast = threading.Thread(target=lambda: done.append(v.verify(_token(), [AUD])))
+        fast.start()
+        fast.join(5)
+        assert done == ["alice@example.com"]
+    finally:
+        gate.set()
+        slow.join(10)

@@ -15,6 +15,7 @@ from appdb.users import (
     create_initial_admin,
     get_active_by_email,
     get_by_id,
+    email_in_use,
     get_by_username,
     update,
 )
@@ -203,6 +204,11 @@ def test_get_active_by_email_matches_ignoring_case(conn) -> None:
     assert found is not None and found.id == alice.id
 
 
+def test_get_active_by_email_does_not_fold_non_ascii_letters(conn) -> None:
+    _mk(conn, "karen", "karen@example.com")
+    assert get_active_by_email(conn, "\u212aaren@example.com") is None
+
+
 def test_get_active_by_email_skips_suspended_users(conn) -> None:
     _mk(conn, "alice", "alice@example.com", status="suspended")
     assert get_active_by_email(conn, "alice@example.com") is None
@@ -216,3 +222,10 @@ def test_get_active_by_email_is_none_when_several_match(conn) -> None:
 
 def test_get_active_by_email_is_none_when_unknown(conn) -> None:
     assert get_active_by_email(conn, "nobody@example.com") is None
+
+
+def test_email_in_use_matches_ignoring_ascii_case_only(conn) -> None:
+    karen = _mk(conn, "karen", "Karen@Example.com")
+    assert email_in_use(conn, " karen@EXAMPLE.com ")
+    assert not email_in_use(conn, "karen@example.com", excluding_id=karen.id)
+    assert not email_in_use(conn, "\u212aaren@example.com")

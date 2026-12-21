@@ -30,6 +30,9 @@ REFETCH_MIN_INTERVAL_SECONDS = 10.0
 LEEWAY_SECONDS = 30
 FETCH_TIMEOUT_SECONDS = 10.0
 MAX_JWKS_BYTES = 1_000_000
+# str.lower() also folds non-ASCII letters (the Kelvin sign becomes "k"), which would
+# merge two different emails; SQLite's lower() is ASCII-only, so match it.
+_ASCII_LOWER = {c: c + 32 for c in range(ord("A"), ord("Z") + 1)}
 
 
 class AccessTokenError(Exception):
@@ -57,13 +60,14 @@ class AccessVerifier:
         self._certs_url = issuer.rstrip("/") + "/cdn-cgi/access/certs"
         self._transport = transport
         self._clock = clock
-        self._lock = threading.Lock()
-        self._keys: dict[str, Any] = {}
-        self._fetched_at: float | None = None
+        # Only one fetch runs at a time; lookups of cached keys never take this lock.
+        self._fetch_lock = threading.Lock()
+        # (fetched_at, keys), replaced whole so a reader never sees a half-update.
+        self._cache: tuple[float, dict[str, Any]] | None = None
         self._last_attempt: float | None = None
 
     def verify(self, token: str, audiences: Collection[str]) -> str:
-        """Return the token's email, trimmed and lower-cased.
+        """Return the token's email, trimmed and ASCII lower-cased.
 
         Raises:
             AccessTokenError: for any token that is not fully valid, and when
@@ -95,27 +99,32 @@ class AccessVerifier:
         email = claims.get("email")
         if not isinstance(email, str) or not email.strip():
             raise AccessTokenError("token has no email")
-        return email.strip().lower()
+        return email.strip().translate(_ASCII_LOWER)
+
+    def _cached(self, kid: str) -> Any:
+        cache = self._cache
+        if cache is not None and self._clock() - cache[0] < KEY_TTL_SECONDS:
+            return cache[1].get(kid)
+        return None
 
     def _key_for(self, kid: str) -> Any:
-        with self._lock:
+        key = self._cached(kid)
+        if key is not None:
+            return key
+        with self._fetch_lock:
+            key = self._cached(kid)  # another thread may have just fetched it
+            if key is not None:
+                return key
             now = self._clock()
-            fresh = (
-                self._fetched_at is not None
-                and now - self._fetched_at < KEY_TTL_SECONDS
-            )
-            if fresh and kid in self._keys:
-                return self._keys[kid]
-            can_fetch = (
-                self._last_attempt is None
-                or now - self._last_attempt >= REFETCH_MIN_INTERVAL_SECONDS
-            )
-            if not can_fetch:
+            if (
+                self._last_attempt is not None
+                and now - self._last_attempt < REFETCH_MIN_INTERVAL_SECONDS
+            ):
                 raise AccessTokenError("signing key unknown")
             self._last_attempt = now
-            self._keys = self._fetch_keys()
-            self._fetched_at = now
-            key = self._keys.get(kid)
+            keys = self._fetch_keys()
+            self._cache = (now, keys)
+            key = keys.get(kid)
         if key is None:
             raise AccessTokenError("signing key unknown")
         return key
