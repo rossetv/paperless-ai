@@ -16,6 +16,8 @@ export interface User {
 export interface SetupStatus {
   /** True when no users exist yet — the first-run setup screen must show. */
   needed: boolean;
+  /** Single sign-on through Cloudflare Access: there is no password login, and logout goes to `logoutUrl`. */
+  sso: { enabled: boolean; logoutUrl: string | null };
 }
 
 /** Body for POST /api/setup — create the first admin account; empty optional fields are left out. */

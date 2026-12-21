@@ -27,6 +27,12 @@ describe('Where it sits', () => {
 });
 
 describe('Your details', () => {
+  it('hides the email under single sign-on, where it is what signs you in', async () => {
+    setup({ 'GET /api/setup/status': { json: { needed: false, sso: { enabled: true, logoutUrl: null } } } });
+    expect(await screen.findByLabelText('Name')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByLabelText('Email')).not.toBeInTheDocument());
+  });
+
   it('shows who you are and cannot save until something changes', async () => {
     setup();
     expect(await screen.findByLabelText('Name')).toHaveValue('Alex Morgan');

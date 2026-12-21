@@ -17,9 +17,12 @@ export const BASE_URL: string = import.meta.env.VITE_API_BASE_URL ?? '';
  */
 export class Unauthenticated extends Error {
   readonly status = 401 as const;
+  /** The server's machine code for why (`error` in a JSON body), when it sent one. */
+  readonly code: string | undefined;
 
-  constructor(message = 'Unauthenticated — please log in') {
+  constructor(message = 'Unauthenticated — please log in', code?: string) {
     super(message);
+    this.code = code;
     this.name = 'Unauthenticated';
     // Restore the prototype chain (required when transpiling to ES5).
     Object.setPrototypeOf(this, new.target.prototype);
@@ -88,6 +91,17 @@ function detailOf(body: unknown): string | undefined {
   return undefined;
 }
 
+/** The `error` string of a JSON error body, or undefined when there is none. */
+async function errorCodeOf(response: Response): Promise<string | undefined> {
+  try {
+    const body: unknown = await response.json();
+    const code = (body as { error?: unknown } | null)?.error;
+    return typeof code === 'string' ? code : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Fetch with `credentials: 'include'`, normalise errors and return the JSON body as `T`.
  *
@@ -103,7 +117,7 @@ export async function request<T>(url: string, init: RequestInit): Promise<T> {
 
   if (!response.ok) {
     if (response.status === 401) {
-      throw new Unauthenticated();
+      throw new Unauthenticated(undefined, await errorCodeOf(response));
     }
     throw await apiErrorOf(response);
   }
