@@ -146,6 +146,42 @@ def test_a_junk_bearer_beside_a_valid_token_does_not_refuse(db, monkeypatch):
     assert response.status_code == 200
 
 
+def test_a_bad_token_beside_a_valid_mcp_key_falls_through_to_the_key(db, monkeypatch):
+    _configure(monkeypatch, sso=True, keys=True)
+    response = _post(
+        db, **{HEADER: _token(key=OTHER), "Authorization": f"Bearer {_key(db)}"}
+    )
+    assert response.status_code == 200
+
+
+def test_a_bad_token_beside_a_valid_mcp_key_is_refused_while_keys_are_off(
+    db, monkeypatch
+):
+    _configure(monkeypatch, sso=True, keys=False)
+    response = _post(
+        db, **{HEADER: _token(key=OTHER), "Authorization": f"Bearer {_key(db)}"}
+    )
+    assert response.status_code == 401
+
+
+def test_a_bad_token_with_keys_on_but_no_key_is_refused(db, monkeypatch):
+    _configure(monkeypatch, sso=True, keys=True)
+    assert _post(db, **{HEADER: _token(key=OTHER)}).status_code == 401
+
+
+def test_a_bad_token_beside_a_session_cookie_is_refused_under_sso(db, monkeypatch):
+    from search.auth import SESSION_COOKIE_NAME
+    from search.sessions import begin_session
+
+    _configure(monkeypatch, sso=True, keys=True)
+    conn = connect(db)
+    cookie = begin_session(conn, user_id=1, ttl_seconds=3600).token
+    conn.close()
+    client = _client(db)
+    client.cookies.set(SESSION_COOKIE_NAME, cookie)
+    assert client.post("/mcp", headers={HEADER: _token(key=OTHER)}).status_code == 401
+
+
 def test_the_plain_email_header_alone_is_refused(db, monkeypatch):
     _configure(monkeypatch, sso=True, keys=True)
     response = _post(db, **{"Cf-Access-Authenticated-User-Email": "owner@example.com"})

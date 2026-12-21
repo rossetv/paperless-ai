@@ -88,11 +88,10 @@ _ACCESS_JWT_HEADER = "cf-access-jwt-assertion"
 class _BearerAuthMiddleware:
     """Reject with 401 any request that does not identify a caller.
 
-    With Access sign-in on, only a valid ``Cf-Access-Jwt-Assertion`` token of a
-    known active user is accepted (an ``Authorization`` header is then
-    ignored). Without a token, or with sign-in off, a session cookie is
-    accepted when sign-in is off and an ``mcp``-scoped API key only while MCP
-    API keys are enabled. A failed check logs only whether a header or cookie
+    With Access sign-in on, a valid ``Cf-Access-Jwt-Assertion`` token of a
+    known active user is accepted; a missing or failed token falls through to
+    the API key check. A session cookie is accepted only when sign-in is off,
+    and an ``mcp``-scoped API key only while MCP API keys are enabled. A failed check logs only whether a header or cookie
     was present, never its value.
     """
 
@@ -161,7 +160,13 @@ class _BearerAuthMiddleware:
         app_db = connect(self._app_db_path)
         try:
             if sso_on and access_token is not None:
-                return self._resolve_access_token(app_db, settings, access_token)
+                resolved_token = self._resolve_access_token(
+                    app_db, settings, access_token
+                )
+                # API keys are a separate way in: a bad token does not shut
+                # them out while they are enabled.
+                if resolved_token[0]:
+                    return resolved_token
             if not sso_on:
                 user = resolve_session(app_db, cookie)
                 if user is not None:
@@ -488,4 +493,4 @@ def build_mcp_app(
     _register_search_tools(
         mcp, resolve_core, app_db_path, search_semaphore, paperless_factory
     )
-    return _McpApp(mcp, app_db_path)
+    return _McpApp(mcp, app_db_path, verifier)
