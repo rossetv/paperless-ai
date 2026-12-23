@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="324" viewBox="0 0 830 324" role="img" aria-label="OpenAI does all four AI jobs with one key. Claude reads, sorts and answers, while the search index stays on OpenAI or Ollama. Ollama does everything on your machine."><title>OpenAI does all four AI jobs with one key. Claude reads, sorts and answers, while the search index stays on OpenAI or Ollama. Ollama does everything on your machine.</title><style>.page{fill:#fbf9f5}.box{fill:#fff;stroke:#e2dccf}.soft{fill:#f5f1e8;stroke:#e6dfd0}.tint{fill:#fdf2dc;stroke:#e5c27c}.ghost{fill:none;stroke:#b9b1a1;stroke-dasharray:5 4}.badbox{fill:#fdeeec;stroke:#efc4bf}.goodbox{fill:#e8f5ec;stroke:#b5dcc2}.paper{fill:#fff;stroke:#d9d2c4}.ink{fill:#cfc8ba}.chip{fill:#f5f1e8;stroke:#e2dccf}.achip{fill:#fdf2dc;stroke:#e5c27c}.bchip{fill:#fdeeec;stroke:#efc4bf}.ask{fill:#f1ece1}
+.fg{fill:#1e1c18}.quiet{fill:#645e53}.amber{fill:#875700}.good{fill:#176b3f}.bad{fill:#a8281f}
+.line{fill:none;stroke:#8c8474;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.hair{fill:none;stroke:#e6dfd0}.dashed{stroke-dasharray:4 4}.aline{stroke:#c2841a}.badline{stroke:#c0453b}
+.icon{fill:none;stroke:#a26a06;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.well{fill:#fbeccb}
+.glow{fill:none;stroke:#d8921c;stroke-width:2;opacity:0}.badglow{stroke:#c0453b}.dot{fill:#d8921c;opacity:0}.baddot{fill:#c0453b}.beam{fill:#e9a530;opacity:0}
+@media (prefers-color-scheme:dark){.page{fill:#12110f}.box{fill:#1c1a17;stroke:#3a362f}.soft{fill:#191714;stroke:#322f29}.tint{fill:#2b2212;stroke:#705523}.ghost{stroke:#5d574c}.badbox{fill:#331916;stroke:#6e342e}.goodbox{fill:#14291c;stroke:#2f5b40}.paper{fill:#26231f;stroke:#443f37}.ink{fill:#5d574c}.chip{fill:#26231f;stroke:#3f3a33}.achip{fill:#2b2212;stroke:#705523}.bchip{fill:#331916;stroke:#6e342e}.ask{fill:#2a2722}
+.fg{fill:#f5f2ec}.quiet{fill:#ada69a}.amber{fill:#f3b956}.good{fill:#7bd3a0}.bad{fill:#ff9a90}
+.line{stroke:#8f8778}.hair{stroke:#322f29}.aline{stroke:#d79a37}.badline{stroke:#e0695f}.icon{stroke:#f3b956}.well{fill:#33280f}.glow{stroke:#f0b04a}.badglow{stroke:#e0695f}.dot{fill:#f0b04a}.baddot{fill:#e0695f}}
+text{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif}.mono{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace}@media (prefers-reduced-motion:reduce){*{animation:none!important}}.k0{animation:k0 15s infinite}@keyframes k0{0%,1%{opacity:0}3%,26%{opacity:1}29%,100%{opacity:0}}.k1{animation:k1 15s infinite}@keyframes k1{0%,6%{opacity:0}8%,26%{opacity:1}29%,100%{opacity:0}}.k2{animation:k2 15s infinite}@keyframes k2{0%,11%{opacity:0}13%,26%{opacity:1}29%,100%{opacity:0}}.k3{animation:k3 15s infinite}@keyframes k3{0%,16%{opacity:0}18%,26%{opacity:1}29%,100%{opacity:0}}.k4{animation:k4 15s infinite}@keyframes k4{0%,34%{opacity:0}36%,59%{opacity:1}62%,100%{opacity:0}}.k5{animation:k5 15s infinite}@keyframes k5{0%,39%{opacity:0}41%,59%{opacity:1}62%,100%{opacity:0}}.k6{animation:k6 15s infinite}@keyframes k6{0%,44%{opacity:0}46%,59%{opacity:1}62%,100%{opacity:0}}.k7{animation:k7 15s infinite}@keyframes k7{0%,49%{opacity:0}51%,59%{opacity:1}62%,100%{opacity:0}}.k8{animation:k8 15s infinite}@keyframes k8{0%,67%{opacity:0}69%,92%{opacity:1}95%,100%{opacity:0}}.k9{animation:k9 15s infinite}@keyframes k9{0%,72%{opacity:0}74%,92%{opacity:1}95%,100%{opacity:0}}.k10{animation:k10 15s infinite}@keyframes k10{0%,77%{opacity:0}79%,92%{opacity:1}95%,100%{opacity:0}}.k11{animation:k11 15s infinite}@keyframes k11{0%,82%{opacity:0}84%,92%{opacity:1}95%,100%{opacity:0}}</style><rect class="page" width="830" height="324" rx="16"/><text x="24" y="36" class="fg" font-size="17" font-weight="600" textLength="208.4">Pick who does the AI work</text>
+<rect class="box" x="24" y="58" width="240" height="244" rx="14"/>
+<circle class="well" cx="58" cy="92" r="17"/>
+<g transform="translate(49 83) scale(0.75)"><path class="icon" d="M7 18a4 4 0 01-.5-8 6 6 0 0111.500 1.500A3.300 3.300 0 0117.500 18z"/></g>
+<text x="84" y="98" class="fg" font-size="16" font-weight="600" textLength="56.3">OpenAI</text>
+<rect class="tint" x="38" y="124" width="212" height="30" rx="8"/>
+<text x="50" y="144" class="fg" font-size="13.5" font-weight="500" textLength="92.8">Reading scans</text>
+<text x="194.8" y="144" class="amber" font-size="12.5" font-weight="600" textLength="45.2">OpenAI</text>
+<rect class="tint" x="38" y="160" width="212" height="30" rx="8"/>
+<text x="50" y="180" class="fg" font-size="13.5" font-weight="500" textLength="126.4">Sorting and tagging</text>
+<text x="194.8" y="180" class="amber" font-size="12.5" font-weight="600" textLength="45.2">OpenAI</text>
+<rect class="tint" x="38" y="196" width="212" height="30" rx="8"/>
+<text x="50" y="216" class="fg" font-size="13.5" font-weight="500" textLength="67.2">Answering</text>
+<text x="194.8" y="216" class="amber" font-size="12.5" font-weight="600" textLength="45.2">OpenAI</text>
+<rect class="tint" x="38" y="232" width="212" height="30" rx="8"/>
+<text x="50" y="252" class="fg" font-size="13.5" font-weight="500" textLength="82.5">Search index</text>
+<text x="194.8" y="252" class="amber" font-size="12.5" font-weight="600" textLength="45.2">OpenAI</text>
+<text x="42" y="286" class="quiet" font-size="12.8" textLength="148">One key does everything</text>
+<rect class="glow k0" x="38" y="124" width="212" height="30" rx="8"/>
+<rect class="glow k1" x="38" y="160" width="212" height="30" rx="8"/>
+<rect class="glow k2" x="38" y="196" width="212" height="30" rx="8"/>
+<rect class="glow k3" x="38" y="232" width="212" height="30" rx="8"/>
+<rect class="box" x="295" y="58" width="240" height="244" rx="14"/>
+<circle class="well" cx="329" cy="92" r="17"/>
+<g transform="translate(320 83) scale(0.75)"><path class="icon" d="M7 18a4 4 0 01-.5-8 6 6 0 0111.500 1.500A3.300 3.300 0 0117.500 18z"/></g>
+<text x="355" y="98" class="fg" font-size="16" font-weight="600" textLength="53.1">Claude</text>
+<rect class="tint" x="309" y="124" width="212" height="30" rx="8"/>
+<text x="321" y="144" class="fg" font-size="13.5" font-weight="500" textLength="92.8">Reading scans</text>
+<text x="468.3" y="144" class="amber" font-size="12.5" font-weight="600" textLength="42.7">Claude</text>
+<rect class="tint" x="309" y="160" width="212" height="30" rx="8"/>
+<text x="321" y="180" class="fg" font-size="13.5" font-weight="500" textLength="126.4">Sorting and tagging</text>
+<text x="468.3" y="180" class="amber" font-size="12.5" font-weight="600" textLength="42.7">Claude</text>
+<rect class="tint" x="309" y="196" width="212" height="30" rx="8"/>
+<text x="321" y="216" class="fg" font-size="13.5" font-weight="500" textLength="67.2">Answering</text>
+<text x="468.3" y="216" class="amber" font-size="12.5" font-weight="600" textLength="42.7">Claude</text>
+<rect class="ghost" x="309" y="232" width="212" height="30" rx="8"/>
+<text x="321" y="252" class="fg" font-size="13.5" font-weight="500" textLength="82.5">Search index</text>
+<text x="422.8" y="252" class="quiet" font-size="12" font-weight="500" textLength="89.7">OpenAI, Ollama</text>
+<text x="313" y="286" class="quiet" font-size="12.8" textLength="171.6">Add one for the search index</text>
+<rect class="glow k4" x="309" y="124" width="212" height="30" rx="8"/>
+<rect class="glow k5" x="309" y="160" width="212" height="30" rx="8"/>
+<rect class="glow k6" x="309" y="196" width="212" height="30" rx="8"/>
+<rect class="glow k7" x="309" y="232" width="212" height="30" rx="8"/>
+<rect class="box" x="566" y="58" width="240" height="244" rx="14"/>
+<circle class="well" cx="600" cy="92" r="17"/>
+<g transform="translate(591 83) scale(0.75)"><path class="icon" d="M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></g>
+<text x="626" y="98" class="fg" font-size="16" font-weight="600" textLength="52.7">Ollama</text>
+<rect class="tint" x="580" y="124" width="212" height="30" rx="8"/>
+<text x="592" y="144" class="fg" font-size="13.5" font-weight="500" textLength="92.8">Reading scans</text>
+<text x="739.6" y="144" class="amber" font-size="12.5" font-weight="600" textLength="42.4">Ollama</text>
+<rect class="tint" x="580" y="160" width="212" height="30" rx="8"/>
+<text x="592" y="180" class="fg" font-size="13.5" font-weight="500" textLength="126.4">Sorting and tagging</text>
+<text x="739.6" y="180" class="amber" font-size="12.5" font-weight="600" textLength="42.4">Ollama</text>
+<rect class="tint" x="580" y="196" width="212" height="30" rx="8"/>
+<text x="592" y="216" class="fg" font-size="13.5" font-weight="500" textLength="67.2">Answering</text>
+<text x="739.6" y="216" class="amber" font-size="12.5" font-weight="600" textLength="42.4">Ollama</text>
+<rect class="tint" x="580" y="232" width="212" height="30" rx="8"/>
+<text x="592" y="252" class="fg" font-size="13.5" font-weight="500" textLength="82.5">Search index</text>
+<text x="739.6" y="252" class="amber" font-size="12.5" font-weight="600" textLength="42.4">Ollama</text>
+<text x="584" y="286" class="quiet" font-size="12.8" textLength="172.4">Nothing leaves your machine</text>
+<rect class="glow k8" x="580" y="124" width="212" height="30" rx="8"/>
+<rect class="glow k9" x="580" y="160" width="212" height="30" rx="8"/>
+<rect class="glow k10" x="580" y="196" width="212" height="30" rx="8"/>
+<rect class="glow k11" x="580" y="232" width="212" height="30" rx="8"/></svg>

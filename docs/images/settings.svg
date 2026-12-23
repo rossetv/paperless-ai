@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="262" viewBox="0 0 830 262" role="img" aria-label=".env fills in app.db once, on the first start. The Settings page changes app.db any time, and wins. All services pick the change up in seconds."><title>.env fills in app.db once, on the first start. The Settings page changes app.db any time, and wins. All services pick the change up in seconds.</title><style>.page{fill:#fbf9f5}.box{fill:#fff;stroke:#e2dccf}.soft{fill:#f5f1e8;stroke:#e6dfd0}.tint{fill:#fdf2dc;stroke:#e5c27c}.ghost{fill:none;stroke:#b9b1a1;stroke-dasharray:5 4}.badbox{fill:#fdeeec;stroke:#efc4bf}.goodbox{fill:#e8f5ec;stroke:#b5dcc2}.paper{fill:#fff;stroke:#d9d2c4}.ink{fill:#cfc8ba}.chip{fill:#f5f1e8;stroke:#e2dccf}.achip{fill:#fdf2dc;stroke:#e5c27c}.bchip{fill:#fdeeec;stroke:#efc4bf}.ask{fill:#f1ece1}
+.fg{fill:#1e1c18}.quiet{fill:#645e53}.amber{fill:#875700}.good{fill:#176b3f}.bad{fill:#a8281f}
+.line{fill:none;stroke:#8c8474;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.hair{fill:none;stroke:#e6dfd0}.dashed{stroke-dasharray:4 4}.aline{stroke:#c2841a}.badline{stroke:#c0453b}
+.icon{fill:none;stroke:#a26a06;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.well{fill:#fbeccb}
+.glow{fill:none;stroke:#d8921c;stroke-width:2;opacity:0}.badglow{stroke:#c0453b}.dot{fill:#d8921c;opacity:0}.baddot{fill:#c0453b}.beam{fill:#e9a530;opacity:0}
+@media (prefers-color-scheme:dark){.page{fill:#12110f}.box{fill:#1c1a17;stroke:#3a362f}.soft{fill:#191714;stroke:#322f29}.tint{fill:#2b2212;stroke:#705523}.ghost{stroke:#5d574c}.badbox{fill:#331916;stroke:#6e342e}.goodbox{fill:#14291c;stroke:#2f5b40}.paper{fill:#26231f;stroke:#443f37}.ink{fill:#5d574c}.chip{fill:#26231f;stroke:#3f3a33}.achip{fill:#2b2212;stroke:#705523}.bchip{fill:#331916;stroke:#6e342e}.ask{fill:#2a2722}
+.fg{fill:#f5f2ec}.quiet{fill:#ada69a}.amber{fill:#f3b956}.good{fill:#7bd3a0}.bad{fill:#ff9a90}
+.line{stroke:#8f8778}.hair{stroke:#322f29}.aline{stroke:#d79a37}.badline{stroke:#e0695f}.icon{stroke:#f3b956}.well{fill:#33280f}.glow{stroke:#f0b04a}.badglow{stroke:#e0695f}.dot{fill:#f0b04a}.baddot{fill:#e0695f}}
+text{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif}.mono{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace}@media (prefers-reduced-motion:reduce){*{animation:none!important}}.k0{animation:k0 14s infinite}@keyframes k0{0%,2%{opacity:0;transform:translate(0px,0px)}3%{opacity:1;transform:translate(0px,0px)}7%{opacity:1;transform:translate(70px,0px)}9.1%{opacity:1;transform:translate(70px,38px)}13%{opacity:1;transform:translate(138px,38px)}14%,100%{opacity:0;transform:translate(138px,38px)}}.k1{animation:k1 14s infinite}@keyframes k1{0%,13%{opacity:0}15%,22%{opacity:1}25%,100%{opacity:0}}.k2{animation:k2 14s infinite}@keyframes k2{0%,22%{opacity:0;transform:translate(0px,0px)}23%{opacity:1;transform:translate(0px,0px)}28%{opacity:1;transform:translate(54px,0px)}29%,100%{opacity:0;transform:translate(54px,0px)}}.k3{animation:k3 14s infinite}@keyframes k3{0%,28%{opacity:0}30%,42%{opacity:1}45%,100%{opacity:0}}.k4{animation:k4 14s infinite}@keyframes k4{0%,46%{opacity:0}48%,54%{opacity:1}57%,100%{opacity:0}}.k5{animation:k5 14s infinite}@keyframes k5{0%,54%{opacity:0;transform:translate(0px,0px)}55%{opacity:1;transform:translate(0px,0px)}59%{opacity:1;transform:translate(70px,0px)}61.1%{opacity:1;transform:translate(70px,-38px)}65%{opacity:1;transform:translate(138px,-38px)}66%,100%{opacity:0;transform:translate(138px,-38px)}}.k6{animation:k6 14s infinite}@keyframes k6{0%,65%{opacity:0}67%,74%{opacity:1}77%,100%{opacity:0}}.k7{animation:k7 14s infinite}@keyframes k7{0%,74%{opacity:0;transform:translate(0px,0px)}75%{opacity:1;transform:translate(0px,0px)}80%{opacity:1;transform:translate(54px,0px)}81%,100%{opacity:0;transform:translate(54px,0px)}}.k8{animation:k8 14s infinite}@keyframes k8{0%,80%{opacity:0}82%,95%{opacity:1}98%,100%{opacity:0}}</style><rect class="page" width="830" height="262" rx="16"/><text x="24" y="36" class="fg" font-size="17" font-weight="600" textLength="224.4">Where a setting comes from</text>
+<rect class="box" x="24" y="62" width="226" height="72" rx="14"/>
+<circle class="well" cx="56" cy="98" r="17"/>
+<g transform="translate(47 89) scale(0.75)"><path class="icon" d="M6 3h8l4 4v14H6zM14 3v4h4"/></g>
+<text x="84" y="94" class="fg mono" font-size="14.5" font-weight="600" textLength="34.9">.env</text>
+<text x="84" y="114" class="quiet" font-size="12.8" textLength="115.9">fills in the first start</text>
+<rect class="tint" x="24" y="166" width="226" height="72" rx="14"/>
+<circle class="well" cx="56" cy="202" r="17"/>
+<g transform="translate(47 193) scale(0.75)"><path class="icon" d="M4 8h9M17 8h3M4 16h3M11 16h9M15 6v4M9 14v4"/></g>
+<text x="84" y="198" class="fg" font-size="14.5" font-weight="600" textLength="96.4">Settings page</text>
+<text x="84" y="218" class="quiet" font-size="12.8" textLength="109.4">change it any time</text>
+<rect class="box" x="390" y="114" width="180" height="72" rx="14"/>
+<circle class="well" cx="422" cy="150" r="17"/>
+<g transform="translate(413 141) scale(0.75)"><path class="icon" d="M5 6c0-3.500 14-3.500 14 0v12c0 3.500-14 3.500-14 0zM5 6c0 3.500 14 3.500 14 0M5 12c0 3.500 14 3.500 14 0"/></g>
+<text x="450" y="146" class="fg mono" font-size="14.5" font-weight="600" textLength="52.4">app.db</text>
+<text x="450" y="166" class="quiet" font-size="12.8" textLength="86.6">saved settings</text>
+<rect class="box" x="626" y="114" width="180" height="72" rx="14"/>
+<circle class="well" cx="658" cy="150" r="17"/>
+<g transform="translate(649 141) scale(0.75)"><path class="icon" d="M4 5h16v6H4zM4 13h16v6H4zM7.500 8h.01M7.500 16h.01"/></g>
+<text x="686" y="146" class="fg" font-size="14.5" font-weight="600" textLength="80">All services</text>
+<!-- WIDE apply it in seconds 111.74729919433594 118 -->
+<text x="686" y="166" class="quiet" font-size="12.8" textLength="111.7">apply it in seconds</text>
+<path class="line" d="M250 98H320V136H388"/>
+<path class="line" d="M382.500 131.500L388 136L382.500 140.500"/>
+<path class="line aline" d="M250 202H320V164H388"/>
+<path class="line aline" d="M382.500 159.500L388 164L382.500 168.500"/>
+<text x="330" y="128" class="quiet" font-size="12.5" textLength="28.7">once</text>
+<text x="330" y="184" class="amber" font-size="12.5" font-weight="600" textLength="41.6">always</text>
+<path class="line" d="M570 150L624 150"/>
+<path class="line" d="M619.1 146.5L624 150L619.1 153.5"/>
+<circle class="dot k0" cx="250" cy="98" r="4.5"/>
+<rect class="glow k1" x="390" y="114" width="180" height="72" rx="14"/>
+<circle class="dot k2" cx="570" cy="150" r="4.5"/>
+<rect class="glow k3" x="626" y="114" width="180" height="72" rx="14"/>
+<rect class="glow k4" x="24" y="166" width="226" height="72" rx="14"/>
+<circle class="dot k5" cx="250" cy="202" r="4.5"/>
+<rect class="glow k6" x="390" y="114" width="180" height="72" rx="14"/>
+<circle class="dot k7" cx="570" cy="150" r="4.5"/>
+<rect class="glow k8" x="626" y="114" width="180" height="72" rx="14"/></svg>

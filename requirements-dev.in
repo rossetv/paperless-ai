@@ -1,4 +1,4 @@
-# Test, lint and lock tools. Compiled to requirements-dev.txt; see README.md.
+# Test, lint and lock tools. Compiled to requirements-dev.txt; see CONTRIBUTING.md.
 # The constraints keep any package shared with the other locks at their pins.
 -c requirements.txt
 -c requirements-build.txt

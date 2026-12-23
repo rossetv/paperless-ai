@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="346" viewBox="0 0 830 346" role="img" aria-label="Four services around Paperless-ngx. A document tagged ai-queue is read by ocr, which tags it ai-done; classifier files it; indexer picks it up every five minutes; search answers your question. If a step fails the document is tagged ai-failed."><title>Four services around Paperless-ngx. A document tagged ai-queue is read by ocr, which tags it ai-done; classifier files it; indexer picks it up every five minutes; search answers your question. If a step fails the document is tagged ai-failed.</title><style>.page{fill:#fbf9f5}.box{fill:#fff;stroke:#e2dccf}.soft{fill:#f5f1e8;stroke:#e6dfd0}.tint{fill:#fdf2dc;stroke:#e5c27c}.ghost{fill:none;stroke:#b9b1a1;stroke-dasharray:5 4}.badbox{fill:#fdeeec;stroke:#efc4bf}.goodbox{fill:#e8f5ec;stroke:#b5dcc2}.paper{fill:#fff;stroke:#d9d2c4}.ink{fill:#cfc8ba}.chip{fill:#f5f1e8;stroke:#e2dccf}.achip{fill:#fdf2dc;stroke:#e5c27c}.bchip{fill:#fdeeec;stroke:#efc4bf}.ask{fill:#f1ece1}
+.fg{fill:#1e1c18}.quiet{fill:#645e53}.amber{fill:#875700}.good{fill:#176b3f}.bad{fill:#a8281f}
+.line{fill:none;stroke:#8c8474;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.hair{fill:none;stroke:#e6dfd0}.dashed{stroke-dasharray:4 4}.aline{stroke:#c2841a}.badline{stroke:#c0453b}
+.icon{fill:none;stroke:#a26a06;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.well{fill:#fbeccb}
+.glow{fill:none;stroke:#d8921c;stroke-width:2;opacity:0}.badglow{stroke:#c0453b}.dot{fill:#d8921c;opacity:0}.baddot{fill:#c0453b}.beam{fill:#e9a530;opacity:0}
+@media (prefers-color-scheme:dark){.page{fill:#12110f}.box{fill:#1c1a17;stroke:#3a362f}.soft{fill:#191714;stroke:#322f29}.tint{fill:#2b2212;stroke:#705523}.ghost{stroke:#5d574c}.badbox{fill:#331916;stroke:#6e342e}.goodbox{fill:#14291c;stroke:#2f5b40}.paper{fill:#26231f;stroke:#443f37}.ink{fill:#5d574c}.chip{fill:#26231f;stroke:#3f3a33}.achip{fill:#2b2212;stroke:#705523}.bchip{fill:#331916;stroke:#6e342e}.ask{fill:#2a2722}
+.fg{fill:#f5f2ec}.quiet{fill:#ada69a}.amber{fill:#f3b956}.good{fill:#7bd3a0}.bad{fill:#ff9a90}
+.line{stroke:#8f8778}.hair{stroke:#322f29}.aline{stroke:#d79a37}.badline{stroke:#e0695f}.icon{stroke:#f3b956}.well{fill:#33280f}.glow{stroke:#f0b04a}.badglow{stroke:#e0695f}.dot{fill:#f0b04a}.baddot{fill:#e0695f}}
+text{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif}.mono{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace}@media (prefers-reduced-motion:reduce){*{animation:none!important}}.k0{animation:k0 18s infinite}@keyframes k0{0%,1%{opacity:0;transform:translate(0px,0px)}2%{opacity:1;transform:translate(0px,0px)}7%{opacity:1;transform:translate(0px,-82px)}8%,100%{opacity:0;transform:translate(0px,-82px)}}.k1{animation:k1 18s infinite}@keyframes k1{0%,7%{opacity:0}9%,14%{opacity:1}17%,100%{opacity:0}}.k2{animation:k2 18s infinite}@keyframes k2{0%,14%{opacity:0;transform:translate(0px,0px)}15%{opacity:1;transform:translate(0px,0px)}19%{opacity:1;transform:translate(0px,82px)}20%,100%{opacity:0;transform:translate(0px,82px)}}.k3{animation:k3 18s infinite}@keyframes k3{0%,21%{opacity:0;transform:translate(0px,0px)}22%{opacity:1;transform:translate(0px,0px)}26%{opacity:1;transform:translate(0px,-82px)}27%,100%{opacity:0;transform:translate(0px,-82px)}}.k4{animation:k4 18s infinite}@keyframes k4{0%,26%{opacity:0}28%,34%{opacity:1}37%,100%{opacity:0}}.k5{animation:k5 18s infinite}@keyframes k5{0%,34%{opacity:0;transform:translate(0px,0px)}35%{opacity:1;transform:translate(0px,0px)}39%{opacity:1;transform:translate(0px,82px)}40%,100%{opacity:0;transform:translate(0px,82px)}}.k6{animation:k6 18s infinite}@keyframes k6{0%,41%{opacity:0;transform:translate(0px,0px)}42%{opacity:1;transform:translate(0px,0px)}47%{opacity:1;transform:translate(0px,-82px)}48%,100%{opacity:0;transform:translate(0px,-82px)}}.k7{animation:k7 18s infinite}@keyframes k7{0%,47%{opacity:0}49%,54%{opacity:1}57%,100%{opacity:0}}.k8{animation:k8 18s infinite}@keyframes k8{0%,54%{opacity:0;transform:translate(0px,0px)}55%{opacity:1;transform:translate(0px,0px)}57%{opacity:1;transform:translate(20px,0px)}58%,100%{opacity:0;transform:translate(20px,0px)}}.k9{animation:k9 18s infinite}@keyframes k9{0%,60%{opacity:0}62%,68%{opacity:1}71%,100%{opacity:0}}.k10{animation:k10 18s infinite}@keyframes k10{0%,68%{opacity:0;transform:translate(0px,0px)}69%{opacity:1;transform:translate(0px,0px)}73%{opacity:1;transform:translate(0px,-82px)}74%,100%{opacity:0;transform:translate(0px,-82px)}}.k11{animation:k11 18s infinite}@keyframes k11{0%,73%{opacity:0}75%,82%{opacity:1}85%,100%{opacity:0}}.k12{animation:k12 18s infinite}@keyframes k12{0%,82%{opacity:0;transform:translate(0px,0px)}83%{opacity:1;transform:translate(0px,0px)}87%{opacity:1;transform:translate(0px,82px)}88%,100%{opacity:0;transform:translate(0px,82px)}}.k13{animation:k13 18s infinite}@keyframes k13{0%,87%{opacity:0}89%,96%{opacity:1}99%,100%{opacity:0}}</style><rect class="page" width="830" height="346" rx="16"/><text x="26" y="36" class="fg" font-size="17" font-weight="600" textLength="313.1">One document, from a tag to an answer</text>
+<rect class="box" x="26" y="60" width="178" height="104" rx="14"/>
+<circle class="well" cx="56" cy="90" r="16"/>
+<g transform="translate(47.6 81.6) scale(0.7)"><path class="icon" d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></g>
+<text x="80" y="95" class="fg mono" font-size="14.5" font-weight="600" textLength="26.2">ocr</text>
+<text x="42" y="127" class="quiet" font-size="13.5" textLength="111.1">Reads the text off</text>
+<text x="42" y="146" class="quiet" font-size="13.5" textLength="69.2">every page</text>
+<rect class="box" x="226" y="60" width="178" height="104" rx="14"/>
+<circle class="well" cx="256" cy="90" r="16"/>
+<g transform="translate(247.6 81.6) scale(0.7)"><path class="icon" d="M4 4h7l9 9-7 7-9-9zM8 8h.01"/></g>
+<text x="280" y="95" class="fg mono" font-size="14.5" font-weight="600" textLength="87.3">classifier</text>
+<text x="242" y="127" class="quiet" font-size="13.5" textLength="113">Adds title, sender,</text>
+<text x="242" y="146" class="quiet" font-size="13.5" textLength="97.9">type, tags, date</text>
+<rect class="box" x="426" y="60" width="178" height="104" rx="14"/>
+<circle class="well" cx="456" cy="90" r="16"/>
+<g transform="translate(447.6 81.6) scale(0.7)"><path class="icon" d="M10.500 17a6.500 6.500 0 100-13 6.500 6.500 0 000 13M15.500 15.500L20 20"/></g>
+<text x="480" y="95" class="fg mono" font-size="14.5" font-weight="600" textLength="61.1">indexer</text>
+<text x="442" y="127" class="quiet" font-size="13.5" textLength="124.3">Makes it searchable</text>
+<text x="442" y="146" class="quiet" font-size="13.5" textLength="72.3">by meaning</text>
+<rect class="box" x="626" y="60" width="178" height="104" rx="14"/>
+<circle class="well" cx="656" cy="90" r="16"/>
+<g transform="translate(647.6 81.6) scale(0.7)"><path class="icon" d="M4 5h16v11H11l-4 4v-4H4z"/></g>
+<text x="680" y="95" class="fg mono" font-size="14.5" font-weight="600" textLength="52.4">search</text>
+<text x="642" y="127" class="quiet" font-size="13.5" textLength="127.1">Answers, and shows</text>
+<text x="642" y="146" class="quiet" font-size="13.5" textLength="67.9">its sources</text>
+<rect class="tint" x="26" y="248" width="578" height="74" rx="14"/>
+<text x="44" y="280" class="fg" font-size="15" font-weight="600" textLength="103.7">Paperless-ngx</text>
+<text x="44" y="302" class="quiet" font-size="13" textLength="343.5">Everything is saved here. A document that fails is tagged</text>
+<rect class="bchip" x="395.5" y="287" width="76.7" height="22" rx="11"/>
+<text x="409.5" y="302.2" class="bad" font-size="12" font-weight="600" textLength="48.7">ai-failed</text>
+<rect class="box" x="626" y="248" width="178" height="74" rx="14"/>
+<circle class="well" cx="656" cy="278" r="16"/>
+<g transform="translate(647.6 269.6) scale(0.7)"><path class="icon" d="M12 12a4 4 0 100-8 4 4 0 000 8M4.500 20c.8-4 4-5.500 7.500-5.500s6.700 1.500 7.500 5.500"/></g>
+<text x="680" y="283" class="fg" font-size="15" font-weight="600" textLength="26.6">You</text>
+<text x="642" y="308" class="quiet" font-size="13" textLength="120.2">or Claude, or an API</text>
+<path class="line" d="M44 248L44 166"/>
+<path class="line" d="M40.5 170.9L44 166L47.5 170.9"/>
+<text x="53" y="212" class="amber" font-size="12.5" font-weight="600" textLength="54.4">ai-queue</text>
+<path class="line" d="M130 164L130 246"/>
+<path class="line" d="M133.5 241.1L130 246L126.5 241.1"/>
+<text x="139" y="212" class="amber" font-size="12.5" font-weight="600" textLength="47">ai-done</text>
+<path class="line" d="M244 248L244 166"/>
+<path class="line" d="M240.5 170.9L244 166L247.5 170.9"/>
+<text x="253" y="212" class="amber" font-size="12.5" font-weight="600" textLength="47">ai-done</text>
+<path class="line" d="M330 164L330 246"/>
+<path class="line" d="M333.5 241.1L330 246L326.5 241.1"/>
+<text x="339" y="212" class="quiet" font-size="12.5" textLength="25.4">filed</text>
+<path class="line" d="M450 248L450 166"/>
+<path class="line" d="M446.5 170.9L450 166L453.5 170.9"/>
+<text x="459" y="212" class="quiet" font-size="12.5" textLength="67.9">every 5 min</text>
+<path class="line" d="M650 248L650 166"/>
+<path class="line" d="M646.5 170.9L650 166L653.5 170.9"/>
+<text x="659" y="212" class="quiet" font-size="12.5" textLength="50.5">question</text>
+<path class="line" d="M738 164L738 246"/>
+<path class="line" d="M741.5 241.1L738 246L734.5 241.1"/>
+<text x="747" y="212" class="quiet" font-size="12.5" textLength="41.7">answer</text>
+<path class="line" d="M604 112L624 112"/>
+<path class="line" d="M619.1 108.5L624 112L619.1 115.5"/>
+<circle class="dot k0" cx="44" cy="248" r="4.5"/>
+<rect class="glow k1" x="26" y="60" width="178" height="104" rx="14"/>
+<circle class="dot k2" cx="130" cy="166" r="4.5"/>
+<circle class="dot k3" cx="244" cy="248" r="4.5"/>
+<rect class="glow k4" x="226" y="60" width="178" height="104" rx="14"/>
+<circle class="dot k5" cx="330" cy="166" r="4.5"/>
+<circle class="dot k6" cx="450" cy="248" r="4.5"/>
+<rect class="glow k7" x="426" y="60" width="178" height="104" rx="14"/>
+<circle class="dot k8" cx="604" cy="112" r="4.5"/>
+<rect class="glow k9" x="626" y="248" width="178" height="74" rx="14"/>
+<circle class="dot k10" cx="650" cy="248" r="4.5"/>
+<rect class="glow k11" x="626" y="60" width="178" height="104" rx="14"/>
+<circle class="dot k12" cx="738" cy="166" r="4.5"/>
+<rect class="glow k13" x="626" y="248" width="178" height="74" rx="14"/></svg>

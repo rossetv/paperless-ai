@@ -1,48 +1,33 @@
-# Cloudflare Access sign-in and the Claude connector
+# Claude and Cloudflare
 
-With [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/) in front of paperless-ai, you sign in once with Cloudflare, paperless-ai signs you in as the user with the same email, and Claude on iPhone and Mac can reach `/mcp`.
+Put [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/) in front, and you sign in once with Cloudflare, in the browser and from Claude on your phone or Mac.
 
-```
-browser or Claude -> Cloudflare Access -> your proxy -> paperless-ai
-                     (signs you in,       (passes        (checks the token,
-                      adds a signed        Cf-Access-    finds your user by
-                      token)               Jwt-Assertion) email)
-```
+![You, or Claude, go through Cloudflare Access, which signs you in and adds a signed token. Your proxy passes it on. Paperless AI checks it and finds the one user with that email: you are in. If no user has it, you are refused.](images/access.svg)
 
-## Set up
+## Set up sign-in
 
-1. In Cloudflare Zero Trust, create a self-hosted Access application for `search.example.com`. Allow only your identity. Set its cookie to SameSite=Lax and HttpOnly. Copy its **Application Audience (AUD) tag**.
-2. Optional, for Claude: create a second application for `search.example.com/mcp`, turn on **Managed OAuth**, allow only your identity, and copy its audience tag.
-3. Set these in the search container's environment:
+1. Finish setup first, and give every user the email they sign in with. Turn Cloudflare on before there is a user, and nobody can get in.
+2. In Cloudflare Zero Trust, create a self-hosted Access application for `search.example.com`. Allow only your people, set its cookie to SameSite=Lax and HttpOnly, and copy its audience (AUD) tag.
+3. Under `environment:` in `docker-compose.yml`, add:
 
-   ```
-   SEARCH_CF_ACCESS_TEAM_DOMAIN=example.cloudflareaccess.com
-   SEARCH_CF_ACCESS_AUDIENCES=<site application tag>
-   SEARCH_CF_ACCESS_MCP_AUDIENCES=<mcp application tag>
+   ```yaml
+       SEARCH_CF_ACCESS_TEAM_DOMAIN: example.cloudflareaccess.com
+       SEARCH_CF_ACCESS_AUDIENCES: <the application's AUD tag>
    ```
 
-   The last one is only for the second application. Set the first two together, or the server will not start; `SEARCH_CF_ACCESS_MCP_AUDIENCES` alone also stops it. None can be changed in Settings. See [configuration.md](configuration.md#search-server).
-4. Make sure each person's paperless-ai user is active and has the email they sign in with. Emails must be unique, and under SSO users cannot change their own.
-5. In Claude: **Settings → Connectors → Add custom connector**, enter `https://search.example.com/mcp` (no trailing slash) and sign in. The connector then appears in Claude on iPhone and Mac.
+4. Have your proxy pass the `Cf-Access-Jwt-Assertion` header on, and let the search container reach `https://example.cloudflareaccess.com`, where it fetches the signing keys.
+5. Run `docker compose up -d`.
 
-The first user of a new install must be created with SSO off. paperless-ai never creates users from a sign-in.
+The password page is now gone, and signing out signs you out of Cloudflare.
 
-## What it does
+## Add Claude
 
-- Every request is checked: the `Cf-Access-Jwt-Assertion` header must be signed by your team's keys, from your team, for one of the audiences, unexpired and carry an email. The email must match exactly one active user, ignoring case.
-- There is no password login page. Health checks and static files stay open. Logout goes to Cloudflare Access's logout.
-- `/mcp` offers `semantic_search`, `keyword_search`, `fetch_documents` and `list_filters`, all read-only.
-- To also allow API keys at `/mcp`, turn on `SEARCH_MCP_API_KEYS_ENABLED` in Settings.
+1. Create a second Access application for `search.example.com/mcp`, with **Managed OAuth** on.
+2. Add its tag as `SEARCH_CF_ACCESS_MCP_AUDIENCES`, and run `docker compose up -d`.
+3. In Claude, open **Settings → Connectors → Add custom connector**, enter `https://search.example.com/mcp` with no slash at the end, and sign in.
 
-## The proxy
+Claude can search and read your documents, and change nothing. It writes the answers itself, so its questions cost you next to nothing here.
 
-It must pass the `Cf-Access-Jwt-Assertion` header to paperless-ai, and should not pass the `CF_Authorization` cookie. The search container must reach `https://example.cloudflareaccess.com/cdn-cgi/access/certs`, through its outbound proxy if it uses one.
+## Another assistant, without Cloudflare
 
-## Troubleshooting
-
-| You see | Cause |
-|:---|:---|
-| "This Google account isn't set up" | The email does not match exactly one active user. Check the spelling, that the user is active, and that no other user has it. |
-| Everyone is refused | The container cannot reach the certs address above, or the audience tag is wrong. |
-| The server will not start | Only one of the team domain and audiences is set, or MCP audiences are set alone. |
-| Claude connects but `/mcp` returns 401 | The tag of the `/mcp` application is missing from `SEARCH_CF_ACCESS_MCP_AUDIENCES` (or `SEARCH_CF_ACCESS_AUDIENCES`). |
+Any [MCP](https://modelcontextprotocol.io) client can use `https://search.example.com/mcp` with a key. Turn on **Allow API keys on /mcp** in Settings, create a key with the MCP scope under **Settings → API keys**, and send it as `Authorization: Bearer sk-pls-…`. Only over [HTTPS](tls.md).

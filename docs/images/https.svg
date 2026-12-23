@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="358" viewBox="0 0 830 358" role="img" aria-label="Either a reverse proxy holds the certificate and passes plain HTTP to the search container over a private network, or the search server holds the certificate and serves HTTPS itself."><title>Either a reverse proxy holds the certificate and passes plain HTTP to the search container over a private network, or the search server holds the certificate and serves HTTPS itself.</title><style>.page{fill:#fbf9f5}.box{fill:#fff;stroke:#e2dccf}.soft{fill:#f5f1e8;stroke:#e6dfd0}.tint{fill:#fdf2dc;stroke:#e5c27c}.ghost{fill:none;stroke:#b9b1a1;stroke-dasharray:5 4}.badbox{fill:#fdeeec;stroke:#efc4bf}.goodbox{fill:#e8f5ec;stroke:#b5dcc2}.paper{fill:#fff;stroke:#d9d2c4}.ink{fill:#cfc8ba}.chip{fill:#f5f1e8;stroke:#e2dccf}.achip{fill:#fdf2dc;stroke:#e5c27c}.bchip{fill:#fdeeec;stroke:#efc4bf}.ask{fill:#f1ece1}
+.fg{fill:#1e1c18}.quiet{fill:#645e53}.amber{fill:#875700}.good{fill:#176b3f}.bad{fill:#a8281f}
+.line{fill:none;stroke:#8c8474;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.hair{fill:none;stroke:#e6dfd0}.dashed{stroke-dasharray:4 4}.aline{stroke:#c2841a}.badline{stroke:#c0453b}
+.icon{fill:none;stroke:#a26a06;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.well{fill:#fbeccb}
+.glow{fill:none;stroke:#d8921c;stroke-width:2;opacity:0}.badglow{stroke:#c0453b}.dot{fill:#d8921c;opacity:0}.baddot{fill:#c0453b}.beam{fill:#e9a530;opacity:0}
+@media (prefers-color-scheme:dark){.page{fill:#12110f}.box{fill:#1c1a17;stroke:#3a362f}.soft{fill:#191714;stroke:#322f29}.tint{fill:#2b2212;stroke:#705523}.ghost{stroke:#5d574c}.badbox{fill:#331916;stroke:#6e342e}.goodbox{fill:#14291c;stroke:#2f5b40}.paper{fill:#26231f;stroke:#443f37}.ink{fill:#5d574c}.chip{fill:#26231f;stroke:#3f3a33}.achip{fill:#2b2212;stroke:#705523}.bchip{fill:#331916;stroke:#6e342e}.ask{fill:#2a2722}
+.fg{fill:#f5f2ec}.quiet{fill:#ada69a}.amber{fill:#f3b956}.good{fill:#7bd3a0}.bad{fill:#ff9a90}
+.line{stroke:#8f8778}.hair{stroke:#322f29}.aline{stroke:#d79a37}.badline{stroke:#e0695f}.icon{stroke:#f3b956}.well{fill:#33280f}.glow{stroke:#f0b04a}.badglow{stroke:#e0695f}.dot{fill:#f0b04a}.baddot{fill:#e0695f}}
+text{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif}.mono{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace}@media (prefers-reduced-motion:reduce){*{animation:none!important}}.k0{animation:k0 12s infinite}@keyframes k0{0%,1%{opacity:0}3%,6%{opacity:1}9%,100%{opacity:0}}.k1{animation:k1 12s infinite}@keyframes k1{0%,6%{opacity:0;transform:translate(0px,0px)}7%{opacity:1;transform:translate(0px,0px)}17%{opacity:1;transform:translate(108px,0px)}18%,100%{opacity:0;transform:translate(108px,0px)}}.k2{animation:k2 12s infinite}@keyframes k2{0%,17%{opacity:0}19%,24%{opacity:1}27%,100%{opacity:0}}.k3{animation:k3 12s infinite}@keyframes k3{0%,24%{opacity:0;transform:translate(0px,0px)}25%{opacity:1;transform:translate(0px,0px)}35%{opacity:1;transform:translate(108px,0px)}36%,100%{opacity:0;transform:translate(108px,0px)}}.k4{animation:k4 12s infinite}@keyframes k4{0%,35%{opacity:0}37%,46%{opacity:1}49%,100%{opacity:0}}.k5{animation:k5 12s infinite}@keyframes k5{0%,51%{opacity:0}53%,56%{opacity:1}59%,100%{opacity:0}}.k6{animation:k6 12s infinite}@keyframes k6{0%,56%{opacity:0;transform:translate(0px,0px)}57%{opacity:1;transform:translate(0px,0px)}77%{opacity:1;transform:translate(404px,0px)}78%,100%{opacity:0;transform:translate(404px,0px)}}.k7{animation:k7 12s infinite}@keyframes k7{0%,77%{opacity:0}79%,94%{opacity:1}97%,100%{opacity:0}}</style><rect class="page" width="830" height="358" rx="16"/><text x="24" y="36" class="fg" font-size="17" font-weight="600" textLength="191.9">Two ways to add HTTPS</text>
+<rect class="soft" x="24" y="56" width="782" height="132" rx="16"/>
+<text x="42" y="86" class="fg" font-size="14.5" font-weight="600" textLength="108.4">A reverse proxy</text>
+<text x="160.4" y="86" class="quiet" font-size="13" textLength="87.3">recommended</text>
+<rect class="box" x="42" y="108" width="186" height="58" rx="12"/>
+<circle class="well" cx="70" cy="137" r="15"/>
+<g transform="translate(62.2 129.2) scale(0.65)"><path class="icon" d="M3 5h18v11H3zM9 20h6M12 16v4"/></g>
+<text x="94" y="133" class="fg" font-size="14" font-weight="600" textLength="55.5">Browser</text>
+<text x="94" y="152" class="quiet" font-size="12.5" textLength="85.5">or an assistant</text>
+<rect class="tint" x="338" y="108" width="186" height="58" rx="12"/>
+<circle class="well" cx="366" cy="137" r="15"/>
+<g transform="translate(358.2 129.2) scale(0.65)"><path class="icon" d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 017 0v3"/></g>
+<text x="390" y="133" class="fg" font-size="14" font-weight="600" textLength="72.2">Your proxy</text>
+<text x="390" y="152" class="quiet" font-size="12.5" textLength="105.9">has the certificate</text>
+<rect class="box" x="634" y="108" width="154" height="58" rx="12"/>
+<circle class="well" cx="662" cy="137" r="15"/>
+<g transform="translate(654.2 129.2) scale(0.65)"><path class="icon" d="M4 5h16v6H4zM4 13h16v6H4zM7.500 8h.01M7.500 16h.01"/></g>
+<text x="686" y="133" class="fg" font-size="14" font-weight="600" textLength="45.6">search</text>
+<text x="686" y="152" class="quiet" font-size="12.5" textLength="59.3">port 8080</text>
+<path class="line aline" d="M228 137L336 137"/>
+<path class="line aline" d="M331.1 133.5L336 137L331.1 140.5"/>
+<path class="line dashed" d="M524 137L632 137"/>
+<path class="line" d="M627.1 133.5L632 137L627.1 140.5"/>
+<text x="263.2" y="128" class="amber mono" font-size="12.5" font-weight="600" textLength="37.6">https</text>
+<text x="562.9" y="128" class="quiet mono" font-size="12.5" textLength="30.1">http</text>
+<text x="534.1" y="156" class="quiet" font-size="12" textLength="87.7">private network</text>
+<rect class="soft" x="24" y="202" width="782" height="132" rx="16"/>
+<text x="42" y="232" class="fg" font-size="14.5" font-weight="600" textLength="73">On its own</text>
+<text x="125" y="232" class="quiet" font-size="13" textLength="91.5">no proxy to run</text>
+<rect class="box" x="42" y="254" width="186" height="58" rx="12"/>
+<circle class="well" cx="70" cy="283" r="15"/>
+<g transform="translate(62.2 275.2) scale(0.65)"><path class="icon" d="M3 5h18v11H3zM9 20h6M12 16v4"/></g>
+<text x="94" y="279" class="fg" font-size="14" font-weight="600" textLength="55.5">Browser</text>
+<text x="94" y="298" class="quiet" font-size="12.5" textLength="85.5">or an assistant</text>
+<rect class="tint" x="634" y="254" width="154" height="58" rx="12"/>
+<circle class="well" cx="662" cy="283" r="15"/>
+<g transform="translate(654.2 275.2) scale(0.65)"><path class="icon" d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 017 0v3"/></g>
+<text x="686" y="279" class="fg" font-size="14" font-weight="600" textLength="45.6">search</text>
+<text x="686" y="298" class="quiet" font-size="12.5" textLength="70">has the cert</text>
+<path class="line aline" d="M228 283L632 283"/>
+<path class="line aline" d="M627.1 279.5L632 283L627.1 286.5"/>
+<text x="412.2" y="274" class="amber mono" font-size="12.5" font-weight="600" textLength="37.6">https</text>
+<rect class="glow k0" x="42" y="108" width="186" height="58" rx="12"/>
+<circle class="dot k1" cx="228" cy="137" r="4.5"/>
+<rect class="glow k2" x="338" y="108" width="186" height="58" rx="12"/>
+<circle class="dot k3" cx="524" cy="137" r="4.5"/>
+<rect class="glow k4" x="634" y="108" width="154" height="58" rx="12"/>
+<rect class="glow k5" x="42" y="254" width="186" height="58" rx="12"/>
+<circle class="dot k6" cx="228" cy="283" r="4.5"/>
+<rect class="glow k7" x="634" y="254" width="154" height="58" rx="12"/></svg>

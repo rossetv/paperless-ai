@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="326" viewBox="0 0 830 326" role="img" aria-label="You, or Claude, go through Cloudflare Access, which signs you in and adds a signed token. Your proxy passes it on. Paperless AI checks it and finds the one user with that email: you are in. If no user has it, you are refused."><title>You, or Claude, go through Cloudflare Access, which signs you in and adds a signed token. Your proxy passes it on. Paperless AI checks it and finds the one user with that email: you are in. If no user has it, you are refused.</title><style>.page{fill:#fbf9f5}.box{fill:#fff;stroke:#e2dccf}.soft{fill:#f5f1e8;stroke:#e6dfd0}.tint{fill:#fdf2dc;stroke:#e5c27c}.ghost{fill:none;stroke:#b9b1a1;stroke-dasharray:5 4}.badbox{fill:#fdeeec;stroke:#efc4bf}.goodbox{fill:#e8f5ec;stroke:#b5dcc2}.paper{fill:#fff;stroke:#d9d2c4}.ink{fill:#cfc8ba}.chip{fill:#f5f1e8;stroke:#e2dccf}.achip{fill:#fdf2dc;stroke:#e5c27c}.bchip{fill:#fdeeec;stroke:#efc4bf}.ask{fill:#f1ece1}
+.fg{fill:#1e1c18}.quiet{fill:#645e53}.amber{fill:#875700}.good{fill:#176b3f}.bad{fill:#a8281f}
+.line{fill:none;stroke:#8c8474;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.hair{fill:none;stroke:#e6dfd0}.dashed{stroke-dasharray:4 4}.aline{stroke:#c2841a}.badline{stroke:#c0453b}
+.icon{fill:none;stroke:#a26a06;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.well{fill:#fbeccb}
+.glow{fill:none;stroke:#d8921c;stroke-width:2;opacity:0}.badglow{stroke:#c0453b}.dot{fill:#d8921c;opacity:0}.baddot{fill:#c0453b}.beam{fill:#e9a530;opacity:0}
+@media (prefers-color-scheme:dark){.page{fill:#12110f}.box{fill:#1c1a17;stroke:#3a362f}.soft{fill:#191714;stroke:#322f29}.tint{fill:#2b2212;stroke:#705523}.ghost{stroke:#5d574c}.badbox{fill:#331916;stroke:#6e342e}.goodbox{fill:#14291c;stroke:#2f5b40}.paper{fill:#26231f;stroke:#443f37}.ink{fill:#5d574c}.chip{fill:#26231f;stroke:#3f3a33}.achip{fill:#2b2212;stroke:#705523}.bchip{fill:#331916;stroke:#6e342e}.ask{fill:#2a2722}
+.fg{fill:#f5f2ec}.quiet{fill:#ada69a}.amber{fill:#f3b956}.good{fill:#7bd3a0}.bad{fill:#ff9a90}
+.line{stroke:#8f8778}.hair{stroke:#322f29}.aline{stroke:#d79a37}.badline{stroke:#e0695f}.icon{stroke:#f3b956}.well{fill:#33280f}.glow{stroke:#f0b04a}.badglow{stroke:#e0695f}.dot{fill:#f0b04a}.baddot{fill:#e0695f}}
+text{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif}.mono{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace}@media (prefers-reduced-motion:reduce){*{animation:none!important}}.k0{animation:k0 18s infinite}@keyframes k0{0%,1%{opacity:0}3%,6%{opacity:1}9%,100%{opacity:0}}.k1{animation:k1 18s infinite}@keyframes k1{0%,6%{opacity:0;transform:translate(0px,0px)}7%{opacity:1;transform:translate(0px,0px)}9%{opacity:1;transform:translate(24px,0px)}10%,100%{opacity:0;transform:translate(24px,0px)}}.k2{animation:k2 18s infinite}@keyframes k2{0%,9%{opacity:0}11%,14%{opacity:1}17%,100%{opacity:0}}.k3{animation:k3 18s infinite}@keyframes k3{0%,14%{opacity:0;transform:translate(0px,0px)}15%{opacity:1;transform:translate(0px,0px)}17%{opacity:1;transform:translate(24px,0px)}18%,100%{opacity:0;transform:translate(24px,0px)}}.k4{animation:k4 18s infinite}@keyframes k4{0%,17%{opacity:0}19%,22%{opacity:1}25%,100%{opacity:0}}.k5{animation:k5 18s infinite}@keyframes k5{0%,22%{opacity:0;transform:translate(0px,0px)}23%{opacity:1;transform:translate(0px,0px)}25%{opacity:1;transform:translate(24px,0px)}26%,100%{opacity:0;transform:translate(24px,0px)}}.k6{animation:k6 18s infinite}@keyframes k6{0%,25%{opacity:0}27%,30%{opacity:1}33%,100%{opacity:0}}.k7{animation:k7 18s infinite}@keyframes k7{0%,30%{opacity:0;transform:translate(0px,0px)}31%{opacity:1;transform:translate(0px,0px)}31.5%{opacity:1;transform:translate(0px,24px)}35.5%{opacity:1;transform:translate(-174px,24px)}36%{opacity:1;transform:translate(-174px,46px)}37%,100%{opacity:0;transform:translate(-174px,46px)}}.k8{animation:k8 18s infinite}@keyframes k8{0%,36%{opacity:0}38%,46%{opacity:1}49%,100%{opacity:0}}.k9{animation:k9 18s infinite}@keyframes k9{0%,51%{opacity:0}53%,56%{opacity:1}59%,100%{opacity:0}}.k10{animation:k10 18s infinite}@keyframes k10{0%,56%{opacity:0;transform:translate(0px,0px)}57%{opacity:1;transform:translate(0px,0px)}59%{opacity:1;transform:translate(24px,0px)}60%,100%{opacity:0;transform:translate(24px,0px)}}.k11{animation:k11 18s infinite}@keyframes k11{0%,59%{opacity:0}61%,64%{opacity:1}67%,100%{opacity:0}}.k12{animation:k12 18s infinite}@keyframes k12{0%,64%{opacity:0;transform:translate(0px,0px)}65%{opacity:1;transform:translate(0px,0px)}67%{opacity:1;transform:translate(24px,0px)}68%,100%{opacity:0;transform:translate(24px,0px)}}.k13{animation:k13 18s infinite}@keyframes k13{0%,67%{opacity:0}69%,72%{opacity:1}75%,100%{opacity:0}}.k14{animation:k14 18s infinite}@keyframes k14{0%,72%{opacity:0;transform:translate(0px,0px)}73%{opacity:1;transform:translate(0px,0px)}75%{opacity:1;transform:translate(24px,0px)}76%,100%{opacity:0;transform:translate(24px,0px)}}.k15{animation:k15 18s infinite}@keyframes k15{0%,75%{opacity:0}77%,80%{opacity:1}83%,100%{opacity:0}}.k16{animation:k16 18s infinite}@keyframes k16{0%,80%{opacity:0;transform:translate(0px,0px)}81%{opacity:1;transform:translate(0px,0px)}84%{opacity:1;transform:translate(0px,46px)}85%,100%{opacity:0;transform:translate(0px,46px)}}.k17{animation:k17 18s infinite}@keyframes k17{0%,84%{opacity:0}86%,95%{opacity:1}98%,100%{opacity:0}}</style><rect class="page" width="830" height="326" rx="16"/><text x="24" y="36" class="fg" font-size="17" font-weight="600" textLength="356">Signed in by Cloudflare, known here by email</text>
+<rect class="box" x="24" y="60" width="176" height="126" rx="14"/>
+<circle class="well" cx="56" cy="92" r="16"/>
+<g transform="translate(47.6 83.6) scale(0.7)"><path class="icon" d="M12 12a4 4 0 100-8 4 4 0 000 8M4.500 20c.8-4 4-5.500 7.500-5.500s6.700 1.500 7.500 5.500"/></g>
+<text x="40" y="132" class="fg" font-size="15" font-weight="600" textLength="26.6">You</text>
+<text x="40" y="153" class="quiet" font-size="13" textLength="92.6">in a browser, or</text>
+<text x="40" y="170" class="quiet" font-size="13" textLength="132.8">Claude on your phone</text>
+<rect class="box" x="226" y="60" width="176" height="126" rx="14"/>
+<circle class="well" cx="258" cy="92" r="16"/>
+<g transform="translate(249.6 83.6) scale(0.7)"><path class="icon" d="M7 18a4 4 0 01-.5-8 6 6 0 0111.500 1.500A3.300 3.300 0 0117.500 18z"/></g>
+<text x="242" y="132" class="fg" font-size="15" font-weight="600" textLength="129.7">Cloudflare Access</text>
+<text x="242" y="153" class="quiet" font-size="13" textLength="130.9">signs you in and adds</text>
+<text x="242" y="170" class="quiet" font-size="13" textLength="88.4">a signed token</text>
+<rect class="box" x="428" y="60" width="176" height="126" rx="14"/>
+<circle class="well" cx="460" cy="92" r="16"/>
+<g transform="translate(451.6 83.6) scale(0.7)"><path class="icon" d="M4 5h16v6H4zM4 13h16v6H4zM7.500 8h.01M7.500 16h.01"/></g>
+<text x="444" y="132" class="fg" font-size="15" font-weight="600" textLength="76.7">Your proxy</text>
+<text x="444" y="153" class="quiet" font-size="13" textLength="121.5">passes the token on</text>
+<rect class="tint" x="630" y="60" width="176" height="126" rx="14"/>
+<circle class="well" cx="662" cy="92" r="16"/>
+<g transform="translate(653.6 83.6) scale(0.7)"><path class="icon" d="M12 3l7 3v6c0 4.500-3 7.500-7 9-4-1.500-7-4.500-7-9V6zM9 12l2 2 4-4"/></g>
+<text x="646" y="132" class="fg" font-size="15" font-weight="600" textLength="88.8">Paperless AI</text>
+<text x="646" y="153" class="quiet" font-size="13" textLength="124">checks it, then looks</text>
+<text x="646" y="170" class="quiet" font-size="13" textLength="82.7">for your email</text>
+<path class="line" d="M200 123L224 123"/>
+<path class="line" d="M219.1 119.5L224 123L219.1 126.5"/>
+<path class="line" d="M402 123L426 123"/>
+<path class="line" d="M421.1 119.5L426 123L421.1 126.5"/>
+<path class="line" d="M604 123L628 123"/>
+<path class="line" d="M623.1 119.5L628 123L623.1 126.5"/>
+<rect class="goodbox" x="428" y="234" width="176" height="70" rx="14"/>
+<text x="444" y="262" class="good" font-size="14.5" font-weight="600" textLength="67.9">You are in</text>
+<text x="444" y="284" class="quiet" font-size="13" textLength="102.6">as your own user</text>
+<rect class="badbox" x="630" y="234" width="176" height="70" rx="14"/>
+<text x="646" y="262" class="bad" font-size="14.5" font-weight="600" textLength="57.3">Refused</text>
+<text x="646" y="284" class="quiet" font-size="13" textLength="100.7">nobody is added</text>
+<path class="line" d="M690 186V210H516V232"/>
+<path class="line" d="M511.500 227L516 232L520.500 227"/>
+<path class="line" d="M752 186L752 232"/>
+<path class="line" d="M755.5 227.1L752 232L748.5 227.1"/>
+<text x="553" y="204" class="quiet" font-size="12.5" textLength="86">one user has it</text>
+<text x="762" y="214" class="quiet" font-size="12.5" textLength="14.6">no</text>
+<text x="24" y="262" class="fg" font-size="13.5" textLength="272.1">You need one Paperless AI user per person,</text>
+<text x="24" y="282" class="fg" font-size="13.5" textLength="196.1">with the email they sign in with.</text>
+<rect class="glow k0" x="24" y="60" width="176" height="126" rx="14"/>
+<circle class="dot k1" cx="200" cy="123" r="4.5"/>
+<rect class="glow k2" x="226" y="60" width="176" height="126" rx="14"/>
+<circle class="dot k3" cx="402" cy="123" r="4.5"/>
+<rect class="glow k4" x="428" y="60" width="176" height="126" rx="14"/>
+<circle class="dot k5" cx="604" cy="123" r="4.5"/>
+<rect class="glow k6" x="630" y="60" width="176" height="126" rx="14"/>
+<circle class="dot k7" cx="690" cy="186" r="4.5"/>
+<rect class="glow k8" x="428" y="234" width="176" height="70" rx="14"/>
+<rect class="glow k9" x="24" y="60" width="176" height="126" rx="14"/>
+<circle class="dot k10" cx="200" cy="123" r="4.5"/>
+<rect class="glow k11" x="226" y="60" width="176" height="126" rx="14"/>
+<circle class="dot k12" cx="402" cy="123" r="4.5"/>
+<rect class="glow k13" x="428" y="60" width="176" height="126" rx="14"/>
+<circle class="dot k14" cx="604" cy="123" r="4.5"/>
+<rect class="glow k15" x="630" y="60" width="176" height="126" rx="14"/>
+<circle class="dot baddot k16" cx="752" cy="186" r="4.5"/>
+<rect class="glow badglow k17" x="630" y="234" width="176" height="70" rx="14"/></svg>

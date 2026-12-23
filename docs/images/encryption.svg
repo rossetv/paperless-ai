@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="258" viewBox="0 0 830 258" role="img" aria-label="Without a key, a copy of app.db shows your tokens. With a key kept elsewhere, the copy holds only encrypted values."><title>Without a key, a copy of app.db shows your tokens. With a key kept elsewhere, the copy holds only encrypted values.</title><style>.page{fill:#fbf9f5}.box{fill:#fff;stroke:#e2dccf}.soft{fill:#f5f1e8;stroke:#e6dfd0}.tint{fill:#fdf2dc;stroke:#e5c27c}.ghost{fill:none;stroke:#b9b1a1;stroke-dasharray:5 4}.badbox{fill:#fdeeec;stroke:#efc4bf}.goodbox{fill:#e8f5ec;stroke:#b5dcc2}.paper{fill:#fff;stroke:#d9d2c4}.ink{fill:#cfc8ba}.chip{fill:#f5f1e8;stroke:#e2dccf}.achip{fill:#fdf2dc;stroke:#e5c27c}.bchip{fill:#fdeeec;stroke:#efc4bf}.ask{fill:#f1ece1}
+.fg{fill:#1e1c18}.quiet{fill:#645e53}.amber{fill:#875700}.good{fill:#176b3f}.bad{fill:#a8281f}
+.line{fill:none;stroke:#8c8474;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.hair{fill:none;stroke:#e6dfd0}.dashed{stroke-dasharray:4 4}.aline{stroke:#c2841a}.badline{stroke:#c0453b}
+.icon{fill:none;stroke:#a26a06;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.well{fill:#fbeccb}
+.glow{fill:none;stroke:#d8921c;stroke-width:2;opacity:0}.badglow{stroke:#c0453b}.dot{fill:#d8921c;opacity:0}.baddot{fill:#c0453b}.beam{fill:#e9a530;opacity:0}
+@media (prefers-color-scheme:dark){.page{fill:#12110f}.box{fill:#1c1a17;stroke:#3a362f}.soft{fill:#191714;stroke:#322f29}.tint{fill:#2b2212;stroke:#705523}.ghost{stroke:#5d574c}.badbox{fill:#331916;stroke:#6e342e}.goodbox{fill:#14291c;stroke:#2f5b40}.paper{fill:#26231f;stroke:#443f37}.ink{fill:#5d574c}.chip{fill:#26231f;stroke:#3f3a33}.achip{fill:#2b2212;stroke:#705523}.bchip{fill:#331916;stroke:#6e342e}.ask{fill:#2a2722}
+.fg{fill:#f5f2ec}.quiet{fill:#ada69a}.amber{fill:#f3b956}.good{fill:#7bd3a0}.bad{fill:#ff9a90}
+.line{stroke:#8f8778}.hair{stroke:#322f29}.aline{stroke:#d79a37}.badline{stroke:#e0695f}.icon{stroke:#f3b956}.well{fill:#33280f}.glow{stroke:#f0b04a}.badglow{stroke:#e0695f}.dot{fill:#f0b04a}.baddot{fill:#e0695f}}
+text{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif}.mono{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style><rect class="page" width="830" height="258" rx="16"/><text x="24" y="36" class="fg" font-size="17" font-weight="600" textLength="250.4">Someone gets a copy of app.db</text>
+<rect class="box" x="24" y="58" width="383" height="176" rx="14"/>
+<text x="44" y="90" class="fg" font-size="14.5" font-weight="600" textLength="95">Without a key</text>
+<rect class="soft" x="44" y="108" width="206" height="104" rx="12"/>
+<g transform="translate(59 121) scale(0.75)"><path class="icon" d="M5 6c0-3.500 14-3.500 14 0v12c0 3.500-14 3.500-14 0zM5 6c0 3.500 14 3.500 14 0M5 12c0 3.500 14 3.500 14 0"/></g>
+<text x="86" y="135" class="fg mono" font-size="13.5" font-weight="600" textLength="48.8">app.db</text>
+<text x="60" y="164" class="quiet mono" font-size="12" textLength="108.4">PAPERLESS_TOKEN</text>
+<text x="60" y="190" class="bad mono" font-size="13.5" font-weight="600" textLength="89.4">3f9c71a0b2…</text>
+<rect class="box" x="423" y="58" width="383" height="176" rx="14"/>
+<text x="443" y="90" class="fg" font-size="14.5" font-weight="600" textLength="72.1">With a key</text>
+<rect class="soft" x="443" y="108" width="206" height="104" rx="12"/>
+<g transform="translate(458 121) scale(0.75)"><path class="icon" d="M5 6c0-3.500 14-3.500 14 0v12c0 3.500-14 3.500-14 0zM5 6c0 3.500 14 3.500 14 0M5 12c0 3.500 14 3.500 14 0"/></g>
+<text x="485" y="135" class="fg mono" font-size="13.5" font-weight="600" textLength="48.8">app.db</text>
+<text x="459" y="164" class="quiet mono" font-size="12" textLength="108.4">PAPERLESS_TOKEN</text>
+<text x="459" y="190" class="good mono" font-size="13.5" font-weight="600" textLength="105.7">enc:9fK2…xQ7=</text>
+<path class="line" d="M250 160L272 160"/>
+<path class="line" d="M267.1 156.5L272 160L267.1 163.5"/>
+<rect class="badbox" x="274" y="132" width="115" height="56" rx="12"/>
+<text x="294.6" y="157" class="bad" font-size="12.8" font-weight="600" textLength="73.8">Your tokens</text>
+<text x="306.1" y="175" class="quiet" font-size="12.5" textLength="50.9">readable</text>
+<path class="line" d="M649 160L671 160"/>
+<path class="line" d="M666.1 156.5L671 160L666.1 163.5"/>
+<rect class="goodbox" x="673" y="132" width="115" height="56" rx="12"/>
+<text x="705.7" y="157" class="good" font-size="12.8" font-weight="600" textLength="49.5">Nothing</text>
+<text x="685.7" y="175" class="quiet" font-size="12.5" textLength="89.7">without the key</text></svg>

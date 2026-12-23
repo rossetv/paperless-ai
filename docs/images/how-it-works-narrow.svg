@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="288" height="1128" viewBox="0 0 288 1128" role="img" aria-label="You tag a blurry scan ai-queue. Paperless AI reads it and files it as Electricity bill March 2026 from Acme Energy. You ask how much the electricity bill was in March, and it answers €120.00 with a link to the bill."><title>You tag a blurry scan ai-queue. Paperless AI reads it and files it as Electricity bill March 2026 from Acme Energy. You ask how much the electricity bill was in March, and it answers €120.00 with a link to the bill.</title><style>.page{fill:#fbf9f5}.box{fill:#fff;stroke:#e2dccf}.soft{fill:#f5f1e8;stroke:#e6dfd0}.tint{fill:#fdf2dc;stroke:#e5c27c}.ghost{fill:none;stroke:#b9b1a1;stroke-dasharray:5 4}.badbox{fill:#fdeeec;stroke:#efc4bf}.goodbox{fill:#e8f5ec;stroke:#b5dcc2}.paper{fill:#fff;stroke:#d9d2c4}.ink{fill:#cfc8ba}.chip{fill:#f5f1e8;stroke:#e2dccf}.achip{fill:#fdf2dc;stroke:#e5c27c}.bchip{fill:#fdeeec;stroke:#efc4bf}.ask{fill:#f1ece1}
+.fg{fill:#1e1c18}.quiet{fill:#645e53}.amber{fill:#875700}.good{fill:#176b3f}.bad{fill:#a8281f}
+.line{fill:none;stroke:#8c8474;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.hair{fill:none;stroke:#e6dfd0}.dashed{stroke-dasharray:4 4}.aline{stroke:#c2841a}.badline{stroke:#c0453b}
+.icon{fill:none;stroke:#a26a06;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.well{fill:#fbeccb}
+.glow{fill:none;stroke:#d8921c;stroke-width:2;opacity:0}.badglow{stroke:#c0453b}.dot{fill:#d8921c;opacity:0}.baddot{fill:#c0453b}.beam{fill:#e9a530;opacity:0}
+@media (prefers-color-scheme:dark){.page{fill:#12110f}.box{fill:#1c1a17;stroke:#3a362f}.soft{fill:#191714;stroke:#322f29}.tint{fill:#2b2212;stroke:#705523}.ghost{stroke:#5d574c}.badbox{fill:#331916;stroke:#6e342e}.goodbox{fill:#14291c;stroke:#2f5b40}.paper{fill:#26231f;stroke:#443f37}.ink{fill:#5d574c}.chip{fill:#26231f;stroke:#3f3a33}.achip{fill:#2b2212;stroke:#705523}.bchip{fill:#331916;stroke:#6e342e}.ask{fill:#2a2722}
+.fg{fill:#f5f2ec}.quiet{fill:#ada69a}.amber{fill:#f3b956}.good{fill:#7bd3a0}.bad{fill:#ff9a90}
+.line{stroke:#8f8778}.hair{stroke:#322f29}.aline{stroke:#d79a37}.badline{stroke:#e0695f}.icon{stroke:#f3b956}.well{fill:#33280f}.glow{stroke:#f0b04a}.badglow{stroke:#e0695f}.dot{fill:#f0b04a}.baddot{fill:#e0695f}}
+text{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif}.mono{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace}@media (prefers-reduced-motion:reduce){*{animation:none!important}}.k0{animation:k0 14s infinite}@keyframes k0{0%,20%{opacity:0;transform:translateY(0)}22%{opacity:.9;transform:translateY(0)}38%{opacity:.9;transform:translateY(178px)}40%,100%{opacity:0;transform:translateY(178px)}}.k1{animation:k1 14s infinite}@keyframes k1{0%,1%{opacity:0}3%,18%{opacity:1}21%,100%{opacity:0}}.k2{animation:k2 14s infinite}@keyframes k2{0%,43%{opacity:0}45%,62%{opacity:1}65%,100%{opacity:0}}.k3{animation:k3 14s infinite}@keyframes k3{0%,67%{opacity:0}69%,94%{opacity:1}97%,100%{opacity:0}}.k4{animation:k4 14s infinite}@keyframes k4{0%,38%{opacity:0;transform:translate(0px,0px)}39%{opacity:1;transform:translate(0px,0px)}43%{opacity:1;transform:translate(0px,58px)}44%,100%{opacity:0;transform:translate(0px,58px)}}.k5{animation:k5 14s infinite}@keyframes k5{0%,62%{opacity:0;transform:translate(0px,0px)}63%{opacity:1;transform:translate(0px,0px)}67%{opacity:1;transform:translate(0px,58px)}68%,100%{opacity:0;transform:translate(0px,58px)}}</style><rect class="page" width="288" height="1128" rx="16"/><g transform="translate(0 0)">
+<text x="24" y="30" class="amber" font-size="12.5" font-weight="600" textLength="22.7">You</text>
+<text x="24" y="50" class="fg" font-size="16" font-weight="600" textLength="80">Tag a scan</text>
+<rect class="box" x="24" y="64" width="240" height="296" rx="16"/>
+<g transform="rotate(-2.5 144 190)">
+<rect class="paper" x="66" y="92" width="156" height="190" rx="6"/>
+<filter id="b" x="-10%" y="-60%" width="120%" height="220%"><feGaussianBlur stdDeviation="1"/></filter><g filter="url(#b)">
+<rect class="ink" x="84" y="112" width="60" height="9" rx="2"/>
+<rect class="ink" x="84" y="136" width="120" height="5" rx="2"/>
+<rect class="ink" x="84" y="148" width="104" height="5" rx="2"/>
+<rect class="ink" x="84" y="160" width="114" height="5" rx="2"/>
+<rect class="ink" x="84" y="180" width="120" height="5" rx="2"/>
+<rect class="ink" x="84" y="192" width="86" height="5" rx="2"/>
+<rect class="ink" x="84" y="212" width="120" height="5" rx="2"/>
+<rect class="ink" x="84" y="224" width="98" height="5" rx="2"/>
+<rect class="ink" x="84" y="244" width="54" height="9" rx="2"/>
+</g>
+<rect class="beam k0" x="60" y="95" width="168" height="3" rx="1.5"/></g>
+<text x="42" y="336" class="quiet mono" font-size="12.5" textLength="97.8">scan_0042.pdf</text>
+<rect class="achip" x="173.5" y="320" width="72.5" height="22" rx="11"/>
+<text x="183.5" y="335.2" class="amber" font-size="12" font-weight="600" textLength="52.5">ai-queue</text>
+<rect class="glow k1" x="24" y="64" width="240" height="296" rx="16"/>
+</g>
+<g transform="translate(-271 372)">
+<text x="295" y="30" class="amber" font-size="12.5" font-weight="600" textLength="75.9">Paperless AI</text>
+<text x="295" y="50" class="fg" font-size="16" font-weight="600" textLength="143">Reads it and files it</text>
+<rect class="tint" x="295" y="64" width="240" height="296" rx="16"/>
+<text x="313" y="94" class="quiet" font-size="12.5" textLength="25.5">Title</text>
+<text x="313" y="114" class="fg" font-size="14.5" font-weight="600" textLength="182.2">Electricity bill March 2026</text>
+<text x="313" y="148" class="quiet" font-size="12.5" textLength="29.8">From</text>
+<text x="313" y="168" class="fg" font-size="14.5" font-weight="500" textLength="89.7">Acme Energy</text>
+<text x="313" y="202" class="quiet" font-size="12.5" textLength="28.5">Type</text>
+<text x="313" y="222" class="fg" font-size="14.5" font-weight="500" textLength="20.5">Bill</text>
+<text x="420" y="202" class="quiet" font-size="12.5" textLength="27.4">Date</text>
+<text x="420" y="222" class="fg" font-size="14.5" font-weight="500" textLength="76.5">1 Mar 2026</text>
+<text x="313" y="256" class="quiet" font-size="12.5" textLength="27.6">Tags</text>
+<rect class="achip" x="313" y="264" width="62.3" height="22" rx="11"/>
+<text x="323" y="279.2" class="amber" font-size="12" font-weight="500" textLength="42.3">utilities</text>
+<rect class="achip" x="381.3" y="264" width="50.4" height="22" rx="11"/>
+<text x="391.3" y="279.2" class="amber" font-size="12" font-weight="500" textLength="30.4">2026</text>
+<path class="hair" d="M313 306H517"/>
+<text x="313" y="336" class="quiet" font-size="12.5" textLength="137.3">Saved in Paperless-ngx</text>
+<rect class="glow k2" x="295" y="64" width="240" height="296" rx="16"/>
+</g>
+<g transform="translate(-542 744)">
+<text x="566" y="30" class="amber" font-size="12.5" font-weight="600" textLength="22.7">You</text>
+<text x="566" y="50" class="fg" font-size="16" font-weight="600" textLength="90.2">Ask about it</text>
+<rect class="box" x="566" y="64" width="240" height="296" rx="16"/>
+<rect class="ask" x="584" y="82" width="204" height="54" rx="14"/>
+<text x="598" y="105" class="fg" font-size="14" textLength="122.1">How much was the</text>
+<text x="598" y="124" class="fg" font-size="14" textLength="152.4">electricity bill in March?</text>
+<text x="586" y="186" class="fg" font-size="32" font-weight="700" textLength="127.5">€120.00</text>
+<text x="586" y="212" class="quiet" font-size="13.5" textLength="121.3">Paid by direct debit</text>
+<text x="586" y="231" class="quiet" font-size="13.5" textLength="118.7">on 28 March 2026.</text>
+<rect class="soft" x="584" y="256" width="204" height="58" rx="10"/>
+<rect class="achip" x="594" y="266" width="18.1" height="18" rx="9"/>
+<text x="600" y="279.2" class="amber" font-size="12" font-weight="700" textLength="6.1">1</text>
+<text x="620" y="280" class="fg" font-size="13" font-weight="500" textLength="136.9">Electricity bill March…</text>
+<text x="620" y="299" class="quiet" font-size="12.5" textLength="77">Acme Energy</text>
+<text x="586" y="340" class="quiet" font-size="12.5" textLength="168.2">Every answer links its source</text>
+<rect class="glow k3" x="566" y="64" width="240" height="296" rx="16"/>
+</g>
+<path class="line" d="M250 366L250 424"/>
+<path class="line" d="M253.5 419.1L250 424L246.5 419.1"/>
+<path class="line" d="M250 738L250 796"/>
+<path class="line" d="M253.5 791.1L250 796L246.5 791.1"/>
+<circle class="dot k4" cx="250" cy="366" r="4.5"/>
+<circle class="dot k5" cx="250" cy="738" r="4.5"/></svg>

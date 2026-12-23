@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="398" viewBox="0 0 830 398" role="img" aria-label="Which address reaches Paperless from the containers: its service name in the same compose file; its name on a shared network for another stack; host.docker.internal or an IP address on the host. localhost never works."><title>Which address reaches Paperless from the containers: its service name in the same compose file; its name on a shared network for another stack; host.docker.internal or an IP address on the host. localhost never works.</title><style>.page{fill:#fbf9f5}.box{fill:#fff;stroke:#e2dccf}.soft{fill:#f5f1e8;stroke:#e6dfd0}.tint{fill:#fdf2dc;stroke:#e5c27c}.ghost{fill:none;stroke:#b9b1a1;stroke-dasharray:5 4}.badbox{fill:#fdeeec;stroke:#efc4bf}.goodbox{fill:#e8f5ec;stroke:#b5dcc2}.paper{fill:#fff;stroke:#d9d2c4}.ink{fill:#cfc8ba}.chip{fill:#f5f1e8;stroke:#e2dccf}.achip{fill:#fdf2dc;stroke:#e5c27c}.bchip{fill:#fdeeec;stroke:#efc4bf}.ask{fill:#f1ece1}
+.fg{fill:#1e1c18}.quiet{fill:#645e53}.amber{fill:#875700}.good{fill:#176b3f}.bad{fill:#a8281f}
+.line{fill:none;stroke:#8c8474;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.hair{fill:none;stroke:#e6dfd0}.dashed{stroke-dasharray:4 4}.aline{stroke:#c2841a}.badline{stroke:#c0453b}
+.icon{fill:none;stroke:#a26a06;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.well{fill:#fbeccb}
+.glow{fill:none;stroke:#d8921c;stroke-width:2;opacity:0}.badglow{stroke:#c0453b}.dot{fill:#d8921c;opacity:0}.baddot{fill:#c0453b}.beam{fill:#e9a530;opacity:0}
+@media (prefers-color-scheme:dark){.page{fill:#12110f}.box{fill:#1c1a17;stroke:#3a362f}.soft{fill:#191714;stroke:#322f29}.tint{fill:#2b2212;stroke:#705523}.ghost{stroke:#5d574c}.badbox{fill:#331916;stroke:#6e342e}.goodbox{fill:#14291c;stroke:#2f5b40}.paper{fill:#26231f;stroke:#443f37}.ink{fill:#5d574c}.chip{fill:#26231f;stroke:#3f3a33}.achip{fill:#2b2212;stroke:#705523}.bchip{fill:#331916;stroke:#6e342e}.ask{fill:#2a2722}
+.fg{fill:#f5f2ec}.quiet{fill:#ada69a}.amber{fill:#f3b956}.good{fill:#7bd3a0}.bad{fill:#ff9a90}
+.line{stroke:#8f8778}.hair{stroke:#322f29}.aline{stroke:#d79a37}.badline{stroke:#e0695f}.icon{stroke:#f3b956}.well{fill:#33280f}.glow{stroke:#f0b04a}.badglow{stroke:#e0695f}.dot{fill:#f0b04a}.baddot{fill:#e0695f}}
+text{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif}.mono{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style><rect class="page" width="830" height="398" rx="16"/><text x="24" y="36" class="fg" font-size="17" font-weight="600" textLength="256.7">Where does your Paperless run?</text>
+<rect class="box" x="24" y="58" width="232" height="262" rx="14"/>
+<text x="42" y="88" class="fg" font-size="14" font-weight="600" textLength="167.7">In the same compose file</text>
+<rect class="box" x="270" y="58" width="232" height="262" rx="14"/>
+<text x="288" y="88" class="fg" font-size="14" font-weight="600" textLength="174.2">In another compose stack</text>
+<rect class="box" x="516" y="58" width="290" height="262" rx="14"/>
+<text x="534" y="88" class="fg" font-size="14" font-weight="600" textLength="173">On the host, or elsewhere</text>
+<rect class="ghost" x="34" y="112" width="212" height="82" rx="12"/>
+<rect class="tint" x="41" y="136" width="105.5" height="34" rx="9"/>
+<text x="55.8" y="158" class="fg" font-size="12.5" font-weight="600" textLength="75.9">Paperless AI</text>
+<rect class="soft" x="162" y="136" width="78" height="34" rx="9"/>
+<text x="171" y="158" class="fg" font-size="12.5" font-weight="600" textLength="60">Paperless</text>
+<path class="line" d="M146 153H162"/>
+<rect class="ghost" x="279" y="106" width="114" height="46" rx="10"/>
+<rect class="ghost" x="402" y="106" width="90" height="46" rx="10"/>
+<rect class="tint" x="284" y="112" width="104" height="34" rx="9"/>
+<text x="298.1" y="134" class="fg" font-size="12.5" font-weight="600" textLength="75.9">Paperless AI</text>
+<rect class="soft" x="408" y="112" width="78" height="34" rx="9"/>
+<text x="417" y="134" class="fg" font-size="12.5" font-weight="600" textLength="60">Paperless</text>
+<rect class="achip" x="312" y="172" width="148" height="28" rx="14"/>
+<text x="338.4" y="190.5" class="amber" font-size="12.5" font-weight="600" textLength="95.2">shared network</text>
+<path class="line" d="M336 152V172"/>
+<path class="line" d="M447 152V172"/>
+<rect class="ghost" x="530" y="112" width="262" height="82" rx="12"/>
+<rect class="ghost" x="540" y="118" width="124" height="70" rx="10"/>
+<rect class="tint" x="547" y="125" width="110" height="34" rx="9"/>
+<text x="564.1" y="147" class="fg" font-size="12.5" font-weight="600" textLength="75.9">Paperless AI</text>
+<rect class="soft" x="698" y="125" width="84" height="34" rx="9"/>
+<text x="710" y="147" class="fg" font-size="12.5" font-weight="600" textLength="60">Paperless</text>
+<path class="line" d="M657 142L696 142"/>
+<path class="line" d="M691.1 138.5L696 142L691.1 145.5"/>
+<text x="105.1" y="187" class="quiet" font-size="12" textLength="69.8">one network</text>
+<text x="575.4" y="177" class="quiet" font-size="12" textLength="53.2">container</text>
+<text x="727.6" y="181" class="quiet" font-size="12" textLength="24.7">host</text>
+<text x="42" y="232" class="quiet" font-size="12.5" textLength="95.5">Its service name</text>
+<rect class="soft" x="38" y="240" width="204" height="30" rx="8"/>
+<text x="48" y="260" class="fg mono" font-size="12.5" textLength="158">http://paperless:8000</text>
+<text x="288" y="232" class="quiet" font-size="12.5" textLength="145.1">Its name on that network</text>
+<rect class="soft" x="284" y="240" width="204" height="30" rx="8"/>
+<text x="294" y="260" class="fg mono" font-size="12.5" textLength="158">http://paperless:8000</text>
+<text x="534" y="216" class="quiet" font-size="12.5" textLength="93.9">Docker Desktop</text>
+<rect class="soft" x="530" y="224" width="262" height="30" rx="8"/>
+<text x="540" y="244" class="fg mono" font-size="12.5" textLength="240.8">http://host.docker.internal:8000</text>
+<text x="534" y="272" class="quiet" font-size="12.5" textLength="187.6">Linux, or another machine: its IP</text>
+<rect class="soft" x="530" y="280" width="262" height="30" rx="8"/>
+<text x="540" y="300" class="fg mono" font-size="12.5" textLength="180.6">http://192.168.1.20:8000</text>
+<rect class="badbox" x="24" y="336" width="782" height="40" rx="12"/>
+<text x="42" y="361" class="bad mono" font-size="13" font-weight="600" textLength="164.4">http://localhost:8000</text>
+<text x="218.4" y="361" class="fg" font-size="13.5" textLength="364.6">never works: inside a container, localhost is that container.</text></svg>
